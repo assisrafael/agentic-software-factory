@@ -89,3 +89,9 @@ test("loadConfig: every key of config.example.yml parses to a value of the defau
     for (const key of Object.keys(vals)) assert.match(text, new RegExp(`^\\s+${key}:`, "m"), `${sec}.${key}`);
   assert.deepEqual(cfg["warnings" as string], [] as unknown as Record<string, unknown>);
 });
+
+test("DEFAULTS.dispatcher.poll_interval_minutes matches the documented default in config.example.yml", () => {
+  const example = path.resolve(import.meta.dirname, "../../sf/config.example.yml");
+  assert.equal(loadConfig(example).dispatcher.poll_interval_minutes, DEFAULTS.dispatcher.poll_interval_minutes);
+  assert.equal(DEFAULTS.dispatcher.poll_interval_minutes, 1);
+});

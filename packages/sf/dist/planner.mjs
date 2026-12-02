@@ -158,7 +158,8 @@ var listProjects2 = () => listProjects(ctx);
 function setFields2(file, fields) {
   if (fields.status && path2.basename(file) !== "project.md") {
     const before = (fs3.readFileSync(file, "utf8").match(/^status:\s*(.*)$/m) || [])[1];
-    if (fields.status !== before) event("status", path2.basename(file, ".md"), { from: before ?? null, to: fields.status });
+    if (fields.status !== before)
+      event("status", path2.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
   setFields(file, fields);
 }
@@ -196,7 +197,19 @@ var listRecords = (kind) => {
 import fs4 from "node:fs";
 import path3 from "node:path";
 import { spawn } from "node:child_process";
-function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }) {
+function spawnClaude({
+  kind,
+  name,
+  cwd,
+  prompt,
+  cfg,
+  model,
+  effort,
+  addDirs,
+  logName,
+  meta = {},
+  onError
+}) {
   fs4.mkdirSync(path3.join(STATE, kind), { recursive: true });
   fs4.mkdirSync(LOGS, { recursive: true });
   const logPath = path3.join(LOGS, logName);
@@ -205,7 +218,8 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
   const out = fs4.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   for (const d of addDirs) args.push("--add-dir", d);
-  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length) args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
+  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
+    args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
   if (model) args.push("--model", String(model));
   if (effort) args.push("--effort", String(effort));
   const child = spawn(cfg.workers.claude_command, args, { cwd, detached: true, stdio: ["pipe", out, err] });
@@ -217,7 +231,10 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
   });
   child.stdin?.end(prompt);
   child.unref();
-  fs4.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
+  fs4.writeFileSync(
+    recordFile(kind, name),
+    JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta })
+  );
   return logPath;
 }
 function readUsage(outPath) {
@@ -248,7 +265,11 @@ function endRun(kind, name, rec, extra = {}) {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
   else if (rec.out) keepFailedOutput(rec.out);
-  event(`${kind.replace(/s$/, "")}_finished`, name, { wall_ms: Math.max(0, Math.round(ended - rec.started)), ...rec.out ? { usage: readUsage(rec.out) } : {}, ...extra });
+  event(`${kind.replace(/s$/, "")}_finished`, name, {
+    wall_ms: Math.max(0, Math.round(ended - rec.started)),
+    ...rec.out ? { usage: readUsage(rec.out) } : {},
+    ...extra
+  });
   removeRecord(kind, name);
 }
 function keepFailedOutput(outPath) {
@@ -277,7 +298,8 @@ function classifyRun(outPath) {
   const msg = String(o.result ?? "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 200);
   if (!o.is_error) return { kind: "ok", message: msg };
   if (LIMIT_RE.test(msg)) return { kind: "limit", message: msg };
-  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg)) return { kind: "transient", message: msg || String(o.terminal_reason) };
+  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg))
+    return { kind: "transient", message: msg || String(o.terminal_reason) };
   return { kind: "error", message: msg };
 }
 function readLimit(outPath) {
@@ -387,7 +409,10 @@ function startPlanner(p, cfg) {
     cfg,
     model: cfg.planner.model ?? cfg.workers.model,
     effort: cfg.planner.effort ?? cfg.workers.effort,
-    prompt: plannerPrompt(p, before.map((f) => f.replace(/\.md$/, ""))),
+    prompt: plannerPrompt(
+      p,
+      before.map((f) => f.replace(/\.md$/, ""))
+    ),
     addDirs: [ROOT, CONTROL, ...repos],
     logName: `${p.name}.planner.log`,
     meta: { before },
@@ -430,7 +455,9 @@ function collectPlanners(cfg, say, act) {
       continue;
     }
     const fresh = taskFiles(p).filter((f) => !(rec.before || []).includes(f));
-    const bad = fresh.filter((f) => !TASK_RE(p.id).test(f) || String(readTask(path4.join(tasksDir2(p), f), p).fm.status) !== "todo");
+    const bad = fresh.filter(
+      (f) => !TASK_RE(p.id).test(f) || String(readTask(path4.join(tasksDir2(p), f), p).fm.status) !== "todo"
+    );
     act(() => endRun(KIND, name, rec, { timed_out: timedOut, tasks: fresh.length }));
     if (timedOut || !fresh.length || bad.length) {
       const why = timedOut ? "timed out" : !fresh.length ? "wrote no task files" : `bad task file(s): ${bad.join(", ")}`;
@@ -441,7 +468,10 @@ function collectPlanners(cfg, say, act) {
     say(`${name}: planner wrote ${fresh.length} task(s) -> paused for your review`);
     act(() => {
       setFields2(p.file, p.fm.change ? { status: "paused", change: "" } : { status: "paused" });
-      history(p, `planner wrote ${fresh.length} task(s) (${fresh[0].replace(/\.md$/, "")} .. ${fresh[fresh.length - 1].replace(/\.md$/, "")}); project paused: inspect the tasks, then \`project resume ${p.id}\``);
+      history(
+        p,
+        `planner wrote ${fresh.length} task(s) (${fresh[0].replace(/\.md$/, "")} .. ${fresh[fresh.length - 1].replace(/\.md$/, "")}); project paused: inspect the tasks, then \`project resume ${p.id}\``
+      );
     });
   }
 }

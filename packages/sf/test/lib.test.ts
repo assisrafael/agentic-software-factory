@@ -9,7 +9,20 @@ import { DEFAULTS } from '@software-factory/core';
 const control = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-lib-'));
 process.env.FACTORY_CONTROL = control;
 const lib = await import('../src/lib.ts');
-const { STATE, EVENTS, event, recordFile, readRecord, removeRecord, listRecords, agentBudget, baseBranch, setFields, appendLog, parseFrontmatter } = lib;
+const {
+  STATE,
+  EVENTS,
+  event,
+  recordFile,
+  readRecord,
+  removeRecord,
+  listRecords,
+  agentBudget,
+  baseBranch,
+  setFields,
+  appendLog,
+  parseFrontmatter,
+} = lib;
 
 const cfg = () => structuredClone(DEFAULTS);
 const sh = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8' }).trim();
@@ -18,7 +31,11 @@ const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 test('event appends one JSON line per call', () => {
   event('status', 'T-1', { to: 'doing' });
   event('done', 'T-1');
-  const lines = fs.readFileSync(EVENTS, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const lines = fs
+    .readFileSync(EVENTS, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
   assert.equal(lines.length, 2);
   assert.deepEqual([lines[0].type, lines[0].task, lines[0].to], ['status', 'T-1', 'doing']);
   assert.equal(lines[1].type, 'done');
@@ -70,12 +87,13 @@ test('baseBranch: config override, main/master, current branch fallback', () => 
   const repo = tmp('sf-repo-');
   sh(repo, 'init', '-q', '-b', 'trunk');
   sh(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
-  assert.equal(baseBranch(repo, cfg()), 'trunk');   // fallback: current branch
+  assert.equal(baseBranch(repo, cfg()), 'trunk'); // fallback: current branch
   sh(repo, 'branch', 'master');
   assert.equal(baseBranch(repo, cfg()), 'master');
   sh(repo, 'branch', 'main');
   assert.equal(baseBranch(repo, cfg()), 'main');
-  const c = cfg(); c.git.base_branch = 'develop';
+  const c = cfg();
+  c.git.base_branch = 'develop';
   assert.equal(baseBranch(repo, c), 'develop');
 });
 

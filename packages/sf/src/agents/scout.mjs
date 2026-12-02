@@ -7,8 +7,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ROOT, CONTROL, ts, setFields, appendLog, isAlive, readRecord, removeRecord, listRecords,
-  event, listTasks,
+  ROOT,
+  CONTROL,
+  ts,
+  setFields,
+  appendLog,
+  isAlive,
+  readRecord,
+  removeRecord,
+  listRecords,
+  event,
+  listTasks,
 } from '../lib.ts';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
 
@@ -18,13 +27,26 @@ const hasTouches = (t) => (Array.isArray(t.fm.touches) ? t.fm.touches.length > 0
 
 // An eligible task with a repo, no declared footprint, no branch yet, not scouted before.
 export const needsScout = (t, cfg) =>
-  cfg.scheduler.scout && cfg.scheduler.overlap !== 'off' && t.fm.status === 'todo' && !!t.fm.repo
-  && !t.fm.branch && !hasTouches(t) && t.fm.scouted !== true;
+  cfg.scheduler.scout &&
+  cfg.scheduler.overlap !== 'off' &&
+  t.fm.status === 'todo' &&
+  !!t.fm.repo &&
+  !t.fm.branch &&
+  !hasTouches(t) &&
+  t.fm.scouted !== true;
 
-export const liveScouts = () => listRecords(KIND).filter((n) => { const r = readRecord(KIND, n); return r && isAlive(r.pid); }).length;
+export const liveScouts = () =>
+  listRecords(KIND).filter((n) => {
+    const r = readRecord(KIND, n);
+    return r && isAlive(r.pid);
+  }).length;
 
 // True when a scout has finished and its answer is waiting to be collected.
-export const scoutsReady = () => listRecords(KIND).some((n) => { const r = readRecord(KIND, n); return r && !isAlive(r.pid); });
+export const scoutsReady = () =>
+  listRecords(KIND).some((n) => {
+    const r = readRecord(KIND, n);
+    return r && !isAlive(r.pid);
+  });
 
 function scoutPrompt(task) {
   return [
@@ -46,7 +68,10 @@ export function startScout(task, cfg) {
   appendLog(task.file, 'dispatcher started a scout to guess which files this task touches');
   event('scout_started', task.name, {});
   spawnClaude({
-    kind: KIND, name: task.name, cwd: task.fm.repo, cfg,
+    kind: KIND,
+    name: task.name,
+    cwd: task.fm.repo,
+    cfg,
     model: cfg.scheduler.scout_model ?? cfg.reviewer.model ?? cfg.workers.model,
     effort: cfg.scheduler.scout_effort ?? 'low',
     prompt: scoutPrompt(task),
@@ -64,7 +89,11 @@ export function parseTouches(text) {
   const m = String(text ?? '').match(/\[[\s\S]*\]/);
   if (!m) return [];
   let arr;
-  try { arr = JSON.parse(m[0]); } catch { return []; }
+  try {
+    arr = JSON.parse(m[0]);
+  } catch {
+    return [];
+  }
   if (!Array.isArray(arr)) return [];
   const clean = arr
     .filter((s) => typeof s === 'string')
@@ -78,7 +107,9 @@ function answerOf(outPath) {
     const d = JSON.parse(fs.readFileSync(outPath, 'utf8'));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return o.result;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 // Scouts that finished (or ran too long): record their answer on the task.
@@ -87,27 +118,49 @@ export function collectScouts(cfg, say, act) {
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
     const t = byName.get(name);
-    if (!rec || !t) { act(() => removeRecord(KIND, name)); continue; }
+    if (!rec || !t) {
+      act(() => removeRecord(KIND, name));
+      continue;
+    }
     let timedOut = false;
     if (isAlive(rec.pid)) {
       if (Date.now() - rec.started <= cfg.scheduler.scout_minutes * 60e3) continue;
       timedOut = true;
-      act(() => { try { process.kill(-rec.pid, 'SIGTERM'); } catch { /* gone */ } });
+      act(() => {
+        try {
+          process.kill(-rec.pid, 'SIGTERM');
+        } catch {
+          /* gone */
+        }
+      });
     }
     const limit = !timedOut && rec.out ? readLimit(rec.out) : null;
     if (limit) {
       say(`${name}: scout hit the usage limit; scouted again after the reset`);
-      act(() => { const until = holdForLimit(limit); endRun(KIND, name, rec, { limit: true }); appendLog(t.file, `scout hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`); });
+      act(() => {
+        const until = holdForLimit(limit);
+        endRun(KIND, name, rec, { limit: true });
+        appendLog(t.file, `scout hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
+      });
       continue;
     }
     const touches = timedOut ? [] : parseTouches(answerOf(rec.out));
     act(() => endRun(KIND, name, rec, { timed_out: timedOut, files: touches.length }));
     if (touches.length) {
       say(`${name}: scout guessed ${touches.join(', ')}`);
-      act(() => { setFields(t.file, { touches, scouted: true, updated: ts() }); appendLog(t.file, `scout guessed touches: ${touches.join(', ')}`); });
+      act(() => {
+        setFields(t.file, { touches, scouted: true, updated: ts() });
+        appendLog(t.file, `scout guessed touches: ${touches.join(', ')}`);
+      });
     } else {
       say(`${name}: scout gave no usable answer${timedOut ? ' (timed out)' : ''}; scheduling without a footprint`);
-      act(() => { setFields(t.file, { scouted: true, updated: ts() }); appendLog(t.file, `scout ${timedOut ? 'timed out' : 'gave no usable answer'} (log: ${rec.log}); scheduling without a footprint`); });
+      act(() => {
+        setFields(t.file, { scouted: true, updated: ts() });
+        appendLog(
+          t.file,
+          `scout ${timedOut ? 'timed out' : 'gave no usable answer'} (log: ${rec.log}); scheduling without a footprint`,
+        );
+      });
     }
   }
 }

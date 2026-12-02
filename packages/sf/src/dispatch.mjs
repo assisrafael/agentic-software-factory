@@ -12,7 +12,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  ROOT, CONFIG_FILE, STATE, LOCK, BEAT, listProjects, loadConfig, migrateState, ts, listTasks, isAlive, readRecord, agentsReady,
+  ROOT,
+  CONFIG_FILE,
+  STATE,
+  LOCK,
+  BEAT,
+  listProjects,
+  loadConfig,
+  migrateState,
+  ts,
+  listTasks,
+  isAlive,
+  readRecord,
+  agentsReady,
 } from './lib.ts';
 import { pass } from './pass.mjs';
 import { isPlanning } from './agents/planner.mjs';
@@ -29,36 +41,75 @@ import { resolveNow } from './merge.mjs';
 const STOP = path.join(STATE, 'stop');
 const BEAT_FRESH_S = 90;
 function lockHolder() {
-  let l; try { l = JSON.parse(fs.readFileSync(LOCK, 'utf8')); } catch { return null; }
+  let l;
+  try {
+    l = JSON.parse(fs.readFileSync(LOCK, 'utf8'));
+  } catch {
+    return null;
+  }
   if (l.host === os.hostname()) return isAlive(l.pid) ? l : null;
-  let hb = NaN; try { hb = Number(fs.readFileSync(BEAT, 'utf8')); } catch { /* none */ }
+  let hb = NaN;
+  try {
+    hb = Number(fs.readFileSync(BEAT, 'utf8'));
+  } catch {
+    /* none */
+  }
   return !Number.isNaN(hb) && Date.now() / 1000 - hb < BEAT_FRESH_S ? l : null;
 }
 function acquireLock() {
   fs.mkdirSync(STATE, { recursive: true });
   const mine = JSON.stringify({ pid: process.pid, started: Date.now(), host: os.hostname() });
   for (let tries = 0; ; tries++) {
-    try { fs.writeFileSync(LOCK, mine, { flag: 'wx' }); break; }   // atomic: only one process creates it
-    catch (e) {
+    try {
+      fs.writeFileSync(LOCK, mine, { flag: 'wx' });
+      break;
+    } catch (e) {
+      // atomic: only one process creates it
       if (e.code !== 'EEXIST' || tries > 2) throw e;
       const h = lockHolder();
-      if (h) { console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`); process.exit(1); }
-      fs.rmSync(LOCK, { force: true });   // stale lock of a dead dispatcher
+      if (h) {
+        console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`);
+        process.exit(1);
+      }
+      fs.rmSync(LOCK, { force: true }); // stale lock of a dead dispatcher
     }
   }
   fs.rmSync(STOP, { force: true });
-  beat();   // a heartbeat from the first moment, so another container sees the lock as live
-  const release = () => { try { const l = JSON.parse(fs.readFileSync(LOCK, 'utf8')); if (l.pid === process.pid) { fs.unlinkSync(LOCK); fs.rmSync(BEAT, { force: true }); } } catch { /* ignore */ } };
+  beat(); // a heartbeat from the first moment, so another container sees the lock as live
+  const release = () => {
+    try {
+      const l = JSON.parse(fs.readFileSync(LOCK, 'utf8'));
+      if (l.pid === process.pid) {
+        fs.unlinkSync(LOCK);
+        fs.rmSync(BEAT, { force: true });
+      }
+    } catch {
+      /* ignore */
+    }
+  };
   process.on('exit', release);
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(0));
 }
 
 // Epoch seconds, so watch.mjs can tell a live dispatcher from outside the container
 // (it cannot see our pid there). Refreshed every 15s while sleeping.
-const beat = () => { try { fs.writeFileSync(BEAT, String(Math.floor(Date.now() / 1000))); } catch { /* ignore */ } };
+const beat = () => {
+  try {
+    fs.writeFileSync(BEAT, String(Math.floor(Date.now() / 1000)));
+  } catch {
+    /* ignore */
+  }
+};
 const log = (s) => console.log(`[${ts()}] ${s}`);
-const cfgStamp = () => { try { return fs.statSync(CONFIG_FILE).mtimeMs; } catch { return 0; } };
-const stillOpen = () => listProjects().some(isPlanning) || listTasks().some((t) => ['todo', 'doing', 'review'].includes(t.fm.status));
+const cfgStamp = () => {
+  try {
+    return fs.statSync(CONFIG_FILE).mtimeMs;
+  } catch {
+    return 0;
+  }
+};
+const stillOpen = () =>
+  listProjects().some(isPlanning) || listTasks().some((t) => ['todo', 'doing', 'review'].includes(t.fm.status));
 
 async function main() {
   const cmd = process.argv[2] || 'run';
@@ -69,7 +120,13 @@ async function main() {
       const w = readBuilder(t.name);
       const r = readRecord('reviewers', t.name);
       let note = w ? (isAlive(w.pid) ? `  [building, pid ${w.pid}]` : '  [builder ended]') : '';
-      if (t.fm.status === 'review') note = r && isAlive(r.pid) ? `  [reviewing, pid ${r.pid}]` : t.fm.review_verdict ? `  [review: ${t.fm.review_verdict}]` : '  [awaiting review]';
+      if (t.fm.status === 'review')
+        note =
+          r && isAlive(r.pid)
+            ? `  [reviewing, pid ${r.pid}]`
+            : t.fm.review_verdict
+              ? `  [review: ${t.fm.review_verdict}]`
+              : '  [awaiting review]';
       if (t.fm.status === 'review' && readRecord('resolvers', t.name)) note = '  [resolving conflicts]';
       else if (t.fm.status === 'todo' && Number(t.fm.rework_round) > 0) note = `  [rework ${t.fm.rework_round}]`;
       console.log(`${String(t.fm.status).padEnd(9)} ${t.name}${t.project ? '' : '  (ad hoc)'}${note}`);
@@ -89,22 +146,38 @@ async function main() {
       else if (a === 'done') out = proj.doneProject(b);
       else if (a === 'cancel') out = proj.cancelProject(b);
       else if (a === 'approve') out = proj.approveProject(b);
-      else throw new Error('usage: dispatch.mjs project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]');
+      else
+        throw new Error(
+          'usage: dispatch.mjs project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]',
+        );
       console.log(out);
-    } catch (e) { console.error(e.message); process.exit(2); }
+    } catch (e) {
+      console.error(e.message);
+      process.exit(2);
+    }
     return;
   }
   if (cmd === 'resolve') {
-    try { console.log(resolveNow(process.argv[3], loadConfig())); } catch (e) { console.error(e.message); process.exit(2); }
+    try {
+      console.log(resolveNow(process.argv[3], loadConfig()));
+    } catch (e) {
+      console.error(e.message);
+      process.exit(2);
+    }
     return;
   }
   if (cmd === 'stop') {
     const h = lockHolder();
-    if (!h) { console.log('dispatcher not running'); return; }
+    if (!h) {
+      console.log('dispatcher not running');
+      return;
+    }
     fs.mkdirSync(STATE, { recursive: true });
-    fs.writeFileSync(STOP, String(Date.now()));   // honored within ~15s, also from another container
+    fs.writeFileSync(STOP, String(Date.now())); // honored within ~15s, also from another container
     if (h.host === os.hostname()) process.kill(h.pid, 'SIGTERM');
-    console.log(`stop requested for the dispatcher (pid ${h.pid}${h.host === os.hostname() ? '' : `, in container ${h.host}`}); running agents keep going unless their container exits`);
+    console.log(
+      `stop requested for the dispatcher (pid ${h.pid}${h.host === os.hostname() ? '' : `, in container ${h.host}`}); running agents keep going unless their container exits`,
+    );
     return;
   }
   if (cmd === 'dry-run') {
@@ -112,7 +185,10 @@ async function main() {
     console.log(r.length ? r.join('\n') : 'nothing to do');
     return;
   }
-  if (cmd !== 'run' && cmd !== 'once') { console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|cancel|project]'); process.exit(2); }
+  if (cmd !== 'run' && cmd !== 'once') {
+    console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|cancel|project]');
+    process.exit(2);
+  }
   acquireLock();
   migrateState();
   log(`dispatcher started (pid ${process.pid}, ${cmd})`);
@@ -120,12 +196,23 @@ async function main() {
     beat();
     const cfg = loadConfig();
     let r = [];
-    try { r = pass(cfg, false); } catch (e) { log(`pass failed: ${e.stack || e.message}`); }
+    try {
+      r = pass(cfg, false);
+    } catch (e) {
+      log(`pass failed: ${e.stack || e.message}`);
+    }
     for (const l of r) log(l);
     if (cmd === 'once') break;
-    if (fs.existsSync(STOP)) { fs.rmSync(STOP, { force: true }); log('stop requested; exiting'); break; }
-    if (!stillOpen()) { log('no todo, doing or review tasks left; exiting'); break; }
-    const stamp = cfgStamp();   // a config change (pause, resume, limits) is applied right away
+    if (fs.existsSync(STOP)) {
+      fs.rmSync(STOP, { force: true });
+      log('stop requested; exiting');
+      break;
+    }
+    if (!stillOpen()) {
+      log('no todo, doing or review tasks left; exiting');
+      break;
+    }
+    const stamp = cfgStamp(); // a config change (pause, resume, limits) is applied right away
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 60e3;
     // wakes early when any agent (builder, reviewer, scout, resolver, planner) has finished
     await sleepUntil(end, { beat, shouldWake: () => agentsReady() || fs.existsSync(STOP) || cfgStamp() !== stamp });

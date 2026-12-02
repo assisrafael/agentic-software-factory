@@ -7,8 +7,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ROOT, CONTROL, listTasks, appendLog, git, gitOk, isAlive, baseBranch,
-  readRecord, removeRecord, listRecords, event, setApprovedLabel,
+  ROOT,
+  CONTROL,
+  listTasks,
+  appendLog,
+  git,
+  gitOk,
+  isAlive,
+  baseBranch,
+  readRecord,
+  removeRecord,
+  listRecords,
+  event,
+  setApprovedLabel,
 } from '../lib.ts';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
 
@@ -20,7 +31,9 @@ function incoming(repo, base, branch) {
     const mb = git(repo, 'merge-base', base, branch);
     const log = git(repo, 'log', '--format=%h %an: %s', '--max-count=40', `${mb}..${base}`);
     return { mb, log: log || '(none)' };
-  } catch { return { mb: '?', log: '(unavailable)' }; }
+  } catch {
+    return { mb: '?', log: '(unavailable)' };
+  }
 }
 
 function resolverPrompt(task, cfg, base, files, tip, inc) {
@@ -39,12 +52,12 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
     `  To understand a conflicted file's other side use \`git log -p ${inc.mb.slice(0, 7)}..${base} -- <file>\`. Tasks of this pool that landed there have their Goal and Details in ${path.join(ROOT, 'tasks')}/*.md.`,
     '',
     'How to resolve:',
-    '1. For each conflicted file, understand what each side was trying to do, then write the version that does both. Never resolve by simply taking one side unless the other side\'s change is truly obsolete or identical in effect.',
-    '2. Do not remove, revert or rewrite what the other side added, and do not drop this task\'s behavior. If both sides changed the same lines for different reasons, combine them.',
+    "1. For each conflicted file, understand what each side was trying to do, then write the version that does both. Never resolve by simply taking one side unless the other side's change is truly obsolete or identical in effect.",
+    "2. Do not remove, revert or rewrite what the other side added, and do not drop this task's behavior. If both sides changed the same lines for different reasons, combine them.",
     '3. Beyond the conflict markers, change only what is needed to make the combined code consistent (for example a call site that the other side renamed). No refactors, no unrelated cleanup, no formatting churn.',
     cfg.workers.run_tests
-      ? '4. Run the repository\'s tests, typecheck and lint (see package.json scripts and the README) and fix integration problems the merge caused. If a failure also happens on the base branch without your change, say so and leave it.'
-      : '4. Do not run the repository\'s tests; check by reading that the combined code is consistent.',
+      ? "4. Run the repository's tests, typecheck and lint (see package.json scripts and the README) and fix integration problems the merge caused. If a failure also happens on the base branch without your change, say so and leave it."
+      : "4. Do not run the repository's tests; check by reading that the combined code is consistent.",
     '5. Finish the merge: `git add` the resolved files and run `git commit --no-edit`.',
     '',
     'Rules:',
@@ -63,7 +76,10 @@ export function startResolver(task, cfg, files) {
   const inc = incoming(repo, base, branch);
   event('resolver_started', task.name, { files, round: Number(task.fm.conflict_round) || 0 });
   spawnClaude({
-    kind: KIND, name: task.name, cwd: worktree, cfg,
+    kind: KIND,
+    name: task.name,
+    cwd: worktree,
+    cfg,
     model: cfg.resolver.model ?? cfg.workers.model,
     effort: cfg.resolver.effort ?? cfg.workers.effort,
     prompt: resolverPrompt(task, cfg, base, files, tip, inc),
@@ -71,7 +87,11 @@ export function startResolver(task, cfg, files) {
     logName: `${task.name}.resolve.log`,
     meta: { tip },
     onError: (e) => {
-      try { git(worktree, 'merge', '--abort'); } catch { /* nothing to abort */ }
+      try {
+        git(worktree, 'merge', '--abort');
+      } catch {
+        /* nothing to abort */
+      }
       appendLog(task.file, `resolver failed to start: ${e.message}`);
     },
   });
@@ -85,18 +105,33 @@ export function collectResolvers(cfg, say, act) {
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
     const t = byName.get(name);
-    if (!rec || !t) { act(() => removeRecord(KIND, name)); continue; }
+    if (!rec || !t) {
+      act(() => removeRecord(KIND, name));
+      continue;
+    }
     let timedOut = false;
     if (isAlive(rec.pid)) {
       if (Date.now() - rec.started <= cfg.resolver.max_minutes * 60e3) continue;
       timedOut = true;
-      act(() => { try { process.kill(-rec.pid, 'SIGTERM'); } catch { /* gone */ } });
+      act(() => {
+        try {
+          process.kill(-rec.pid, 'SIGTERM');
+        } catch {
+          /* gone */
+        }
+      });
     }
     const limit = !timedOut && rec.out ? readLimit(rec.out) : null;
-    if (limit) act(() => { const until = holdForLimit(limit); appendLog(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`); });
+    if (limit)
+      act(() => {
+        const until = holdForLimit(limit);
+        appendLog(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
+      });
     const { repo, branch, worktree } = t.fm;
-    const inProgress = worktree && fs.existsSync(worktree) && gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD');
-    const newTip = repo && gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`) ? git(repo, 'rev-parse', branch) : rec.tip;
+    const inProgress =
+      worktree && fs.existsSync(worktree) && gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD');
+    const newTip =
+      repo && gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`) ? git(repo, 'rev-parse', branch) : rec.tip;
     const resolved = !timedOut && !inProgress && newTip !== rec.tip;
     act(() => {
       endRun(KIND, name, rec, { resolved, timed_out: timedOut });
@@ -104,15 +139,32 @@ export function collectResolvers(cfg, say, act) {
         appendLog(t.file, `conflicts resolved at ${newTip.slice(0, 7)}; the new tip gets a new review`);
         // a task with a PR: publish the resolved branch and drop the approved label until the new tip is approved
         if (t.fm.pr && repo) {
-          try { git(repo, 'push', 'origin', branch); appendLog(t.file, `pushed ${branch} to PR ${t.fm.pr}`); }
-          catch (e) { appendLog(t.file, `could not push ${branch}: ${String(e.message).split('\n')[0]}`); }
+          try {
+            git(repo, 'push', 'origin', branch);
+            appendLog(t.file, `pushed ${branch} to PR ${t.fm.pr}`);
+          } catch (e) {
+            appendLog(t.file, `could not push ${branch}: ${String(e.message).split('\n')[0]}`);
+          }
           setApprovedLabel(repo, t.fm.pr, cfg.merge.pr_label, false);
         }
       } else {
-        if (inProgress) { try { git(worktree, 'merge', '--abort'); } catch { /* ignore */ } }
-        appendLog(t.file, `resolver ${timedOut ? `stopped after ${cfg.resolver.max_minutes} min` : 'ended without finishing the merge'} (log: ${rec.log}); the merge is aborted and will be retried`);
+        if (inProgress) {
+          try {
+            git(worktree, 'merge', '--abort');
+          } catch {
+            /* ignore */
+          }
+        }
+        appendLog(
+          t.file,
+          `resolver ${timedOut ? `stopped after ${cfg.resolver.max_minutes} min` : 'ended without finishing the merge'} (log: ${rec.log}); the merge is aborted and will be retried`,
+        );
       }
     });
-    say(resolved ? `${name}: conflicts resolved -> needs a new review` : `${name}: resolver did not finish the merge${timedOut ? ' (timed out)' : ''}; will retry`);
+    say(
+      resolved
+        ? `${name}: conflicts resolved -> needs a new review`
+        : `${name}: resolver did not finish the merge${timedOut ? ' (timed out)' : ''}; will retry`,
+    );
   }
 }

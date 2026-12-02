@@ -7,7 +7,8 @@
 import fs from 'node:fs';
 import { git, gitOk, baseBranch } from './lib.ts';
 
-const asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, '')).filter(Boolean);
+const asList = (v) =>
+  (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, '')).filter(Boolean);
 
 // The part of a pattern before its first wildcard, with a directory marker.
 const stem = (p) => p.split('*')[0];
@@ -16,10 +17,12 @@ const isGlob = (p) => p.includes('*');
 // Do two footprint entries (a file, a directory or a glob) possibly touch the same file?
 export function entriesOverlap(a, b) {
   if (!isGlob(a) && !isGlob(b)) {
-    const x = a.replace(/\/$/, ''); const y = b.replace(/\/$/, '');
+    const x = a.replace(/\/$/, '');
+    const y = b.replace(/\/$/, '');
     return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
   }
-  const x = stem(a); const y = stem(b);   // conservative: compare the fixed prefixes
+  const x = stem(a);
+  const y = stem(b); // conservative: compare the fixed prefixes
   return x.startsWith(y) || y.startsWith(x);
 }
 
@@ -32,14 +35,18 @@ export const firstOverlap = (as, bs) => {
 function changedFiles(t, cfg) {
   const { repo, branch, worktree } = t.fm;
   const out = new Set();
-  if (!repo || !branch || !fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) return out;
+  if (!repo || !branch || !fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))
+    return out;
   try {
     const mb = git(repo, 'merge-base', baseBranch(repo, cfg), branch);
     for (const f of git(repo, 'diff', '--name-only', mb, branch).split('\n')) if (f) out.add(f);
     if (worktree && fs.existsSync(worktree)) {
-      for (const l of git(worktree, 'status', '--porcelain').split('\n')) if (l.length > 3) out.add(l.slice(3).replace(/^.* -> /, ''));
+      for (const l of git(worktree, 'status', '--porcelain').split('\n'))
+        if (l.length > 3) out.add(l.slice(3).replace(/^.* -> /, ''));
     }
-  } catch { /* unreadable branch: declared touches only */ }
+  } catch {
+    /* unreadable branch: declared touches only */
+  }
   return out;
 }
 

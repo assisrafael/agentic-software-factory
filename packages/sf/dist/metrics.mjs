@@ -235,46 +235,67 @@ function compute() {
 function render({ rows, summary: s }) {
   const out = [];
   out.push(`# factory metrics`, "");
-  out.push(`${s.done}/${s.tasks} done \xB7 ${s.in_progress} in progress \xB7 ${s.todo} todo \xB7 ${s.blocked} blocked${s.since ? ` \xB7 since ${s.since.slice(0, 16).replace("T", " ")}` : ""}`, "");
-  out.push("| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |");
+  out.push(
+    `${s.done}/${s.tasks} done \xB7 ${s.in_progress} in progress \xB7 ${s.todo} todo \xB7 ${s.blocked} blocked${s.since ? ` \xB7 since ${s.since.slice(0, 16).replace("T", " ")}` : ""}`,
+    ""
+  );
+  out.push(
+    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |"
+  );
   out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const r of rows) {
-    out.push(`| ${r.task} | ${r.project} | ${r.status} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`);
+    out.push(
+      `| ${r.task} | ${r.project} | ${r.status} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
+    );
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();
   if (projects.length > 1 || projects[0] && projects[0] !== "-") {
-    out.push("", "## By project", "", "| project | tasks | done | in progress | todo | blocked | cancelled | work | tokens in/out |", "|---|---|---|---|---|---|---|---|---|");
+    out.push(
+      "",
+      "## By project",
+      "",
+      "| project | tasks | done | in progress | todo | blocked | cancelled | work | tokens in/out |",
+      "|---|---|---|---|---|---|---|---|---|"
+    );
     for (const pr of projects) {
       const rs = rows.filter((r) => r.project === pr);
       const n = (st) => rs.filter((r) => r.status === st).length;
       const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in));
       const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out));
-      out.push(`| ${pr === "-" ? "(ad hoc)" : pr} | ${rs.length} | ${n("done")} | ${n("doing") + n("review")} | ${n("todo")} | ${n("blocked")} | ${n("cancelled")} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} |`);
+      out.push(
+        `| ${pr === "-" ? "(ad hoc)" : pr} | ${rs.length} | ${n("done")} | ${n("doing") + n("review")} | ${n("todo")} | ${n("blocked")} | ${n("cancelled")} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} |`
+      );
     }
   }
   out.push("", "## Summary", "");
-  out.push(`- First-pass approval (done tasks with no rework): ${s.first_pass_rate == null ? "-" : `${Math.round(s.first_pass_rate * 100)}%`}`);
+  out.push(
+    `- First-pass approval (done tasks with no rework): ${s.first_pass_rate == null ? "-" : `${Math.round(s.first_pass_rate * 100)}%`}`
+  );
   out.push(`- Average lead time ${dur(s.avg_lead_ms)} \xB7 work ${dur(s.avg_work_ms)} \xB7 review ${dur(s.avg_review_ms)}`);
   out.push(`- Rework rounds ${s.rework_rounds}, merge conflicts ${s.conflicts}`);
-  out.push(`- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) \xB7 ${s.turns} turns`);
+  out.push(
+    `- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) \xB7 ${s.turns} turns`
+  );
   out.push(`- Lines changed in done tasks: +${s.lines_added} / -${s.lines_removed}`);
   return out.join("\n") + "\n";
 }
 function renderTsv({ rows }) {
-  return rows.map((r) => [
-    r.task,
-    r.status,
-    r.work_ms,
-    r.review_ms,
-    r.builder.turns + r.reviewer.turns,
-    r.builder.in + r.reviewer.in,
-    r.builder.out + r.reviewer.out,
-    r.builder_runs,
-    r.review_runs,
-    r.rework,
-    r.conflicts,
-    r.lead_ms ?? ""
-  ].join("	")).join("\n") + "\n";
+  return rows.map(
+    (r) => [
+      r.task,
+      r.status,
+      r.work_ms,
+      r.review_ms,
+      r.builder.turns + r.reviewer.turns,
+      r.builder.in + r.reviewer.in,
+      r.builder.out + r.reviewer.out,
+      r.builder_runs,
+      r.review_runs,
+      r.rework,
+      r.conflicts,
+      r.lead_ms ?? ""
+    ].join("	")
+  ).join("\n") + "\n";
 }
 function writeMetricsFile() {
   try {

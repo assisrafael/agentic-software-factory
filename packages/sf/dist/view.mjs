@@ -403,7 +403,8 @@ function buildView(now = Date.now()) {
     if (st === "blocked") info = `! ${last}`;
     else if (st === "cancelled") info = "cancelled";
     else if (st === "todo" && t.project && t.project.status === "paused") info = "project paused";
-    else if (st === "todo") info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `rework ${t.fm.rework_round} queued` : "ready";
+    else if (st === "todo")
+      info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `rework ${t.fm.rework_round} queued` : "ready";
     else if (st === "done") info = m && m.work > 0 ? `took ${age(m.work / 1e3)}` : "";
     else if (info == null) info = st;
     return {
@@ -426,7 +427,8 @@ function buildView(now = Date.now()) {
   for (const r of rows) {
     if (r.status === "blocked") attention.push(`${r.name} blocked: ${r.last}`);
     if (r.status !== "review") continue;
-    if (r.verdict === "approved" && r.merge !== "auto") attention.push(`${r.name} approved, held for you: merge it by hand`);
+    if (r.verdict === "approved" && r.merge !== "auto")
+      attention.push(`${r.name} approved, held for you: merge it by hand`);
     else if (r.verdict === "failed") attention.push(`${r.name}: review failed, read its ## Review and Log`);
     else if (r.verdict === "approved") {
       const mine = readText(LOG).split("\n").filter((l) => l.includes(`${r.name}:`)).slice(-4).map(clean);
@@ -437,7 +439,9 @@ function buildView(now = Date.now()) {
       else if (streak === 1) notes.push(`${r.name} approved, merge waiting (retries next pass): ${why}`);
     }
   }
-  const active = rows.filter((r) => r.status === "doing" || r.status === "review" || r.status === "todo" && !r.unmet).length;
+  const active = rows.filter(
+    (r) => r.status === "doing" || r.status === "review" || r.status === "todo" && !r.unmet
+  ).length;
   const hold = activeHold(cfg);
   if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until)}`);
   if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
@@ -445,11 +449,27 @@ function buildView(now = Date.now()) {
   const n = (s) => rows.filter((r) => r.status === s).length;
   const tally = (rs) => {
     const c = (s) => rs.filter((r) => r.status === s).length;
-    return { total: rs.length - c("cancelled"), doing: c("doing"), review: c("review"), blocked: c("blocked"), todo: c("todo"), done: c("done"), cancelled: c("cancelled") };
+    return {
+      total: rs.length - c("cancelled"),
+      doing: c("doing"),
+      review: c("review"),
+      blocked: c("blocked"),
+      todo: c("todo"),
+      done: c("done"),
+      cancelled: c("cancelled")
+    };
   };
-  const projects = listProjects2().map((p) => ({ id: clean(p.id), name: clean(p.name), status: clean(p.status), priority: p.priority, planning: planningFor(p.name, now), counts: tally(rows.filter((r) => r.project === p.id)) })).sort((a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name));
+  const projects = listProjects2().map((p) => ({
+    id: clean(p.id),
+    name: clean(p.name),
+    status: clean(p.status),
+    priority: p.priority,
+    planning: planningFor(p.name, now),
+    counts: tally(rows.filter((r) => r.project === p.id))
+  })).sort((a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name));
   const adhoc = rows.filter((r) => !r.project);
-  if (adhoc.length) projects.push({ id: "", name: "ad hoc", status: "active", priority: "", planning: "", counts: tally(adhoc) });
+  if (adhoc.length)
+    projects.push({ id: "", name: "ad hoc", status: "active", priority: "", planning: "", counts: tally(adhoc) });
   const reviewing = rows.filter((r) => r.status === "review" && r.verdict === "pending").length;
   return {
     at: now,
@@ -459,7 +479,15 @@ function buildView(now = Date.now()) {
     maxAgents: String(cfg.dispatcher.max_parallel_workers ?? "?"),
     builders: n("doing"),
     reviewers: reviewing,
-    counts: { total: rows.length - n("cancelled"), cancelled: n("cancelled"), doing: n("doing"), review: n("review"), blocked: n("blocked"), todo: n("todo"), done: n("done") },
+    counts: {
+      total: rows.length - n("cancelled"),
+      cancelled: n("cancelled"),
+      doing: n("doing"),
+      review: n("review"),
+      blocked: n("blocked"),
+      todo: n("todo"),
+      done: n("done")
+    },
     doneSeconds: rows.filter((r) => r.status === "done").reduce((a, r) => a + r.workSeconds, 0),
     projects,
     rows,
@@ -473,7 +501,8 @@ function setPaused(paused) {
   const file = CONFIG_FILE;
   const src = readText(file);
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
-  if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src)) return `could not find dispatcher.paused in ${CONFIG_FILE}`;
+  if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
+    return `could not find dispatcher.paused in ${CONFIG_FILE}`;
   fs5.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
@@ -494,13 +523,22 @@ function startDispatcher() {
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
   fs5.mkdirSync(STATE, { recursive: true });
   const out = fs5.openSync(LOG, "a");
-  const child = spawn(process.execPath, [path4.join(path4.dirname(fileURLToPath2(import.meta.url)), "dispatch.mjs"), "run"], { cwd: ROOT, detached: true, stdio: ["ignore", out, out] });
+  const child = spawn(
+    process.execPath,
+    [path4.join(path4.dirname(fileURLToPath2(import.meta.url)), "dispatch.mjs"), "run"],
+    { cwd: ROOT, detached: true, stdio: ["ignore", out, out] }
+  );
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }
 if (process.argv[1] === fileURLToPath2(import.meta.url)) {
   const cmd = process.argv[2] || "json";
-  const act = { pause: () => setPaused(true), resume: () => setPaused(false), stop: requestStop, start: startDispatcher };
+  const act = {
+    pause: () => setPaused(true),
+    resume: () => setPaused(false),
+    stop: requestStop,
+    start: startDispatcher
+  };
   if (cmd === "json") console.log(JSON.stringify(buildView()));
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {

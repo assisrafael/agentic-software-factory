@@ -4,6 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@12.25.1",
   "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
     "@types/node": "^26.6.11",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
@@ -12,6 +13,9 @@
     "typecheck": "tsc -p packages/sf/tsconfig.json && tsc -p packages/core/tsconfig.json",
     "test": "node --test \"packages/*/src/**/*.test.ts\" \"packages/*/test/**/*.test.ts\"",
     "build": "node packages/sf/build.mjs",
+    "lint": "biome lint",
+    "format": "biome format --write",
+    "format:check": "biome format",
     "build:check": "pnpm build && git diff --exit-code packages/sf/dist"
   }
 }

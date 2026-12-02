@@ -20,7 +20,8 @@ test('wakes within one heartbeat step when an agent process has exited', async (
     await new Promise((r) => child.on('exit', r));
     putRecord(kind, 't', child.pid);
     assert.equal(agentsReady(), true, kind);
-    const t0 = Date.now(); let beats = 0;
+    const t0 = Date.now();
+    let beats = 0;
     const woke = await sleepUntil(Date.now() + 60e3, { beat: () => beats++, shouldWake: agentsReady, stepMs: 200 });
     assert.equal(woke, true);
     assert.ok(Date.now() - t0 < 200 && beats === 1);

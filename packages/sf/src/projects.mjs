@@ -10,8 +10,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
-  PROJECTS_DIR, PROJECT_STATUSES, PRIORITIES, AGENT_KINDS, listProjects, listTasks, findTask, setFields, appendLog, git, gitOk, ts,
-  readRecord, isAlive,
+  PROJECTS_DIR,
+  PROJECT_STATUSES,
+  PRIORITIES,
+  AGENT_KINDS,
+  listProjects,
+  listTasks,
+  findTask,
+  setFields,
+  appendLog,
+  git,
+  gitOk,
+  ts,
+  readRecord,
+  isAlive,
 } from './lib.ts';
 import { endRun } from './agents/run.ts';
 
@@ -21,7 +33,14 @@ const ID_RE = /^[A-Z]{2,6}$/;
 export function findProject(ref) {
   const r = String(ref ?? '').toLowerCase();
   const p = listProjects().find((x) => x.id.toLowerCase() === r || x.name.toLowerCase() === r);
-  if (!p) throw new Error(`no project "${ref}" (known: ${listProjects().map((x) => `${x.id} ${x.name}`).join(', ') || 'none'})`);
+  if (!p)
+    throw new Error(
+      `no project "${ref}" (known: ${
+        listProjects()
+          .map((x) => `${x.id} ${x.name}`)
+          .join(', ') || 'none'
+      })`,
+    );
   return p;
 }
 
@@ -34,16 +53,34 @@ function stopAgents(t, outcome) {
     const rec = readRecord(kind, t.name);
     if (!rec) continue;
     if (isAlive(rec.pid)) {
-      try { process.kill(-rec.pid, 'SIGTERM'); } catch { try { process.kill(rec.pid, 'SIGTERM'); } catch { /* gone */ } }
+      try {
+        process.kill(-rec.pid, 'SIGTERM');
+      } catch {
+        try {
+          process.kill(rec.pid, 'SIGTERM');
+        } catch {
+          /* gone */
+        }
+      }
       stopped.push(kind.replace(/s$/, ''));
     }
     endRun(kind, t.name, rec, { outcome });
-    if (kind === 'resolvers' && t.fm.worktree && fs.existsSync(t.fm.worktree)) { try { git(t.fm.worktree, 'merge', '--abort'); } catch { /* none in progress */ } }
+    if (kind === 'resolvers' && t.fm.worktree && fs.existsSync(t.fm.worktree)) {
+      try {
+        git(t.fm.worktree, 'merge', '--abort');
+      } catch {
+        /* none in progress */
+      }
+    }
   }
   return stopped;
 }
 
-const liveAgentsOf = (t) => AGENT_KINDS.filter((k) => { const r = readRecord(k, t.name); return r && isAlive(r.pid); }).map((k) => k.replace(/s$/, ''));
+const liveAgentsOf = (t) =>
+  AGENT_KINDS.filter((k) => {
+    const r = readRecord(k, t.name);
+    return r && isAlive(r.pid);
+  }).map((k) => k.replace(/s$/, ''));
 
 export function cancelTask(ref) {
   const t = findTask(ref);
@@ -54,14 +91,32 @@ export function cancelTask(ref) {
   if (stopped.length) notes.push(`stopped ${stopped.join(', ')}`);
   const { repo, worktree, branch, pr } = t.fm;
   if (pr) {
-    try { execFileSync('gh', ['pr', 'close', String(pr), '--delete-branch', '--comment', 'Task cancelled in the factory.'], { cwd: repo || undefined, stdio: 'pipe' }); notes.push('closed the PR'); }
-    catch (e) { notes.push(`could not close the PR (${String(e.stderr || e.message).split('\n')[0]})`); }
+    try {
+      execFileSync(
+        'gh',
+        ['pr', 'close', String(pr), '--delete-branch', '--comment', 'Task cancelled in the factory.'],
+        { cwd: repo || undefined, stdio: 'pipe' },
+      );
+      notes.push('closed the PR');
+    } catch (e) {
+      notes.push(`could not close the PR (${String(e.stderr || e.message).split('\n')[0]})`);
+    }
   }
   if (repo && worktree && fs.existsSync(worktree)) {
-    try { git(repo, 'worktree', 'remove', '--force', worktree); notes.push('removed the worktree'); } catch (e) { notes.push(`could not remove the worktree (${String(e.message).split('\n')[0]})`); }
+    try {
+      git(repo, 'worktree', 'remove', '--force', worktree);
+      notes.push('removed the worktree');
+    } catch (e) {
+      notes.push(`could not remove the worktree (${String(e.message).split('\n')[0]})`);
+    }
   }
   if (repo && branch && gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) {
-    try { git(repo, 'branch', '-D', branch); notes.push('deleted the branch'); } catch (e) { notes.push(`could not delete the branch (${String(e.message).split('\n')[0]})`); }
+    try {
+      git(repo, 'branch', '-D', branch);
+      notes.push('deleted the branch');
+    } catch (e) {
+      notes.push(`could not delete the branch (${String(e.message).split('\n')[0]})`);
+    }
   }
   setFields(t.file, { status: 'cancelled', updated: ts() });
   appendLog(t.file, `cancelled by a human${notes.length ? `: ${notes.join('; ')}` : ''}`);
@@ -78,7 +133,7 @@ function setProjectStatus(p, status) {
 export function pauseProject(ref) {
   const p = findProject(ref);
   if (p.status !== 'active') throw new Error(`${p.name} is ${p.status}; only an active project can be paused`);
-  setProjectStatus(p, 'paused');   // first, so the dispatcher starts nothing while we stop agents
+  setProjectStatus(p, 'paused'); // first, so the dispatcher starts nothing while we stop agents
   const lines = [];
   for (const t of tasksOf(p)) {
     const stopped = stopAgents(t, 'paused');
@@ -107,10 +162,14 @@ function closeProject(ref, status) {
   if (p.status === 'planning') throw new Error(`${p.name} is being planned; wait for the planner`);
   const open = tasksOf(p).filter((t) => !FINISHED.includes(String(t.fm.status)));
   if (open.length) {
-    const live = open.filter((t) => liveAgentsOf(t).length).map((t) => `${t.name} (${liveAgentsOf(t).join(', ')} running)`);
-    throw new Error(`${p.name} cannot be ${status}: ${open.length} unfinished task(s): ${open.map((t) => `${t.name} [${t.fm.status}]`).join(', ')}`
-      + (live.length ? `\nrunning agents: ${live.join(', ')}` : '')
-      + `\nfinish or \`cancel <task>\` each of them first`);
+    const live = open
+      .filter((t) => liveAgentsOf(t).length)
+      .map((t) => `${t.name} (${liveAgentsOf(t).join(', ')} running)`);
+    throw new Error(
+      `${p.name} cannot be ${status}: ${open.length} unfinished task(s): ${open.map((t) => `${t.name} [${t.fm.status}]`).join(', ')}` +
+        (live.length ? `\nrunning agents: ${live.join(', ')}` : '') +
+        `\nfinish or \`cancel <task>\` each of them first`,
+    );
   }
   setProjectStatus(p, status);
   return `${p.name} ${status}`;
@@ -120,7 +179,8 @@ function closeProject(ref, status) {
 export function approveProject(ref) {
   const p = findProject(ref);
   const body = fs.readFileSync(p.file, 'utf8');
-  if (/^## Open questions[\s\S]*?^- \[ \]/m.test(body)) throw new Error(`${p.name} still has unchecked open questions; settle them (or tick them off) in project.md first`);
+  if (/^## Open questions[\s\S]*?^- \[ \]/m.test(body))
+    throw new Error(`${p.name} still has unchecked open questions; settle them (or tick them off) in project.md first`);
   if (p.status === 'draft') {
     if (!/^## Goal\n(?!What should be true)/m.test(body)) throw new Error(`${p.name} has no real "## Goal" yet`);
     setProjectStatus(p, 'planning');
@@ -131,43 +191,60 @@ export function approveProject(ref) {
     fs.writeFileSync(p.file, `${fs.readFileSync(p.file, 'utf8').replace(/\s*$/, '\n')}- ${ts()} change approved\n`);
     return `${p.name}: change approved; the planner will add tasks and the project is paused afterwards (project resume ${p.id}).`;
   }
-  throw new Error(`${p.name} is ${p.status}${p.status === 'planning' ? ' (already approved, waiting for the planner)' : ''}; only a draft project, or one with change: draft in project.md, can be approved`);
+  throw new Error(
+    `${p.name} is ${p.status}${p.status === 'planning' ? ' (already approved, waiting for the planner)' : ''}; only a draft project, or one with change: draft in project.md, can be approved`,
+  );
 }
 
 export const doneProject = (ref) => closeProject(ref, 'done');
 export const cancelProject = (ref) => closeProject(ref, 'cancelled');
 
 export function newProject(name, id, priority = 'medium', draft = false) {
-  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name || '')) throw new Error('project name: lowercase kebab-case, e.g. todo-app-poc');
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name || ''))
+    throw new Error('project name: lowercase kebab-case, e.g. todo-app-poc');
   if (!ID_RE.test(id || '')) throw new Error('project id: 2 to 6 capital letters, e.g. TODO');
   if (!PRIORITIES.includes(priority)) throw new Error(`priority is one of ${PRIORITIES.join(', ')}`);
-  if (listProjects().some((p) => p.id === id || p.name === name)) throw new Error('a project with that name or id exists already');
+  if (listProjects().some((p) => p.id === id || p.name === name))
+    throw new Error('a project with that name or id exists already');
   const dir = path.join(PROJECTS_DIR, name);
   fs.mkdirSync(path.join(dir, 'tasks'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'project.md'), `---\nid: ${id}\nstatus: ${draft ? 'draft' : 'active'}\npriority: ${priority}\n---\n\n# ${name}\n\n## Goal\nWhat should be true when this project is done.\n`);
+  fs.writeFileSync(
+    path.join(dir, 'project.md'),
+    `---\nid: ${id}\nstatus: ${draft ? 'draft' : 'active'}\npriority: ${priority}\n---\n\n# ${name}\n\n## Goal\nWhat should be true when this project is done.\n`,
+  );
   return `${draft ? 'draft ' : ''}project ${name} (${id}) created in ${dir}; its tasks go in ${path.join(dir, 'tasks')} as ${id}-0001-<slug>.md`;
 }
 
 // Problems in the projects and task files, for `project list`.
 export function projectProblems() {
-  const out = []; const ids = new Map();
+  const out = [];
+  const ids = new Map();
   for (const p of listProjects()) {
     if (!ID_RE.test(p.id)) out.push(`${p.name}: id "${p.id}" must be 2 to 6 capital letters`);
-    if (ids.has(p.id)) out.push(`${p.name}: id ${p.id} is also used by ${ids.get(p.id)}`); else ids.set(p.id, p.name);
+    if (ids.has(p.id)) out.push(`${p.name}: id ${p.id} is also used by ${ids.get(p.id)}`);
+    else ids.set(p.id, p.name);
     if (!PROJECT_STATUSES.includes(p.status)) out.push(`${p.name}: unknown status "${p.status}"`);
-    if (p.fm.priority && !PRIORITIES.includes(String(p.fm.priority))) out.push(`${p.name}: priority "${p.fm.priority}" is not one of ${PRIORITIES.join(', ')}`);
-    for (const t of tasksOf(p)) if (!t.name.startsWith(`${p.id}-`)) out.push(`${t.name}: a task of ${p.name} must be named ${p.id}-NNNN-<slug>`);
+    if (p.fm.priority && !PRIORITIES.includes(String(p.fm.priority)))
+      out.push(`${p.name}: priority "${p.fm.priority}" is not one of ${PRIORITIES.join(', ')}`);
+    for (const t of tasksOf(p))
+      if (!t.name.startsWith(`${p.id}-`)) out.push(`${t.name}: a task of ${p.name} must be named ${p.id}-NNNN-<slug>`);
   }
   const seen = new Set();
-  for (const t of listTasks()) { if (seen.has(t.name)) out.push(`${t.name}: task name used twice`); seen.add(t.name); }
+  for (const t of listTasks()) {
+    if (seen.has(t.name)) out.push(`${t.name}: task name used twice`);
+    seen.add(t.name);
+  }
   return out;
 }
 
 export function listProjectsText() {
   const lines = [];
   for (const p of listProjects()) {
-    const ts_ = tasksOf(p); const n = (s) => ts_.filter((t) => t.fm.status === s).length;
-    lines.push(`${p.id.padEnd(6)} ${p.name.padEnd(24)} ${p.status.padEnd(9)} ${p.priority.padEnd(8)} ${ts_.length} tasks: ${n('done')} done, ${n('doing') + n('review')} in progress, ${n('todo')} todo, ${n('blocked')} blocked, ${n('cancelled')} cancelled`);
+    const ts_ = tasksOf(p);
+    const n = (s) => ts_.filter((t) => t.fm.status === s).length;
+    lines.push(
+      `${p.id.padEnd(6)} ${p.name.padEnd(24)} ${p.status.padEnd(9)} ${p.priority.padEnd(8)} ${ts_.length} tasks: ${n('done')} done, ${n('doing') + n('review')} in progress, ${n('todo')} todo, ${n('blocked')} blocked, ${n('cancelled')} cancelled`,
+    );
   }
   const adhoc = listTasks().filter((t) => !t.project);
   if (adhoc.length) lines.push(`(ad hoc) ${adhoc.length} task(s) in tasks/`);

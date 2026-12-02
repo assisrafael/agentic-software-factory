@@ -8,7 +8,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ROOT, CONTROL, ts, setFields, isAlive, readRecord, removeRecord, listRecords, event, listProjects,
+  ROOT,
+  CONTROL,
+  ts,
+  setFields,
+  isAlive,
+  readRecord,
+  removeRecord,
+  listRecords,
+  event,
+  listProjects,
   readTask,
 } from '../lib.ts';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
@@ -19,10 +28,24 @@ const TASK_RE = (id) => new RegExp(`^${id}-\\d{4}-[a-z0-9]+(-[a-z0-9]+)*\\.md$`)
 // A project waiting for its tasks to be written.
 export const isPlanning = (p) => p.status === 'planning' || String(p.fm.change) === 'planning';
 const tasksDir = (p) => path.join(p.dir, 'tasks');
-const taskFiles = (p) => (fs.existsSync(tasksDir(p)) ? fs.readdirSync(tasksDir(p)).filter((f) => f.endsWith('.md')).sort() : []);
+const taskFiles = (p) =>
+  fs.existsSync(tasksDir(p))
+    ? fs
+        .readdirSync(tasksDir(p))
+        .filter((f) => f.endsWith('.md'))
+        .sort()
+    : [];
 
-export const livePlanners = () => listRecords(KIND).filter((n) => { const r = readRecord(KIND, n); return r && isAlive(r.pid); }).length;
-export const plannersReady = () => listRecords(KIND).some((n) => { const r = readRecord(KIND, n); return r && !isAlive(r.pid); });
+export const livePlanners = () =>
+  listRecords(KIND).filter((n) => {
+    const r = readRecord(KIND, n);
+    return r && isAlive(r.pid);
+  }).length;
+export const plannersReady = () =>
+  listRecords(KIND).some((n) => {
+    const r = readRecord(KIND, n);
+    return r && !isAlive(r.pid);
+  });
 
 function history(p, line) {
   let text = fs.readFileSync(p.file, 'utf8').replace(/\s*$/, '\n');
@@ -63,14 +86,23 @@ function plannerPrompt(p, existing) {
 export function startPlanner(p, cfg) {
   fs.mkdirSync(tasksDir(p), { recursive: true });
   const before = taskFiles(p);
-  const repos = [].concat(p.fm.repos ?? []).map(String).filter((r) => r.startsWith('/') && fs.existsSync(r));
+  const repos = []
+    .concat(p.fm.repos ?? [])
+    .map(String)
+    .filter((r) => r.startsWith('/') && fs.existsSync(r));
   history(p, 'planner started');
   event('planner_started', p.name, {});
   spawnClaude({
-    kind: KIND, name: p.name, cwd: p.dir, cfg,
+    kind: KIND,
+    name: p.name,
+    cwd: p.dir,
+    cfg,
     model: cfg.planner.model ?? cfg.workers.model,
     effort: cfg.planner.effort ?? cfg.workers.effort,
-    prompt: plannerPrompt(p, before.map((f) => f.replace(/\.md$/, ''))),
+    prompt: plannerPrompt(
+      p,
+      before.map((f) => f.replace(/\.md$/, '')),
+    ),
     addDirs: [ROOT, CONTROL, ...repos],
     logName: `${p.name}.planner.log`,
     meta: { before },
@@ -91,24 +123,43 @@ export function collectPlanners(cfg, say, act) {
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
     const p = byName.get(name);
-    if (!rec || !p) { act(() => removeRecord(KIND, name)); continue; }
+    if (!rec || !p) {
+      act(() => removeRecord(KIND, name));
+      continue;
+    }
     let timedOut = false;
     if (isAlive(rec.pid)) {
       if (Date.now() - rec.started <= cfg.planner.max_minutes * 60e3) continue;
       timedOut = true;
-      act(() => { try { process.kill(-rec.pid, 'SIGTERM'); } catch { /* gone */ } });
+      act(() => {
+        try {
+          process.kill(-rec.pid, 'SIGTERM');
+        } catch {
+          /* gone */
+        }
+      });
     }
     const limit = !timedOut && rec.out ? readLimit(rec.out) : null;
     if (limit) {
       say(`${name}: planner hit the usage limit; planned again after the reset`);
-      act(() => { const until = holdForLimit(limit); endRun(KIND, name, rec, { limit: true }); history(p, `planner hit the usage limit (${limit}); it starts again at ${hhmm(until)}`); });
+      act(() => {
+        const until = holdForLimit(limit);
+        endRun(KIND, name, rec, { limit: true });
+        history(p, `planner hit the usage limit (${limit}); it starts again at ${hhmm(until)}`);
+      });
       continue;
     }
     const fresh = taskFiles(p).filter((f) => !(rec.before || []).includes(f));
-    const bad = fresh.filter((f) => !TASK_RE(p.id).test(f) || String(readTask(path.join(tasksDir(p), f), p).fm.status) !== 'todo');
+    const bad = fresh.filter(
+      (f) => !TASK_RE(p.id).test(f) || String(readTask(path.join(tasksDir(p), f), p).fm.status) !== 'todo',
+    );
     act(() => endRun(KIND, name, rec, { timed_out: timedOut, tasks: fresh.length }));
     if (timedOut || !fresh.length || bad.length) {
-      const why = timedOut ? 'timed out' : !fresh.length ? 'wrote no task files' : `bad task file(s): ${bad.join(', ')}`;
+      const why = timedOut
+        ? 'timed out'
+        : !fresh.length
+          ? 'wrote no task files'
+          : `bad task file(s): ${bad.join(', ')}`;
       say(`${name}: planning failed (${why}) -> back to draft`);
       act(() => revert(p, `${why} (log: ${rec.log})`));
       continue;
@@ -116,7 +167,10 @@ export function collectPlanners(cfg, say, act) {
     say(`${name}: planner wrote ${fresh.length} task(s) -> paused for your review`);
     act(() => {
       setFields(p.file, p.fm.change ? { status: 'paused', change: '' } : { status: 'paused' });
-      history(p, `planner wrote ${fresh.length} task(s) (${fresh[0].replace(/\.md$/, '')} .. ${fresh[fresh.length - 1].replace(/\.md$/, '')}); project paused: inspect the tasks, then \`project resume ${p.id}\``);
+      history(
+        p,
+        `planner wrote ${fresh.length} task(s) (${fresh[0].replace(/\.md$/, '')} .. ${fresh[fresh.length - 1].replace(/\.md$/, '')}); project paused: inspect the tasks, then \`project resume ${p.id}\``,
+      );
     });
   }
 }

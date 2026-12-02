@@ -6,13 +6,21 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  loadConfig as coreLoadConfig, listProjects as coreListProjects, listTasks as coreListTasks, findTask as coreFindTask,
-  setFields as coreSetFields, appendLog as coreAppendLog, ts,
+  loadConfig as coreLoadConfig,
+  listProjects as coreListProjects,
+  listTasks as coreListTasks,
+  findTask as coreFindTask,
+  setFields as coreSetFields,
+  appendLog as coreAppendLog,
+  ts,
 } from '@software-factory/core';
 import type { Config, Project, Scalar, Task } from '@software-factory/core';
 
 export type { Frontmatter, Project, Task } from '@software-factory/core';
-export interface AgentRecord { pid: number; [key: string]: unknown }
+export interface AgentRecord {
+  pid: number;
+  [key: string]: unknown;
+}
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // The factory has three parts: this definition (rules, config, engine), a control folder
@@ -21,13 +29,16 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 // (tasks/ and .dispatcher/ next to the engine, the old single-folder layout).
 export const CONTROL = process.env.FACTORY_CONTROL
   ? path.resolve(process.env.FACTORY_CONTROL)
-  : fs.existsSync(path.join(process.cwd(), 'config.yml')) && fs.existsSync(path.join(process.cwd(), 'projects')) ? process.cwd()   // run from inside a factory folder (plugin install)
-  : fs.existsSync(path.join(ROOT, '..', 'factory-control')) ? path.resolve(ROOT, '..', 'factory-control')
-  : fs.existsSync(path.join(ROOT, '..', '..', 'examples', 'factory')) ? path.resolve(ROOT, '..', '..', 'examples', 'factory')   // the monorepo's sample factory
-  : ROOT;
-export const TASKS_DIR = path.join(CONTROL, 'tasks');          // ad hoc tasks, too small for a project
-export const PROJECTS_DIR = path.join(CONTROL, 'projects');    // projects/<name>/project.md + projects/<name>/tasks/
-export const CONFIG_FILE = path.join(CONTROL, 'config.yml');   // this factory's settings; config.example.yml in the definition is the template
+  : fs.existsSync(path.join(process.cwd(), 'config.yml')) && fs.existsSync(path.join(process.cwd(), 'projects'))
+    ? process.cwd() // run from inside a factory folder (plugin install)
+    : fs.existsSync(path.join(ROOT, '..', 'factory-control'))
+      ? path.resolve(ROOT, '..', 'factory-control')
+      : fs.existsSync(path.join(ROOT, '..', '..', 'examples', 'factory'))
+        ? path.resolve(ROOT, '..', '..', 'examples', 'factory') // the monorepo's sample factory
+        : ROOT;
+export const TASKS_DIR = path.join(CONTROL, 'tasks'); // ad hoc tasks, too small for a project
+export const PROJECTS_DIR = path.join(CONTROL, 'projects'); // projects/<name>/project.md + projects/<name>/tasks/
+export const CONFIG_FILE = path.join(CONTROL, 'config.yml'); // this factory's settings; config.example.yml in the definition is the template
 export const STATE = path.join(CONTROL, '.dispatcher');
 export const BUILDERS = path.join(STATE, 'builders');
 export const LOGS = path.join(STATE, 'logs');
@@ -51,23 +62,45 @@ export function event(type: string, task: string | null, data: Record<string, un
     fs.mkdirSync(STATE, { recursive: true });
     const t = Date.now();
     fs.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + '\n');
-  } catch { /* metrics must never break the dispatcher */ }
+  } catch {
+    /* metrics must never break the dispatcher */
+  }
 }
 
 // True the first time a task is seen as eligible to start (and records the event).
 export function markEligible(name: string): boolean {
   let seen: Record<string, number> = {};
-  try { seen = JSON.parse(fs.readFileSync(ELIGIBLE, 'utf8')); } catch { /* first time */ }
+  try {
+    seen = JSON.parse(fs.readFileSync(ELIGIBLE, 'utf8'));
+  } catch {
+    /* first time */
+  }
   if (seen[name]) return false;
   seen[name] = Date.now();
-  try { fs.mkdirSync(STATE, { recursive: true }); fs.writeFileSync(ELIGIBLE, JSON.stringify(seen)); } catch { /* ignore */ }
+  try {
+    fs.mkdirSync(STATE, { recursive: true });
+    fs.writeFileSync(ELIGIBLE, JSON.stringify(seen));
+  } catch {
+    /* ignore */
+  }
   event('eligible', name);
   return true;
 }
 
 // ---------------------------------------------------------------- task files
 
-export { ts, PRIORITIES, PROJECT_STATUSES, fmtValue, runnable, priorityOf, depRefs, resolveDep, readTask, parseFrontmatter } from '@software-factory/core';
+export {
+  ts,
+  PRIORITIES,
+  PROJECT_STATUSES,
+  fmtValue,
+  runnable,
+  priorityOf,
+  depRefs,
+  resolveDep,
+  readTask,
+  parseFrontmatter,
+} from '@software-factory/core';
 
 // The factory folder is passed to core explicitly; these keep the engine's call signatures.
 const ctx = { control: CONTROL };
@@ -78,7 +111,8 @@ export const findTask = (ref: string | number): Task | null => coreFindTask(ctx,
 export function setFields(file: string, fields: Record<string, Scalar | undefined>): void {
   if (fields.status && path.basename(file) !== 'project.md') {
     const before = (fs.readFileSync(file, 'utf8').match(/^status:\s*(.*)$/m) || [])[1];
-    if (fields.status !== before) event('status', path.basename(file, '.md'), { from: before ?? null, to: fields.status });
+    if (fields.status !== before)
+      event('status', path.basename(file, '.md'), { from: before ?? null, to: fields.status });
   }
   coreSetFields(file, fields);
 }
@@ -95,19 +129,38 @@ export function git(repo: string, ...args: string[]): string {
 }
 // Put the "approved" label on a task's pull request, or take it off (`on` false). Used by the reviewer when it
 // approves (or sends the task back) and, as a safety net, by the merge. Returns '' or the error text; it never throws.
-export function setApprovedLabel(repo: string, pr: string | number | null | undefined, label: string, on = true): string {
+export function setApprovedLabel(
+  repo: string,
+  pr: string | number | null | undefined,
+  label: string,
+  on = true,
+): string {
   if (!label || !pr) return '';
-  const gh = (...a: string[]) => execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const gh = (...a: string[]) =>
+    execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   try {
     if (on) {
-      try { gh('label', 'create', label, '--color', '0E8A16', '--description', 'Approved by the factory reviewer'); } catch { /* exists already */ }
+      try {
+        gh('label', 'create', label, '--color', '0E8A16', '--description', 'Approved by the factory reviewer');
+      } catch {
+        /* exists already */
+      }
       gh('pr', 'edit', String(pr), '--add-label', label);
     } else gh('pr', 'edit', String(pr), '--remove-label', label);
     return '';
-  } catch (e) { return String(errStderr(e) || errMessage(e)).split('\n')[0] as string; }
+  } catch (e) {
+    return String(errStderr(e) || errMessage(e)).split('\n')[0] as string;
+  }
 }
 
-export const gitOk = (repo: string, ...args: string[]): boolean => { try { git(repo, ...args); return true; } catch { return false; } };
+export const gitOk = (repo: string, ...args: string[]): boolean => {
+  try {
+    git(repo, ...args);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 // After a PR landed on the remote, bring the local base branch up to date so new worktrees start
 // from it. Fast-forward only; returns an error message, or null when it worked.
@@ -118,12 +171,18 @@ export function syncBaseFromRemote(repo: string, cfg: Config): string | null {
     if (git(repo, 'rev-parse', '--abbrev-ref', 'HEAD') !== base) return `${repo} is not on ${base}`;
     git(repo, 'merge', '--ff-only', `origin/${base}`);
     return null;
-  } catch (e) { return String(errMessage(e)).split('\n')[0] as string; }
+  } catch (e) {
+    return String(errMessage(e)).split('\n')[0] as string;
+  }
 }
 
 export function baseBranch(repo: string, cfg: Config): string {
   if (cfg.git.base_branch) return cfg.git.base_branch;
-  try { return git(repo, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').replace(/^origin\//, ''); } catch { /* no remote */ }
+  try {
+    return git(repo, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').replace(/^origin\//, '');
+  } catch {
+    /* no remote */
+  }
   for (const b of ['main', 'master']) if (gitOk(repo, 'rev-parse', '--verify', `refs/heads/${b}`)) return b;
   return git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
 }
@@ -133,7 +192,10 @@ export function finish(t: Task, cfg: Config, why: string): void {
   try {
     const { repo, branch, base_sha: from } = t.fm as Record<string, string | undefined>;
     if (repo && branch && from) {
-      const num = git(repo, 'diff', '--numstat', from, branch).split('\n').filter(Boolean).map((l) => l.split('\t'));
+      const num = git(repo, 'diff', '--numstat', from, branch)
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => l.split('\t'));
       stats = {
         commits: Number(git(repo, 'rev-list', '--count', '--no-merges', `${from}..${branch}`)),
         files: num.length,
@@ -141,14 +203,21 @@ export function finish(t: Task, cfg: Config, why: string): void {
         removed: num.reduce((a, r) => a + (Number(r[1]) || 0), 0),
       };
     }
-  } catch { /* stats are best effort */ }
+  } catch {
+    /* stats are best effort */
+  }
   event('done', t.name, { why, ...stats });
   setFields(t.file, { status: 'done', updated: ts() });
   appendLog(t.file, `done: ${why}`);
-  const wt = t.fm.worktree as string | undefined; const repo = t.fm.repo as string | undefined;
+  const wt = t.fm.worktree as string | undefined;
+  const repo = t.fm.repo as string | undefined;
   if (repo && wt && fs.existsSync(wt)) {
-    try { git(repo, 'worktree', 'remove', wt); appendLog(t.file, `removed worktree ${wt}`); }
-    catch (e) { appendLog(t.file, `could not remove worktree ${wt}: ${String(errMessage(e)).split('\n')[0]}`); }
+    try {
+      git(repo, 'worktree', 'remove', wt);
+      appendLog(t.file, `removed worktree ${wt}`);
+    } catch (e) {
+      appendLog(t.file, `could not remove worktree ${wt}: ${String(errMessage(e)).split('\n')[0]}`);
+    }
   }
 }
 
@@ -157,33 +226,74 @@ export function finish(t: Task, cfg: Config, why: string): void {
 // A finished child whose parent is gone becomes a zombie when PID 1 does not reap
 // it (as in claude-box), and kill(pid, 0) still succeeds for a zombie. Check /proc.
 export const isAlive = (pid: number): boolean => {
-  try { process.kill(pid, 0); } catch { return false; }
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
   try {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
     return stat[stat.lastIndexOf(')') + 2] !== 'Z';
-  } catch { return true; }
+  } catch {
+    return true;
+  }
 };
 export const recordFile = (kind: string, name: string): string => path.join(STATE, kind, `${name}.json`);
-export const readRecord = (kind: string, name: string): AgentRecord | null => { try { return JSON.parse(fs.readFileSync(recordFile(kind, name), 'utf8')); } catch { return null; } };
+export const readRecord = (kind: string, name: string): AgentRecord | null => {
+  try {
+    return JSON.parse(fs.readFileSync(recordFile(kind, name), 'utf8'));
+  } catch {
+    return null;
+  }
+};
 export const removeRecord = (kind: string, name: string): void => fs.rmSync(recordFile(kind, name), { force: true });
 export const listRecords = (kind: string): string[] => {
-  try { return fs.readdirSync(path.join(STATE, kind)).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, '')); } catch { return []; }
+  try {
+    return fs
+      .readdirSync(path.join(STATE, kind))
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => f.replace(/\.json$/, ''));
+  } catch {
+    return [];
+  }
 };
 
 // Every agent process counts against dispatcher.max_parallel_workers, whatever its kind,
 // so the machine is not exhausted. Priority when slots are scarce: resolvers, reviewers,
 // scouts, then builders (finish started work before starting new work).
 export const AGENT_KINDS = ['builders', 'reviewers', 'scouts', 'resolvers', 'planners'];
-export const liveAgents = (): number => AGENT_KINDS.reduce((n, k) => n + listRecords(k).filter((name) => { const r = readRecord(k, name); return r && isAlive(r.pid); }).length, 0);
-export const agentBudget = (cfg: Config): { left: number } => ({ left: Math.max(0, cfg.dispatcher.max_parallel_workers - liveAgents()) });
+export const liveAgents = (): number =>
+  AGENT_KINDS.reduce(
+    (n, k) =>
+      n +
+      listRecords(k).filter((name) => {
+        const r = readRecord(k, name);
+        return r && isAlive(r.pid);
+      }).length,
+    0,
+  );
+export const agentBudget = (cfg: Config): { left: number } => ({
+  left: Math.max(0, cfg.dispatcher.max_parallel_workers - liveAgents()),
+});
 
 // State dir rename: .dispatcher/workers/ became .dispatcher/builders/.
 export function migrateState(): void {
-  const old = path.join(STATE, 'workers'); const now = path.join(STATE, 'builders');
-  try { if (fs.existsSync(old) && !fs.existsSync(now)) fs.renameSync(old, now); } catch { /* ignore */ }
+  const old = path.join(STATE, 'workers');
+  const now = path.join(STATE, 'builders');
+  try {
+    if (fs.existsSync(old) && !fs.existsSync(now)) fs.renameSync(old, now);
+  } catch {
+    /* ignore */
+  }
 }
 
 // True when any recorded agent (of any kind) has a dead process: its stage is over and the next
 // one can start, so the dispatcher's sleep ends early instead of waiting for the next poll.
 // Records are removed once collected, so this is false again after the pass that handled them.
-export const agentsReady = (): boolean => AGENT_KINDS.some((k) => listRecords(k).some((n) => { const r = readRecord(k, n); return r && !isAlive(r.pid); }));
+export const agentsReady = (): boolean =>
+  AGENT_KINDS.some((k) =>
+    listRecords(k).some((n) => {
+      const r = readRecord(k, n);
+      return r && !isAlive(r.pid);
+    }),
+  );

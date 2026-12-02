@@ -1,0 +1,473 @@
+// packages/sf/src/agents/builder.mjs
+import fs3 from "node:fs";
+import path3 from "node:path";
+
+// packages/sf/src/lib.mjs
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+var ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+var CONTROL = process.env.FACTORY_CONTROL ? path.resolve(process.env.FACTORY_CONTROL) : fs.existsSync(path.join(process.cwd(), "config.yml")) && fs.existsSync(path.join(process.cwd(), "projects")) ? process.cwd() : fs.existsSync(path.join(ROOT, "..", "factory-control")) ? path.resolve(ROOT, "..", "factory-control") : fs.existsSync(path.join(ROOT, "..", "..", "examples", "factory")) ? path.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
+var TASKS_DIR = path.join(CONTROL, "tasks");
+var PROJECTS_DIR = path.join(CONTROL, "projects");
+var CONFIG_FILE = path.join(CONTROL, "config.yml");
+var STATE = path.join(CONTROL, ".dispatcher");
+var BUILDERS = path.join(STATE, "builders");
+var LOGS = path.join(STATE, "logs");
+var LOCK = path.join(STATE, "lock");
+var BEAT = path.join(STATE, "heartbeat");
+var EVENTS = path.join(STATE, "events.jsonl");
+var ELIGIBLE = path.join(STATE, "eligible.json");
+var METRICS_MD = path.join(STATE, "metrics.md");
+function event(type, task, data = {}) {
+  try {
+    fs.mkdirSync(STATE, { recursive: true });
+    const t = Date.now();
+    fs.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + "\n");
+  } catch {
+  }
+}
+var ts = () => {
+  const d = /* @__PURE__ */ new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+var fmtValue = (v) => Array.isArray(v) ? `[${v.join(", ")}]` : String(v);
+function setFields(file, fields) {
+  let text = fs.readFileSync(file, "utf8");
+  const m = text.match(/^---\n([\s\S]*?)\n---/);
+  if (!m) throw new Error(`no frontmatter in ${file}`);
+  let block = m[1];
+  const before = (block.match(/^status:\s*(.*)$/m) || [])[1];
+  if (fields.status && fields.status !== before && path.basename(file) !== "project.md") event("status", path.basename(file, ".md"), { from: before ?? null, to: fields.status });
+  for (const [k, v] of Object.entries(fields)) {
+    if (v === null || v === void 0) continue;
+    const re = new RegExp(`^${k}:.*$`, "m");
+    block = re.test(block) ? block.replace(re, () => `${k}: ${fmtValue(v)}`) : `${block}
+${k}: ${fmtValue(v)}`;
+  }
+  text = `---
+${block}
+---` + text.slice(m[0].length);
+  fs.writeFileSync(file, text);
+}
+function appendLog(file, msg) {
+  const text = fs.readFileSync(file, "utf8");
+  const line = `- ${ts()} ${msg}`;
+  const idx = text.indexOf("\n## Log");
+  if (idx === -1) {
+    fs.writeFileSync(file, `${text.replace(/\s+$/, "")}
+
+## Log
+
+${line}
+`);
+    return;
+  }
+  const next = text.indexOf("\n## ", idx + 1);
+  const end = next === -1 ? text.length : next;
+  const section = text.slice(idx, end).replace(/\s+$/, "");
+  fs.writeFileSync(file, `${text.slice(0, idx)}${section}
+${line}
+${text.slice(end)}`);
+}
+function git(repo, ...args) {
+  return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+var gitOk = (repo, ...args) => {
+  try {
+    git(repo, ...args);
+    return true;
+  } catch {
+    return false;
+  }
+};
+function baseBranch(repo, cfg) {
+  if (cfg.git.base_branch) return cfg.git.base_branch;
+  try {
+    return git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").replace(/^origin\//, "");
+  } catch {
+  }
+  for (const b of ["main", "master"]) if (gitOk(repo, "rev-parse", "--verify", `refs/heads/${b}`)) return b;
+  return git(repo, "rev-parse", "--abbrev-ref", "HEAD");
+}
+var isAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat[stat.lastIndexOf(")") + 2] !== "Z";
+  } catch {
+    return true;
+  }
+};
+var recordFile = (kind, name) => path.join(STATE, kind, `${name}.json`);
+var readRecord = (kind, name) => {
+  try {
+    return JSON.parse(fs.readFileSync(recordFile(kind, name), "utf8"));
+  } catch {
+    return null;
+  }
+};
+var removeRecord = (kind, name) => fs.rmSync(recordFile(kind, name), { force: true });
+
+// packages/sf/src/agents/run.mjs
+import fs2 from "node:fs";
+import path2 from "node:path";
+import { spawn } from "node:child_process";
+function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }) {
+  fs2.mkdirSync(path2.join(STATE, kind), { recursive: true });
+  fs2.mkdirSync(LOGS, { recursive: true });
+  const logPath = path2.join(LOGS, logName);
+  const outPath = logPath.replace(/\.log$/, ".out.json");
+  const err = fs2.openSync(logPath, "a");
+  const out = fs2.openSync(outPath, "w");
+  const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
+  for (const d of addDirs) args.push("--add-dir", d);
+  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length) args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
+  if (model) args.push("--model", String(model));
+  if (effort) args.push("--effort", String(effort));
+  const child = spawn(cfg.workers.claude_command, args, { cwd, detached: true, stdio: ["pipe", out, err] });
+  child.on("error", (e) => {
+    removeRecord(kind, name);
+    onError(e);
+  });
+  child.stdin.on("error", () => {
+  });
+  child.stdin.end(prompt);
+  child.unref();
+  fs2.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
+  return logPath;
+}
+function readUsage(outPath) {
+  try {
+    const d = JSON.parse(fs2.readFileSync(outPath, "utf8"));
+    const o = Array.isArray(d) ? d[d.length - 1] : d;
+    const u = o.usage || {};
+    return {
+      turns: o.num_turns ?? null,
+      api_ms: o.duration_api_ms ?? null,
+      is_error: !!o.is_error,
+      subtype: o.subtype ?? null,
+      models: Object.keys(o.modelUsage || {}),
+      in: u.input_tokens ?? 0,
+      out: u.output_tokens ?? 0,
+      cache_read: u.cache_read_input_tokens ?? 0,
+      cache_create: u.cache_creation_input_tokens ?? 0
+    };
+  } catch {
+    return null;
+  }
+}
+function endRun(kind, name, rec, extra = {}) {
+  let ended = Date.now();
+  try {
+    if (rec.out) ended = Math.min(ended, fs2.statSync(rec.out).mtimeMs);
+  } catch {
+  }
+  if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
+  else if (rec.out) keepFailedOutput(rec.out);
+  event(`${kind.replace(/s$/, "")}_finished`, name, { wall_ms: Math.max(0, Math.round(ended - rec.started)), ...rec.out ? { usage: readUsage(rec.out) } : {}, ...extra });
+  removeRecord(kind, name);
+}
+function keepFailedOutput(outPath) {
+  try {
+    if (!fs2.statSync(outPath).size) return null;
+    const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
+    fs2.copyFileSync(outPath, dest);
+    return dest;
+  } catch {
+    return null;
+  }
+}
+var LIMIT_FILE = path2.join(STATE, "limit");
+var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
+var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
+function classifyRun(outPath) {
+  let o;
+  try {
+    const raw = fs2.readFileSync(outPath, "utf8");
+    if (!raw.trim()) return { kind: "crash", message: "no output" };
+    const d = JSON.parse(raw);
+    o = Array.isArray(d) ? d[d.length - 1] : d;
+  } catch {
+    return { kind: "crash", message: "no readable output" };
+  }
+  const msg = String(o.result ?? "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 200);
+  if (!o.is_error) return { kind: "ok", message: msg };
+  if (LIMIT_RE.test(msg)) return { kind: "limit", message: msg };
+  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg)) return { kind: "transient", message: msg || String(o.terminal_reason) };
+  return { kind: "error", message: msg };
+}
+function readLimit(outPath) {
+  const c = classifyRun(outPath);
+  return c.kind === "limit" ? c.message : null;
+}
+var retryable = (c) => c.kind === "transient" || c.kind === "crash";
+var retriesLeft = (cfg, t, field = "retries") => cfg.recovery.enabled && (Number(t.fm[field]) || 0) < cfg.recovery.max_retries;
+var backoffMs = (cfg, n) => cfg.recovery.backoff_minutes * 6e4 * Math.max(1, n);
+function resetAt(msg, now = Date.now()) {
+  const m = /resets\s+(\d{1,2})(?::(\d\d))?\s*(am|pm)?\s*\(UTC\)/i.exec(msg);
+  if (m) {
+    let h = Number(m[1]) % 12;
+    if (/pm/i.test(m[3] || "")) h += 12;
+    else if (!m[3]) h = Number(m[1]);
+    const d = new Date(now);
+    d.setUTCHours(h, Number(m[2] || 0), 0, 0);
+    if (d.getTime() <= now) d.setUTCDate(d.getUTCDate() + 1);
+    return d.getTime() + 6e4;
+  }
+  return now + 30 * 6e4;
+}
+function holdForLimit(msg) {
+  const until = resetAt(msg);
+  try {
+    fs2.mkdirSync(STATE, { recursive: true });
+    fs2.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
+  } catch {
+  }
+  return until;
+}
+var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
+var BREAKER_FILE = path2.join(STATE, "breaker.json");
+var readBreaker = () => {
+  try {
+    return JSON.parse(fs2.readFileSync(BREAKER_FILE, "utf8"));
+  } catch {
+    return { failures: 0 };
+  }
+};
+var writeBreaker = (b) => {
+  try {
+    fs2.mkdirSync(STATE, { recursive: true });
+    fs2.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+  } catch {
+  }
+};
+function breakerFailure(cfg, message) {
+  if (!cfg.recovery.enabled) return;
+  const b = readBreaker();
+  b.failures = (b.failures || 0) + 1;
+  b.message = String(message).slice(0, 160);
+  if (b.failures >= cfg.recovery.breaker_failures) b.until = Date.now() + cfg.recovery.breaker_minutes * 6e4;
+  writeBreaker(b);
+}
+function breakerSuccess() {
+  const b = readBreaker();
+  if (b.failures || b.until) writeBreaker({ failures: 0 });
+}
+
+// packages/sf/src/agents/builder.mjs
+var readBuilder = (name) => readRecord("builders", name);
+function workerPrompt(task, cfg, wt) {
+  const repo = task.fm.repo;
+  const lines = [
+    "You are a builder for the software factory task pool.",
+    `Read ${path3.join(ROOT, "README.md")} (the rules) and ${CONFIG_FILE} (the settings) first.`,
+    `Your task file is ${task.file}. Implement it according to its Goal, Details and acceptance criteria. Edit the task file only at that exact path. When the repo you work in is the monorepo that also holds the factory folder, the worktree contains a copy of the task file: never edit or commit that copy, because the dispatcher reads only the path above (a status or PR written into the copy is lost and pollutes the pull request).`,
+    ""
+  ];
+  if (repo) {
+    lines.push(
+      `The dispatcher already created your git worktree at ${wt} on branch ${task.fm.branch}, based on ${task.fm.base_sha}. Your working directory is that worktree.`,
+      `Do not create or remove worktrees, do not switch branches, and never touch the main checkout of ${repo}.`,
+      cfg.workers.run_tests ? "Run the repository's existing tests and checks before finishing." : "Do not spend time on running tests.",
+      "Commit your work on the task branch with clear messages.",
+      cfg.git.open_pr ? `Push the branch and open a ${cfg.git.draft_pr ? "draft " : ""}pull request (title = task title, body links the task file and lists assumptions). Record its URL in the frontmatter field \`pr\`.` : "Do not push and do not open a pull request; the branch stays local for human review.",
+      "When done, set the task frontmatter `status: review` and `updated`."
+    );
+    if (task.resuming) {
+      lines.push("", "This task was paused and is resuming: the branch and worktree already hold your earlier work. Run `git log` and `git status` first, then continue from there instead of starting over.");
+    }
+    if (Number(task.fm.rework_round) > 0) {
+      lines.push(
+        "",
+        `This is rework round ${task.fm.rework_round}: a reviewer requested changes. The branch already holds your earlier work. Read the latest entry in the "## Review" section of the task file, fix every must-fix finding on the same branch with new commits, and do not revert unrelated earlier work. Nits are optional.`
+      );
+    }
+  } else {
+    lines.push('This task has no repo. Write the output into the "## Result" section of the task file, then set the frontmatter `status: done` and `updated`.');
+  }
+  lines.push(
+    "",
+    cfg.workers.on_ambiguity === "block" ? "If anything is unclear, set `status: blocked` and write the question in the Log." : "If anything is unclear, make a reasonable assumption and record it in the Log.",
+    "If progress is truly impossible, set `status: blocked` and write the reason in the Log.",
+    "In the task file you may edit only: the frontmatter fields status, pr and updated, the ## Log section (timestamped one-line entries) and the ## Result section. Do not edit other task files.",
+    "Never merge a task branch into the base branch (the dispatcher does that). Merging the base branch INTO your own task branch, inside your worktree, is allowed and expected when asked. Do not use the asf plugin. Do not write memories."
+  );
+  return lines.join("\n");
+}
+function startBuilder(task, cfg) {
+  const name = task.name;
+  const resuming = !!task.fm.resume;
+  const fields = { status: "doing", started: ts(), updated: ts(), ...resuming ? { resume: "" } : {} };
+  let cwd = ROOT;
+  let wt = null;
+  const repo = task.fm.repo;
+  if (repo) {
+    if (!fs3.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir")) throw new Error(`repo is not a git repository: ${repo}`);
+    const base = baseBranch(repo, cfg);
+    const branch = `${cfg.git.branch_prefix}${name}`;
+    wt = path3.resolve(repo, cfg.git.worktree_dir, name);
+    const branchExists = gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`);
+    if (!fs3.existsSync(wt)) {
+      fs3.mkdirSync(path3.dirname(wt), { recursive: true });
+      if (branchExists) git(repo, "worktree", "add", wt, branch);
+      else git(repo, "worktree", "add", "-b", branch, wt, base);
+    }
+    fields.branch = branch;
+    fields.worktree = wt;
+    if (!branchExists || !task.fm.base_sha) fields.base_sha = git(repo, "rev-parse", base);
+    cwd = wt;
+    task.fm = { ...task.fm, ...fields };
+  }
+  task.resuming = resuming;
+  setFields(task.file, fields);
+  appendLog(task.file, `dispatcher ${resuming ? "resumed" : "started"} builder${wt ? ` in ${wt}` : ""}`);
+  spawnClaude({
+    kind: "builders",
+    name,
+    cwd,
+    cfg,
+    model: cfg.workers.model,
+    effort: cfg.workers.effort,
+    prompt: workerPrompt(task, cfg, wt),
+    addDirs: repo ? [ROOT, CONTROL, repo] : [ROOT, CONTROL],
+    logName: `${name}.log`,
+    onError: (e) => {
+      setFields(task.file, { status: "blocked", updated: ts() });
+      appendLog(task.file, `builder failed to start: ${e.message}`);
+    }
+  });
+}
+function collectBuilders(tasks, cfg, say, act) {
+  for (const t of tasks) {
+    if (t.fm.status !== "doing") {
+      const w0 = readBuilder(t.name);
+      if (w0 && !isAlive(w0.pid)) act(() => {
+        endRun("builders", t.name, w0, { outcome: t.fm.status });
+        if (Number(t.fm.retries) > 0 && t.fm.status === "review") setFields(t.file, { retries: 0 });
+      });
+      continue;
+    }
+    const w = readBuilder(t.name);
+    if (w) {
+      if (isAlive(w.pid)) {
+        if (Date.now() - w.started > cfg.workers.max_task_hours * 36e5) {
+          say(`${t.name}: builder exceeded ${cfg.workers.max_task_hours}h, stopping it`);
+          act(() => {
+            try {
+              process.kill(-w.pid, "SIGTERM");
+            } catch {
+            }
+            setFields(t.file, { status: "blocked", updated: ts() });
+            appendLog(t.file, `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`);
+            endRun("builders", t.name, w, { outcome: "timeout" });
+          });
+        }
+        continue;
+      }
+      const limit = w.out ? readLimit(w.out) : null;
+      if (limit) {
+        say(`${t.name}: builder hit the usage limit -> todo, retried after the reset`);
+        act(() => {
+          const until = holdForLimit(limit);
+          setFields(t.file, { status: "todo", updated: ts() });
+          appendLog(t.file, `builder hit the usage limit (${limit}); back to todo, new agents wait until ${hhmm(until)}`);
+          endRun("builders", t.name, w, { outcome: "limit" });
+        });
+        continue;
+      }
+      const cls = w.out ? classifyRun(w.out) : { kind: "crash", message: "no output" };
+      if (retryable(cls) && retriesLeft(cfg, t)) {
+        const n = (Number(t.fm.retries) || 0) + 1;
+        say(`${t.name}: builder ended on a ${cls.kind} failure -> todo, retry ${n} of ${cfg.recovery.max_retries}`);
+        act(() => {
+          breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
+          setFields(t.file, { status: "todo", retries: n, retry_after: Date.now() + backoffMs(cfg, n), updated: ts() });
+          appendLog(t.file, `builder ended on a ${cls.kind} failure (${cls.message}); back to todo, retry ${n} of ${cfg.recovery.max_retries}`);
+          endRun("builders", t.name, w, { outcome: cls.kind });
+        });
+        continue;
+      }
+      say(`${t.name}: builder exited without finishing -> blocked (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`);
+      act(() => {
+        breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || "no message"}`);
+        setFields(t.file, { status: "blocked", updated: ts() });
+        appendLog(t.file, `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`);
+        endRun("builders", t.name, w, { outcome: "no_result" });
+      });
+    } else {
+      const stamp = Date.parse(String(t.fm.updated ?? t.fm.started ?? "").replace(" ", "T"));
+      const age = Number.isNaN(stamp) ? Infinity : Date.now() - stamp;
+      if (age > cfg.dispatcher.stale_doing_hours * 36e5) {
+        say(`${t.name}: stale doing with no builder -> todo`);
+        act(() => {
+          setFields(t.file, { status: "todo", updated: ts() });
+          appendLog(t.file, "no builder found for a stale doing task, back to todo");
+        });
+      }
+    }
+  }
+}
+function recoverFailures(tasks, cfg, say, act) {
+  if (!cfg.recovery.enabled) return;
+  const ranAt = (file) => {
+    try {
+      return fs3.statSync(file).mtimeMs;
+    } catch {
+      return 0;
+    }
+  };
+  const stamp = (t) => Date.parse(String(t.fm.updated ?? "").replace(" ", "T"));
+  const untouched = (t, endedMs) => Number.isNaN(stamp(t)) || stamp(t) <= endedMs + 2 * 6e4;
+  const lastLog = (t) => {
+    const l = fs3.readFileSync(t.file, "utf8").split("\n").filter((x) => x.startsWith("- "));
+    return l[l.length - 1] ?? "";
+  };
+  for (const t of tasks) {
+    const n = (Number(t.fm.retries) || 0) + 1;
+    if (t.fm.status === "blocked") {
+      if (readBuilder(t.name)) continue;
+      const out = path3.join(LOGS, `${t.name}.out.json`);
+      const cls = fs3.existsSync(out) ? classifyRun(out) : { kind: "none" };
+      const startFailure = /dispatcher could not start the task|builder failed to start/.test(lastLog(t));
+      if (cls.kind === "limit" && untouched(t, ranAt(out))) {
+        say(`${t.name}: was blocked by the usage limit -> todo`);
+        act(() => {
+          setFields(t.file, { status: "todo", updated: ts() });
+          appendLog(t.file, `blocked only by the usage limit (${cls.message}); back to todo automatically`);
+        });
+      } else if (retryable(cls) && untouched(t, ranAt(out)) || startFailure && Date.now() - stamp(t) > backoffMs(cfg, n)) {
+        if (!retriesLeft(cfg, t)) continue;
+        const why = startFailure ? "could not start" : `${cls.kind} failure`;
+        say(`${t.name}: blocked by a ${why} -> todo, retry ${n} of ${cfg.recovery.max_retries}`);
+        act(() => {
+          setFields(t.file, { status: "todo", retries: n, retry_after: Date.now() + backoffMs(cfg, n), updated: ts() });
+          appendLog(t.file, `blocked by a ${why}; back to todo automatically, retry ${n} of ${cfg.recovery.max_retries}`);
+        });
+      }
+    } else if (t.fm.status === "review" && t.fm.review_verdict === "failed") {
+      if (readRecord("reviewers", t.name)) continue;
+      const out = path3.join(LOGS, `${t.name}.review.out.json`);
+      const cls = fs3.existsSync(out) ? classifyRun(out) : { kind: "none" };
+      const r = (Number(t.fm.review_retries) || 0) + 1;
+      if (!(cls.kind === "limit" || retryable(cls) && retriesLeft(cfg, t, "review_retries")) || !untouched(t, ranAt(out))) continue;
+      say(`${t.name}: review failed on a ${cls.kind} failure -> reviewed again`);
+      act(() => {
+        setFields(t.file, { review_verdict: "", reviewed_sha: "", ...cls.kind === "limit" ? {} : { review_retries: r }, updated: ts() });
+        appendLog(t.file, `review failed on a ${cls.kind} failure (${cls.message}); reviewed again automatically`);
+      });
+    }
+  }
+}
+export {
+  collectBuilders,
+  readBuilder,
+  recoverFailures,
+  startBuilder
+};

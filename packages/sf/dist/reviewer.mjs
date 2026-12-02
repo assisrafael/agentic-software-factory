@@ -1,0 +1,545 @@
+// packages/sf/src/agents/reviewer.mjs
+import fs3 from "node:fs";
+import path3 from "node:path";
+
+// packages/sf/src/lib.mjs
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+var ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+var CONTROL = process.env.FACTORY_CONTROL ? path.resolve(process.env.FACTORY_CONTROL) : fs.existsSync(path.join(process.cwd(), "config.yml")) && fs.existsSync(path.join(process.cwd(), "projects")) ? process.cwd() : fs.existsSync(path.join(ROOT, "..", "factory-control")) ? path.resolve(ROOT, "..", "factory-control") : fs.existsSync(path.join(ROOT, "..", "..", "examples", "factory")) ? path.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
+var TASKS_DIR = path.join(CONTROL, "tasks");
+var PROJECTS_DIR = path.join(CONTROL, "projects");
+var CONFIG_FILE = path.join(CONTROL, "config.yml");
+var STATE = path.join(CONTROL, ".dispatcher");
+var BUILDERS = path.join(STATE, "builders");
+var LOGS = path.join(STATE, "logs");
+var LOCK = path.join(STATE, "lock");
+var BEAT = path.join(STATE, "heartbeat");
+var EVENTS = path.join(STATE, "events.jsonl");
+var ELIGIBLE = path.join(STATE, "eligible.json");
+var METRICS_MD = path.join(STATE, "metrics.md");
+function stripComment(line) {
+  let q = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) {
+      if (c === q) q = null;
+    } else if (c === '"' || c === "'") q = c;
+    else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i);
+  }
+  return line;
+}
+function splitList(s) {
+  const out = [];
+  let cur = "";
+  let q = null;
+  for (const c of s) {
+    if (q) {
+      cur += c;
+      if (c === q) q = null;
+    } else if (c === '"' || c === "'") {
+      q = c;
+      cur += c;
+    } else if (c === ",") {
+      out.push(cur);
+      cur = "";
+    } else cur += c;
+  }
+  if (cur.trim() !== "") out.push(cur);
+  return out;
+}
+function parseScalar(v) {
+  v = v.trim();
+  if (v === "") return null;
+  if (v.startsWith("[") && v.endsWith("]")) return splitList(v.slice(1, -1)).map(parseScalar).filter((x) => x !== null);
+  if (v.startsWith('"') && v.endsWith('"') || v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1);
+  if (v === "true") return true;
+  if (v === "false") return false;
+  if (v === "null" || v === "~") return null;
+  if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
+  return v;
+}
+function event(type, task, data = {}) {
+  try {
+    fs.mkdirSync(STATE, { recursive: true });
+    const t = Date.now();
+    fs.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + "\n");
+  } catch {
+  }
+}
+var ts = () => {
+  const d = /* @__PURE__ */ new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+var PRIORITIES = ["low", "medium", "high", "critical"];
+function parseFrontmatter(text) {
+  const m = text.match(/^---\n([\s\S]*?)\n---/);
+  const fm = {};
+  if (m) {
+    for (const l of m[1].split("\n")) {
+      const kv = stripComment(l).match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+      if (kv) fm[kv[1]] = parseScalar(kv[2]);
+    }
+  }
+  return fm;
+}
+function listProjects() {
+  if (!fs.existsSync(PROJECTS_DIR)) return [];
+  const out = [];
+  for (const d of fs.readdirSync(PROJECTS_DIR).sort()) {
+    const dir = path.join(PROJECTS_DIR, d);
+    const file = path.join(dir, "project.md");
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, "utf8");
+    const fm = parseFrontmatter(text);
+    out.push({
+      name: d,
+      dir,
+      file,
+      fm,
+      id: String(fm.id ?? ""),
+      status: String(fm.status ?? "active"),
+      priority: PRIORITIES.includes(String(fm.priority)) ? String(fm.priority) : "medium",
+      title: (text.match(/^# (.+)$/m) || [])[1] || d
+    });
+  }
+  return out;
+}
+function listTasks() {
+  const tasks = [];
+  for (const p of listProjects()) {
+    const dir = path.join(p.dir, "tasks");
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".md")).sort()) tasks.push(readTask(path.join(dir, f), p));
+  }
+  if (fs.existsSync(TASKS_DIR)) for (const f of fs.readdirSync(TASKS_DIR).filter((x) => x.endsWith(".md")).sort()) tasks.push(readTask(path.join(TASKS_DIR, f), null));
+  return tasks;
+}
+function readTask(full, project = null) {
+  const text = fs.readFileSync(full, "utf8");
+  const file = path.basename(full);
+  const title = (text.match(/^# (.+)$/m) || [])[1] || file;
+  return { name: file.replace(/\.md$/, ""), file: full, fm: parseFrontmatter(text), title, project };
+}
+var runnable = (t) => !t.project || t.project.status === "active";
+var fmtValue = (v) => Array.isArray(v) ? `[${v.join(", ")}]` : String(v);
+function setFields(file, fields) {
+  let text = fs.readFileSync(file, "utf8");
+  const m = text.match(/^---\n([\s\S]*?)\n---/);
+  if (!m) throw new Error(`no frontmatter in ${file}`);
+  let block = m[1];
+  const before = (block.match(/^status:\s*(.*)$/m) || [])[1];
+  if (fields.status && fields.status !== before && path.basename(file) !== "project.md") event("status", path.basename(file, ".md"), { from: before ?? null, to: fields.status });
+  for (const [k, v] of Object.entries(fields)) {
+    if (v === null || v === void 0) continue;
+    const re = new RegExp(`^${k}:.*$`, "m");
+    block = re.test(block) ? block.replace(re, () => `${k}: ${fmtValue(v)}`) : `${block}
+${k}: ${fmtValue(v)}`;
+  }
+  text = `---
+${block}
+---` + text.slice(m[0].length);
+  fs.writeFileSync(file, text);
+}
+function appendLog(file, msg) {
+  const text = fs.readFileSync(file, "utf8");
+  const line = `- ${ts()} ${msg}`;
+  const idx = text.indexOf("\n## Log");
+  if (idx === -1) {
+    fs.writeFileSync(file, `${text.replace(/\s+$/, "")}
+
+## Log
+
+${line}
+`);
+    return;
+  }
+  const next = text.indexOf("\n## ", idx + 1);
+  const end = next === -1 ? text.length : next;
+  const section = text.slice(idx, end).replace(/\s+$/, "");
+  fs.writeFileSync(file, `${text.slice(0, idx)}${section}
+${line}
+${text.slice(end)}`);
+}
+function git(repo, ...args) {
+  return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+function setApprovedLabel(repo, pr, label, on = true) {
+  if (!label || !pr) return "";
+  const gh = (...a) => execFileSync("gh", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  try {
+    if (on) {
+      try {
+        gh("label", "create", label, "--color", "0E8A16", "--description", "Approved by the factory reviewer");
+      } catch {
+      }
+      gh("pr", "edit", String(pr), "--add-label", label);
+    } else gh("pr", "edit", String(pr), "--remove-label", label);
+    return "";
+  } catch (e) {
+    return String(e.stderr || e.message).split("\n")[0];
+  }
+}
+var gitOk = (repo, ...args) => {
+  try {
+    git(repo, ...args);
+    return true;
+  } catch {
+    return false;
+  }
+};
+var isAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat[stat.lastIndexOf(")") + 2] !== "Z";
+  } catch {
+    return true;
+  }
+};
+var recordFile = (kind, name) => path.join(STATE, kind, `${name}.json`);
+var readRecord = (kind, name) => {
+  try {
+    return JSON.parse(fs.readFileSync(recordFile(kind, name), "utf8"));
+  } catch {
+    return null;
+  }
+};
+var removeRecord = (kind, name) => fs.rmSync(recordFile(kind, name), { force: true });
+var listRecords = (kind) => {
+  try {
+    return fs.readdirSync(path.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+  } catch {
+    return [];
+  }
+};
+
+// packages/sf/src/agents/run.mjs
+import fs2 from "node:fs";
+import path2 from "node:path";
+import { spawn } from "node:child_process";
+function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }) {
+  fs2.mkdirSync(path2.join(STATE, kind), { recursive: true });
+  fs2.mkdirSync(LOGS, { recursive: true });
+  const logPath = path2.join(LOGS, logName);
+  const outPath = logPath.replace(/\.log$/, ".out.json");
+  const err = fs2.openSync(logPath, "a");
+  const out = fs2.openSync(outPath, "w");
+  const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
+  for (const d of addDirs) args.push("--add-dir", d);
+  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length) args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
+  if (model) args.push("--model", String(model));
+  if (effort) args.push("--effort", String(effort));
+  const child = spawn(cfg.workers.claude_command, args, { cwd, detached: true, stdio: ["pipe", out, err] });
+  child.on("error", (e) => {
+    removeRecord(kind, name);
+    onError(e);
+  });
+  child.stdin.on("error", () => {
+  });
+  child.stdin.end(prompt);
+  child.unref();
+  fs2.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
+  return logPath;
+}
+function readUsage(outPath) {
+  try {
+    const d = JSON.parse(fs2.readFileSync(outPath, "utf8"));
+    const o = Array.isArray(d) ? d[d.length - 1] : d;
+    const u = o.usage || {};
+    return {
+      turns: o.num_turns ?? null,
+      api_ms: o.duration_api_ms ?? null,
+      is_error: !!o.is_error,
+      subtype: o.subtype ?? null,
+      models: Object.keys(o.modelUsage || {}),
+      in: u.input_tokens ?? 0,
+      out: u.output_tokens ?? 0,
+      cache_read: u.cache_read_input_tokens ?? 0,
+      cache_create: u.cache_creation_input_tokens ?? 0
+    };
+  } catch {
+    return null;
+  }
+}
+function endRun(kind, name, rec, extra = {}) {
+  let ended = Date.now();
+  try {
+    if (rec.out) ended = Math.min(ended, fs2.statSync(rec.out).mtimeMs);
+  } catch {
+  }
+  if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
+  else if (rec.out) keepFailedOutput(rec.out);
+  event(`${kind.replace(/s$/, "")}_finished`, name, { wall_ms: Math.max(0, Math.round(ended - rec.started)), ...rec.out ? { usage: readUsage(rec.out) } : {}, ...extra });
+  removeRecord(kind, name);
+}
+function keepFailedOutput(outPath) {
+  try {
+    if (!fs2.statSync(outPath).size) return null;
+    const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
+    fs2.copyFileSync(outPath, dest);
+    return dest;
+  } catch {
+    return null;
+  }
+}
+var LIMIT_FILE = path2.join(STATE, "limit");
+var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
+var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
+function classifyRun(outPath) {
+  let o;
+  try {
+    const raw = fs2.readFileSync(outPath, "utf8");
+    if (!raw.trim()) return { kind: "crash", message: "no output" };
+    const d = JSON.parse(raw);
+    o = Array.isArray(d) ? d[d.length - 1] : d;
+  } catch {
+    return { kind: "crash", message: "no readable output" };
+  }
+  const msg = String(o.result ?? "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 200);
+  if (!o.is_error) return { kind: "ok", message: msg };
+  if (LIMIT_RE.test(msg)) return { kind: "limit", message: msg };
+  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg)) return { kind: "transient", message: msg || String(o.terminal_reason) };
+  return { kind: "error", message: msg };
+}
+function readLimit(outPath) {
+  const c = classifyRun(outPath);
+  return c.kind === "limit" ? c.message : null;
+}
+var retryable = (c) => c.kind === "transient" || c.kind === "crash";
+var retriesLeft = (cfg, t, field = "retries") => cfg.recovery.enabled && (Number(t.fm[field]) || 0) < cfg.recovery.max_retries;
+function resetAt(msg, now = Date.now()) {
+  const m = /resets\s+(\d{1,2})(?::(\d\d))?\s*(am|pm)?\s*\(UTC\)/i.exec(msg);
+  if (m) {
+    let h = Number(m[1]) % 12;
+    if (/pm/i.test(m[3] || "")) h += 12;
+    else if (!m[3]) h = Number(m[1]);
+    const d = new Date(now);
+    d.setUTCHours(h, Number(m[2] || 0), 0, 0);
+    if (d.getTime() <= now) d.setUTCDate(d.getUTCDate() + 1);
+    return d.getTime() + 6e4;
+  }
+  return now + 30 * 6e4;
+}
+function holdForLimit(msg) {
+  const until = resetAt(msg);
+  try {
+    fs2.mkdirSync(STATE, { recursive: true });
+    fs2.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
+  } catch {
+  }
+  return until;
+}
+var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
+var BREAKER_FILE = path2.join(STATE, "breaker.json");
+var readBreaker = () => {
+  try {
+    return JSON.parse(fs2.readFileSync(BREAKER_FILE, "utf8"));
+  } catch {
+    return { failures: 0 };
+  }
+};
+var writeBreaker = (b) => {
+  try {
+    fs2.mkdirSync(STATE, { recursive: true });
+    fs2.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+  } catch {
+  }
+};
+function breakerFailure(cfg, message) {
+  if (!cfg.recovery.enabled) return;
+  const b = readBreaker();
+  b.failures = (b.failures || 0) + 1;
+  b.message = String(message).slice(0, 160);
+  if (b.failures >= cfg.recovery.breaker_failures) b.until = Date.now() + cfg.recovery.breaker_minutes * 6e4;
+  writeBreaker(b);
+}
+function breakerSuccess() {
+  const b = readBreaker();
+  if (b.failures || b.until) writeBreaker({ failures: 0 });
+}
+
+// packages/sf/src/agents/reviewer.mjs
+var KIND = "reviewers";
+var num = (v) => Number(v) || 0;
+function reviewPrompt(task, cfg, tip) {
+  const round = num(task.fm.rework_round) + 1;
+  return [
+    "You are a code reviewer for the software factory task pool.",
+    `Read ${path3.join(ROOT, "README.md")} (the rules) and ${CONFIG_FILE} (the settings) first.`,
+    `The task file is ${task.file}. The implementation is on branch ${task.fm.branch} (tip ${tip}), checked out in the git worktree ${task.fm.worktree}, which is your working directory. The branch started from ${task.fm.base_sha}; review everything in \`git diff ${task.fm.base_sha}..HEAD\`.`,
+    `This is review round ${round}.`,
+    "",
+    "Review against all of these:",
+    "1. Acceptance criteria: does the change meet the Goal, Details and acceptance criteria written in the task file?",
+    cfg.reviewer.run_checks ? "2. Checks: run the repository's tests, typecheck and lint (whatever exists, see package.json scripts and the README) and report failures." : "2. Checks: do not run the repository's tests; judge from reading.",
+    "3. Code quality: bugs, error handling at real boundaries, simplicity, consistency with the surrounding code, leftover debug code or dead code.",
+    "4. Scope: changes unrelated to the task, or edits to areas that belong to other tasks.",
+    "",
+    "Rules:",
+    "- Read-only. Do not modify tracked files, do not commit, stash, reset, checkout or merge, and do not create or remove worktrees or branches. Running checks is fine; remove any untracked files your checks created that are not gitignored, so `git status` is as you found it.",
+    `- In the task file you may edit only: the \`## Review\` section (create it at the end of the file if missing) and the frontmatter fields \`review_verdict\` and \`updated\`. Do not touch \`status\`, and do not edit other task files.`,
+    `- Append one entry to \`## Review\`: a heading \`### Round ${round} (${ts()}) - <verdict>\`, then findings as a list. Give each finding a severity (must-fix or nit), the file and line, what is wrong and why. Quote the failing command output for failed checks.`,
+    "- Set `review_verdict: changes_requested` only if there is at least one must-fix: an unmet acceptance criterion, a failing test or check, a real bug, or out-of-scope changes. Otherwise set `review_verdict: approved` (nits are listed but do not block).",
+    "- Do not use the asf plugin. Do not write memories."
+  ].join("\n");
+}
+function startReviewer(task, cfg) {
+  const { repo, branch, worktree } = task.fm;
+  if (!worktree || !fs3.existsSync(worktree)) throw new Error(`worktree missing: ${worktree}`);
+  const tip = git(repo, "rev-parse", branch);
+  setFields(task.file, { review_verdict: "pending", updated: ts() });
+  appendLog(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
+  event("review_started", task.name, { round: num(task.fm.rework_round) + 1, sha: tip });
+  spawnClaude({
+    kind: KIND,
+    name: task.name,
+    cwd: worktree,
+    cfg,
+    model: cfg.reviewer.model ?? cfg.workers.model,
+    effort: cfg.reviewer.effort ?? cfg.workers.effort,
+    prompt: reviewPrompt(task, cfg, tip),
+    addDirs: [ROOT, CONTROL, repo],
+    logName: `${task.name}.review.log`,
+    meta: { sha: tip },
+    onError: (e) => {
+      setFields(task.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts() });
+      appendLog(task.file, `reviewer failed to start: ${e.message}`);
+    }
+  });
+}
+function collectReviews(cfg, say, act) {
+  const byName = new Map(listTasks().map((t) => [t.name, t]));
+  for (const name of listRecords(KIND)) {
+    const rec = readRecord(KIND, name);
+    const t = byName.get(name);
+    if (!rec || !t) {
+      act(() => removeRecord(KIND, name));
+      continue;
+    }
+    let timedOut = false;
+    if (isAlive(rec.pid)) {
+      if (Date.now() - rec.started <= cfg.reviewer.max_review_minutes * 6e4) continue;
+      timedOut = true;
+      act(() => {
+        try {
+          process.kill(-rec.pid, "SIGTERM");
+        } catch {
+        }
+      });
+    }
+    act(() => endRun(KIND, name, rec, { verdict: String(t.fm.review_verdict ?? ""), timed_out: timedOut }));
+    if (t.fm.status !== "review") continue;
+    const verdict = String(t.fm.review_verdict ?? "");
+    const noVerdict = verdict === "" || verdict === "pending";
+    const limit = !timedOut && noVerdict && rec.out ? readLimit(rec.out) : null;
+    if (limit) {
+      say(`${name}: reviewer hit the usage limit; reviewed again after the reset`);
+      act(() => {
+        const until = holdForLimit(limit);
+        setFields(t.file, { review_verdict: "", updated: ts() });
+        appendLog(t.file, `reviewer hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
+      });
+      continue;
+    }
+    const cls = !timedOut && noVerdict && rec.out ? classifyRun(rec.out) : null;
+    if (cls && retryable(cls) && retriesLeft(cfg, t, "review_retries")) {
+      const r = (Number(t.fm.review_retries) || 0) + 1;
+      say(`${name}: reviewer ended on a ${cls.kind} failure; reviewed again (retry ${r} of ${cfg.recovery.max_retries})`);
+      act(() => {
+        breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
+        setFields(t.file, { review_retries: r, review_verdict: "", updated: ts() });
+        appendLog(t.file, `reviewer ended on a ${cls.kind} failure (${cls.message}); reviewed again, retry ${r} of ${cfg.recovery.max_retries}`);
+      });
+      continue;
+    }
+    const round = num(t.fm.rework_round);
+    if (!timedOut && verdict === "approved") {
+      say(`${name}: review approved`);
+      act(() => {
+        setFields(t.file, { reviewed_sha: rec.sha, updated: ts() });
+        appendLog(t.file, `review approved (round ${round + 1}), waiting for your merge`);
+        if (t.fm.pr && t.fm.repo) {
+          const err = setApprovedLabel(t.fm.repo, t.fm.pr, cfg.merge.pr_label, true);
+          appendLog(t.file, err ? `could not label PR ${t.fm.pr} ${cfg.merge.pr_label}: ${err}` : `PR ${t.fm.pr} labeled ${cfg.merge.pr_label}`);
+        }
+      });
+    } else if (!timedOut && verdict === "changes_requested") {
+      if (t.fm.pr && t.fm.repo) act(() => {
+        const err = setApprovedLabel(t.fm.repo, t.fm.pr, cfg.merge.pr_label, false);
+        if (err) appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`);
+      });
+      if (round >= cfg.reviewer.max_rework_rounds) {
+        say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
+        act(() => {
+          setFields(t.file, { status: "blocked", reviewed_sha: rec.sha, updated: ts() });
+          appendLog(t.file, `review still requests changes after ${round} rework round(s); see ## Review, needs a human`);
+        });
+      } else {
+        say(`${name}: review requested changes -> todo (rework round ${round + 1})`);
+        act(() => {
+          event("sent_back", name, { reason: "review", round: round + 1 });
+          setFields(t.file, { status: "todo", review_verdict: "sent_back", reviewed_sha: rec.sha, rework_round: round + 1, rework_reason: "review", updated: ts() });
+          appendLog(t.file, `review requested changes, sent back for rework round ${round + 1} of ${cfg.reviewer.max_rework_rounds}`);
+        });
+      }
+    } else {
+      say(`${name}: reviewer ${timedOut ? "timed out" : "ended without a verdict"}; leaving in review`);
+      act(() => {
+        setFields(t.file, { review_verdict: "failed", reviewed_sha: rec.sha, updated: ts() });
+        appendLog(t.file, `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : "ended without a verdict"} (log: ${rec.log}); not retrying, you decide`);
+      });
+    }
+  }
+}
+function startReviews(cfg, say, act, dry, budget) {
+  if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
+  const live = listRecords(KIND).filter((n) => {
+    const r = readRecord(KIND, n);
+    return r && isAlive(r.pid);
+  }).length;
+  let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
+  for (const t of listTasks()) {
+    if (t.fm.status !== "review" || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
+    if (!gitOk(t.fm.repo, "rev-parse", "--verify", `refs/heads/${t.fm.branch}`)) continue;
+    if (readRecord(KIND, t.name) || readRecord("resolvers", t.name)) continue;
+    const tip = git(t.fm.repo, "rev-parse", t.fm.branch);
+    if (t.fm.reviewed_sha === tip) {
+      if (t.fm.review_verdict === "sent_back") {
+        say(`${t.name}: rework made no new commits -> blocked`);
+        act(() => {
+          setFields(t.file, { status: "blocked", updated: ts() });
+          appendLog(t.file, "rework finished without new commits; see ## Review");
+        });
+      }
+      continue;
+    }
+    if (slots <= 0 || budget.left <= 0) {
+      say(`${t.name}: needs review, no free ${slots <= 0 ? "reviewer" : "agent"} slot`);
+      continue;
+    }
+    slots--;
+    budget.left--;
+    say(`${t.name}: ${dry ? "would start" : "starting"} reviewer`);
+    act(() => {
+      try {
+        startReviewer(t, cfg);
+      } catch (e) {
+        setFields(t.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts() });
+        appendLog(t.file, `dispatcher could not start the reviewer: ${e.message}`);
+        say(`${t.name}: could not start reviewer (${e.message})`);
+      }
+    });
+  }
+}
+export {
+  collectReviews,
+  startReviews
+};

@@ -24,7 +24,9 @@ import {
   readRecord,
   isAlive,
   loadConfig,
+  liveAgentCounts,
 } from './lib.ts';
+import { overlapMode } from './overlap.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 
 const STOP = path.join(STATE, 'stop');
@@ -32,6 +34,21 @@ const LOG = path.join(STATE, 'dispatcher.log');
 const clean = (s) => String(s ?? '').replace(/[\x00-\x1f\x7f]/g, '');
 const short = (n) => (/^\d+/.exec(n) || [n])[0];
 
+// 'agents 2/3 · 1 builder · 1 resolver': running agent processes of every kind against the slot limit.
+const KIND = {
+  builders: 'builder',
+  reviewers: 'reviewer',
+  scouts: 'scout',
+  resolvers: 'resolver',
+  planners: 'planner',
+};
+export const agentsLine = (v) => {
+  const a = v.agents ?? { total: 0 };
+  const parts = Object.entries(KIND)
+    .filter(([k]) => a[k] > 0)
+    .map(([k, w]) => `${a[k]} ${w}${a[k] > 1 ? 's' : ''}`);
+  return [`agents ${a.total}/${v.maxAgents}`, ...parts].join(' · ');
+};
 export const age = (s) =>
   s < 60
     ? `${Math.floor(s)}s`
@@ -73,7 +90,7 @@ function planningFor(name, now) {
 }
 
 // The state of a task as one line (without the token stats, which the renderer adds when wide).
-// The merge mode that applies to a task: its own `merge:`, else its project's, else `merge.mode` in config.yml (as merge.mjs decides).
+// The merge mode that applies to a task: its own `merge:`, else its project's, else `merge.mode` in config.yml (as merge.ts decides).
 const mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
 
 function describe(t, now, mtime, cfg) {
@@ -117,6 +134,7 @@ export function buildView(now = Date.now()) {
   const running = heartbeatAge >= 0 && heartbeatAge <= 60;
   const paused = cfg.dispatcher.paused === true;
   const { by, total } = metricsByTask();
+  const agentCounts = liveAgentCounts();
 
   const tasks = listTasks();
   let prStates = {};
@@ -157,9 +175,22 @@ export function buildView(now = Date.now()) {
       else if (st === 'cancelled') info = 'cancelled';
       else if (st === 'todo' && t.project && t.project.status === 'paused') info = 'project paused';
       else if (st === 'todo')
-        info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `rework ${t.fm.rework_round} queued` : 'ready';
+        info = unmet
+          ? `waits ${unmet}`
+          : t.fm.rework_round
+            ? `${t.fm.rework_reason === 'human' ? '✎ feedback · ' : ''}rework ${t.fm.rework_round} queued`
+            : 'ready';
       else if (st === 'done') info = m && m.work > 0 ? `took ${age(m.work / 1000)}` : '';
       else if (info == null) info = st;
+      // `overlap off` set on the task or its project (not just the global setting) is worth showing.
+      const overlap = overlapMode(t, cfg);
+      if (
+        overlap === 'off' &&
+        (t.fm.overlap != null || t.project?.fm.overlap != null) &&
+        st !== 'done' &&
+        st !== 'cancelled'
+      )
+        info = info ? `${info} · overlap off` : 'overlap off';
       // An approved task whose PR GitHub reported as conflicting (recorded by the dispatcher's conflict pass, at this tip, in the last 10 minutes).
       let conflict = '';
       if (st === 'review' && t.fm.review_verdict === 'approved') {
@@ -178,6 +209,7 @@ export function buildView(now = Date.now()) {
         conflict,
         verdict: clean(t.fm.review_verdict ?? ''),
         merge: clean(mergeMode(t, cfg)),
+        overlap,
         unmet,
         last,
         info: clean(info),
@@ -259,6 +291,7 @@ export function buildView(now = Date.now()) {
     maxAgents: String(cfg.dispatcher.max_parallel_workers ?? '?'),
     builders: n('doing'),
     reviewers: reviewing,
+    agents: { ...agentCounts, total: Object.values(agentCounts).reduce((a, b) => a + b, 0) },
     counts: {
       total: rows.length - n('cancelled'),
       cancelled: n('cancelled'),
@@ -312,11 +345,16 @@ export function startDispatcher() {
   if (v.running || lockAge < 30000) return 'dispatcher is already running (or just started)';
   fs.mkdirSync(STATE, { recursive: true });
   const out = fs.openSync(LOG, 'a');
-  const child = spawn(
-    process.execPath,
-    [path.join(path.dirname(fileURLToPath(import.meta.url)), 'dispatch.mjs'), 'run'],
-    { cwd: ROOT, detached: true, stdio: ['ignore', out, out] },
-  );
+  // bundled (dist/) it sits next to this file as dispatch.mjs; from src/ it is dispatch.ts
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const dispatcher =
+    [path.join(here, 'dispatch.mjs'), path.join(here, 'dispatch.ts')].find((f) => fs.existsSync(f)) ??
+    path.join(here, 'dispatch.mjs');
+  const child = spawn(process.execPath, [dispatcher, 'run'], {
+    cwd: ROOT,
+    detached: true,
+    stdio: ['ignore', out, out],
+  });
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }

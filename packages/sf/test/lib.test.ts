@@ -53,6 +53,28 @@ test('records round-trip and list', () => {
   assert.deepEqual(listRecords('nope'), []);
 });
 
+test('liveAgentCounts counts live agent processes per kind and ignores dead ones', () => {
+  fs.mkdirSync(path.join(STATE, 'builders'), { recursive: true });
+  fs.mkdirSync(path.join(STATE, 'resolvers'), { recursive: true });
+  fs.writeFileSync(recordFile('builders', 'LIVE-1'), JSON.stringify({ pid: process.pid }));
+  fs.writeFileSync(recordFile('builders', 'DEAD-1'), JSON.stringify({ pid: 2 ** 22 + 12345 }));
+  fs.writeFileSync(recordFile('resolvers', 'LIVE-2'), JSON.stringify({ pid: process.pid }));
+  try {
+    const c = lib.liveAgentCounts();
+    assert.equal(c.builders, 1);
+    assert.equal(c.resolvers, 1);
+    assert.equal(c.reviewers, 0);
+    assert.equal(lib.liveAgents(), 2);
+  } finally {
+    for (const [k, n] of [
+      ['builders', 'LIVE-1'],
+      ['builders', 'DEAD-1'],
+      ['resolvers', 'LIVE-2'],
+    ])
+      removeRecord(k, n);
+  }
+});
+
 test('agentBudget subtracts live agents and never goes below 0', () => {
   const c = cfg();
   c.dispatcher.max_parallel_workers = 3;

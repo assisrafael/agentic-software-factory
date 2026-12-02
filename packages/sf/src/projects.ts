@@ -1,4 +1,4 @@
-// Project and task commands of the dispatch.mjs CLI: project new|list|pause|resume|done|cancel and
+// Project and task commands of the dispatch CLI: project new|list|pause|resume|done|cancel and
 // cancel <task>. Rules:
 //   - a paused project starts no new agents; pausing stops its running ones (a stopped builder's
 //     worktree and branch are kept, so `resume` continues from them);
@@ -25,12 +25,16 @@ import {
   readRecord,
   isAlive,
 } from './lib.ts';
+import type { Project, Task } from './lib.ts';
 import { endRun } from './agents/run.ts';
 
 const FINISHED = ['done', 'cancelled'];
 const ID_RE = /^[A-Z]{2,6}$/;
 
-export function findProject(ref) {
+const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const errStderr = (e: unknown): string => String((e as { stderr?: unknown } | null)?.stderr ?? '');
+
+export function findProject(ref: unknown): Project {
   const r = String(ref ?? '').toLowerCase();
   const p = listProjects().find((x) => x.id.toLowerCase() === r || x.name.toLowerCase() === r);
   if (!p)
@@ -44,11 +48,11 @@ export function findProject(ref) {
   return p;
 }
 
-const tasksOf = (p) => listTasks().filter((t) => t.project && t.project.name === p.name);
+const tasksOf = (p: Project): Task[] => listTasks().filter((t) => t.project && t.project.name === p.name);
 
 // Stop every live agent of a task and drop its run records. Returns what it stopped.
-function stopAgents(t, outcome) {
-  const stopped = [];
+function stopAgents(t: Task, outcome: string): string[] {
+  const stopped: string[] = [];
   for (const kind of AGENT_KINDS) {
     const rec = readRecord(kind, t.name);
     if (!rec) continue;
@@ -65,9 +69,10 @@ function stopAgents(t, outcome) {
       stopped.push(kind.replace(/s$/, ''));
     }
     endRun(kind, t.name, rec, { outcome });
-    if (kind === 'resolvers' && t.fm.worktree && fs.existsSync(t.fm.worktree)) {
+    const wt = t.fm.worktree as string | undefined;
+    if (kind === 'resolvers' && wt && fs.existsSync(wt)) {
       try {
-        git(t.fm.worktree, 'merge', '--abort');
+        git(wt, 'merge', '--abort');
       } catch {
         /* none in progress */
       }
@@ -76,20 +81,20 @@ function stopAgents(t, outcome) {
   return stopped;
 }
 
-const liveAgentsOf = (t) =>
+const liveAgentsOf = (t: Task): string[] =>
   AGENT_KINDS.filter((k) => {
     const r = readRecord(k, t.name);
     return r && isAlive(r.pid);
   }).map((k) => k.replace(/s$/, ''));
 
-export function cancelTask(ref) {
-  const t = findTask(ref);
+export function cancelTask(ref: string | undefined): string {
+  const t = findTask(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
   if (FINISHED.includes(String(t.fm.status))) throw new Error(`${t.name} is already ${t.fm.status}`);
-  const notes = [];
+  const notes: string[] = [];
   const stopped = stopAgents(t, 'cancelled');
   if (stopped.length) notes.push(`stopped ${stopped.join(', ')}`);
-  const { repo, worktree, branch, pr } = t.fm;
+  const { repo, worktree, branch, pr } = t.fm as Record<string, string | undefined>;
   if (pr) {
     try {
       execFileSync(
@@ -99,7 +104,7 @@ export function cancelTask(ref) {
       );
       notes.push('closed the PR');
     } catch (e) {
-      notes.push(`could not close the PR (${String(e.stderr || e.message).split('\n')[0]})`);
+      notes.push(`could not close the PR (${String(errStderr(e) || errMessage(e)).split('\n')[0]})`);
     }
   }
   if (repo && worktree && fs.existsSync(worktree)) {
@@ -107,7 +112,7 @@ export function cancelTask(ref) {
       git(repo, 'worktree', 'remove', '--force', worktree);
       notes.push('removed the worktree');
     } catch (e) {
-      notes.push(`could not remove the worktree (${String(e.message).split('\n')[0]})`);
+      notes.push(`could not remove the worktree (${String(errMessage(e)).split('\n')[0]})`);
     }
   }
   if (repo && branch && gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) {
@@ -115,7 +120,7 @@ export function cancelTask(ref) {
       git(repo, 'branch', '-D', branch);
       notes.push('deleted the branch');
     } catch (e) {
-      notes.push(`could not delete the branch (${String(e.message).split('\n')[0]})`);
+      notes.push(`could not delete the branch (${String(errMessage(e)).split('\n')[0]})`);
     }
   }
   setFields(t.file, { status: 'cancelled', updated: ts() });
@@ -123,18 +128,18 @@ export function cancelTask(ref) {
   return `${t.name} cancelled${notes.length ? ` (${notes.join('; ')})` : ''}`;
 }
 
-function setProjectStatus(p, status) {
+function setProjectStatus(p: Project, status: string): void {
   setFields(p.file, { status });
   let text = fs.readFileSync(p.file, 'utf8').replace(/\s*$/, '\n');
   if (!text.includes('\n## History')) text += '\n## History\n';
   fs.writeFileSync(p.file, `${text}- ${ts()} status: ${status}\n`);
 }
 
-export function pauseProject(ref) {
+export function pauseProject(ref: string | undefined): string {
   const p = findProject(ref);
   if (p.status !== 'active') throw new Error(`${p.name} is ${p.status}; only an active project can be paused`);
   setProjectStatus(p, 'paused'); // first, so the dispatcher starts nothing while we stop agents
-  const lines = [];
+  const lines: string[] = [];
   for (const t of tasksOf(p)) {
     const stopped = stopAgents(t, 'paused');
     if (!stopped.length) continue;
@@ -149,14 +154,14 @@ export function pauseProject(ref) {
   return [`${p.name} paused`, ...lines].join('\n');
 }
 
-export function resumeProject(ref) {
+export function resumeProject(ref: string | undefined): string {
   const p = findProject(ref);
   if (p.status !== 'paused') throw new Error(`${p.name} is ${p.status}; only a paused project can be resumed`);
   setProjectStatus(p, 'active');
   return `${p.name} resumed`;
 }
 
-function closeProject(ref, status) {
+function closeProject(ref: string | undefined, status: string): string {
   const p = findProject(ref);
   if (['done', 'cancelled'].includes(p.status)) throw new Error(`${p.name} is already ${p.status}`);
   if (p.status === 'planning') throw new Error(`${p.name} is being planned; wait for the planner`);
@@ -176,7 +181,7 @@ function closeProject(ref, status) {
 }
 // Approve a plan: a draft project (or an active/paused one with `change: draft`) goes to the
 // dispatcher's planner, which writes the task files and leaves the project paused for review.
-export function approveProject(ref) {
+export function approveProject(ref: string | undefined): string {
   const p = findProject(ref);
   const body = fs.readFileSync(p.file, 'utf8');
   if (/^## Open questions[\s\S]*?^- \[ \]/m.test(body))
@@ -196,17 +201,23 @@ export function approveProject(ref) {
   );
 }
 
-export const doneProject = (ref) => closeProject(ref, 'done');
-export const cancelProject = (ref) => closeProject(ref, 'cancelled');
+export const doneProject = (ref: string | undefined): string => closeProject(ref, 'done');
+export const cancelProject = (ref: string | undefined): string => closeProject(ref, 'cancelled');
 
-export function newProject(name, id, priority = 'medium', draft = false) {
+export function newProject(
+  name: string | undefined,
+  id: string | undefined,
+  priority = 'medium',
+  draft = false,
+): string {
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name || ''))
     throw new Error('project name: lowercase kebab-case, e.g. todo-app-poc');
   if (!ID_RE.test(id || '')) throw new Error('project id: 2 to 6 capital letters, e.g. TODO');
-  if (!PRIORITIES.includes(priority)) throw new Error(`priority is one of ${PRIORITIES.join(', ')}`);
+  if (!(PRIORITIES as readonly string[]).includes(priority))
+    throw new Error(`priority is one of ${PRIORITIES.join(', ')}`);
   if (listProjects().some((p) => p.id === id || p.name === name))
     throw new Error('a project with that name or id exists already');
-  const dir = path.join(PROJECTS_DIR, name);
+  const dir = path.join(PROJECTS_DIR, name as string);
   fs.mkdirSync(path.join(dir, 'tasks'), { recursive: true });
   fs.writeFileSync(
     path.join(dir, 'project.md'),
@@ -216,15 +227,16 @@ export function newProject(name, id, priority = 'medium', draft = false) {
 }
 
 // Problems in the projects and task files, for `project list`.
-export function projectProblems() {
-  const out = [];
-  const ids = new Map();
+export function projectProblems(): string[] {
+  const out: string[] = [];
+  const ids = new Map<string, string>();
   for (const p of listProjects()) {
     if (!ID_RE.test(p.id)) out.push(`${p.name}: id "${p.id}" must be 2 to 6 capital letters`);
     if (ids.has(p.id)) out.push(`${p.name}: id ${p.id} is also used by ${ids.get(p.id)}`);
     else ids.set(p.id, p.name);
-    if (!PROJECT_STATUSES.includes(p.status)) out.push(`${p.name}: unknown status "${p.status}"`);
-    if (p.fm.priority && !PRIORITIES.includes(String(p.fm.priority)))
+    if (!(PROJECT_STATUSES as readonly string[]).includes(p.status))
+      out.push(`${p.name}: unknown status "${p.status}"`);
+    if (p.fm.priority && !(PRIORITIES as readonly string[]).includes(String(p.fm.priority)))
       out.push(`${p.name}: priority "${p.fm.priority}" is not one of ${PRIORITIES.join(', ')}`);
     for (const t of tasksOf(p))
       if (!t.name.startsWith(`${p.id}-`)) out.push(`${t.name}: a task of ${p.name} must be named ${p.id}-NNNN-<slug>`);
@@ -237,11 +249,11 @@ export function projectProblems() {
   return out;
 }
 
-export function listProjectsText() {
-  const lines = [];
+export function listProjectsText(): string {
+  const lines: string[] = [];
   for (const p of listProjects()) {
     const ts_ = tasksOf(p);
-    const n = (s) => ts_.filter((t) => t.fm.status === s).length;
+    const n = (s: string) => ts_.filter((t) => t.fm.status === s).length;
     lines.push(
       `${p.id.padEnd(6)} ${p.name.padEnd(24)} ${p.status.padEnd(9)} ${p.priority.padEnd(8)} ${ts_.length} tasks: ${n('done')} done, ${n('doing') + n('review')} in progress, ${n('todo')} todo, ${n('blocked')} blocked, ${n('cancelled')} cancelled`,
     );

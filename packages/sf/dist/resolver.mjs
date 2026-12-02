@@ -245,6 +245,12 @@ var listRecords = (kind) => {
 import fs4 from "node:fs";
 import path3 from "node:path";
 import { spawn } from "node:child_process";
+
+// packages/sf/src/wake.ts
+import { EventEmitter } from "node:events";
+var agentExits = new EventEmitter();
+
+// packages/sf/src/agents/run.ts
 function spawnClaude({
   kind,
   name,
@@ -275,6 +281,7 @@ function spawnClaude({
     removeRecord(kind, name);
     onError(e);
   });
+  child.on("exit", () => agentExits.emit("exit"));
   child.stdin?.on("error", () => {
   });
   child.stdin?.end(prompt);

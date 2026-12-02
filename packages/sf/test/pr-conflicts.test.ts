@@ -28,7 +28,7 @@ fs.writeFileSync(
 fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
-const { mergeApproved } = await import('../src/merge.mjs');
+const { mergeApproved } = await import('../src/merge.ts');
 const { listTasks, readRecord, removeRecord } = await import('../src/lib.ts');
 
 const sh = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8' }).trim();

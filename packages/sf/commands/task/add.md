@@ -10,7 +10,7 @@ Input (`$ARGUMENTS`): a short description of the task. Output: one task file, st
 ## 1. Gather context (read-only)
 
 - `${CLAUDE_PLUGIN_ROOT}/README.md` ("Task file format", "Projects") for the format and naming rules.
-- `node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.mjs project list` and `status` for projects, their statuses, and existing task names.
+- `node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.ts project list` and `status` for projects, their statuses, and existing task names.
 - The target repo, if the description implies one: structure, conventions, tests, and the files the task would touch. For a project task, also that project's `project.md` and its tasks, so the new task fits its goal and does not duplicate one.
 
 ## 2. Interview (adaptive)
@@ -56,4 +56,4 @@ Rules:
 
 ## 4. Write and report
 
-Write the file after the user confirms. Reply in two lines: its path, and when it will start (`node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.mjs dry-run` tells you): at once if its project is `active` or it is ad hoc and dependencies are met, otherwise why it waits (project paused or draft, unmet dependencies). Do not start the dispatcher.
+Write the file after the user confirms. Reply in two lines: its path, and when it will start (`node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.ts dry-run` tells you): at once if its project is `active` or it is ad hoc and dependencies are met, otherwise why it waits (project paused or draft, unmet dependencies). Do not start the dispatcher.

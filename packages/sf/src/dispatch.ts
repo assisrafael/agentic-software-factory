@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // software factory task dispatcher. Deterministic: no LLM involved in scheduling.
-// This file is the CLI: lock, loop, status, stop. One scheduling pass is in pass.mjs;
+// This file is the CLI: lock, loop, status, stop. One scheduling pass is in pass.ts;
 // the agents it starts (builder, reviewer, scout, resolver) are in agents/.
 //
-// Usage: node src/dispatch.mjs [run|once|dry-run|status|stop]
-//        node src/dispatch.mjs cancel <task>
-//        node src/dispatch.mjs resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
-//        node src/dispatch.mjs project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
+// Usage: node src/dispatch.ts [run|once|dry-run|status|stop]
+//        node src/dispatch.ts cancel <task>
+//        node src/dispatch.ts resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
+//        node src/dispatch.ts project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,13 +25,15 @@ import {
   isAlive,
   readRecord,
   agentsReady,
+  AGENT_KINDS,
 } from './lib.ts';
-import { pass } from './pass.mjs';
+import { pass } from './pass.ts';
 import { isPlanning } from './agents/planner.ts';
-import { sleepUntil } from './wake.mjs';
+import { sleepUntil } from './wake.ts';
 import { readBuilder } from './agents/builder.ts';
-import * as proj from './projects.mjs';
-import { resolveNow } from './merge.mjs';
+import * as proj from './projects.ts';
+import { resolveNow } from './merge.ts';
+import { overlapMode } from './overlap.ts';
 
 // ---------------------------------------------------------------- lock + commands
 
@@ -40,8 +42,16 @@ import { resolveNow } from './merge.mjs';
 // pid decides, from anywhere else a fresh heartbeat does.
 const STOP = path.join(STATE, 'stop');
 const BEAT_FRESH_S = 90;
-function lockHolder() {
-  let l;
+interface LockInfo {
+  pid: number;
+  started: number;
+  host: string;
+}
+const errCode = (e: unknown): string | undefined => (e as { code?: string } | null)?.code;
+const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+function lockHolder(): LockInfo | null {
+  let l: LockInfo;
   try {
     l = JSON.parse(fs.readFileSync(LOCK, 'utf8'));
   } catch {
@@ -56,7 +66,7 @@ function lockHolder() {
   }
   return !Number.isNaN(hb) && Date.now() / 1000 - hb < BEAT_FRESH_S ? l : null;
 }
-function acquireLock() {
+function acquireLock(): void {
   fs.mkdirSync(STATE, { recursive: true });
   const mine = JSON.stringify({ pid: process.pid, started: Date.now(), host: os.hostname() });
   for (let tries = 0; ; tries++) {
@@ -65,7 +75,7 @@ function acquireLock() {
       break;
     } catch (e) {
       // atomic: only one process creates it
-      if (e.code !== 'EEXIST' || tries > 2) throw e;
+      if (errCode(e) !== 'EEXIST' || tries > 2) throw e;
       const h = lockHolder();
       if (h) {
         console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`);
@@ -100,7 +110,7 @@ const beat = () => {
     /* ignore */
   }
 };
-const log = (s) => console.log(`[${ts()}] ${s}`);
+const log = (s: string): void => console.log(`[${ts()}] ${s}`);
 const cfgStamp = () => {
   try {
     return fs.statSync(CONFIG_FILE).mtimeMs;
@@ -109,13 +119,14 @@ const cfgStamp = () => {
   }
 };
 const stillOpen = () =>
-  listProjects().some(isPlanning) || listTasks().some((t) => ['todo', 'doing', 'review'].includes(t.fm.status));
+  listProjects().some(isPlanning) || listTasks().some((t) => ['todo', 'doing', 'review'].includes(String(t.fm.status)));
 
-async function main() {
+async function main(): Promise<void> {
   const cmd = process.argv[2] || 'run';
   if (cmd === 'status') {
     const h = lockHolder();
     console.log(h ? `dispatcher running (pid ${h.pid})` : 'dispatcher not running');
+    const cfg = loadConfig();
     for (const t of listTasks()) {
       const w = readBuilder(t.name);
       const r = readRecord('reviewers', t.name);
@@ -129,6 +140,8 @@ async function main() {
               : '  [awaiting review]';
       if (t.fm.status === 'review' && readRecord('resolvers', t.name)) note = '  [resolving conflicts]';
       else if (t.fm.status === 'todo' && Number(t.fm.rework_round) > 0) note = `  [rework ${t.fm.rework_round}]`;
+      if (overlapMode(t, cfg) === 'off' && (t.fm.overlap != null || t.project?.fm.overlap != null))
+        note += '  [overlap off]';
       console.log(`${String(t.fm.status).padEnd(9)} ${t.name}${t.project ? '' : '  (ad hoc)'}${note}`);
     }
     return;
@@ -136,7 +149,7 @@ async function main() {
   if (cmd === 'cancel' || cmd === 'project') {
     const [a, b, c, d] = process.argv.slice(3);
     try {
-      let out;
+      let out: string;
       if (cmd === 'cancel') out = proj.cancelTask(a);
       else if (!a || a === 'list') out = proj.listProjectsText();
       else if (a === 'new') out = proj.newProject(b, c, d);
@@ -152,7 +165,7 @@ async function main() {
         );
       console.log(out);
     } catch (e) {
-      console.error(e.message);
+      console.error(errMessage(e));
       process.exit(2);
     }
     return;
@@ -161,7 +174,7 @@ async function main() {
     try {
       console.log(resolveNow(process.argv[3], loadConfig()));
     } catch (e) {
-      console.error(e.message);
+      console.error(errMessage(e));
       process.exit(2);
     }
     return;
@@ -195,11 +208,11 @@ async function main() {
   for (;;) {
     beat();
     const cfg = loadConfig();
-    let r = [];
+    let r: string[] = [];
     try {
       r = pass(cfg, false);
     } catch (e) {
-      log(`pass failed: ${e.stack || e.message}`);
+      log(`pass failed: ${(e instanceof Error && e.stack) || errMessage(e)}`);
     }
     for (const l of r) log(l);
     if (cmd === 'once') break;
@@ -215,7 +228,14 @@ async function main() {
     const stamp = cfgStamp(); // a config change (pause, resume, limits) is applied right away
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 60e3;
     // wakes early when any agent (builder, reviewer, scout, resolver, planner) has finished
-    await sleepUntil(end, { beat, shouldWake: () => agentsReady() || fs.existsSync(STOP) || cfgStamp() !== stamp });
+    // and at once on a stop file, a config edit or an agent record change (fs.watch); the 15 s step is the safety net
+    fs.mkdirSync(STATE, { recursive: true });
+    for (const k of AGENT_KINDS) fs.mkdirSync(path.join(STATE, k), { recursive: true });
+    await sleepUntil(end, {
+      beat,
+      shouldWake: () => agentsReady() || fs.existsSync(STOP) || cfgStamp() !== stamp,
+      watch: [STATE, path.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k) => path.join(STATE, k))],
+    });
   }
 }
 

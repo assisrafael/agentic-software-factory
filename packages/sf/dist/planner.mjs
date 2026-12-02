@@ -197,6 +197,12 @@ var listRecords = (kind) => {
 import fs4 from "node:fs";
 import path3 from "node:path";
 import { spawn } from "node:child_process";
+
+// packages/sf/src/wake.ts
+import { EventEmitter } from "node:events";
+var agentExits = new EventEmitter();
+
+// packages/sf/src/agents/run.ts
 function spawnClaude({
   kind,
   name,
@@ -227,6 +233,7 @@ function spawnClaude({
     removeRecord(kind, name);
     onError(e);
   });
+  child.on("exit", () => agentExits.emit("exit"));
   child.stdin?.on("error", () => {
   });
   child.stdin?.end(prompt);
@@ -363,6 +370,13 @@ var plannersReady = () => listRecords(KIND).some((n) => {
   const r = readRecord(KIND, n);
   return r && !isAlive(r.pid);
 });
+var SHARED_FILES = [
+  "package.json",
+  "the lockfile (pnpm-lock.yaml, package-lock.json, yarn.lock)",
+  "shared type or index files (types.ts, index.ts, barrel files)",
+  "the app shell (main entry, router, root layout)"
+];
+var SHARED_FILES_RULE = `every task that edits one of these files MUST list it in \`touches\`: ${SHARED_FILES.join("; ")}. Without \`touches\` the dispatcher cannot tell that tasks collide and they merge-conflict.`;
 function history(p, line) {
   let text = fs5.readFileSync(p.file, "utf8").replace(/\s*$/, "\n");
   if (!text.includes("\n## History")) text += "\n## History\n";
@@ -386,6 +400,8 @@ function plannerPrompt(p, existing) {
     "Rules for good tasks:",
     "- Each task is one coherent change a builder can finish and a reviewer can check on its own, roughly 15 to 90 minutes of work. Split bigger ones, merge trivial ones.",
     "- Follow the milestone order through `depends_on`. Tasks that do not depend on each other must not share files when you can avoid it; declare `touches` for files several tasks edit, so the dispatcher serializes them.",
+    `- Shared files: ${SHARED_FILES_RULE}`,
+    "- Prefer splitting the work so independent tasks own separate files; a task that does not need a shared file should not edit it.",
     "- Details say what and why, with the constraints and decisions from the plan; leave the how to the builder unless the plan decided it. Acceptance criteria are checkable (a command that passes, a behavior to observe).",
     `- Do not invent scope: every task must trace to the plan's goal or milestones, and nothing in "Non-goals" may be planned.`,
     "- Never write `status: done`, `doing`, `review` or anything but `todo`.",
@@ -483,11 +499,13 @@ function planningWaiting() {
   return listProjects2().filter((p) => isPlanning(p) && !readRecord(KIND, p.name));
 }
 export {
+  SHARED_FILES,
   badTaskFiles,
   collectPlanners,
   isPlanning,
   livePlanners,
   plannerAddDirs,
+  plannerPrompt,
   plannerRepos,
   plannersReady,
   planningWaiting,

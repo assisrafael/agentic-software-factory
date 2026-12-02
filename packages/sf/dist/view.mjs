@@ -258,10 +258,36 @@ var readRecord = (kind, name) => {
     return null;
   }
 };
+var listRecords = (kind) => {
+  try {
+    return fs3.readdirSync(path2.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+  } catch {
+    return [];
+  }
+};
+var AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
+var liveAgentCounts = () => Object.fromEntries(
+  AGENT_KINDS.map((k) => [
+    k,
+    listRecords(k).filter((name) => {
+      const r = readRecord(k, name);
+      return r && isAlive(r.pid);
+    }).length
+  ])
+);
+
+// packages/sf/src/overlap.ts
+var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
 
 // packages/sf/src/agents/run.ts
 import fs4 from "node:fs";
 import path3 from "node:path";
+
+// packages/sf/src/wake.ts
+import { EventEmitter } from "node:events";
+var agentExits = new EventEmitter();
+
+// packages/sf/src/agents/run.ts
 var LIMIT_FILE = path3.join(STATE, "limit");
 function limitHold() {
   try {
@@ -307,6 +333,18 @@ var STOP = path4.join(STATE, "stop");
 var LOG = path4.join(STATE, "dispatcher.log");
 var clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
 var short = (n) => (/^\d+/.exec(n) || [n])[0];
+var KIND = {
+  builders: "builder",
+  reviewers: "reviewer",
+  scouts: "scout",
+  resolvers: "resolver",
+  planners: "planner"
+};
+var agentsLine = (v) => {
+  const a = v.agents ?? { total: 0 };
+  const parts = Object.entries(KIND).filter(([k]) => a[k] > 0).map(([k, w]) => `${a[k]} ${w}${a[k] > 1 ? "s" : ""}`);
+  return [`agents ${a.total}/${v.maxAgents}`, ...parts].join(" \xB7 ");
+};
 var age = (s) => s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}m`;
 var kf = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`;
 var fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
@@ -377,6 +415,7 @@ function buildView(now = Date.now()) {
   const running = heartbeatAge >= 0 && heartbeatAge <= 60;
   const paused = cfg.dispatcher.paused === true;
   const { by, total } = metricsByTask();
+  const agentCounts = liveAgentCounts();
   const tasks = listTasks2();
   let prStates = {};
   try {
@@ -409,9 +448,12 @@ function buildView(now = Date.now()) {
     else if (st === "cancelled") info = "cancelled";
     else if (st === "todo" && t.project && t.project.status === "paused") info = "project paused";
     else if (st === "todo")
-      info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `rework ${t.fm.rework_round} queued` : "ready";
+      info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `${t.fm.rework_reason === "human" ? "\u270E feedback \xB7 " : ""}rework ${t.fm.rework_round} queued` : "ready";
     else if (st === "done") info = m && m.work > 0 ? `took ${age(m.work / 1e3)}` : "";
     else if (info == null) info = st;
+    const overlap = overlapMode(t, cfg);
+    if (overlap === "off" && (t.fm.overlap != null || t.project?.fm.overlap != null) && st !== "done" && st !== "cancelled")
+      info = info ? `${info} \xB7 overlap off` : "overlap off";
     let conflict = "";
     if (st === "review" && t.fm.review_verdict === "approved") {
       const seen = prStates[t.name];
@@ -429,6 +471,7 @@ function buildView(now = Date.now()) {
       conflict,
       verdict: clean(t.fm.review_verdict ?? ""),
       merge: clean(mergeMode(t, cfg)),
+      overlap,
       unmet,
       last,
       info: clean(info),
@@ -494,6 +537,7 @@ function buildView(now = Date.now()) {
     maxAgents: String(cfg.dispatcher.max_parallel_workers ?? "?"),
     builders: n("doing"),
     reviewers: reviewing,
+    agents: { ...agentCounts, total: Object.values(agentCounts).reduce((a, b) => a + b, 0) },
     counts: {
       total: rows.length - n("cancelled"),
       cancelled: n("cancelled"),
@@ -538,11 +582,13 @@ function startDispatcher() {
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
   fs5.mkdirSync(STATE, { recursive: true });
   const out = fs5.openSync(LOG, "a");
-  const child = spawn(
-    process.execPath,
-    [path4.join(path4.dirname(fileURLToPath2(import.meta.url)), "dispatch.mjs"), "run"],
-    { cwd: ROOT, detached: true, stdio: ["ignore", out, out] }
-  );
+  const here = path4.dirname(fileURLToPath2(import.meta.url));
+  const dispatcher = [path4.join(here, "dispatch.mjs"), path4.join(here, "dispatch.ts")].find((f) => fs5.existsSync(f)) ?? path4.join(here, "dispatch.mjs");
+  const child = spawn(process.execPath, [dispatcher, "run"], {
+    cwd: ROOT,
+    detached: true,
+    stdio: ["ignore", out, out]
+  });
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }
@@ -563,6 +609,7 @@ if (process.argv[1] === fileURLToPath2(import.meta.url)) {
 }
 export {
   age,
+  agentsLine,
   buildView,
   fit,
   kf,

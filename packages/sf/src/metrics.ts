@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EVENTS, METRICS_MD, STATE, listTasks } from './lib.ts';
+import { EVENTS, METRICS_MD, STATE, listProjects, listTasks } from './lib.ts';
 
 interface Usage {
   in: number;
@@ -120,7 +120,12 @@ export function compute(): Metrics {
   const all_ = listTasks();
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
   const projectOf = new Map(all_.map((t) => [t.name, t.project ? t.project.id : '-']));
-  const names = [...new Set([...status.keys(), ...events.map((e) => e.task)])].sort();
+  // Status events for project.md files carry the project's name as subject; those are not tasks. A project
+  // that is gone from disk is recognised by its name not having the `<ID>-<number>-<slug>` shape of a task.
+  const projectNames = new Set(listProjects().map((p) => p.name));
+  const isProjectEvent = (name: string): boolean =>
+    !status.has(name) && (projectNames.has(name) || !/^[A-Za-z][A-Za-z0-9]*-\d+/.test(name));
+  const names = [...new Set([...status.keys(), ...events.map((e) => e.task).filter((n) => !isProjectEvent(n))])].sort();
   const rows: Row[] = names.map((name) => {
     const ev = events.filter((e) => e.task === name);
     const first = (type: string) => ev.find((e) => e.type === type);

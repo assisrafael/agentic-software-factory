@@ -292,7 +292,7 @@ var init_src = __esm({
 import fs4 from "node:fs";
 import path3 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-var ROOT, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, isAlive, recordFile, readRecord;
+var ROOT, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts;
 var init_lib = __esm({
   "packages/sf/src/lib.ts"() {
     "use strict";
@@ -337,6 +337,43 @@ var init_lib = __esm({
         return null;
       }
     };
+    listRecords = (kind) => {
+      try {
+        return fs4.readdirSync(path3.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+      } catch {
+        return [];
+      }
+    };
+    AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
+    liveAgentCounts = () => Object.fromEntries(
+      AGENT_KINDS.map((k) => [
+        k,
+        listRecords(k).filter((name) => {
+          const r = readRecord(k, name);
+          return r && isAlive(r.pid);
+        }).length
+      ])
+    );
+  }
+});
+
+// packages/sf/src/overlap.ts
+var overlapMode;
+var init_overlap = __esm({
+  "packages/sf/src/overlap.ts"() {
+    "use strict";
+    init_lib();
+    overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
+  }
+});
+
+// packages/sf/src/wake.ts
+import { EventEmitter } from "node:events";
+var agentExits;
+var init_wake = __esm({
+  "packages/sf/src/wake.ts"() {
+    "use strict";
+    agentExits = new EventEmitter();
   }
 });
 
@@ -370,6 +407,7 @@ var init_run = __esm({
   "packages/sf/src/agents/run.ts"() {
     "use strict";
     init_lib();
+    init_wake();
     LIMIT_FILE = path4.join(STATE, "limit");
     hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
     BREAKER_FILE = path4.join(STATE, "breaker.json");
@@ -394,6 +432,7 @@ var init_run = __esm({
 var view_exports = {};
 __export(view_exports, {
   age: () => age,
+  agentsLine: () => agentsLine,
   buildView: () => buildView,
   fit: () => fit,
   kf: () => kf,
@@ -464,6 +503,7 @@ function buildView(now = Date.now()) {
   const running = heartbeatAge >= 0 && heartbeatAge <= 60;
   const paused = cfg.dispatcher.paused === true;
   const { by, total } = metricsByTask();
+  const agentCounts = liveAgentCounts();
   const tasks = listTasks2();
   let prStates = {};
   try {
@@ -496,9 +536,12 @@ function buildView(now = Date.now()) {
     else if (st === "cancelled") info = "cancelled";
     else if (st === "todo" && t.project && t.project.status === "paused") info = "project paused";
     else if (st === "todo")
-      info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `rework ${t.fm.rework_round} queued` : "ready";
+      info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `${t.fm.rework_reason === "human" ? "\u270E feedback \xB7 " : ""}rework ${t.fm.rework_round} queued` : "ready";
     else if (st === "done") info = m && m.work > 0 ? `took ${age(m.work / 1e3)}` : "";
     else if (info == null) info = st;
+    const overlap = overlapMode(t, cfg);
+    if (overlap === "off" && (t.fm.overlap != null || t.project?.fm.overlap != null) && st !== "done" && st !== "cancelled")
+      info = info ? `${info} \xB7 overlap off` : "overlap off";
     let conflict = "";
     if (st === "review" && t.fm.review_verdict === "approved") {
       const seen = prStates[t.name];
@@ -516,6 +559,7 @@ function buildView(now = Date.now()) {
       conflict,
       verdict: clean(t.fm.review_verdict ?? ""),
       merge: clean(mergeMode(t, cfg)),
+      overlap,
       unmet,
       last,
       info: clean(info),
@@ -581,6 +625,7 @@ function buildView(now = Date.now()) {
     maxAgents: String(cfg.dispatcher.max_parallel_workers ?? "?"),
     builders: n("doing"),
     reviewers: reviewing,
+    agents: { ...agentCounts, total: Object.values(agentCounts).reduce((a, b) => a + b, 0) },
     counts: {
       total: rows.length - n("cancelled"),
       cancelled: n("cancelled"),
@@ -625,24 +670,39 @@ function startDispatcher() {
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
   fs6.mkdirSync(STATE, { recursive: true });
   const out = fs6.openSync(LOG, "a");
-  const child = spawn(
-    process.execPath,
-    [path5.join(path5.dirname(fileURLToPath3(import.meta.url)), "dispatch.mjs"), "run"],
-    { cwd: ROOT, detached: true, stdio: ["ignore", out, out] }
-  );
+  const here = path5.dirname(fileURLToPath3(import.meta.url));
+  const dispatcher = [path5.join(here, "dispatch.mjs"), path5.join(here, "dispatch.ts")].find((f) => fs6.existsSync(f)) ?? path5.join(here, "dispatch.mjs");
+  const child = spawn(process.execPath, [dispatcher, "run"], {
+    cwd: ROOT,
+    detached: true,
+    stdio: ["ignore", out, out]
+  });
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }
-var STOP, LOG, clean, short, age, kf, fit, readText, mergeMode;
+var STOP, LOG, clean, short, KIND, agentsLine, age, kf, fit, readText, mergeMode;
 var init_view = __esm({
   "packages/sf/src/view.mjs"() {
     "use strict";
     init_lib();
+    init_overlap();
     init_run();
     STOP = path5.join(STATE, "stop");
     LOG = path5.join(STATE, "dispatcher.log");
     clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
     short = (n) => (/^\d+/.exec(n) || [n])[0];
+    KIND = {
+      builders: "builder",
+      reviewers: "reviewer",
+      scouts: "scout",
+      resolvers: "resolver",
+      planners: "planner"
+    };
+    agentsLine = (v) => {
+      const a = v.agents ?? { total: 0 };
+      const parts = Object.entries(KIND).filter(([k]) => a[k] > 0).map(([k, w]) => `${a[k]} ${w}${a[k] > 1 ? "s" : ""}`);
+      return [`agents ${a.total}/${v.maxAgents}`, ...parts].join(" \xB7 ");
+    };
     age = (s) => s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}m`;
     kf = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`;
     fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
@@ -672,7 +732,7 @@ var init_view = __esm({
   }
 });
 
-// packages/sf/src/errorlog.mjs
+// packages/sf/src/errorlog.ts
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -727,8 +787,9 @@ var requestStop2;
 var startDispatcher2;
 var age2;
 var fit2;
+var agentsLine2;
 try {
-  ({ buildView: buildView2, setPaused: setPaused2, requestStop: requestStop2, startDispatcher: startDispatcher2, age: age2, fit: fit2 } = await Promise.resolve().then(() => (init_view(), view_exports)));
+  ({ buildView: buildView2, setPaused: setPaused2, requestStop: requestStop2, startDispatcher: startDispatcher2, age: age2, fit: fit2, agentsLine: agentsLine2 } = await Promise.resolve().then(() => (init_view(), view_exports)));
 } catch (e) {
   const file = logError("watch", e);
   console.error(`watch: cannot load the engine: ${errorHeadline(e)}${file ? `
@@ -780,7 +841,7 @@ function draw() {
   const out = [];
   const dotc = v.paused ? YEL : v.running ? GRN : RED;
   out.push(
-    `${B("factory")} ${dotc(ascii ? "*" : "\u25CF")} ${v.paused ? "paused" : v.running ? "running" : "stopped"}${v.heartbeatAge >= 0 ? ` ${D(`hb ${v.heartbeatAge}s`)}` : ""}  ${D(`builders ${v.builders} reviewers ${v.reviewers} \xB7 max agents ${v.maxAgents}`)}`
+    `${B("factory")} ${dotc(ascii ? "*" : "\u25CF")} ${v.paused ? "paused" : v.running ? "running" : "stopped"}${v.heartbeatAge >= 0 ? ` ${D(`hb ${v.heartbeatAge}s`)}` : ""}  ${D(agentsLine2(v))}`
   );
   if (msg) out.push(YEL(fit2(msg, cols)));
   const bw = Math.max(10, cols - 11);

@@ -10,6 +10,8 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { startResolver } from './agents/resolver.ts';
+import type { Config } from '@software-factory/core';
+import type { Act, Budget, Say, Task } from './lib.ts';
 import {
   STATE,
   ts,
@@ -28,22 +30,25 @@ import {
   setApprovedLabel,
 } from './lib.ts';
 
-const num = (v) => Number(v) || 0;
-const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-const names = (out) => out.split('\n').filter(Boolean);
-const live = (kind, name) => {
+const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const errStderr = (e: unknown): string => String((e as { stderr?: unknown } | null)?.stderr ?? '');
+const num = (v: unknown): number => Number(v) || 0;
+const sleepSync = (ms: number): unknown => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const names = (out: string): string[] => out.split('\n').filter(Boolean);
+const live = (kind: string, name: string): boolean => {
   const r = readRecord(kind, name);
   return !!r && isAlive(r.pid);
 };
 
 // Land a task that has a pull request: push the reviewed tip, make sure the PR carries the approved label (the reviewer
 // puts it there; a repository can require it), merge it on GitHub, then bring the local base up to date.
-function landPr(t, cfg, repo, branch, base) {
-  const gh = (...a) => execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+function landPr(t: Task, cfg: Config, repo: string, branch: string, base: string): void {
+  const gh = (...a: string[]) =>
+    execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   const label = cfg.merge.pr_label;
   git(repo, 'push', 'origin', branch);
   // the reviewer already labeled the PR when it approved; this is a safety net if that failed
-  const labelErr = setApprovedLabel(repo, t.fm.pr, label, true);
+  const labelErr = setApprovedLabel(repo, t.fm.pr as string | number, label, true);
   if (labelErr) throw new Error(`could not label PR ${t.fm.pr} ${label}: ${labelErr}`);
   gh('pr', 'merge', String(t.fm.pr), `--${cfg.merge.pr_method}`);
   const err = syncBaseFromRemote(repo, cfg);
@@ -54,11 +59,12 @@ function landPr(t, cfg, repo, branch, base) {
 
 // The merge of the base into the task branch conflicted: keep it in progress in the
 // worktree and hand it to a resolver, up to merge.max_conflict_rounds times.
-function resolveConflict(t, cfg, files, say, budget) {
+function resolveConflict(t: Task, cfg: Config, files: string[], say: Say, budget: Budget): void {
+  const worktree = t.fm.worktree as string;
   const n = num(t.fm.conflict_round);
   const list = files.join(', ') || '(see git)';
   if (n >= cfg.merge.max_conflict_rounds) {
-    git(t.fm.worktree, 'merge', '--abort');
+    git(worktree, 'merge', '--abort');
     say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
     setFields(t.file, { status: 'blocked', updated: ts() });
     appendLog(
@@ -68,7 +74,7 @@ function resolveConflict(t, cfg, files, say, budget) {
     return;
   }
   if (budget.left <= 0) {
-    git(t.fm.worktree, 'merge', '--abort');
+    git(worktree, 'merge', '--abort');
     say(`${t.name}: merge conflict in ${list}, waiting for a free agent slot`);
     return;
   }
@@ -83,7 +89,7 @@ function resolveConflict(t, cfg, files, say, budget) {
   try {
     startResolver(t, cfg, files);
   } catch (e) {
-    git(t.fm.worktree, 'merge', '--abort');
+    git(worktree, 'merge', '--abort');
     throw e;
   }
 }
@@ -91,11 +97,11 @@ function resolveConflict(t, cfg, files, say, budget) {
 // `resolve <task>` (and /sf:task:resolve): bring the base branch into a task's branch now, whatever the merge mode.
 // A clean merge is pushed (when the task has a PR); a conflict is handed to a resolver, which the dispatcher
 // collects and pushes. Either way the new tip differs from `reviewed_sha`, so it is reviewed again.
-export function resolveNow(ref, cfg) {
+export function resolveNow(ref: string | undefined, cfg: Config): string {
   const tasks = listTasks();
   const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
   if (!t) throw new Error(`no task "${ref}"`);
-  const { repo, branch, worktree, pr } = t.fm;
+  const { repo, branch, worktree, pr } = t.fm as Record<string, string | undefined>;
   if (t.fm.status !== 'review') throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
   if (!repo || !branch || !worktree || !fs.existsSync(worktree))
     throw new Error(`${t.name} has no worktree to merge in`);
@@ -161,7 +167,7 @@ export function resolveNow(ref, cfg) {
 }
 
 // What GitHub says about a PR's mergeability: MERGEABLE, CONFLICTING or UNKNOWN (right after a push). null if gh fails.
-function prMergeable(repo, pr) {
+function prMergeable(repo: string, pr: string | number): string | { error: string } {
   try {
     return execFileSync('gh', ['pr', 'view', String(pr), '--json', 'mergeable', '--jq', '.mergeable'], {
       cwd: repo,
@@ -170,9 +176,10 @@ function prMergeable(repo, pr) {
     }).trim();
   } catch (e) {
     return {
-      error: String(e.stderr || e.message)
-        .trim()
-        .split('\n')[0],
+      error:
+        String(errStderr(e) || errMessage(e))
+          .trim()
+          .split('\n')[0] ?? '',
     };
   }
 }
@@ -180,15 +187,16 @@ function prMergeable(repo, pr) {
 // What the conflict pass last saw on GitHub for each approved task's PR, so the sidebar can show it without asking GitHub
 // itself: { "<task>": { state, sha, at } } in .dispatcher/pr-state.json (state = MERGEABLE, CONFLICTING or UNKNOWN).
 export const PR_STATE_FILE = `${STATE}/pr-state.json`;
-function recordPrState(task, state, sha) {
+function recordPrState(task: string, state: string, sha: unknown): void {
   try {
-    let all = {};
+    let all: Record<string, { state: string; sha: unknown; at: number }> = {};
     try {
       all = JSON.parse(fs.readFileSync(PR_STATE_FILE, 'utf8'));
     } catch {
       /* none yet */
     }
-    if (all[task]?.state === state && all[task]?.sha === sha && Date.now() - all[task].at < 30000) return;
+    const prev = all[task];
+    if (prev && prev.state === state && prev.sha === sha && Date.now() - prev.at < 30000) return;
     all[task] = { state, sha, at: Date.now() };
     fs.mkdirSync(STATE, { recursive: true });
     fs.writeFileSync(`${PR_STATE_FILE}.tmp`, JSON.stringify(all));
@@ -201,11 +209,11 @@ function recordPrState(task, state, sha) {
 // Conflict pass, for every merge mode: an approved task whose PR GitHub reports as CONFLICTING gets the base merged
 // into its branch (a resolver finishes a conflicting merge, collectResolvers pushes it), and a clean merge is pushed here.
 // Only tasks approved at their current tip are touched. Returns the names of the tasks it acted on.
-export function resolvePrConflicts(cfg, say, act, budget) {
-  const handled = new Set();
+export function resolvePrConflicts(cfg: Config, say: Say, act: Act, budget: Budget): Set<string> {
+  const handled = new Set<string>();
   if (cfg.dispatcher.paused) return handled;
   for (const t of listTasks()) {
-    const { repo, branch, worktree, pr } = t.fm;
+    const { repo, branch, worktree, pr } = t.fm as Record<string, string | undefined>;
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch || !pr) continue;
     if (t.fm.review_verdict !== 'approved') continue;
     if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
@@ -282,19 +290,19 @@ export function resolvePrConflicts(cfg, say, act, budget) {
         say(`${t.name}: PR ${pr} conflicts fixed by a clean merge, pushed -> needs a new review`);
       }
     } catch (e) {
-      say(`${t.name}: conflict pass failed: ${String(e.message).split('\n')[0]}`);
-      appendLog(t.file, `conflict pass failed: ${String(e.message).split('\n')[0]}`);
+      say(`${t.name}: conflict pass failed: ${String(errMessage(e)).split('\n')[0]}`);
+      appendLog(t.file, `conflict pass failed: ${String(errMessage(e)).split('\n')[0]}`);
     }
   }
   return handled;
 }
 
-export function mergeApproved(cfg, say, act, budget) {
+export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): void {
   if (cfg.dispatcher.paused) return;
   const handled = resolvePrConflicts(cfg, say, act, budget);
   for (const t of listTasks()) {
     if (handled.has(t.name)) continue; // the conflict pass already dealt with it this cycle
-    const { repo, branch, worktree } = t.fm;
+    const { repo, branch, worktree } = t.fm as Record<string, string | undefined>;
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch) continue;
     // merge mode: the task's `merge:`, else its project's, else `merge.mode` in config.yml
     if (String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode) !== 'auto') continue;
@@ -388,7 +396,7 @@ export function mergeApproved(cfg, say, act, budget) {
         setFields(t.file, { merge_attempts: n, updated: ts() });
         appendLog(
           t.file,
-          `${t.fm.pr ? 'merging the PR' : `fast-forward of ${base}`} failed (${String(e.message).split('\n')[0]}; attempt ${n} of ${cfg.merge.max_attempts}); will sync again`,
+          `${t.fm.pr ? 'merging the PR' : `fast-forward of ${base}`} failed (${String(errMessage(e)).split('\n')[0]}; attempt ${n} of ${cfg.merge.max_attempts}); will sync again`,
         );
         say(`${t.name}: fast-forward failed (attempt ${n})`);
         continue;
@@ -400,8 +408,8 @@ export function mergeApproved(cfg, say, act, budget) {
       say(`${t.name}: merged into ${base} -> done`);
       finish(t, cfg, `${branch} merged into ${base} by the dispatcher`);
     } catch (e) {
-      say(`${t.name}: merge step failed: ${String(e.message).split('\n')[0]}`);
-      appendLog(t.file, `merge step failed: ${String(e.message).split('\n')[0]}`);
+      say(`${t.name}: merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
+      appendLog(t.file, `merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
     }
   }
 }

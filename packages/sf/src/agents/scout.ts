@@ -20,6 +20,7 @@ import {
 } from '../lib.ts';
 import type { AgentRecord, Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
+import { overlapMode } from '../overlap.ts';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
 
 type Rec = AgentRecord & { out?: string; started: number; log?: string; before?: string[] };
@@ -29,7 +30,7 @@ const hasTouches = (t: Task): boolean => (Array.isArray(t.fm.touches) ? t.fm.tou
 // An eligible task with a repo, no declared footprint, no branch yet, not scouted before.
 export const needsScout = (t: Task, cfg: Config): boolean =>
   cfg.scheduler.scout &&
-  cfg.scheduler.overlap !== 'off' &&
+  overlapMode(t, cfg) !== 'off' &&
   t.fm.status === 'todo' &&
   !!t.fm.repo &&
   !t.fm.branch &&

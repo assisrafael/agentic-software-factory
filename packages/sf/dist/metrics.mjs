@@ -140,6 +140,7 @@ var EVENTS = path2.join(STATE, "events.jsonl");
 var ELIGIBLE = path2.join(STATE, "eligible.json");
 var METRICS_MD = path2.join(STATE, "metrics.md");
 var ctx = { control: CONTROL };
+var listProjects2 = () => listProjects(ctx);
 var listTasks2 = () => listTasks(ctx);
 
 // packages/sf/src/metrics.ts
@@ -166,7 +167,9 @@ function compute() {
   const all_ = listTasks2();
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
   const projectOf = new Map(all_.map((t) => [t.name, t.project ? t.project.id : "-"]));
-  const names = [.../* @__PURE__ */ new Set([...status.keys(), ...events.map((e) => e.task)])].sort();
+  const projectNames = new Set(listProjects2().map((p) => p.name));
+  const isProjectEvent = (name) => !status.has(name) && (projectNames.has(name) || !/^[A-Za-z][A-Za-z0-9]*-\d+/.test(name));
+  const names = [.../* @__PURE__ */ new Set([...status.keys(), ...events.map((e) => e.task).filter((n) => !isProjectEvent(n))])].sort();
   const rows = names.map((name) => {
     const ev = events.filter((e) => e.task === name);
     const first = (type) => ev.find((e) => e.type === type);

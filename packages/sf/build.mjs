@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const entries = { dispatch: 'mjs', view: 'mjs', watch: 'mjs', metrics: 'ts' };
+const entries = { dispatch: 'ts', view: 'mjs', watch: 'mjs', metrics: 'ts', errorlog: 'ts' };
 const agents = ['builder', 'reviewer', 'scout', 'resolver', 'planner'];
 const tsAgents = new Set(['builder', 'reviewer', 'scout', 'resolver', 'planner']); // all converted to TypeScript
 

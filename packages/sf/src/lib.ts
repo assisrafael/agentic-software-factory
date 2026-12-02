@@ -17,6 +17,12 @@ import {
 import type { Config, Project, Scalar, Task } from '@software-factory/core';
 
 export type { Frontmatter, Project, Task } from '@software-factory/core';
+// Callbacks and counters a scheduling pass hands to the agent stages.
+export type Say = (line: string) => void;
+export type Act = { (fn: () => void): void; dry?: boolean };
+export interface Budget {
+  left: number;
+}
 export interface AgentRecord {
   pid: number;
   started: number;
@@ -267,16 +273,18 @@ export const listRecords = (kind: string): string[] => {
 // so the machine is not exhausted. Priority when slots are scarce: resolvers, reviewers,
 // scouts, then builders (finish started work before starting new work).
 export const AGENT_KINDS = ['builders', 'reviewers', 'scouts', 'resolvers', 'planners'];
-export const liveAgents = (): number =>
-  AGENT_KINDS.reduce(
-    (n, k) =>
-      n +
+// Running agents per kind (a record whose process is alive), for the slot limit and the views.
+export const liveAgentCounts = (): Record<string, number> =>
+  Object.fromEntries(
+    AGENT_KINDS.map((k) => [
+      k,
       listRecords(k).filter((name) => {
         const r = readRecord(k, name);
         return r && isAlive(r.pid);
       }).length,
-    0,
+    ]),
   );
+export const liveAgents = (): number => Object.values(liveAgentCounts()).reduce((a, b) => a + b, 0);
 export const agentBudget = (cfg: Config): { left: number } => ({
   left: Math.max(0, cfg.dispatcher.max_parallel_workers - liveAgents()),
 });

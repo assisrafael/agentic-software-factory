@@ -52,6 +52,7 @@ export type DispatcherView = {
   limits: PlanLimit[]
   // The pane's own: a transient message, a stop waiting for its second press, the done toggle.
   notice: string
+  stale: string // why the last poll failed while the previous view is still shown; '' when fresh
   confirm: '' | 'x'
   showDone: boolean
 }

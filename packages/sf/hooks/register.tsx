@@ -23,11 +23,11 @@ const empty: DispatcherView = {
   maxAgents: '?', builders: 0, reviewers: 0,
   counts: { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 },
   doneSeconds: 0, projects: [], rows: [], attention: [], notes: [], logTail: [], totals: '',
-  limits: [], notice: '', confirm: '', showDone: false,
+  limits: [], notice: '', stale: '', confirm: '', showDone: false,
 }
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-6' })
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-7' })
 
 const COLOR: Record<string, string> = { doing: 'cyan', review: 'yellow', blocked: 'red', done: 'green', todo: 'gray', cancelled: 'gray' }
 const ICON: Record<string, string> = { doing: '●', review: '◐', blocked: '✗', done: '✓', todo: '○', cancelled: '–' }
@@ -58,6 +58,9 @@ async function poll($: EngineInterface) {
   } catch (error) {
     next = { ...next, state: 'error', message: String(error).slice(0, 200) }
   }
+  // A failed poll (a file mid-edit, a slow run) keeps the last good view on screen, marked stale;
+  // only a pane that never had a good read shows the error alone.
+  if (next.state !== 'ok' && keep.state === 'ok') next = { ...keep, limits: next.limits, stale: next.state === 'none' ? `no ${VIEWS[0]}` : next.message || 'poll failed' }
   try {
     const u = await $.session.usage()
     next = { ...next, limits: u.rateLimits.map(l => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt ?? '' })) }
@@ -128,6 +131,7 @@ export const register: Register = on => {
         </Text>
         <Text dimColor>{fit(`builders ${v.builders} reviewers ${v.reviewers} · max agents ${v.maxAgents}`, cols)}</Text>
         {v.notice !== '' && <Text color="yellow">{fit(v.notice, cols)}</Text>}
+        {v.stale !== '' && <Text color="yellow" dimColor>{fit(`stale: ${v.stale}`, cols)}</Text>}
 
         <Text>{seg(cDone, 'green', '█')}{seg(cReview, 'yellow', '█')}{seg(cDoing, 'cyan', '█')}{seg(cBlocked, 'red', '█')}{seg(cTodo, 'gray', '░')} {c.done}/{c.total}</Text>
         <Text dimColor>{fit(counts, cols)}</Text>

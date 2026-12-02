@@ -1,18 +1,18 @@
 ---
 status: todo
 repo: /root/workspace
-depends_on: [SF-0028, SF-0013]
+depends_on: [SF-0049, SF-0028, SF-0013]
 touches: [.github/workflows/, package.json]
 ---
 
-# GitHub Actions CI
+# CI: extend with plugin validation and the smoke test
 
 ## Goal
-Every push and pull request runs the full quality gate.
+The CI workflow from SF-0049 also runs the plugin validation and the sample-factory smoke test.
 
 ## Details
-A workflow (`.github/workflows/ci.yml`) on pnpm and Node 26 running: install with frozen lockfile, `pnpm typecheck`, `pnpm test`, lint (add a minimal linter with a config, such as eslint or biome, root script `pnpm lint`, passing on the current code), `pnpm build:check` (dist freshness), `claude plugin validate` on the marketplace and plugin when the CLI is installable in CI (document if not), and `pnpm smoke`. Cache the pnpm store. Run the same commands locally to confirm.
+Extend `.github/workflows/ci.yml` (created by SF-0049, which already runs lint, format check, typecheck, tests and the dist check) with two more steps: `claude plugin validate` on the marketplace and the plugin when the CLI is installable in CI (document it if not), and `pnpm smoke`. Run the same commands locally to confirm.
 
 ## Acceptance criteria
 - Every step passes locally; the workflow file parses (`actionlint` if available).
-- The workflow lists each of the six checks as a separate step.
+- The workflow lists the validation and the smoke test as separate steps, after SF-0049's five.

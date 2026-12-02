@@ -125,7 +125,7 @@ var readRecord = (kind, name) => {
 };
 var removeRecord = (kind, name) => fs2.rmSync(recordFile(kind, name), { force: true });
 
-// packages/sf/src/agents/run.mjs
+// packages/sf/src/agents/run.ts
 import fs3 from "node:fs";
 import path2 from "node:path";
 import { spawn } from "node:child_process";
@@ -146,9 +146,9 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
     removeRecord(kind, name);
     onError(e);
   });
-  child.stdin.on("error", () => {
+  child.stdin?.on("error", () => {
   });
-  child.stdin.end(prompt);
+  child.stdin?.end(prompt);
   child.unref();
   fs3.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
   return logPath;

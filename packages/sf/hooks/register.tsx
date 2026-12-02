@@ -48,6 +48,21 @@ const age = (s: number) =>
   s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m`
   : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`
 
+// The line of a Node error worth showing (`Error [ERR_X]: message`), not the first line of the stack.
+const headline = (err: string) => {
+  const lines = err.split('\n').map(l => l.trim()).filter(Boolean)
+  return (lines.find(l => /^\w*Error\b.*[:\[]/.test(l) || /\bERR_[A-Z_]+\b/.test(l)) ?? lines[0] ?? 'poll failed').slice(0, 300)
+}
+
+// The full stderr goes to .dispatcher/sidebar.log, once per distinct error (the mod cannot append to a file, so errorlog.mjs does).
+let lastLogged = ''
+async function logFailure($: EngineInterface, err: string) {
+  const head = headline(err)
+  if (head === lastLogged) return
+  lastLogged = head
+  try { await $.process.run(['node', VIEW.replace(/view\.mjs$/, 'errorlog.mjs'), 'sidebar', err.slice(0, 20000)], { timeoutMs: 5000 }) } catch { /* logging must never break the poll */ }
+}
+
 async function poll($: EngineInterface) {
   const keep = await read($, view)
   let next: DispatcherView = { ...empty, limits: keep.limits, notice: keep.notice, confirm: keep.confirm, showDone: keep.showDone }
@@ -56,7 +71,11 @@ async function poll($: EngineInterface) {
       next = { ...next, state: 'none' }
     } else {
       const ran = await $.process.run(['node', VIEW, 'json'], { timeoutMs: 10000 })
-      if (ran.exitCode !== 0) next = { ...next, state: 'error', message: ran.stderr.trim().slice(0, 200) }
+      if (ran.exitCode !== 0) {
+        const err = ran.stderr.trim()
+        next = { ...next, state: 'error', message: headline(err) }
+        await logFailure($, err)
+      }
       else next = { ...next, ...JSON.parse(ran.stdout), state: 'ok', message: '' }
     }
   } catch (error) {

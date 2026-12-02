@@ -7,7 +7,7 @@ import {
   ROOT, CONTROL, CONFIG_FILE, ts, listTasks, runnable, setFields, appendLog, git, gitOk, isAlive,
   readRecord, removeRecord, listRecords, event, setApprovedLabel,
 } from '../lib.ts';
-import { spawnClaude, endRun, readLimit, holdForLimit, hhmm, classifyRun, retryable, retriesLeft, breakerFailure } from './run.mjs';
+import { spawnClaude, endRun, readLimit, holdForLimit, hhmm, classifyRun, retryable, retriesLeft, breakerFailure } from './run.ts';
 
 const KIND = 'reviewers';
 const num = (v) => Number(v) || 0;

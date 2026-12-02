@@ -11,7 +11,18 @@
 //         p pause/resume the dispatcher, x stop it (press twice), s start it
 //   p, x and s write config.yml / .dispatcher/ and start a process: run it where the box may do that.
 
-import { buildView, setPaused, requestStop, startDispatcher, age, fit } from './view.mjs';
+import { errorHeadline, logError } from './errorlog.mjs';
+
+// The view is loaded dynamically so that a failure to load the engine (a missing package, a syntax error)
+// is logged and explained instead of dying with a bare stack.
+let buildView, setPaused, requestStop, startDispatcher, age, fit;
+try {
+  ({ buildView, setPaused, requestStop, startDispatcher, age, fit } = await import('./view.mjs'));
+} catch (e) {
+  const file = logError('watch', e);
+  console.error(`watch: cannot load the engine: ${errorHeadline(e)}${file ? `\nfull error in ${file}` : ''}`);
+  process.exit(1);
+}
 
 const args = process.argv.slice(2);
 let every = 3;
@@ -116,16 +127,29 @@ function key(k) {
   }
 }
 
-if (line) { draw(); process.exit(0); }
+// A failed refresh keeps the last good frame on screen, marks it stale on the bottom row and logs the full error to
+// .dispatcher/watch.log; the next good refresh clears the mark.
+let lastError = '';
+function safeDraw() {
+  try { draw(); lastError = ''; }
+  catch (e) {
+    const head = errorHeadline(e);
+    if (head !== lastError) logError('watch', e);   // log a repeating error once, not on every refresh
+    lastError = head;
+    if (!line) process.stdout.write(`\x1b[${process.stdout.rows || 24};1H\x1b[2K${YEL(fit(`stale: ${head}`, process.stdout.columns || 44))}`);
+  }
+}
+
+if (line) { try { draw(); } catch (e) { logError('watch', e); console.log(`factory ? (${errorHeadline(e)})`); } process.exit(0); }
 
 const restore = () => process.stdout.write('\x1b[?25h\x1b[?1049l');
 process.on('exit', restore);
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(0));
 process.stdout.write('\x1b[?1049h\x1b[?25l');
-process.stdout.on('resize', draw);
+process.stdout.on('resize', safeDraw);
 if (process.stdin.isTTY) {
   process.stdin.setRawMode(true); process.stdin.resume(); process.stdin.setEncoding('utf8');
-  process.stdin.on('data', (k) => { msg = ''; key(k); draw(); });
+  process.stdin.on('data', (k) => { msg = ''; try { key(k); } catch (e) { msg = errorHeadline(e); logError('watch', e); } safeDraw(); });
 }
-draw();
-setInterval(draw, every * 1000);
+safeDraw();
+setInterval(safeDraw, every * 1000);

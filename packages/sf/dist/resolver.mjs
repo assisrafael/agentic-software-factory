@@ -241,7 +241,7 @@ var listRecords = (kind) => {
   }
 };
 
-// packages/sf/src/agents/run.mjs
+// packages/sf/src/agents/run.ts
 import fs4 from "node:fs";
 import path3 from "node:path";
 import { spawn } from "node:child_process";
@@ -262,9 +262,9 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
     removeRecord(kind, name);
     onError(e);
   });
-  child.stdin.on("error", () => {
+  child.stdin?.on("error", () => {
   });
-  child.stdin.end(prompt);
+  child.stdin?.end(prompt);
   child.unref();
   fs4.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
   return logPath;

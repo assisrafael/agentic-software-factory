@@ -1,0 +1,63 @@
+type Nullable<T> = T | null;
+
+export interface Config {
+  dispatcher: {
+    poll_interval_minutes: number;
+    max_parallel_workers: number;
+    stale_doing_hours: number;
+    paused: boolean;
+  };
+  git: {
+    branch_prefix: string;
+    worktree_dir: string;
+    open_pr: boolean;
+    draft_pr: boolean;
+    base_branch: Nullable<string>;
+  };
+  recovery: {
+    enabled: boolean;
+    max_retries: number;
+    backoff_minutes: number;
+    breaker_failures: number;
+    breaker_minutes: number;
+  };
+  merge: {
+    mode: string;
+    rereview: string;
+    max_attempts: number;
+    max_conflict_rounds: number;
+    pr_label: string;
+    pr_method: string;
+  };
+  planner: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number };
+  resolver: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number };
+  scheduler: {
+    overlap: string;
+    scout: boolean;
+    max_parallel_scouts: number;
+    scout_minutes: number;
+    scout_model: Nullable<string>;
+    scout_effort: Nullable<string>;
+  };
+  reviewer: {
+    enabled: boolean;
+    max_parallel_reviewers: number;
+    max_rework_rounds: number;
+    max_review_minutes: number;
+    run_checks: boolean;
+    model: Nullable<string>;
+    effort: Nullable<string>;
+  };
+  workers: {
+    run_tests: boolean;
+    on_ambiguity: string;
+    max_task_hours: number;
+    claude_command: string;
+    model: Nullable<string>;
+    effort: Nullable<string>;
+    permission_mode: string;
+    allowed_tools: Nullable<string[]>;
+  };
+  /** Set by loadConfig only when the file exists and is read; absent when defaults are returned. */
+  warnings?: string[];
+}

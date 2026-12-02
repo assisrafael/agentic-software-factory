@@ -1,25 +1,25 @@
-import type { Config } from "./types.ts";
+import type { Config } from './types.ts';
 
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 /** Values used for any key missing from config.yml. */
-export const DEFAULTS: Omit<Config, "warnings"> = {
+export const DEFAULTS: Omit<Config, 'warnings'> = {
   dispatcher: { poll_interval_minutes: 1, max_parallel_workers: 3, stale_doing_hours: 2, paused: false },
-  git: { branch_prefix: "task/", worktree_dir: "../.worktrees", open_pr: true, draft_pr: false, base_branch: null },
+  git: { branch_prefix: 'task/', worktree_dir: '../.worktrees', open_pr: true, draft_pr: false, base_branch: null },
   recovery: { enabled: true, max_retries: 3, backoff_minutes: 10, breaker_failures: 3, breaker_minutes: 30 },
   merge: {
-    mode: "auto",
-    rereview: "overlap",
+    mode: 'auto',
+    rereview: 'overlap',
     max_attempts: 3,
     max_conflict_rounds: 5,
-    pr_label: "approved",
-    pr_method: "squash",
+    pr_label: 'approved',
+    pr_method: 'squash',
   },
   human: { check_timeout_seconds: 20 },
   planner: { model: null, effort: null, max_minutes: 20 },
   resolver: { model: null, effort: null, max_minutes: 20 },
   scheduler: {
-    overlap: "serialize",
+    overlap: 'serialize',
     scout: true,
     max_parallel_scouts: 2,
     scout_minutes: 5,
@@ -37,12 +37,12 @@ export const DEFAULTS: Omit<Config, "warnings"> = {
   },
   workers: {
     run_tests: true,
-    on_ambiguity: "assume",
+    on_ambiguity: 'assume',
     max_task_hours: 4,
-    claude_command: "claude",
+    claude_command: 'claude',
     model: null,
     effort: null,
-    permission_mode: "auto",
+    permission_mode: 'auto',
     allowed_tools: null,
   },
 };

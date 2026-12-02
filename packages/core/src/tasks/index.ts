@@ -1,4 +1,4 @@
-export { appendLog, fmtValue, parseFrontmatter, setFields, ts } from "./frontmatter.ts";
+export { appendLog, fmtValue, parseFrontmatter, setFields, ts } from './frontmatter.ts';
 export {
   depRefs,
   findTask,
@@ -10,6 +10,6 @@ export {
   resolveDep,
   runnable,
   tasksDir,
-} from "./files.ts";
-export { PRIORITIES, PROJECT_STATUSES } from "./types.ts";
-export type { FactoryContext, Frontmatter, Priority, Project, ProjectStatus, Task } from "./types.ts";
+} from './files.ts';
+export { PRIORITIES, PROJECT_STATUSES } from './types.ts';
+export type { FactoryContext, Frontmatter, Priority, Project, ProjectStatus, Task } from './types.ts';

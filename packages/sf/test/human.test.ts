@@ -11,7 +11,10 @@ const control = path.join(root, 'control');
 const tasksDir = path.join(control, 'projects/p/tasks');
 fs.mkdirSync(tasksDir, { recursive: true });
 fs.mkdirSync(path.join(control, '.dispatcher'), { recursive: true });
-fs.writeFileSync(path.join(control, 'projects/p/project.md'), '---\nid: P\nstatus: active\npriority: medium\n---\n# p\n');
+fs.writeFileSync(
+  path.join(control, 'projects/p/project.md'),
+  '---\nid: P\nstatus: active\npriority: medium\n---\n# p\n',
+);
 process.env.FACTORY_CONTROL = control;
 const bin = path.join(root, 'bin');
 fs.mkdirSync(bin);
@@ -24,8 +27,14 @@ const { listTasks, readTask } = await import('../src/lib.ts');
 const { compute, render } = await import('../src/metrics.ts');
 const { doneProject } = await import('../src/projects.ts');
 
-const cfg = () => { const c = structuredClone(DEFAULTS) as any; c.workers.claude_command = path.join(bin, 'claude'); c.scheduler.scout = true; return c; };
-const write = (name: string, fm: string) => fs.writeFileSync(path.join(tasksDir, `${name}.md`), `---\n${fm}\n---\n\n# ${name}\n\n## Log\n`);
+const cfg = () => {
+  const c = structuredClone(DEFAULTS) as any;
+  c.workers.claude_command = path.join(bin, 'claude');
+  c.scheduler.scout = true;
+  return c;
+};
+const write = (name: string, fm: string) =>
+  fs.writeFileSync(path.join(tasksDir, `${name}.md`), `---\n${fm}\n---\n\n# ${name}\n\n## Log\n`);
 const status = (name: string) => String(listTasks().find((t) => t.name === name)!.fm.status);
 const act = Object.assign((f: () => void) => f(), { dry: false });
 const checks = path.join(control, '.dispatcher/human-checks.json');
@@ -34,18 +43,23 @@ test('a human task starts no agent, takes no slot and its dependents wait', () =
   write('P-0001-token', 'status: todo\nassignee: human\ntouches: [src/]');
   write('P-0002-after', 'status: todo\ndepends_on: [P-0001]');
   write('P-0003-free', `status: todo\nrepo: ${root}\ntouches: [src/]\noverlap: off`);
-  const c = cfg(); c.dispatcher.max_parallel_workers = 1;
+  const c = cfg();
+  c.dispatcher.max_parallel_workers = 1;
   const out = pass(c, true);
   assert.ok(!out.some((l) => l.startsWith('P-0001-token') && /scout|builder/.test(l)), out.join('\n'));
   assert.ok(!out.some((l) => l.startsWith('P-0002-after') && /starting|would start/.test(l)));
-  assert.ok(out.some((l) => l.startsWith('P-0003-free') && l.includes('would start builder')), `the only slot is free for another task:\n${out.join('\n')}`);
+  assert.ok(
+    out.some((l) => l.startsWith('P-0003-free') && l.includes('would start builder')),
+    `the only slot is free for another task:\n${out.join('\n')}`,
+  );
   assert.equal(fs.existsSync(started), false);
   assert.equal(status('P-0001-token'), 'todo');
   for (const n of ['P-0001-token', 'P-0002-after', 'P-0003-free']) fs.rmSync(path.join(tasksDir, `${n}.md`));
 });
 
 test('a passing check completes the task, failing or timed-out ones do not', () => {
-  const c = cfg(); c.human.check_timeout_seconds = 1;
+  const c = cfg();
+  c.human.check_timeout_seconds = 1;
   write('P-0010-ok', 'status: todo\nassignee: human\ncheck: echo all good; echo more');
   write('P-0011-fail', 'status: todo\nassignee: human\ncheck: echo nope; exit 3');
   write('P-0012-slow', 'status: todo\nassignee: human\ncheck: sleep 5');
@@ -56,21 +70,29 @@ test('a passing check completes the task, failing or timed-out ones do not', () 
   assert.match(fs.readFileSync(path.join(tasksDir, 'P-0010-ok.md'), 'utf8'), /check passed, done: all good/);
   assert.equal(status('P-0011-fail'), 'todo');
   assert.equal(status('P-0012-slow'), 'todo');
-  assert.equal(status('P-0013-blocked-dep'), 'todo');   // dependency not met: not even checked
+  assert.equal(status('P-0013-blocked-dep'), 'todo'); // dependency not met: not even checked
   assert.equal(said.filter((l) => l.startsWith('human check not yet passing')).length, 1);
   assert.match(said.join('\n'), /timed out/);
   // rate limit: a second run within a minute does not run the checks again
-  fs.writeFileSync(path.join(tasksDir, 'P-0011-fail.md'), fs.readFileSync(path.join(tasksDir, 'P-0011-fail.md'), 'utf8').replace('exit 3', 'exit 0'));
+  fs.writeFileSync(
+    path.join(tasksDir, 'P-0011-fail.md'),
+    fs.readFileSync(path.join(tasksDir, 'P-0011-fail.md'), 'utf8').replace('exit 3', 'exit 0'),
+  );
   collectHumanChecks(c, () => {}, act);
   assert.equal(status('P-0011-fail'), 'todo');
-  const last = JSON.parse(fs.readFileSync(checks, 'utf8')); last['P-0011-fail'] = 0; fs.writeFileSync(checks, JSON.stringify(last));
+  const last = JSON.parse(fs.readFileSync(checks, 'utf8'));
+  last['P-0011-fail'] = 0;
+  fs.writeFileSync(checks, JSON.stringify(last));
   collectHumanChecks(c, () => {}, act);
   assert.equal(status('P-0011-fail'), 'done');
 });
 
 test('a check runs in the factory folder without inherited secrets', () => {
   process.env.SF_TEST_SECRET = 'hunter2';
-  write('P-0020-env', 'status: todo\nassignee: human\ncheck: test -z "$SF_TEST_SECRET" && test "$(pwd -P)" = "$(cd $FACTORY_CONTROL && pwd -P)"');
+  write(
+    'P-0020-env',
+    'status: todo\nassignee: human\ncheck: test -z "$SF_TEST_SECRET" && test "$(pwd -P)" = "$(cd $FACTORY_CONTROL && pwd -P)"',
+  );
   collectHumanChecks(cfg(), () => {}, act);
   assert.equal(status('P-0020-env'), 'done');
   delete process.env.SF_TEST_SECRET;
@@ -101,15 +123,30 @@ test('metrics list human tasks but leave them out of agent figures', () => {
   write('P-0050-agent', 'status: done');
   write('P-0051-human', 'status: done\nassignee: human');
   const T = Date.parse('2026-01-01T00:00:00Z');
-  const ev = (min: number, type: string, task: string, d: object = {}) => ({ t: T + min * 6e4, at: new Date(T + min * 6e4).toISOString(), type, task, ...d });
-  fs.writeFileSync(path.join(control, '.dispatcher/events.jsonl'), [
-    ev(0, 'eligible', 'P-0050-agent'), ev(1, 'builder_started', 'P-0050-agent'), ev(5, 'done', 'P-0050-agent'),
-    ev(0, 'eligible', 'P-0051-human'), ev(90, 'sent_back', 'P-0051-human', { reason: 'review' }), ev(120, 'done', 'P-0051-human'),
-  ].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  const ev = (min: number, type: string, task: string, d: object = {}) => ({
+    t: T + min * 6e4,
+    at: new Date(T + min * 6e4).toISOString(),
+    type,
+    task,
+    ...d,
+  });
+  fs.writeFileSync(
+    path.join(control, '.dispatcher/events.jsonl'),
+    [
+      ev(0, 'eligible', 'P-0050-agent'),
+      ev(1, 'builder_started', 'P-0050-agent'),
+      ev(5, 'done', 'P-0050-agent'),
+      ev(0, 'eligible', 'P-0051-human'),
+      ev(90, 'sent_back', 'P-0051-human', { reason: 'review' }),
+      ev(120, 'done', 'P-0051-human'),
+    ]
+      .map((e) => JSON.stringify(e))
+      .join('\n') + '\n',
+  );
   const m = compute();
   const h = m.rows.find((r) => r.task === 'P-0051-human')!;
   assert.equal(h.human, true);
-  assert.equal(h.lead_ms, 120 * 6e4);   // its wait is listed
+  assert.equal(h.lead_ms, 120 * 6e4); // its wait is listed
   assert.equal(m.summary.done, 2);
   assert.equal(m.summary.rework_rounds, 0);
   assert.equal(m.summary.first_pass_rate, 1);

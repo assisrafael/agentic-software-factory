@@ -9,25 +9,48 @@ import type { Config } from '@software-factory/core';
 import type { Act, Say, Task } from './lib.ts';
 import { CONTROL, STATE, ts, listTasks, findTask, setFields, appendLog, event, depRefs, resolveDep } from './lib.ts';
 
-export const isHuman = (t: Task): boolean => String(t.fm.assignee ?? 'agent').trim().toLowerCase() === 'human';
+export const isHuman = (t: Task): boolean =>
+  String(t.fm.assignee ?? 'agent')
+    .trim()
+    .toLowerCase() === 'human';
 
-const CHECKS = path.join(STATE, 'human-checks.json');   // task name -> epoch ms of its last check run
+const CHECKS = path.join(STATE, 'human-checks.json'); // task name -> epoch ms of its last check run
 const MIN_INTERVAL_MS = 60e3;
 
 // Only a minimal environment: a check must not see tokens or other secrets the dispatcher was started with.
 const checkEnv = (): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = {};
-  for (const k of ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TZ', 'USER', 'TMPDIR']) if (process.env[k] != null) env[k] = process.env[k];
+  for (const k of ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TZ', 'USER', 'TMPDIR'])
+    if (process.env[k] != null) env[k] = process.env[k];
   env.FACTORY_CONTROL = CONTROL;
   return env;
 };
 
-export interface CheckResult { ok: boolean; line: string }
+export interface CheckResult {
+  ok: boolean;
+  line: string;
+}
 export function runCheck(command: string, timeoutSeconds: number): CheckResult {
-  const r = spawnSync('/bin/sh', ['-c', command], { cwd: CONTROL, env: checkEnv(), encoding: 'utf8', timeout: Math.max(1, timeoutSeconds) * 1000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
-  const first = (s: unknown): string => String(s ?? '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+  const r = spawnSync('/bin/sh', ['-c', command], {
+    cwd: CONTROL,
+    env: checkEnv(),
+    encoding: 'utf8',
+    timeout: Math.max(1, timeoutSeconds) * 1000,
+    killSignal: 'SIGKILL',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const first = (s: unknown): string =>
+    String(s ?? '')
+      .split('\n')
+      .map((l) => l.trim())
+      .find(Boolean) ?? '';
   const line = first(r.stdout) || first(r.stderr);
-  if (r.error) return { ok: false, line: (r.error as { code?: string }).code === 'ETIMEDOUT' ? `timed out after ${timeoutSeconds}s` : r.error.message };
+  if (r.error)
+    return {
+      ok: false,
+      line:
+        (r.error as { code?: string }).code === 'ETIMEDOUT' ? `timed out after ${timeoutSeconds}s` : r.error.message,
+    };
   return { ok: r.status === 0, line };
 }
 
@@ -35,13 +58,20 @@ export function runCheck(command: string, timeoutSeconds: number): CheckResult {
 export function collectHumanChecks(cfg: Config, say: Say, act: Act): void {
   const tasks = listTasks();
   let last: Record<string, number> = {};
-  try { last = JSON.parse(fs.readFileSync(CHECKS, 'utf8')); } catch { /* none yet */ }
+  try {
+    last = JSON.parse(fs.readFileSync(CHECKS, 'utf8'));
+  } catch {
+    /* none yet */
+  }
   const failed: string[] = [];
   for (const t of tasks) {
     if (t.fm.status !== 'todo' || !isHuman(t) || !t.fm.check) continue;
     if (depRefs(t).some((d) => resolveDep(tasks, d)?.fm.status !== 'done')) continue;
     if (Date.now() - (last[t.name] ?? 0) < MIN_INTERVAL_MS) continue;
-    if (act.dry) { say(`${t.name}: would run its check`); continue; }
+    if (act.dry) {
+      say(`${t.name}: would run its check`);
+      continue;
+    }
     last[t.name] = Date.now();
     const r = runCheck(String(t.fm.check), cfg.human.check_timeout_seconds);
     if (r.ok) {
@@ -51,7 +81,14 @@ export function collectHumanChecks(cfg: Config, say: Say, act: Act): void {
       appendLog(t.file, `check passed, done${r.line ? `: ${r.line}` : ''}`);
     } else failed.push(`${t.name}${r.line ? ` (${r.line})` : ''}`);
   }
-  if (!act.dry) { try { fs.mkdirSync(STATE, { recursive: true }); fs.writeFileSync(CHECKS, JSON.stringify(last)); } catch { /* ignore */ } }
+  if (!act.dry) {
+    try {
+      fs.mkdirSync(STATE, { recursive: true });
+      fs.writeFileSync(CHECKS, JSON.stringify(last));
+    } catch {
+      /* ignore */
+    }
+  }
   if (failed.length) say(`human check not yet passing: ${failed.join('; ')}`);
 }
 

@@ -129,6 +129,12 @@ var removeRecord = (kind, name) => fs2.rmSync(recordFile(kind, name), { force: t
 import fs3 from "node:fs";
 import path2 from "node:path";
 import { spawn } from "node:child_process";
+
+// packages/sf/src/wake.ts
+import { EventEmitter } from "node:events";
+var agentExits = new EventEmitter();
+
+// packages/sf/src/agents/run.ts
 function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }) {
   fs3.mkdirSync(path2.join(STATE, kind), { recursive: true });
   fs3.mkdirSync(LOGS, { recursive: true });
@@ -146,6 +152,7 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
     removeRecord(kind, name);
     onError(e);
   });
+  child.on("exit", () => agentExits.emit("exit"));
   child.stdin?.on("error", () => {
   });
   child.stdin?.end(prompt);

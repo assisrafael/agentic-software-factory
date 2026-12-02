@@ -362,6 +362,16 @@ var init_overlap = __esm({
   }
 });
 
+// packages/sf/src/wake.ts
+import { EventEmitter } from "node:events";
+var agentExits;
+var init_wake = __esm({
+  "packages/sf/src/wake.ts"() {
+    "use strict";
+    agentExits = new EventEmitter();
+  }
+});
+
 // packages/sf/src/agents/run.ts
 import fs5 from "node:fs";
 import path4 from "node:path";
@@ -392,6 +402,7 @@ var init_run = __esm({
   "packages/sf/src/agents/run.ts"() {
     "use strict";
     init_lib();
+    init_wake();
     LIMIT_FILE = path4.join(STATE, "limit");
     hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
     BREAKER_FILE = path4.join(STATE, "breaker.json");

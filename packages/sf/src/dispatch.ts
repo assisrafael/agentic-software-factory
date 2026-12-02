@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  ROOT, CONFIG_FILE, STATE, LOCK, BEAT, listProjects, loadConfig, migrateState, ts, listTasks, isAlive, readRecord, agentsReady,
+  ROOT, CONFIG_FILE, STATE, LOCK, BEAT, listProjects, loadConfig, migrateState, ts, listTasks, isAlive, readRecord, agentsReady, AGENT_KINDS,
 } from './lib.ts';
 import { pass } from './pass.ts';
 import { isPlanning } from './agents/planner.ts';
@@ -135,7 +135,13 @@ async function main(): Promise<void> {
     const stamp = cfgStamp();   // a config change (pause, resume, limits) is applied right away
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 60e3;
     // wakes early when any agent (builder, reviewer, scout, resolver, planner) has finished
-    await sleepUntil(end, { beat, shouldWake: () => agentsReady() || fs.existsSync(STOP) || cfgStamp() !== stamp });
+    // and at once on a stop file, a config edit or an agent record change (fs.watch); the 15 s step is the safety net
+    fs.mkdirSync(STATE, { recursive: true });
+    for (const k of AGENT_KINDS) fs.mkdirSync(path.join(STATE, k), { recursive: true });
+    await sleepUntil(end, {
+      beat, shouldWake: () => agentsReady() || fs.existsSync(STOP) || cfgStamp() !== stamp,
+      watch: [STATE, path.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k) => path.join(STATE, k))],
+    });
   }
 }
 

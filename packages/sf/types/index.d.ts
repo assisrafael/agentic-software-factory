@@ -1,4 +1,4 @@
-// What `node src/view.ts json` prints (src/view.ts buildView), plus the
+// What `node dist/view.mjs json` prints (buildView in the view source), plus the
 // pane's own transient state.
 export type ViewRow = {
   name: string

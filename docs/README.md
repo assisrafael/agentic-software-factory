@@ -1,0 +1,12 @@
+# Factory docs
+
+Reflection documents about the software factory. They describe what the factory is, as found in `packages/sf/README.md`, `packages/sf/config.example.yml` and the engine in `packages/sf/src/`, and where it is still loose. The README remains the source of truth for behavior; these documents name things, relate them and list gaps.
+
+| Document | Question it answers |
+|---|---|
+| [TAXONOMY.md](TAXONOMY.md) | What is the controlled vocabulary? |
+| [ONTOLOGY.md](ONTOLOGY.md) | What is the semantic model: entities, relations, rules? |
+| [KNOWLEDGE-GRAPH.md](KNOWLEDGE-GRAPH.md) | What linked data does the factory hold, where, and how could it be queried? |
+| [GUARDRAILS.md](GUARDRAILS.md) | What governance and compliance controls exist, and what is missing? |
+
+Status of each gap list: written 2026-12-02, a starting point, not decisions. A gap becomes real work as a task in the `software-factory` project.

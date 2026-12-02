@@ -1,155 +1,246 @@
-import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import { atom, read, update } from 'claude-code';
+import type { EngineInterface, Register } from 'claude-code';
 
-import type { DispatcherView } from '../types'
+import type { DispatcherView } from '../types';
 
-// A right sidebar that mirrors src/watch.mjs. All data and actions come from
-// packages/sf/src/view.mjs (run with node), the same module the terminal dashboard uses; this
+// A right sidebar that mirrors src/watch.ts. All data and actions come from
+// packages/sf/src/view.ts (run with node), the same module the terminal dashboard uses; this
 // file only draws. The session runs in the monorepo root or inside a factory folder (examples/factory).
-const PANE = 'dispatcher-status'
-const VIEWS = ['packages/sf/src/view.mjs', '../../packages/sf/src/view.mjs'] as const
-let VIEW: string = VIEWS[0]
+const PANE = 'dispatcher-status';
+const VIEWS = ['packages/sf/src/view.ts', '../../packages/sf/src/view.ts'] as const;
+let VIEW: string = VIEWS[0];
 // The first candidate that exists from the session's folder; VIEWS[0] when none does.
 async function findView($: EngineInterface) {
-  for (const v of VIEWS) if (await $.fs.exists(v)) return (VIEW = v)
-  return (VIEW = VIEWS[0])
+  for (const v of VIEWS) if (await $.fs.exists(v)) return (VIEW = v);
+  return (VIEW = VIEWS[0]);
 }
-const EVERY_MS = 3000
-const WIDTH = 46
-const NEXT = 5 // tasks listed after the ones in progress
+const EVERY_MS = 3000;
+const WIDTH = 46;
+const NEXT = 5; // tasks listed after the ones in progress
 
 const empty: DispatcherView = {
-  state: 'none', message: '', at: 0, running: false, paused: false, heartbeatAge: -1,
-  maxAgents: '?', builders: 0, reviewers: 0, agents: { total: 0, builders: 0, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
+  state: 'none',
+  message: '',
+  at: 0,
+  running: false,
+  paused: false,
+  heartbeatAge: -1,
+  maxAgents: '?',
+  builders: 0,
+  reviewers: 0,
+  agents: { total: 0, builders: 0, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
   counts: { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 },
-  doneSeconds: 0, projects: [], rows: [], attention: [], notes: [], logTail: [], totals: '',
-  limits: [], notice: '', stale: '', confirm: '', showDone: false,
-}
+  doneSeconds: 0,
+  projects: [],
+  rows: [],
+  attention: [],
+  notes: [],
+  logTail: [],
+  totals: '',
+  limits: [],
+  notice: '',
+  stale: '',
+  confirm: '',
+  showDone: false,
+};
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-8' })
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-8' });
 
-const COLOR: Record<string, string> = { doing: 'cyan', review: 'yellow', blocked: 'red', done: 'green', todo: 'gray', cancelled: 'gray' }
-const ICON: Record<string, string> = { doing: '●', review: '◐', blocked: '✗', done: '✓', todo: '○', cancelled: '–' }
+const COLOR: Record<string, string> = {
+  doing: 'cyan',
+  review: 'yellow',
+  blocked: 'red',
+  done: 'green',
+  todo: 'gray',
+  cancelled: 'gray',
+};
+const ICON: Record<string, string> = { doing: '●', review: '◐', blocked: '✗', done: '✓', todo: '○', cancelled: '–' };
 
-const LIMIT_LABEL: Record<string, string> = { five_hour: '5h', seven_day: '7d', spend_limit: '$' }
+const LIMIT_LABEL: Record<string, string> = { five_hour: '5h', seven_day: '7d', spend_limit: '$' };
 const until = (iso: string, now: number) => {
-  const s = (Date.parse(iso) - now) / 1000
-  return Number.isFinite(s) && s > 0 ? age(s) : ''
-}
-const hot = (p: number) => (p >= 90 ? 'red' : p >= 70 ? 'yellow' : 'green')
+  const s = (Date.parse(iso) - now) / 1000;
+  return Number.isFinite(s) && s > 0 ? age(s) : '';
+};
+const hot = (p: number) => (p >= 90 ? 'red' : p >= 70 ? 'yellow' : 'green');
 
 const PROJECT_ICON: Record<string, { icon: string; color: string }> = {
-  active: { icon: '▸', color: 'cyan' }, paused: { icon: '‖', color: 'yellow' }, draft: { icon: '✎', color: 'gray' },
-  planning: { icon: '⟳', color: 'cyan' }, done: { icon: '✓', color: 'green' }, cancelled: { icon: '✕', color: 'gray' },
-}
+  active: { icon: '▸', color: 'cyan' },
+  paused: { icon: '‖', color: 'yellow' },
+  draft: { icon: '✎', color: 'gray' },
+  planning: { icon: '⟳', color: 'cyan' },
+  done: { icon: '✓', color: 'green' },
+  cancelled: { icon: '✕', color: 'gray' },
+};
 // 'agents 2/3 · 1 builder · 1 resolver': running agent processes of every kind against the slot limit.
-const KIND = { builders: 'builder', reviewers: 'reviewer', scouts: 'scout', resolvers: 'resolver', planners: 'planner' } as const
+const KIND = {
+  builders: 'builder',
+  reviewers: 'reviewer',
+  scouts: 'scout',
+  resolvers: 'resolver',
+  planners: 'planner',
+} as const;
 const agentsLine = (v: DispatcherView) => {
-  const parts = (Object.keys(KIND) as (keyof typeof KIND)[]).filter(k => v.agents[k] > 0).map(k => `${v.agents[k]} ${KIND[k]}${v.agents[k] > 1 ? 's' : ''}`)
-  return [`agents ${v.agents.total}/${v.maxAgents}`, ...parts].join(' · ')
-}
-const fit = (t: string, w: number) => (t.length > w ? `${t.slice(0, Math.max(1, w - 1))}…` : t)
+  const parts = (Object.keys(KIND) as (keyof typeof KIND)[])
+    .filter((k) => v.agents[k] > 0)
+    .map((k) => `${v.agents[k]} ${KIND[k]}${v.agents[k] > 1 ? 's' : ''}`);
+  return [`agents ${v.agents.total}/${v.maxAgents}`, ...parts].join(' · ');
+};
+const fit = (t: string, w: number) => (t.length > w ? `${t.slice(0, Math.max(1, w - 1))}…` : t);
 const age = (s: number) =>
-  s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m`
-  : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`
+  s < 60
+    ? `${Math.floor(s)}s`
+    : s < 3600
+      ? `${Math.floor(s / 60)}m`
+      : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
 
 // The line of a Node error worth showing (`Error [ERR_X]: message`), not the first line of the stack.
 const headline = (err: string) => {
-  const lines = err.split('\n').map(l => l.trim()).filter(Boolean)
-  return (lines.find(l => /^\w*Error\b.*[:\[]/.test(l) || /\bERR_[A-Z_]+\b/.test(l)) ?? lines[0] ?? 'poll failed').slice(0, 300)
-}
+  const lines = err
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return (
+    lines.find((l) => /^\w*Error\b.*[:\[]/.test(l) || /\bERR_[A-Z_]+\b/.test(l)) ??
+    lines[0] ??
+    'poll failed'
+  ).slice(0, 300);
+};
 
 // The full stderr goes to .dispatcher/sidebar.log, once per distinct error (the mod cannot append to a file, so errorlog.mjs does).
-let lastLogged = ''
+let lastLogged = '';
 async function logFailure($: EngineInterface, err: string) {
-  const head = headline(err)
-  if (head === lastLogged) return
-  lastLogged = head
-  try { await $.process.run(['node', VIEW.replace(/src\/view\.mjs$/, 'dist/errorlog.mjs'), 'sidebar', err.slice(0, 20000)], { timeoutMs: 5000 }) } catch { /* logging must never break the poll */ }
+  const head = headline(err);
+  if (head === lastLogged) return;
+  lastLogged = head;
+  try {
+    await $.process.run(['node', VIEW.replace(/src\/view\.ts$/, 'dist/errorlog.mjs'), 'sidebar', err.slice(0, 20000)], {
+      timeoutMs: 5000,
+    });
+  } catch {
+    /* logging must never break the poll */
+  }
 }
 
 async function poll($: EngineInterface) {
-  const keep = await read($, view)
-  let next: DispatcherView = { ...empty, limits: keep.limits, notice: keep.notice, confirm: keep.confirm, showDone: keep.showDone }
+  const keep = await read($, view);
+  let next: DispatcherView = {
+    ...empty,
+    limits: keep.limits,
+    notice: keep.notice,
+    confirm: keep.confirm,
+    showDone: keep.showDone,
+  };
   try {
     if (!(await $.fs.exists(await findView($)))) {
-      next = { ...next, state: 'none' }
+      next = { ...next, state: 'none' };
     } else {
-      const ran = await $.process.run(['node', VIEW, 'json'], { timeoutMs: 10000 })
+      const ran = await $.process.run(['node', VIEW, 'json'], { timeoutMs: 10000 });
       if (ran.exitCode !== 0) {
-        const err = ran.stderr.trim()
-        next = { ...next, state: 'error', message: headline(err) }
-        await logFailure($, err)
-      }
-      else next = { ...next, ...JSON.parse(ran.stdout), state: 'ok', message: '' }
+        const err = ran.stderr.trim();
+        next = { ...next, state: 'error', message: headline(err) };
+        await logFailure($, err);
+      } else next = { ...next, ...JSON.parse(ran.stdout), state: 'ok', message: '' };
     }
   } catch (error) {
-    next = { ...next, state: 'error', message: String(error).slice(0, 200) }
+    next = { ...next, state: 'error', message: String(error).slice(0, 200) };
   }
   // A failed poll (a file mid-edit, a slow run) keeps the last good view on screen, marked stale;
   // only a pane that never had a good read shows the error alone.
-  if (next.state !== 'ok' && keep.state === 'ok') next = { ...keep, limits: next.limits, stale: next.state === 'none' ? `no ${VIEWS[0]}` : next.message || 'poll failed' }
+  if (next.state !== 'ok' && keep.state === 'ok')
+    next = {
+      ...keep,
+      limits: next.limits,
+      stale: next.state === 'none' ? `no ${VIEWS[0]}` : next.message || 'poll failed',
+    };
   try {
-    const u = await $.session.usage()
-    next = { ...next, limits: u.rateLimits.map(l => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt ?? '' })) }
-  } catch { /* keep the last reading */ }
-  await update($, view, () => next)
+    const u = await $.session.usage();
+    next = {
+      ...next,
+      limits: u.rateLimits.map((l) => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt ?? '' })),
+    };
+  } catch {
+    /* keep the last reading */
+  }
+  await update($, view, () => next);
 }
 
-// Run a view.mjs action (pause, resume, start, stop) and show what it answered.
+// Run a view.ts action (pause, resume, start, stop) and show what it answered.
 async function act($: EngineInterface, action: string, confirm: DispatcherView['confirm'] = '') {
-  const ran = await $.process.run(['node', VIEW, action], { timeoutMs: 10000 })
-  let notice = ran.stderr.trim().slice(0, 120)
-  try { notice = JSON.parse(ran.stdout).message } catch { /* keep stderr */ }
-  await update($, view, v => ({ ...v, notice, confirm }))
-  await poll($)
+  const ran = await $.process.run(['node', VIEW, action], { timeoutMs: 10000 });
+  let notice = ran.stderr.trim().slice(0, 120);
+  try {
+    notice = JSON.parse(ran.stdout).message;
+  } catch {
+    /* keep stderr */
+  }
+  await update($, view, (v) => ({ ...v, notice, confirm }));
+  await poll($);
 }
 
-export const register: Register = on => {
+export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'dispatcher-status', description: 'Show the software factory dispatcher and its tasks in a sidebar' })
-    void $.ui.open({ id: PANE, title: 'factory', columns: WIDTH })
-    void poll($)
-    $.clock.every(EVERY_MS, () => poll($))
-    return next(e)
-  })
+    await $.command.register({
+      name: 'dispatcher-status',
+      description: 'Show the software factory dispatcher and its tasks in a sidebar',
+    });
+    void $.ui.open({ id: PANE, title: 'factory', columns: WIDTH });
+    void poll($);
+    $.clock.every(EVERY_MS, () => poll($));
+    return next(e);
+  });
 
-  on('command.run', { command: 'dispatcher-status' }, async $ => {
-    await $.ui.open({ id: PANE, title: 'factory', columns: WIDTH })
-    void poll($)
-    return { text: 'Dispatcher pane opened.' }
-  })
+  on('command.run', { command: 'dispatcher-status' }, async ($) => {
+    await $.ui.open({ id: PANE, title: 'factory', columns: WIDTH });
+    void poll($);
+    return { text: 'Dispatcher pane opened.' };
+  });
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
-    const v = await read($, view)
-    if (v.state === 'none') return <Text dimColor>No {VIEWS[0]} in this folder.</Text>
-    if (v.state === 'error') return <Text color="red">Status failed: {v.message}</Text>
+    const { Box, Text, Button } = $.ui.resolve(e);
+    const v = await read($, view);
+    if (v.state === 'none') return <Text dimColor>No {VIEWS[0]} in this folder.</Text>;
+    if (v.state === 'error') return <Text color="red">Status failed: {v.message}</Text>;
 
-    const cols = Math.max(24, e.props.bodyColumns ?? WIDTH)
-    const c = v.counts
-    const dot = v.paused ? 'yellow' : v.running ? 'green' : 'red'
+    const cols = Math.max(24, e.props.bodyColumns ?? WIDTH);
+    const c = v.counts;
+    const dot = v.paused ? 'yellow' : v.running ? 'green' : 'red';
 
     // Progress bar: each stage at least one cell when present.
-    const bw = Math.max(10, cols - 11)
-    const cell = (n: number) => (n > 0 ? Math.max(1, Math.floor((n * bw) / Math.max(1, c.total))) : 0)
-    const cDone = cell(c.done), cReview = cell(c.review), cDoing = cell(c.doing), cBlocked = cell(c.blocked)
-    const cTodo = Math.max(0, bw - cDone - cReview - cDoing - cBlocked)
-    const seg = (n: number, color: string, ch: string) => (n > 0 ? <Text color={color}>{ch.repeat(n)}</Text> : null)
-    const counts = (['doing', 'review', 'blocked', 'todo'] as const).filter(s => c[s] > 0).map(s => `${c[s]} ${s}`).join(' · ')
+    const bw = Math.max(10, cols - 11);
+    const cell = (n: number) => (n > 0 ? Math.max(1, Math.floor((n * bw) / Math.max(1, c.total))) : 0);
+    const cDone = cell(c.done),
+      cReview = cell(c.review),
+      cDoing = cell(c.doing),
+      cBlocked = cell(c.blocked);
+    const cTodo = Math.max(0, bw - cDone - cReview - cDoing - cBlocked);
+    const seg = (n: number, color: string, ch: string) => (n > 0 ? <Text color={color}>{ch.repeat(n)}</Text> : null);
+    const counts = (['doing', 'review', 'blocked', 'todo'] as const)
+      .filter((s) => c[s] > 0)
+      .map((s) => `${c[s]} ${s}`)
+      .join(' · ');
 
-    const visible = v.rows.filter(r => r.status !== 'cancelled' && (v.showDone || r.status !== 'done'))
-    const longest = Math.max(0, ...v.rows.map(r => r.name.length))
-    const namew = Math.max(12, Math.min(longest, Math.floor((cols * 2) / 5) - 3))
-    const infow = cols - 10 - namew - 1
-    const projs = v.projects.filter(p => p.status === 'active' || p.status === 'paused' || p.status === 'draft' || p.status === 'planning' || p.counts.total > p.counts.done)
-    const room = Math.max(3, (e.viewport?.rows ?? 30) - 24 - Math.min(3, v.attention.length) - (projs.length ? projs.length + 5 : 0))
-    const inProgress = visible.filter(r => r.status === 'doing' || r.status === 'review')
-    const upcoming = visible.filter(r => r.status === 'blocked' || r.status === 'todo').slice(0, NEXT)
-    const finished = visible.filter(r => r.status === 'done')
-    const all = [...inProgress, ...upcoming, ...finished]
-    const shown = all.slice(0, Math.max(room, inProgress.length))
+    const visible = v.rows.filter((r) => r.status !== 'cancelled' && (v.showDone || r.status !== 'done'));
+    const longest = Math.max(0, ...v.rows.map((r) => r.name.length));
+    const namew = Math.max(12, Math.min(longest, Math.floor((cols * 2) / 5) - 3));
+    const infow = cols - 10 - namew - 1;
+    const projs = v.projects.filter(
+      (p) =>
+        p.status === 'active' ||
+        p.status === 'paused' ||
+        p.status === 'draft' ||
+        p.status === 'planning' ||
+        p.counts.total > p.counts.done,
+    );
+    const room = Math.max(
+      3,
+      (e.viewport?.rows ?? 30) - 24 - Math.min(3, v.attention.length) - (projs.length ? projs.length + 5 : 0),
+    );
+    const inProgress = visible.filter((r) => r.status === 'doing' || r.status === 'review');
+    const upcoming = visible.filter((r) => r.status === 'blocked' || r.status === 'todo').slice(0, NEXT);
+    const finished = visible.filter((r) => r.status === 'done');
+    const all = [...inProgress, ...upcoming, ...finished];
+    const shown = all.slice(0, Math.max(room, inProgress.length));
 
     return (
       <Box flexDirection="column">
@@ -160,9 +251,19 @@ export const register: Register = on => {
         </Text>
         <Text dimColor>{fit(agentsLine(v), cols)}</Text>
         {v.notice !== '' && <Text color="yellow">{fit(v.notice, cols)}</Text>}
-        {v.stale !== '' && <Text color="yellow" dimColor>{fit(`stale: ${v.stale}`, cols)}</Text>}
+        {v.stale !== '' && (
+          <Text color="yellow" dimColor>
+            {fit(`stale: ${v.stale}`, cols)}
+          </Text>
+        )}
 
-        <Text>{seg(cDone, 'green', '█')}{seg(cReview, 'yellow', '█')}{seg(cDoing, 'cyan', '█')}{seg(cBlocked, 'red', '█')}{seg(cTodo, 'gray', '░')} {c.done}/{c.total}</Text>
+        <Text>
+          {seg(cDone, 'green', '█')}
+          {seg(cReview, 'yellow', '█')}
+          {seg(cDoing, 'cyan', '█')}
+          {seg(cBlocked, 'red', '█')}
+          {seg(cTodo, 'gray', '░')} {c.done}/{c.total}
+        </Text>
         <Text dimColor>{fit(counts, cols)}</Text>
         <Text> </Text>
 
@@ -170,18 +271,19 @@ export const register: Register = on => {
           {v.limits.length === 0 ? (
             <Text dimColor>plan usage: no reading yet</Text>
           ) : (
-            v.limits.map(l => {
-              const pct = Math.max(0, Math.min(100, l.percentUsed))
-              const lw = Math.max(6, cols - 16)
-              const filled = Math.round((pct * lw) / 100)
-              const reset = l.resetsAt ? until(l.resetsAt, Date.now()) : ''
+            v.limits.map((l) => {
+              const pct = Math.max(0, Math.min(100, l.percentUsed));
+              const lw = Math.max(6, cols - 16);
+              const filled = Math.round((pct * lw) / 100);
+              const reset = l.resetsAt ? until(l.resetsAt, Date.now()) : '';
               return (
                 <Text>
                   <Text dimColor>{(LIMIT_LABEL[l.kind] ?? l.kind).padEnd(3)}</Text>
-                  <Text color={hot(pct)}>{'█'.repeat(filled)}</Text><Text dimColor>{'░'.repeat(lw - filled)}</Text>
-                  {' '}{String(Math.round(pct)).padStart(3)}%<Text dimColor>{reset ? ` ↻${reset}` : ''}</Text>
+                  <Text color={hot(pct)}>{'█'.repeat(filled)}</Text>
+                  <Text dimColor>{'░'.repeat(lw - filled)}</Text> {String(Math.round(pct)).padStart(3)}%
+                  <Text dimColor>{reset ? ` ↻${reset}` : ''}</Text>
                 </Text>
-              )
+              );
             })
           )}
         </Box>
@@ -189,14 +291,25 @@ export const register: Register = on => {
 
         {v.attention.length > 0 ? (
           <Box flexDirection="column">
-            <Text><Text bold color="yellow">NEEDS YOU</Text><Text dimColor> ({v.attention.length})</Text></Text>
-            {v.attention.slice(0, 3).map(a => <Text><Text color="yellow">!</Text> {fit(a, cols - 2)}</Text>)}
-            {v.attention.length > 3 && <Text dimColor>  +{v.attention.length - 3} more</Text>}
+            <Text>
+              <Text bold color="yellow">
+                NEEDS YOU
+              </Text>
+              <Text dimColor> ({v.attention.length})</Text>
+            </Text>
+            {v.attention.slice(0, 3).map((a) => (
+              <Text>
+                <Text color="yellow">!</Text> {fit(a, cols - 2)}
+              </Text>
+            ))}
+            {v.attention.length > 3 && <Text dimColor> +{v.attention.length - 3} more</Text>}
           </Box>
         ) : (
           <Text dimColor>✓ nothing needs you</Text>
         )}
-        {v.notes.map(n => <Text dimColor>{fit(`~ ${n}`, cols)}</Text>)}
+        {v.notes.map((n) => (
+          <Text dimColor>{fit(`~ ${n}`, cols)}</Text>
+        ))}
         <Text> </Text>
 
         {projs.length > 0 && (
@@ -204,82 +317,146 @@ export const register: Register = on => {
             {(() => {
               // A bordered table spanning the pane: status icon + ID | P (priority icon) | progress bar + done/total | STATE (activity;
               // the status is the icon). The progress bar is dropped when STATE would get too narrow.
-              const idw = Math.max(2, ...projs.map(p => (p.id || p.name).length))
-              const dw = Math.max(4, ...projs.map(p => `${p.counts.done}/${p.counts.total}`.length))
-              const c1 = 2 + idw
-              const fixed = 5 + 8 + c1 + 1 // five vertical bars, the cells' padding, the ID and P cells
+              const idw = Math.max(2, ...projs.map((p) => (p.id || p.name).length));
+              const dw = Math.max(4, ...projs.map((p) => `${p.counts.done}/${p.counts.total}`.length));
+              const c1 = 2 + idw;
+              const fixed = 5 + 8 + c1 + 1; // five vertical bars, the cells' padding, the ID and P cells
               // the done/total label is drawn inside the bar, centered; below 4 spare cells the bar becomes a plain DONE column
-              let barw = Math.min(12, Math.max(0, cols - fixed - 18))
-              if (barw < dw + 2) barw = 0
-              const c3 = barw || dw
-              const c4 = Math.max(0, cols - fixed - c3)
-              const line = (l: string, m: string, r: string) => <Text dimColor>{l}{'─'.repeat(c1 + 2)}{m}{'─'.repeat(3)}{m}{'─'.repeat(c3 + 2)}{m}{'─'.repeat(c4 + 2)}{r}</Text>
-              const bar = <Text dimColor>│</Text>
+              let barw = Math.min(12, Math.max(0, cols - fixed - 18));
+              if (barw < dw + 2) barw = 0;
+              const c3 = barw || dw;
+              const c4 = Math.max(0, cols - fixed - c3);
+              const line = (l: string, m: string, r: string) => (
+                <Text dimColor>
+                  {l}
+                  {'─'.repeat(c1 + 2)}
+                  {m}
+                  {'─'.repeat(3)}
+                  {m}
+                  {'─'.repeat(c3 + 2)}
+                  {m}
+                  {'─'.repeat(c4 + 2)}
+                  {r}
+                </Text>
+              );
+              const bar = <Text dimColor>│</Text>;
               return (
                 <Box flexDirection="column">
                   {line('┌', '┬', '┐')}
-                  <Text dimColor>{`│ ${'ID'.padEnd(c1)} │ P │ ${(barw >= 8 ? 'PROGRESS' : 'DONE').padStart(Math.floor((c3 + (barw >= 8 ? 8 : 4)) / 2)).padEnd(c3)} │ ${'STATE'.padEnd(c4)} │`}</Text>
+                  <Text
+                    dimColor
+                  >{`│ ${'ID'.padEnd(c1)} │ P │ ${(barw >= 8 ? 'PROGRESS' : 'DONE').padStart(Math.floor((c3 + (barw >= 8 ? 8 : 4)) / 2)).padEnd(c3)} │ ${'STATE'.padEnd(c4)} │`}</Text>
                   {line('├', '┼', '┤')}
-                  {projs.map(p => {
-                    const pc = p.counts
-                    const si = PROJECT_ICON[p.status] ?? { icon: '▸', color: 'gray' }
+                  {projs.map((p) => {
+                    const pc = p.counts;
+                    const si = PROJECT_ICON[p.status] ?? { icon: '▸', color: 'gray' };
                     // priority as an icon: critical ▲ red, high ▲ yellow, low ▽ dim, medium blank
-                    const prio = p.priority === 'critical' ? { icon: '▲', color: 'red' } : p.priority === 'high' ? { icon: '▲', color: 'yellow' } : p.priority === 'low' ? { icon: '▽', color: 'gray' } : { icon: ' ', color: 'gray' }
+                    const prio =
+                      p.priority === 'critical'
+                        ? { icon: '▲', color: 'red' }
+                        : p.priority === 'high'
+                          ? { icon: '▲', color: 'yellow' }
+                          : p.priority === 'low'
+                            ? { icon: '▽', color: 'gray' }
+                            : { icon: ' ', color: 'gray' };
                     const parts = [
                       p.planning !== '' ? `planner · ${p.planning}` : p.status === 'planning' ? 'planner queued' : '',
                       pc.doing + pc.review ? `${pc.doing + pc.review} active` : '',
                       pc.blocked ? `${pc.blocked} blocked` : '',
-                    ].filter(Boolean)
-                    const filled = pc.total > 0 ? Math.round((pc.done / pc.total) * barw) : 0
-                    const label = `${pc.done}/${pc.total}`
-                    const lpad = Math.floor((barw - label.length) / 2)
-                    const cells = (' '.repeat(lpad) + label).padEnd(barw)
+                    ].filter(Boolean);
+                    const filled = pc.total > 0 ? Math.round((pc.done / pc.total) * barw) : 0;
+                    const label = `${pc.done}/${pc.total}`;
+                    const lpad = Math.floor((barw - label.length) / 2);
+                    const cells = (' '.repeat(lpad) + label).padEnd(barw);
                     return (
                       <Text>
-                        {bar} <Text color={si.color}>{si.icon}</Text> {(p.id || p.name).padEnd(idw)} {bar} <Text color={prio.color}>{prio.icon}</Text> {bar} {barw > 0 ? <Text><Text backgroundColor="green" color="black">{cells.slice(0, filled)}</Text><Text backgroundColor="gray" color="white">{cells.slice(filled)}</Text></Text> : label.padStart(dw)} {bar} <Text dimColor>{fit(parts.join(' · '), c4).padEnd(c4)}</Text> {bar}
+                        {bar} <Text color={si.color}>{si.icon}</Text> {(p.id || p.name).padEnd(idw)} {bar}{' '}
+                        <Text color={prio.color}>{prio.icon}</Text> {bar}{' '}
+                        {barw > 0 ? (
+                          <Text>
+                            <Text backgroundColor="green" color="black">
+                              {cells.slice(0, filled)}
+                            </Text>
+                            <Text backgroundColor="gray" color="white">
+                              {cells.slice(filled)}
+                            </Text>
+                          </Text>
+                        ) : (
+                          label.padStart(dw)
+                        )}{' '}
+                        {bar} <Text dimColor>{fit(parts.join(' · '), c4).padEnd(c4)}</Text> {bar}
                       </Text>
-                    )
+                    );
                   })}
                   {line('└', '┴', '┘')}
                 </Box>
-              )
+              );
             })()}
             <Text> </Text>
           </Box>
         )}
         <Text dimColor>{fit(`  ${'STAGE'.padEnd(7)} ${'TASK'.padEnd(namew)}${infow >= 8 ? ' STATE' : ''}`, cols)}</Text>
-        {shown.map(r => {
-          const wide = infow >= 32 && r.stats !== '' && r.status !== 'blocked' && r.status !== 'todo'
-          const info = fit(wide ? `${r.info}${r.info ? ' · ' : ''}${r.stats}` : r.info, infow)
+        {shown.map((r) => {
+          const wide = infow >= 32 && r.stats !== '' && r.status !== 'blocked' && r.status !== 'todo';
+          const info = fit(wide ? `${r.info}${r.info ? ' · ' : ''}${r.stats}` : r.info, infow);
           return (
             <Text>
-              <Text color={COLOR[r.status] ?? 'gray'}>{ICON[r.status] ?? '○'} {r.status.padEnd(7)}</Text>
-              {' '}{fit(r.name, namew).padEnd(namew)}{' '}
-              <Text color={r.status === 'blocked' ? 'red' : undefined} dimColor={r.status !== 'blocked'}>{infow >= 8 ? info : ''}</Text>
+              <Text color={COLOR[r.status] ?? 'gray'}>
+                {ICON[r.status] ?? '○'} {r.status.padEnd(7)}
+              </Text>{' '}
+              {fit(r.name, namew).padEnd(namew)}{' '}
+              <Text color={r.status === 'blocked' ? 'red' : undefined} dimColor={r.status !== 'blocked'}>
+                {infow >= 8 ? info : ''}
+              </Text>
             </Text>
-          )
+          );
         })}
-        {visible.length > shown.length && <Text dimColor>  +{visible.length - shown.length} more waiting</Text>}
+        {visible.length > shown.length && <Text dimColor> +{visible.length - shown.length} more waiting</Text>}
         {!v.showDone && c.done > 0 && (
-          <Text><Text color="green">✓</Text> <Text dimColor>{fit(`done ${c.done} · took ${age(v.doneSeconds)}`, cols - 2)}</Text></Text>
+          <Text>
+            <Text color="green">✓</Text>{' '}
+            <Text dimColor>{fit(`done ${c.done} · took ${age(v.doneSeconds)}`, cols - 2)}</Text>
+          </Text>
         )}
         <Text> </Text>
 
         {v.totals !== '' && <Text dimColor>{fit(v.totals, cols)}</Text>}
         <Text dimColor>{fit('t = turns, tokens in/out, finished runs only', cols)}</Text>
         <Box>
-          <Button key="pause" hotkey="p" onPress={() => act($, v.paused ? 'resume' : 'pause')}>{v.paused ? 'p resume' : 'p pause'}</Button>
+          <Button key="pause" hotkey="p" onPress={() => act($, v.paused ? 'resume' : 'pause')}>
+            {v.paused ? 'p resume' : 'p pause'}
+          </Button>
           <Text> </Text>
-          <Button key="start" hotkey="s" onPress={() => act($, 'start')}>s start</Button>
+          <Button key="start" hotkey="s" onPress={() => act($, 'start')}>
+            s start
+          </Button>
           <Text> </Text>
-          <Button key="stop" hotkey="x" onPress={() => (v.confirm === 'x' ? act($, 'stop') : update($, view, s => ({ ...s, notice: 'press x again to stop the dispatcher', confirm: 'x' as const })))}>{v.confirm === 'x' ? 'x confirm' : 'x stop'}</Button>
+          <Button
+            key="stop"
+            hotkey="x"
+            onPress={() =>
+              v.confirm === 'x'
+                ? act($, 'stop')
+                : update($, view, (s) => ({
+                    ...s,
+                    notice: 'press x again to stop the dispatcher',
+                    confirm: 'x' as const,
+                  }))
+            }
+          >
+            {v.confirm === 'x' ? 'x confirm' : 'x stop'}
+          </Button>
           <Text> </Text>
-          <Button key="done" hotkey="d" onPress={() => update($, view, s => ({ ...s, showDone: !s.showDone }))}>d done</Button>
+          <Button key="done" hotkey="d" onPress={() => update($, view, (s) => ({ ...s, showDone: !s.showDone }))}>
+            d done
+          </Button>
         </Box>
 
         {v.logTail.length > 0 && <Text> </Text>}
-        {v.logTail.slice(-4).map(l => <Text dimColor>{fit(l.replace(/^\[\d{4}-/, '['), cols)}</Text>)}
+        {v.logTail.slice(-4).map((l) => (
+          <Text dimColor>{fit(l.replace(/^\[\d{4}-/, '['), cols)}</Text>
+        ))}
       </Box>
-    )
-  })
-}
+    );
+  });
+};

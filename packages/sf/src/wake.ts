@@ -7,10 +7,10 @@ export const agentExits = new EventEmitter();
 export type SleepOptions = {
   beat: () => void;
   shouldWake: () => boolean;
-  stepMs?: number;          // safety-net interval: heartbeat + shouldWake (orphaned agents, other containers)
-  watch?: string[];         // files/folders whose change wakes the sleep (stop file, config, record folders)
+  stepMs?: number; // safety-net interval: heartbeat + shouldWake (orphaned agents, other containers)
+  watch?: string[]; // files/folders whose change wakes the sleep (stop file, config, record folders)
   debounceMs?: number;
-  watchers?: boolean;       // false simulates a filesystem without events
+  watchers?: boolean; // false simulates a filesystem without events
 };
 
 // The dispatcher's sleep between passes: ends at `end`, or earlier on a watched change, an agent exit
@@ -27,29 +27,49 @@ export async function sleepUntil(
   try {
     return await new Promise<boolean>((resolve) => {
       let done = false;
-      const finish = (woke: boolean) => { if (!done) { done = true; resolve(woke); } };
-      const check = () => { try { if (shouldWake()) finish(true); } catch { /* checked again at the next step */ } };
+      const finish = (woke: boolean) => {
+        if (!done) {
+          done = true;
+          resolve(woke);
+        }
+      };
+      const check = () => {
+        try {
+          if (shouldWake()) finish(true);
+        } catch {
+          /* checked again at the next step */
+        }
+      };
 
       const deadline = setTimeout(() => finish(false), Math.max(0, end - Date.now()));
       cleanup.push(() => clearTimeout(deadline));
 
-      const safety = setInterval(() => { beat(); check(); }, stepMs);
+      const safety = setInterval(() => {
+        beat();
+        check();
+      }, stepMs);
       cleanup.push(() => clearInterval(safety));
 
       let debounce: NodeJS.Timeout | undefined;
-      const onEvent = () => { clearTimeout(debounce); debounce = setTimeout(check, debounceMs); };
+      const onEvent = () => {
+        clearTimeout(debounce);
+        debounce = setTimeout(check, debounceMs);
+      };
       cleanup.push(() => clearTimeout(debounce));
 
       agentExits.on('exit', onEvent);
       cleanup.push(() => agentExits.off('exit', onEvent));
 
-      if (watchers) for (const p of watch) {
-        try {
-          const w = fs.watch(p, onEvent);
-          w.on('error', () => {});   // degrade to the safety net
-          cleanup.push(() => w.close());
-        } catch { /* missing path or no inotify: the safety net covers it */ }
-      }
+      if (watchers)
+        for (const p of watch) {
+          try {
+            const w = fs.watch(p, onEvent);
+            w.on('error', () => {}); // degrade to the safety net
+            cleanup.push(() => w.close());
+          } catch {
+            /* missing path or no inotify: the safety net covers it */
+          }
+        }
     });
   } finally {
     for (const c of cleanup) c();

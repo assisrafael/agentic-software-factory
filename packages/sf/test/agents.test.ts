@@ -22,13 +22,15 @@ test('worktreePlan: branch prefix and worktree dir from config', () => {
   const p = worktreePlan('/repo', c, 'SF-0001-x');
   assert.equal(p.branch, `${c.git.branch_prefix}SF-0001-x`);
   assert.equal(p.wt, path.resolve('/repo', c.git.worktree_dir, 'SF-0001-x'));
-  c.git.branch_prefix = 'feat/'; c.git.worktree_dir = '/abs/wt';
+  c.git.branch_prefix = 'feat/';
+  c.git.worktree_dir = '/abs/wt';
   assert.deepEqual(worktreePlan('/repo', c, 'a'), { branch: 'feat/a', wt: '/abs/wt/a' });
 });
 
 test('builderExitDecision: retry only transient/crash failures with retries left', () => {
   const c = cfg();
-  c.recovery.enabled = true; c.recovery.max_retries = 2;
+  c.recovery.enabled = true;
+  c.recovery.max_retries = 2;
   assert.equal(builderExitDecision({ kind: 'transient', message: '' }, c, task({})), 'retry');
   assert.equal(builderExitDecision({ kind: 'crash', message: '' }, c, task({ retries: 1 })), 'retry');
   assert.equal(builderExitDecision({ kind: 'crash', message: '' }, c, task({ retries: 2 })), 'blocked');
@@ -69,13 +71,16 @@ test('reviewPrompt: round number and check mode', () => {
 test('incoming + resolverPrompt against a temp git repo', () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-agents-repo-'));
   git(repo, 'init', '-q', '-b', 'main');
-  git(repo, 'config', 'user.email', 't@example.com'); git(repo, 'config', 'user.name', 'Tester');
+  git(repo, 'config', 'user.email', 't@example.com');
+  git(repo, 'config', 'user.name', 'Tester');
   git(repo, 'config', 'commit.gpgsign', 'false');
   fs.writeFileSync(path.join(repo, 'a.txt'), '1\n');
-  git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'init');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'init');
   git(repo, 'checkout', '-q', '-b', 'task/x');
   fs.writeFileSync(path.join(repo, 'b.txt'), 'b\n');
-  git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'task work');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'task work');
   git(repo, 'checkout', '-q', 'main');
   fs.writeFileSync(path.join(repo, 'a.txt'), '2\n');
   git(repo, 'commit', '-q', '-am', 'landed on main');

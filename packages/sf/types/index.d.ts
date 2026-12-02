@@ -1,4 +1,4 @@
-// What `node src/view.mjs json` prints (src/view.mjs buildView), plus the
+// What `node src/view.ts json` prints (src/view.ts buildView), plus the
 // pane's own transient state.
 export type ViewRow = {
   name: string
@@ -18,7 +18,7 @@ export type ViewRow = {
   workSeconds: number
 }
 
-/** What `node src/view.mjs task <name>` and `project <id or name>` print (src/view.mjs taskDetail, projectDetail). */
+/** What `node src/view.ts task <name>` and `project <id or name>` print (src/view.ts taskDetail, projectDetail). */
 export type DetailView =
   | {
       kind: 'task' | 'project'

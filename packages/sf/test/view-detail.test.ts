@@ -7,22 +7,42 @@ import { execFileSync } from 'node:child_process';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-vd-'));
 const control = path.join(root, 'control');
-const w = (rel: string, text: string) => { const f = path.join(control, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
+const w = (rel: string, text: string) => {
+  const f = path.join(control, rel);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, text);
+  return f;
+};
 w('config.yml', '');
 w('projects/alpha/project.md', '---\nid: AL\nstatus: active\npriority: high\n---\n# Alpha project\n\n## Goal\nShip.\n');
-w('projects/alpha/tasks/AL-0001-first.md', '---\nstatus: todo\ndepends_on: [AL-0002, X-0001]\nnote: bad\x01value\x1b[31m\n---\n\n# First task\n\n## Goal\nDo it.\n\ttabbed\x07\n');
+w(
+  'projects/alpha/tasks/AL-0001-first.md',
+  '---\nstatus: todo\ndepends_on: [AL-0002, X-0001]\nnote: bad\x01value\x1b[31m\n---\n\n# First task\n\n## Goal\nDo it.\n\ttabbed\x07\n',
+);
 w('projects/alpha/tasks/AL-0002-second.md', '---\nstatus: done\n---\n\n# Second task\n');
 w('projects/alpha/tasks/AL-0010-tenth.md', '---\nstatus: todo\n---\n\n# Tenth task\n');
 w('projects/alpha/tasks/AL-0011-big.md', `---\nstatus: todo\n---\n\n# Big\n\n${'x'.repeat(300 * 1024)}\n`);
 w('tasks/ADHOC-0001-x.md', '---\nstatus: todo\n---\n\n# Ad hoc\n');
 process.env.FACTORY_CONTROL = control;
-const { taskDetail, projectDetail } = await import('../src/view.mjs');
+const { taskDetail, projectDetail } = await import('../src/view.ts');
 
-const snapshot = () => fs.readdirSync(control, { recursive: true }).map(String).sort().map((f) => { const p = path.join(control, f); return fs.statSync(p).isFile() ? `${f}:${fs.statSync(p).mtimeMs}` : f; }).join('\n');
+const snapshot = () =>
+  fs
+    .readdirSync(control, { recursive: true })
+    .map(String)
+    .sort()
+    .map((f) => {
+      const p = path.join(control, f);
+      return fs.statSync(p).isFile() ? `${f}:${fs.statSync(p).mtimeMs}` : f;
+    })
+    .join('\n');
 
 test('a task by full name', () => {
   const d: any = taskDetail('AL-0002-second');
-  assert.equal(d.kind, 'task'); assert.equal(d.name, 'AL-0002-second'); assert.equal(d.title, 'Second task'); assert.equal(d.project, 'AL');
+  assert.equal(d.kind, 'task');
+  assert.equal(d.name, 'AL-0002-second');
+  assert.equal(d.title, 'Second task');
+  assert.equal(d.project, 'AL');
   assert.deepEqual(d.frontmatter, { status: 'done' });
   assert.equal(d.body.trim(), '# Second task');
   assert.ok(d.updated > 0);
@@ -41,8 +61,15 @@ test('an ad hoc task has an empty project', () => {
 });
 
 test('a project by id and by name', () => {
-  const a: any = projectDetail('AL'); const b: any = projectDetail('alpha');
-  for (const d of [a, b]) { assert.equal(d.kind, 'project'); assert.equal(d.project, 'AL'); assert.equal(d.name, 'alpha'); assert.equal(d.frontmatter.priority, 'high'); assert.ok(d.body.includes('## Goal')); }
+  const a: any = projectDetail('AL');
+  const b: any = projectDetail('alpha');
+  for (const d of [a, b]) {
+    assert.equal(d.kind, 'project');
+    assert.equal(d.project, 'AL');
+    assert.equal(d.name, 'alpha');
+    assert.equal(d.frontmatter.priority, 'high');
+    assert.ok(d.body.includes('## Goal'));
+  }
 });
 
 test('unknown name', () => {
@@ -52,7 +79,8 @@ test('unknown name', () => {
 
 test('ambiguous prefix', () => {
   const e = (taskDetail('AL-001') as any).error;
-  assert.match(e, /ambiguous/); assert.ok(e.includes('AL-0010-tenth') && e.includes('AL-0011-big'));
+  assert.match(e, /ambiguous/);
+  assert.ok(e.includes('AL-0010-tenth') && e.includes('AL-0011-big'));
 });
 
 test('path traversal and non-plain names are refused', () => {
@@ -76,8 +104,9 @@ test('control characters are stripped from values and body', () => {
 
 test('the CLI prints JSON, exits 0 on errors and writes nothing', () => {
   const before = snapshot();
-  const view = path.join(import.meta.dirname, '../src/view.mjs');
-  const run = (...a: string[]) => JSON.parse(execFileSync(process.execPath, [view, ...a], { env: process.env, encoding: 'utf8' }));
+  const view = path.join(import.meta.dirname, '../src/view.ts');
+  const run = (...a: string[]) =>
+    JSON.parse(execFileSync(process.execPath, [view, ...a], { env: process.env, encoding: 'utf8' }));
   assert.equal(run('task', 'AL-0002').kind, 'task');
   assert.equal(run('project', 'AL').kind, 'project');
   assert.ok(run('task', '../x').error);

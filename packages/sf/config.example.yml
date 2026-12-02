@@ -42,6 +42,9 @@ scheduler:
   scout_model: null             # null = reviewer.model; scout_effort: null = low
   scout_effort: null
 
+human:
+  check_timeout_seconds: 20      # a human task's `check:` command is stopped after this long and counts as not passed (run at most once a minute per task)
+
 planner:
   model: null                   # project planner model (writes task files from an approved project.md); null = workers.model
   effort: null                  # null = workers.effort

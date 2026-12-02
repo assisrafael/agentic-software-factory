@@ -15,6 +15,8 @@ export const isHuman = (t: Task): boolean =>
     .toLowerCase() === 'human';
 
 const CHECKS = path.join(STATE, 'human-checks.json'); // task name -> epoch ms of its last check run
+// task name -> first line of the output of its last failing check (the sidebar shows it); absent once it passed
+export const CHECK_RESULTS = path.join(STATE, 'human-check-results.json');
 const MIN_INTERVAL_MS = 60e3;
 
 // Only a minimal environment: a check must not see tokens or other secrets the dispatcher was started with.
@@ -63,6 +65,12 @@ export function collectHumanChecks(cfg: Config, say: Say, act: Act): void {
   } catch {
     /* none yet */
   }
+  let results: Record<string, string> = {};
+  try {
+    results = JSON.parse(fs.readFileSync(CHECK_RESULTS, 'utf8'));
+  } catch {
+    /* none yet */
+  }
   const failed: string[] = [];
   for (const t of tasks) {
     if (t.fm.status !== 'todo' || !isHuman(t) || !t.fm.check) continue;
@@ -74,6 +82,8 @@ export function collectHumanChecks(cfg: Config, say: Say, act: Act): void {
     }
     last[t.name] = Date.now();
     const r = runCheck(String(t.fm.check), cfg.human.check_timeout_seconds);
+    if (r.ok) delete results[t.name];
+    else results[t.name] = r.line;
     if (r.ok) {
       say(`${t.name}: check passed -> done`);
       event('done', t.name, { why: 'check passed' });
@@ -85,6 +95,7 @@ export function collectHumanChecks(cfg: Config, say: Say, act: Act): void {
     try {
       fs.mkdirSync(STATE, { recursive: true });
       fs.writeFileSync(CHECKS, JSON.stringify(last));
+      fs.writeFileSync(CHECK_RESULTS, JSON.stringify(results));
     } catch {
       /* ignore */
     }

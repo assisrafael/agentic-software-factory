@@ -180,6 +180,7 @@ var listTasks2 = () => listTasks(ctx);
 import path4 from "node:path";
 var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
 var CHECKS = path4.join(STATE, "human-checks.json");
+var CHECK_RESULTS = path4.join(STATE, "human-check-results.json");
 
 // packages/sf/src/metrics.ts
 var readEvents = () => {

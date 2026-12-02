@@ -1,27 +1,16 @@
 #!/usr/bin/env node
 
 // packages/sf/src/metrics.mjs
-import fs2 from "node:fs";
-import path2 from "node:path";
+import fs3 from "node:fs";
+import path3 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/sf/src/lib.mjs
-import fs from "node:fs";
-import path from "node:path";
+import fs2 from "node:fs";
+import path2 from "node:path";
 import { fileURLToPath } from "node:url";
-var ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-var CONTROL = process.env.FACTORY_CONTROL ? path.resolve(process.env.FACTORY_CONTROL) : fs.existsSync(path.join(process.cwd(), "config.yml")) && fs.existsSync(path.join(process.cwd(), "projects")) ? process.cwd() : fs.existsSync(path.join(ROOT, "..", "factory-control")) ? path.resolve(ROOT, "..", "factory-control") : fs.existsSync(path.join(ROOT, "..", "..", "examples", "factory")) ? path.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
-var TASKS_DIR = path.join(CONTROL, "tasks");
-var PROJECTS_DIR = path.join(CONTROL, "projects");
-var CONFIG_FILE = path.join(CONTROL, "config.yml");
-var STATE = path.join(CONTROL, ".dispatcher");
-var BUILDERS = path.join(STATE, "builders");
-var LOGS = path.join(STATE, "logs");
-var LOCK = path.join(STATE, "lock");
-var BEAT = path.join(STATE, "heartbeat");
-var EVENTS = path.join(STATE, "events.jsonl");
-var ELIGIBLE = path.join(STATE, "eligible.json");
-var METRICS_MD = path.join(STATE, "metrics.md");
+
+// packages/core/src/config/parse.ts
 function stripComment(line) {
   let q = null;
   for (let i = 0; i < line.length; i++) {
@@ -55,7 +44,8 @@ function splitList(s) {
 function parseScalar(v) {
   v = v.trim();
   if (v === "") return null;
-  if (v.startsWith("[") && v.endsWith("]")) return splitList(v.slice(1, -1)).map(parseScalar).filter((x) => x !== null);
+  if (v.startsWith("[") && v.endsWith("]"))
+    return splitList(v.slice(1, -1)).map(parseScalar).filter((x) => x !== null);
   if (v.startsWith('"') && v.endsWith('"') || v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1);
   if (v === "true") return true;
   if (v === "false") return false;
@@ -63,9 +53,11 @@ function parseScalar(v) {
   if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
   return v;
 }
-var PRIORITIES = ["low", "medium", "high", "critical"];
+
+// packages/core/src/tasks/frontmatter.ts
+var FM = /^---\n([\s\S]*?)\n---/;
 function parseFrontmatter(text) {
-  const m = text.match(/^---\n([\s\S]*?)\n---/);
+  const m = text.match(FM);
   const fm = {};
   if (m) {
     for (const l of m[1].split("\n")) {
@@ -75,15 +67,29 @@ function parseFrontmatter(text) {
   }
   return fm;
 }
-function listProjects() {
-  if (!fs.existsSync(PROJECTS_DIR)) return [];
+
+// packages/core/src/tasks/files.ts
+import fs from "node:fs";
+import path from "node:path";
+
+// packages/core/src/tasks/types.ts
+var PRIORITIES = ["low", "medium", "high", "critical"];
+
+// packages/core/src/tasks/files.ts
+var projectsDir = (ctx2) => path.join(ctx2.control, "projects");
+var tasksDir = (ctx2) => path.join(ctx2.control, "tasks");
+var mdFiles = (dir) => fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
+function listProjects(ctx2) {
+  const root = projectsDir(ctx2);
+  if (!fs.existsSync(root)) return [];
   const out = [];
-  for (const d of fs.readdirSync(PROJECTS_DIR).sort()) {
-    const dir = path.join(PROJECTS_DIR, d);
+  for (const d of fs.readdirSync(root).sort()) {
+    const dir = path.join(root, d);
     const file = path.join(dir, "project.md");
     if (!fs.existsSync(file)) continue;
     const text = fs.readFileSync(file, "utf8");
     const fm = parseFrontmatter(text);
+    const priority = String(fm.priority);
     out.push({
       name: d,
       dir,
@@ -91,33 +97,55 @@ function listProjects() {
       fm,
       id: String(fm.id ?? ""),
       status: String(fm.status ?? "active"),
-      priority: PRIORITIES.includes(String(fm.priority)) ? String(fm.priority) : "medium",
+      priority: PRIORITIES.includes(priority) ? priority : "medium",
       title: (text.match(/^# (.+)$/m) || [])[1] || d
     });
   }
   return out;
 }
-function listTasks() {
-  const tasks = [];
-  for (const p of listProjects()) {
-    const dir = path.join(p.dir, "tasks");
-    if (!fs.existsSync(dir)) continue;
-    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".md")).sort()) tasks.push(readTask(path.join(dir, f), p));
-  }
-  if (fs.existsSync(TASKS_DIR)) for (const f of fs.readdirSync(TASKS_DIR).filter((x) => x.endsWith(".md")).sort()) tasks.push(readTask(path.join(TASKS_DIR, f), null));
-  return tasks;
-}
 function readTask(full, project = null) {
   const text = fs.readFileSync(full, "utf8");
   const file = path.basename(full);
-  const title = (text.match(/^# (.+)$/m) || [])[1] || file;
-  return { name: file.replace(/\.md$/, ""), file: full, fm: parseFrontmatter(text), title, project };
+  return {
+    name: file.replace(/\.md$/, ""),
+    file: full,
+    fm: parseFrontmatter(text),
+    title: (text.match(/^# (.+)$/m) || [])[1] || file,
+    project
+  };
 }
+function listTasks(ctx2) {
+  const tasks = [];
+  for (const p of listProjects(ctx2)) {
+    const dir = path.join(p.dir, "tasks");
+    for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), p));
+  }
+  const adhoc = tasksDir(ctx2);
+  for (const f of mdFiles(adhoc)) tasks.push(readTask(path.join(adhoc, f), null));
+  return tasks;
+}
+
+// packages/sf/src/lib.mjs
+var ROOT = path2.resolve(path2.dirname(fileURLToPath(import.meta.url)), "..");
+var CONTROL = process.env.FACTORY_CONTROL ? path2.resolve(process.env.FACTORY_CONTROL) : fs2.existsSync(path2.join(process.cwd(), "config.yml")) && fs2.existsSync(path2.join(process.cwd(), "projects")) ? process.cwd() : fs2.existsSync(path2.join(ROOT, "..", "factory-control")) ? path2.resolve(ROOT, "..", "factory-control") : fs2.existsSync(path2.join(ROOT, "..", "..", "examples", "factory")) ? path2.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
+var TASKS_DIR = path2.join(CONTROL, "tasks");
+var PROJECTS_DIR = path2.join(CONTROL, "projects");
+var CONFIG_FILE = path2.join(CONTROL, "config.yml");
+var STATE = path2.join(CONTROL, ".dispatcher");
+var BUILDERS = path2.join(STATE, "builders");
+var LOGS = path2.join(STATE, "logs");
+var LOCK = path2.join(STATE, "lock");
+var BEAT = path2.join(STATE, "heartbeat");
+var EVENTS = path2.join(STATE, "events.jsonl");
+var ELIGIBLE = path2.join(STATE, "eligible.json");
+var METRICS_MD = path2.join(STATE, "metrics.md");
+var ctx = { control: CONTROL };
+var listTasks2 = () => listTasks(ctx);
 
 // packages/sf/src/metrics.mjs
 var readEvents = () => {
   try {
-    return fs2.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    return fs3.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   } catch {
     return [];
   }
@@ -135,7 +163,7 @@ var sum = (a) => a.reduce((x, y) => x + (y || 0), 0);
 var avg = (a) => a.length ? sum(a) / a.length : null;
 function compute() {
   const events = readEvents();
-  const all_ = listTasks();
+  const all_ = listTasks2();
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
   const projectOf = new Map(all_.map((t) => [t.name, t.project ? t.project.id : "-"]));
   const names = [.../* @__PURE__ */ new Set([...status.keys(), ...events.map((e) => e.task)])].sort();
@@ -250,10 +278,10 @@ function renderTsv({ rows }) {
 }
 function writeMetricsFile() {
   try {
-    fs2.mkdirSync(STATE, { recursive: true });
+    fs3.mkdirSync(STATE, { recursive: true });
     const data = compute();
-    fs2.writeFileSync(METRICS_MD, render(data));
-    fs2.writeFileSync(path2.join(STATE, "metrics.tsv"), renderTsv(data));
+    fs3.writeFileSync(METRICS_MD, render(data));
+    fs3.writeFileSync(path3.join(STATE, "metrics.tsv"), renderTsv(data));
   } catch {
   }
 }

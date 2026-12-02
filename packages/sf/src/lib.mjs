@@ -5,7 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadConfig as coreLoadConfig, stripComment, parseScalar } from '@software-factory/core';
+import {
+  loadConfig as coreLoadConfig, listProjects as coreListProjects, listTasks as coreListTasks, findTask as coreFindTask,
+  setFields as coreSetFields, appendLog as coreAppendLog,
+} from '@software-factory/core';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // The factory has three parts: this definition (rules, config, engine), a control folder
@@ -60,103 +63,23 @@ export function markEligible(name) {
 
 // ---------------------------------------------------------------- task files
 
-export const ts = () => {
-  const d = new Date(); const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-};
+export { ts, PRIORITIES, PROJECT_STATUSES, fmtValue, runnable, priorityOf, depRefs, resolveDep, readTask } from '@software-factory/core';
 
-export const PRIORITIES = ['low', 'medium', 'high', 'critical'];   // ascending: critical is picked first
-export const PROJECT_STATUSES = ['draft', 'planning', 'active', 'paused', 'done', 'cancelled'];
-
-function parseFrontmatter(text) {
-  const m = text.match(/^---\n([\s\S]*?)\n---/);
-  const fm = {};
-  if (m) {
-    for (const l of m[1].split('\n')) {
-      const kv = stripComment(l).match(/^([A-Za-z0-9_]+):\s*(.*)$/);
-      if (kv) fm[kv[1]] = parseScalar(kv[2]);
-    }
-  }
-  return fm;
-}
-
-// Projects: projects/<name>/project.md with `id` (2-6 capital letters), `status`, `priority`.
-export function listProjects() {
-  if (!fs.existsSync(PROJECTS_DIR)) return [];
-  const out = [];
-  for (const d of fs.readdirSync(PROJECTS_DIR).sort()) {
-    const dir = path.join(PROJECTS_DIR, d); const file = path.join(dir, 'project.md');
-    if (!fs.existsSync(file)) continue;
-    const text = fs.readFileSync(file, 'utf8');
-    const fm = parseFrontmatter(text);
-    out.push({
-      name: d, dir, file, fm, id: String(fm.id ?? ''), status: String(fm.status ?? 'active'),
-      priority: PRIORITIES.includes(String(fm.priority)) ? String(fm.priority) : 'medium',
-      title: (text.match(/^# (.+)$/m) || [])[1] || d,
-    });
-  }
-  return out;
-}
-
-// Every task: those of each project (t.project = the project), then the ad hoc ones (t.project = null).
-export function listTasks() {
-  const tasks = [];
-  for (const p of listProjects()) {
-    const dir = path.join(p.dir, 'tasks');
-    if (!fs.existsSync(dir)) continue;
-    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.md')).sort()) tasks.push(readTask(path.join(dir, f), p));
-  }
-  if (fs.existsSync(TASKS_DIR)) for (const f of fs.readdirSync(TASKS_DIR).filter((x) => x.endsWith('.md')).sort()) tasks.push(readTask(path.join(TASKS_DIR, f), null));
-  return tasks;
-}
-
-export function readTask(full, project = null) {
-  const text = fs.readFileSync(full, 'utf8');
-  const file = path.basename(full);
-  const title = (text.match(/^# (.+)$/m) || [])[1] || file;
-  return { name: file.replace(/\.md$/, ''), file: full, fm: parseFrontmatter(text), title, project };
-}
-
-// New agents (builders, scouts, reviewers, resolvers, merges) start only for tasks of an active project, or ad hoc ones.
-export const runnable = (t) => !t.project || t.project.status === 'active';
-// The priority a task is scheduled with: its project's, or its own `priority:` when ad hoc (default medium).
-export const priorityOf = (t) => {
-  const i = PRIORITIES.indexOf(t.project ? t.project.priority : String(t.fm.priority ?? 'medium'));
-  return i === -1 ? PRIORITIES.indexOf('medium') : i;
-};
-// depends_on entries name a task by its full name or by its id alone (TODO-0001).
-export const depRefs = (t) => (Array.isArray(t.fm.depends_on) ? t.fm.depends_on : t.fm.depends_on ? [t.fm.depends_on] : []).map(String);
-export const resolveDep = (tasks, ref) => tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`)) ?? null;
-export const findTask = (ref) => resolveDep(listTasks(), String(ref).replace(/\.md$/, ''));
-
-export const fmtValue = (v) => (Array.isArray(v) ? `[${v.join(', ')}]` : String(v));
+// The factory folder is passed to core explicitly; these keep the engine's call signatures.
+const ctx = { control: CONTROL };
+export const listProjects = () => coreListProjects(ctx);
+export const listTasks = () => coreListTasks(ctx);
+export const findTask = (ref) => coreFindTask(ctx, ref);
 
 export function setFields(file, fields) {
-  let text = fs.readFileSync(file, 'utf8');
-  const m = text.match(/^---\n([\s\S]*?)\n---/);
-  if (!m) throw new Error(`no frontmatter in ${file}`);
-  let block = m[1];
-  const before = (block.match(/^status:\s*(.*)$/m) || [])[1];
-  if (fields.status && fields.status !== before && path.basename(file) !== 'project.md') event('status', path.basename(file, '.md'), { from: before ?? null, to: fields.status });
-  for (const [k, v] of Object.entries(fields)) {
-    if (v === null || v === undefined) continue;
-    const re = new RegExp(`^${k}:.*$`, 'm');
-    block = re.test(block) ? block.replace(re, () => `${k}: ${fmtValue(v)}`) : `${block}\n${k}: ${fmtValue(v)}`;
+  if (fields.status && path.basename(file) !== 'project.md') {
+    const before = (fs.readFileSync(file, 'utf8').match(/^status:\s*(.*)$/m) || [])[1];
+    if (fields.status !== before) event('status', path.basename(file, '.md'), { from: before ?? null, to: fields.status });
   }
-  text = `---\n${block}\n---` + text.slice(m[0].length);
-  fs.writeFileSync(file, text);
+  coreSetFields(file, fields);
 }
 
-export function appendLog(file, msg) {
-  const text = fs.readFileSync(file, 'utf8');
-  const line = `- ${ts()} ${msg}`;
-  const idx = text.indexOf('\n## Log');
-  if (idx === -1) { fs.writeFileSync(file, `${text.replace(/\s+$/, '')}\n\n## Log\n\n${line}\n`); return; }
-  const next = text.indexOf('\n## ', idx + 1);
-  const end = next === -1 ? text.length : next;
-  const section = text.slice(idx, end).replace(/\s+$/, '');
-  fs.writeFileSync(file, `${text.slice(0, idx)}${section}\n${line}\n${text.slice(end)}`);
-}
+export const appendLog = coreAppendLog;
 
 // ---------------------------------------------------------------- git
 

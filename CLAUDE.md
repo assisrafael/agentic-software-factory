@@ -2,6 +2,15 @@
 
 This repository is the workspace root: the `sf` plugin (`packages/sf/`), the sample factory (`examples/factory/`) and the factory's own improvement project. Its main checkout is **shared with the dispatcher**, which rewrites tracked task files under `examples/factory/` and fast-forwards `main` after it merges PRs. People merge PRs on GitHub at any time. Treat `origin/main` as a moving target.
 
+## Keep knowledge in the repo
+
+This repo must stay portable: everything an agent needs to work here lives in it.
+
+- **Do not store repo-related knowledge outside the repo.** No auto-memory files (`~/.claude/projects/*/memory/`), user-level settings, notes in a home folder or any other machine-local place for anything tied to this repo: its rules, conventions, workflows, gotchas, project status, decisions or user preferences about how to work here. Put it in `CLAUDE.md` (rules and gotchas), the package READMEs (how things work), or the relevant `project.md` (decisions and plan).
+- **If a memory tool or a skill asks you to save something that belongs to this repo,** write it into the repo instead, and say where.
+- **A problem in a tool or repo outside this one** (for example claude-box) is reported as an issue in that repo, with a short pointer here only if a workaround is needed meanwhile.
+- **What may stay machine-local:** installation state (`claude plugin marketplace add` and `install`), credentials and settings that are personal to one machine. Document how to set them up in the README instead of relying on them.
+
 ## Git rules for the main checkout
 
 - **Fetch before you commit or push.** Run `git fetch origin` and look at `git log HEAD..origin/main`. If origin is ahead, say so before doing anything else.

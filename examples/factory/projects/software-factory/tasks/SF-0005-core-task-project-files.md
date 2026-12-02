@@ -1,10 +1,10 @@
 ---
-status: review
+status: done
 repo: /root/workspace
 depends_on: [SF-0004]
 touches: [packages/core/src/, packages/sf/src/lib.mjs]
 started: 2026-12-02 10:37
-updated: 2026-12-02 10:39
+updated: 2026-12-02 10:42
 pr: https://github.com/assisrafael/agentic-software-factory/pull/7
 branch: task/SF-0005-core-task-project-files
 worktree: /root/.worktrees/SF-0005-core-task-project-files
@@ -33,6 +33,9 @@ Move the frontmatter parser and writer, `listProjects`, `listTasks`, `readTask`,
 - 2026-12-02 10:38 dispatcher started reviewer for 61854a0
 - 2026-12-02 10:39 review approved (round 1), waiting for your merge
 - 2026-12-02 10:39 PR https://github.com/assisrafael/agentic-software-factory/pull/7 labeled approved
+- 2026-12-02 10:42 PR merged, but the local base branch could not be updated: Command failed: git -C /root/workspace merge --ff-only origin/main
+- 2026-12-02 10:42 done: PR merged
+- 2026-12-02 10:42 removed worktree /root/.worktrees/SF-0005-core-task-project-files
 
 ## Review
 

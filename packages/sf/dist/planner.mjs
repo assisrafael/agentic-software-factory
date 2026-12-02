@@ -158,7 +158,8 @@ var listProjects2 = () => listProjects(ctx);
 function setFields2(file, fields) {
   if (fields.status && path2.basename(file) !== "project.md") {
     const before = (fs3.readFileSync(file, "utf8").match(/^status:\s*(.*)$/m) || [])[1];
-    if (fields.status !== before) event("status", path2.basename(file, ".md"), { from: before ?? null, to: fields.status });
+    if (fields.status !== before)
+      event("status", path2.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
   setFields(file, fields);
 }
@@ -202,7 +203,19 @@ import { EventEmitter } from "node:events";
 var agentExits = new EventEmitter();
 
 // packages/sf/src/agents/run.ts
-function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }) {
+function spawnClaude({
+  kind,
+  name,
+  cwd,
+  prompt,
+  cfg,
+  model,
+  effort,
+  addDirs,
+  logName,
+  meta = {},
+  onError
+}) {
   fs4.mkdirSync(path3.join(STATE, kind), { recursive: true });
   fs4.mkdirSync(LOGS, { recursive: true });
   const logPath = path3.join(LOGS, logName);
@@ -211,7 +224,8 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
   const out = fs4.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   for (const d of addDirs) args.push("--add-dir", d);
-  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length) args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
+  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
+    args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
   if (model) args.push("--model", String(model));
   if (effort) args.push("--effort", String(effort));
   const child = spawn(cfg.workers.claude_command, args, { cwd, detached: true, stdio: ["pipe", out, err] });
@@ -224,7 +238,10 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
   });
   child.stdin?.end(prompt);
   child.unref();
-  fs4.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
+  fs4.writeFileSync(
+    recordFile(kind, name),
+    JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta })
+  );
   return logPath;
 }
 function readUsage(outPath) {
@@ -255,7 +272,11 @@ function endRun(kind, name, rec, extra = {}) {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
   else if (rec.out) keepFailedOutput(rec.out);
-  event(`${kind.replace(/s$/, "")}_finished`, name, { wall_ms: Math.max(0, Math.round(ended - rec.started)), ...rec.out ? { usage: readUsage(rec.out) } : {}, ...extra });
+  event(`${kind.replace(/s$/, "")}_finished`, name, {
+    wall_ms: Math.max(0, Math.round(ended - rec.started)),
+    ...rec.out ? { usage: readUsage(rec.out) } : {},
+    ...extra
+  });
   removeRecord(kind, name);
 }
 function keepFailedOutput(outPath) {
@@ -284,7 +305,8 @@ function classifyRun(outPath) {
   const msg = String(o.result ?? "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 200);
   if (!o.is_error) return { kind: "ok", message: msg };
   if (LIMIT_RE.test(msg)) return { kind: "limit", message: msg };
-  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg)) return { kind: "transient", message: msg || String(o.terminal_reason) };
+  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg))
+    return { kind: "transient", message: msg || String(o.terminal_reason) };
   return { kind: "error", message: msg };
 }
 function readLimit(outPath) {
@@ -348,7 +370,12 @@ var plannersReady = () => listRecords(KIND).some((n) => {
   const r = readRecord(KIND, n);
   return r && !isAlive(r.pid);
 });
-var SHARED_FILES = ["package.json", "the lockfile (pnpm-lock.yaml, package-lock.json, yarn.lock)", "shared type or index files (types.ts, index.ts, barrel files)", "the app shell (main entry, router, root layout)"];
+var SHARED_FILES = [
+  "package.json",
+  "the lockfile (pnpm-lock.yaml, package-lock.json, yarn.lock)",
+  "shared type or index files (types.ts, index.ts, barrel files)",
+  "the app shell (main entry, router, root layout)"
+];
 var SHARED_FILES_RULE = `every task that edits one of these files MUST list it in \`touches\`: ${SHARED_FILES.join("; ")}. Without \`touches\` the dispatcher cannot tell that tasks collide and they merge-conflict.`;
 function history(p, line) {
   let text = fs5.readFileSync(p.file, "utf8").replace(/\s*$/, "\n");
@@ -387,7 +414,11 @@ function plannerPrompt(p, existing) {
   ].join("\n");
 }
 var plannerRepos = (p, exists = fs5.existsSync) => [].concat(p.fm.repos ?? []).map(String).filter((r) => r.startsWith("/") && exists(r));
-var plannerAddDirs = (p, exists) => [ROOT, CONTROL, ...plannerRepos(p, exists)];
+var plannerAddDirs = (p, exists) => [
+  ROOT,
+  CONTROL,
+  ...plannerRepos(p, exists)
+];
 var badTaskFiles = (p, fresh, statusOf) => fresh.filter((f) => !TASK_RE(p.id).test(f) || statusOf(f) !== "todo");
 function startPlanner(p, cfg) {
   fs5.mkdirSync(tasksDir2(p), { recursive: true });
@@ -401,7 +432,10 @@ function startPlanner(p, cfg) {
     cfg,
     model: cfg.planner.model ?? cfg.workers.model,
     effort: cfg.planner.effort ?? cfg.workers.effort,
-    prompt: plannerPrompt(p, before.map((f) => f.replace(/\.md$/, ""))),
+    prompt: plannerPrompt(
+      p,
+      before.map((f) => f.replace(/\.md$/, ""))
+    ),
     addDirs: plannerAddDirs(p),
     logName: `${p.name}.planner.log`,
     meta: { before },
@@ -455,7 +489,10 @@ function collectPlanners(cfg, say, act) {
     say(`${name}: planner wrote ${fresh.length} task(s) -> paused for your review`);
     act(() => {
       setFields2(p.file, p.fm.change ? { status: "paused", change: "" } : { status: "paused" });
-      history(p, `planner wrote ${fresh.length} task(s) (${fresh[0].replace(/\.md$/, "")} .. ${fresh[fresh.length - 1].replace(/\.md$/, "")}); project paused: inspect the tasks, then \`project resume ${p.id}\``);
+      history(
+        p,
+        `planner wrote ${fresh.length} task(s) (${fresh[0].replace(/\.md$/, "")} .. ${fresh[fresh.length - 1].replace(/\.md$/, "")}); project paused: inspect the tasks, then \`project resume ${p.id}\``
+      );
     });
   }
 }

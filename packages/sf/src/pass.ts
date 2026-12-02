@@ -6,7 +6,23 @@ import { execFileSync } from 'node:child_process';
 import type { Config } from '@software-factory/core';
 import type { Act, Say } from './lib.ts';
 import {
-  agentBudget, ts, listTasks, setFields, appendLog, git, gitOk, baseBranch, syncBaseFromRemote, runnable, priorityOf, depRefs, resolveDep, readRecord, finish, event, markEligible,
+  agentBudget,
+  ts,
+  listTasks,
+  setFields,
+  appendLog,
+  git,
+  gitOk,
+  baseBranch,
+  syncBaseFromRemote,
+  runnable,
+  priorityOf,
+  depRefs,
+  resolveDep,
+  readRecord,
+  finish,
+  event,
+  markEligible,
 } from './lib.ts';
 import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
 import { collectReviews, startReviews } from './agents/reviewer.ts';
@@ -14,6 +30,7 @@ import { collectResolvers } from './agents/resolver.ts';
 import { collectFeedback } from './feedback.ts';
 import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.ts';
 import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
+import { isHuman, collectHumanChecks } from './human.ts';
 import { mergeApproved } from './merge.ts';
 import { inflightFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
@@ -23,8 +40,12 @@ const errMessage = (e: unknown): string => (e instanceof Error ? e.message : Str
 
 export function pass(cfg: Config, dry: boolean): string[] {
   const report: string[] = [...(cfg.warnings || [])];
-  const say: Say = (s) => { report.push(s); };
-  const act: Act = (fn) => { if (!dry) fn(); };
+  const say: Say = (s) => {
+    report.push(s);
+  };
+  const act: Act = (fn) => {
+    if (!dry) fn();
+  };
   act.dry = dry;
   let tasks = listTasks();
 
@@ -38,7 +59,14 @@ export function pass(cfg: Config, dry: boolean): string[] {
     if (t.fm.status !== 'review') continue;
     if (t.fm.pr) {
       let state = null;
-      try { state = execFileSync('gh', ['pr', 'view', String(t.fm.pr), '--json', 'state', '-q', '.state'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* gh unavailable */ }
+      try {
+        state = execFileSync('gh', ['pr', 'view', String(t.fm.pr), '--json', 'state', '-q', '.state'], {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }).trim();
+      } catch {
+        /* gh unavailable */
+      }
       if (state === 'MERGED') {
         say(`${t.name}: PR merged -> done`);
         act(() => {
@@ -46,22 +74,34 @@ export function pass(cfg: Config, dry: boolean): string[] {
           if (err) appendLog(t.file, `PR merged, but the local base branch could not be updated: ${err}`);
           finish(t, cfg, 'PR merged');
         });
+      } else if (state === 'CLOSED') {
+        say(`${t.name}: PR closed unmerged -> blocked`);
+        act(() => {
+          setFields(t.file, { status: 'blocked', updated: ts() });
+          appendLog(t.file, 'PR closed without merging');
+        });
       }
-      else if (state === 'CLOSED') { say(`${t.name}: PR closed unmerged -> blocked`); act(() => { setFields(t.file, { status: 'blocked', updated: ts() }); appendLog(t.file, 'PR closed without merging'); }); }
       continue;
     }
-    const repo = t.fm.repo as string | undefined; const branch = t.fm.branch as string | undefined;
+    const repo = t.fm.repo as string | undefined;
+    const branch = t.fm.branch as string | undefined;
     if (!repo || !branch || !fs.existsSync(repo)) continue;
     const base = baseBranch(repo, cfg);
     if (!gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) {
       say(`${t.name}: branch ${branch} is gone -> blocked`);
-      act(() => { setFields(t.file, { status: 'blocked', updated: ts() }); appendLog(t.file, `branch ${branch} no longer exists and was not recorded as merged`); });
+      act(() => {
+        setFields(t.file, { status: 'blocked', updated: ts() });
+        appendLog(t.file, `branch ${branch} no longer exists and was not recorded as merged`);
+      });
       continue;
     }
     const tip = git(repo, 'rev-parse', branch);
     if (tip === t.fm.base_sha) {
       say(`${t.name}: branch has no commits -> blocked`);
-      act(() => { setFields(t.file, { status: 'blocked', updated: ts() }); appendLog(t.file, 'builder finished but the branch has no commits'); });
+      act(() => {
+        setFields(t.file, { status: 'blocked', updated: ts() });
+        appendLog(t.file, 'builder finished but the branch has no commits');
+      });
     } else if (gitOk(repo, 'merge-base', '--is-ancestor', branch, base)) {
       say(`${t.name}: ${branch} merged into ${base} -> done`);
       act(() => finish(t, cfg, `${branch} merged into ${base}`));
@@ -76,6 +116,9 @@ export function pass(cfg: Config, dry: boolean): string[] {
 
   // 2c'. human feedback on pull requests: reviews and comments become rework
   collectFeedback(cfg, say, act);
+
+  // 2d0. human tasks whose check: passes are done
+  collectHumanChecks(cfg, say, act);
 
   // 2d. scouts that finished: record the files they expect each task to touch
   collectScouts(cfg, say, act);
@@ -99,11 +142,23 @@ export function pass(cfg: Config, dry: boolean): string[] {
 
   // 2f. planners for approved projects (after merges and reviews, before scouts and builders)
   for (const p of planningWaiting()) {
-    if (cfg.dispatcher.paused) { say(`${p.name}: approved, waiting for a planner (dispatcher is paused or held)`); continue; }
-    if (budget.left <= 0) { say(`${p.name}: approved, no free agent slot for the planner`); continue; }
+    if (cfg.dispatcher.paused) {
+      say(`${p.name}: approved, waiting for a planner (dispatcher is paused or held)`);
+      continue;
+    }
+    if (budget.left <= 0) {
+      say(`${p.name}: approved, no free agent slot for the planner`);
+      continue;
+    }
     budget.left--;
     say(`${p.name}: ${dry ? 'would start' : 'starting'} planner`);
-    act(() => { try { startPlanner(p, cfg); } catch (e) { say(`${p.name}: could not start the planner: ${errMessage(e)}`); } });
+    act(() => {
+      try {
+        startPlanner(p, cfg);
+      } catch (e) {
+        say(`${p.name}: could not start the planner: ${errMessage(e)}`);
+      }
+    });
   }
 
   // 3. reviewers for tasks in review whose branch has not been reviewed yet
@@ -119,38 +174,82 @@ export function pass(cfg: Config, dry: boolean): string[] {
   // they go back to todo by themselves once their depends_on no longer names it.
   for (const t of tasks) {
     if (t.fm.status === 'todo') {
-      const gone = depRefs(t).map((d) => resolveDep(tasks, d)).find((d) => d && d.fm.status === 'cancelled');
+      const gone = depRefs(t)
+        .map((d) => resolveDep(tasks, d))
+        .find((d) => d && d.fm.status === 'cancelled');
       if (gone) {
         say(`${t.name}: depends on ${gone.name}, which was cancelled -> blocked`);
-        act(() => { setFields(t.file, { status: 'blocked', blocked_dep: gone.name, updated: ts() }); appendLog(t.file, `blocked: it depends on ${gone.name}, which was cancelled; change depends_on or cancel this task, it resumes by itself once it no longer depends on it`); });
+        act(() => {
+          setFields(t.file, { status: 'blocked', blocked_dep: gone.name, updated: ts() });
+          appendLog(
+            t.file,
+            `blocked: it depends on ${gone.name}, which was cancelled; change depends_on or cancel this task, it resumes by itself once it no longer depends on it`,
+          );
+        });
       }
     } else if (t.fm.status === 'blocked' && t.fm.blocked_dep) {
-      const still = depRefs(t).map((d) => resolveDep(tasks, d)).some((d) => d && d.name === t.fm.blocked_dep);
+      const still = depRefs(t)
+        .map((d) => resolveDep(tasks, d))
+        .some((d) => d && d.name === t.fm.blocked_dep);
       if (!still) {
         say(`${t.name}: no longer depends on ${t.fm.blocked_dep} -> todo`);
-        act(() => { setFields(t.file, { status: 'todo', blocked_dep: '', updated: ts() }); appendLog(t.file, `depends_on no longer names ${t.fm.blocked_dep}; back to todo`); });
+        act(() => {
+          setFields(t.file, { status: 'todo', blocked_dep: '', updated: ts() });
+          appendLog(t.file, `depends_on no longer names ${t.fm.blocked_dep}; back to todo`);
+        });
       }
     }
   }
   tasks = listTasks();
 
   // Highest project priority first (critical > high > medium > low), then the filename order.
-  const order = tasks.map((t, i) => ({ t, i })).sort((a, b) => priorityOf(b.t) - priorityOf(a.t) || a.i - b.i).map((x) => x.t);
+  const order = tasks
+    .map((t, i) => ({ t, i }))
+    .sort((a, b) => priorityOf(b.t) - priorityOf(a.t) || a.i - b.i)
+    .map((x) => x.t);
   for (const t of order) {
     if (t.fm.status !== 'todo') continue;
     const missing = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== 'done');
-    if (missing.length) { waiting.push(`${t.name} (waiting for ${missing.join(', ')})`); continue; }
-    if (!runnable(t)) { say(`${t.name}: ready, but project ${t.project?.name} is ${t.project?.status}`); continue; }
-    if (Number(t.fm.retry_after) > Date.now()) { say(`${t.name}: retry ${t.fm.retries} waits until ${new Date(Number(t.fm.retry_after)).toISOString().slice(11, 16)} UTC`); continue; }
+    if (isHuman(t)) {
+      // a person's step: no agent, no slot, no footprint; it stays todo until closed (wait time starts here)
+      if (!missing.length) act(() => markEligible(t.name));
+      continue;
+    }
+    if (missing.length) {
+      waiting.push(`${t.name} (waiting for ${missing.join(', ')})`);
+      continue;
+    }
+    if (!runnable(t)) {
+      say(`${t.name}: ready, but project ${t.project?.name} is ${t.project?.status}`);
+      continue;
+    }
+    if (Number(t.fm.retry_after) > Date.now()) {
+      say(
+        `${t.name}: retry ${t.fm.retries} waits until ${new Date(Number(t.fm.retry_after)).toISOString().slice(11, 16)} UTC`,
+      );
+      continue;
+    }
     act(() => markEligible(t.name));
-    if (cfg.dispatcher.paused) { say(`${t.name}: eligible, but ${hold ? `${hold.why} holds new agents` : 'dispatcher is paused'}`); continue; }
+    if (cfg.dispatcher.paused) {
+      say(`${t.name}: eligible, but ${hold ? `${hold.why} holds new agents` : 'dispatcher is paused'}`);
+      continue;
+    }
     if (needsScout(t, cfg)) {
-      if (readRecord('scouts', t.name)) { say(`${t.name}: eligible, scout is guessing its files`); continue; }
-      if (scoutSlots <= 0 || budget.left <= 0) { say(`${t.name}: eligible, waiting for a ${scoutSlots <= 0 ? 'scout' : 'free agent'} slot`); continue; }
-      scoutSlots--; budget.left--;
+      if (readRecord('scouts', t.name)) {
+        say(`${t.name}: eligible, scout is guessing its files`);
+        continue;
+      }
+      if (scoutSlots <= 0 || budget.left <= 0) {
+        say(`${t.name}: eligible, waiting for a ${scoutSlots <= 0 ? 'scout' : 'free agent'} slot`);
+        continue;
+      }
+      scoutSlots--;
+      budget.left--;
       say(`${t.name}: ${dry ? 'would start' : 'starting'} scout`);
       act(() => {
-        try { startScout(t, cfg); } catch (e) {
+        try {
+          startScout(t, cfg);
+        } catch (e) {
           setFields(t.file, { scouted: true, updated: ts() });
           appendLog(t.file, `dispatcher could not start the scout: ${errMessage(e)}`);
         }
@@ -158,14 +257,25 @@ export function pass(cfg: Config, dry: boolean): string[] {
       continue;
     }
     const held = blockedBy(t, inflight, cfg);
-    if (held) { say(`${t.name}: held, overlaps ${held.by} (${held.on})`); continue; }
-    if (budget.left <= 0) { say(`${t.name}: eligible, no free agent slot`); continue; }
+    if (held) {
+      say(`${t.name}: held, overlaps ${held.by} (${held.on})`);
+      continue;
+    }
+    if (budget.left <= 0) {
+      say(`${t.name}: eligible, no free agent slot`);
+      continue;
+    }
     budget.left--;
-    if (t.fm.repo && overlapMode(t, cfg) !== 'off') inflight.push({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) });
+    if (t.fm.repo && overlapMode(t, cfg) !== 'off')
+      inflight.push({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) });
     say(`${t.name}: ${dry ? 'would start' : 'starting'} builder`);
-    act(() => event('builder_started', t.name, { round: Number(t.fm.rework_round) || 0, reason: t.fm.rework_reason ?? null }));
+    act(() =>
+      event('builder_started', t.name, { round: Number(t.fm.rework_round) || 0, reason: t.fm.rework_reason ?? null }),
+    );
     act(() => {
-      try { startBuilder(t, cfg); } catch (e) {
+      try {
+        startBuilder(t, cfg);
+      } catch (e) {
         breakerFailure(cfg, `could not start ${t.name}: ${errMessage(e)}`);
         setFields(t.file, { status: 'blocked', updated: ts() });
         appendLog(t.file, `dispatcher could not start the task: ${errMessage(e)}`);

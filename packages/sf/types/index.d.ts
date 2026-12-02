@@ -1,4 +1,4 @@
-// What `node src/view.mjs json` prints (src/view.mjs buildView), plus the
+// What `node dist/view.mjs json` prints (buildView in the view source), plus the
 // pane's own transient state.
 export type ViewRow = {
   name: string
@@ -17,6 +17,19 @@ export type ViewRow = {
   stats: string // "6t 196k/3k", '' = none
   workSeconds: number
 }
+
+/** What `node src/view.ts task <name>` and `project <id or name>` print (src/view.ts taskDetail, projectDetail). */
+export type DetailView =
+  | {
+      kind: 'task' | 'project'
+      name: string
+      title: string
+      project: string // project id, '' = ad hoc
+      frontmatter: Record<string, string>
+      body: string // markdown after the frontmatter, cut at 200 KB
+      updated: number // file mtime, ms
+    }
+  | { error: string }
 
 export type PlanLimit = {
   kind: string // 'five_hour' | 'seven_day' | another window the account reports

@@ -56,6 +56,7 @@ Add Biome (one dev dependency, one `biome.json`) covering `packages/*/src`, `pac
 - 2026-12-02 11:16 review approved (round 1), waiting for your merge
 - 2026-12-02 11:17 PR https://github.com/assisrafael/agentic-software-factory/pull/14 labeled approved
 - 2026-12-02 11:24 paused by hand: no resolver or merge until the human puts it back to `review` (SF-0048 awaits the human PR comment feature; SF-0049 waits for SF-0048)
+- 2026-12-02 11:30 resolver: conflicts were formatting vs main's TS conversions (#17, #20 wake, #22 feedback); took main's sources for all conflicted src/hooks files, re-ran `pnpm format`, regenerated dist with `pnpm build`; removed test/wake.test.mjs (main renamed it to .ts)
 
 ## Result
 PR #14. `pnpm lint`, `pnpm format:check`, `typecheck`, `test` (42 pass), `build:check` all exit 0. A deliberately bad file (`var x = 1; if (x == 1) { debugger }`) made `pnpm lint` fail (noDoubleEquals, noDebugger: 2 errors) and `pnpm format:check` fail (1 error with diff).

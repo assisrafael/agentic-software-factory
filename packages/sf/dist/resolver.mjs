@@ -285,7 +285,19 @@ import { EventEmitter } from "node:events";
 var agentExits = new EventEmitter();
 
 // packages/sf/src/agents/run.ts
-function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }) {
+function spawnClaude({
+  kind,
+  name,
+  cwd,
+  prompt,
+  cfg,
+  model,
+  effort,
+  addDirs,
+  logName,
+  meta = {},
+  onError
+}) {
   fs5.mkdirSync(path4.join(STATE, kind), { recursive: true });
   fs5.mkdirSync(LOGS, { recursive: true });
   const logPath = path4.join(LOGS, logName);
@@ -294,7 +306,8 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
   const out = fs5.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   for (const d of addDirs) args.push("--add-dir", d);
-  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length) args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
+  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
+    args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
   if (model) args.push("--model", String(model));
   if (effort) args.push("--effort", String(effort));
   const child = spawn(cfg.workers.claude_command, args, { cwd, detached: true, stdio: ["pipe", out, err] });
@@ -307,7 +320,10 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
   });
   child.stdin?.end(prompt);
   child.unref();
-  fs5.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
+  fs5.writeFileSync(
+    recordFile(kind, name),
+    JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta })
+  );
   return logPath;
 }
 function readUsage(outPath) {
@@ -338,7 +354,11 @@ function endRun(kind, name, rec, extra = {}) {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
   else if (rec.out) keepFailedOutput(rec.out);
-  event(`${kind.replace(/s$/, "")}_finished`, name, { wall_ms: Math.max(0, Math.round(ended - rec.started)), ...rec.out ? { usage: readUsage(rec.out) } : {}, ...extra });
+  event(`${kind.replace(/s$/, "")}_finished`, name, {
+    wall_ms: Math.max(0, Math.round(ended - rec.started)),
+    ...rec.out ? { usage: readUsage(rec.out) } : {},
+    ...extra
+  });
   removeRecord(kind, name);
 }
 function keepFailedOutput(outPath) {
@@ -367,7 +387,8 @@ function classifyRun(outPath) {
   const msg = String(o.result ?? "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 200);
   if (!o.is_error) return { kind: "ok", message: msg };
   if (LIMIT_RE.test(msg)) return { kind: "limit", message: msg };
-  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg)) return { kind: "transient", message: msg || String(o.terminal_reason) };
+  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg))
+    return { kind: "transient", message: msg || String(o.terminal_reason) };
   return { kind: "error", message: msg };
 }
 function readLimit(outPath) {
@@ -506,10 +527,11 @@ function collectResolvers(cfg, say, act) {
       });
     }
     const limit = !timedOut && rec.out ? readLimit(rec.out) : null;
-    if (limit) act(() => {
-      const until = holdForLimit(limit);
-      appendLog2(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
-    });
+    if (limit)
+      act(() => {
+        const until = holdForLimit(limit);
+        appendLog2(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
+      });
     const { repo, branch, worktree } = t.fm;
     const inProgress = worktree && fs6.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
     const newTip = repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
@@ -534,10 +556,15 @@ function collectResolvers(cfg, say, act) {
           } catch {
           }
         }
-        appendLog2(t.file, `resolver ${timedOut ? `stopped after ${cfg.resolver.max_minutes} min` : "ended without finishing the merge"} (log: ${rec.log}); the merge is aborted and will be retried`);
+        appendLog2(
+          t.file,
+          `resolver ${timedOut ? `stopped after ${cfg.resolver.max_minutes} min` : "ended without finishing the merge"} (log: ${rec.log}); the merge is aborted and will be retried`
+        );
       }
     });
-    say(resolved ? `${name}: conflicts resolved -> needs a new review` : `${name}: resolver did not finish the merge${timedOut ? " (timed out)" : ""}; will retry`);
+    say(
+      resolved ? `${name}: conflicts resolved -> needs a new review` : `${name}: resolver did not finish the merge${timedOut ? " (timed out)" : ""}; will retry`
+    );
   }
 }
 export {

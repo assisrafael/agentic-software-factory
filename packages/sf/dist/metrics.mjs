@@ -2,7 +2,7 @@
 
 // packages/sf/src/metrics.ts
 import fs3 from "node:fs";
-import path4 from "node:path";
+import path5 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/sf/src/lib.ts
@@ -176,6 +176,11 @@ var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
 var listTasks2 = () => listTasks(ctx);
 
+// packages/sf/src/human.ts
+import path4 from "node:path";
+var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
+var CHECKS = path4.join(STATE, "human-checks.json");
+
 // packages/sf/src/metrics.ts
 var readEvents = () => {
   try {
@@ -199,6 +204,7 @@ function compute() {
   const events = readEvents();
   const all_ = listTasks2();
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
+  const humans = new Set(all_.filter(isHuman).map((t) => t.name));
   const projectOf = new Map(all_.map((t) => [t.name, t.project ? t.project.id : "-"]));
   const projectNames = new Set(listProjects2().map((p) => p.name));
   const isProjectEvent = (name) => !status.has(name) && (projectNames.has(name) || !/^[A-Za-z][A-Za-z0-9]*-\d+/.test(name));
@@ -238,14 +244,16 @@ function compute() {
       files: done?.files ?? null,
       added: done?.added ?? null,
       removed: done?.removed ?? null,
-      is_done: !!done
+      is_done: !!done,
+      human: humans.has(name)
     };
   });
-  const finished = rows.filter((r) => r.is_done);
-  const total = (f) => sum(rows.map(f));
+  const agentRows = rows.filter((r) => !r.human);
+  const finished = agentRows.filter((r) => r.is_done);
+  const total = (f) => sum(agentRows.map(f));
   const summary = {
     tasks: rows.length,
-    done: finished.length,
+    done: rows.filter((r) => r.is_done).length,
     in_progress: rows.filter((r) => ["doing", "review"].includes(r.status)).length,
     blocked: rows.filter((r) => r.status === "blocked").length,
     todo: rows.filter((r) => r.status === "todo").length,
@@ -271,53 +279,74 @@ function compute() {
 function render({ rows, summary: s }) {
   const out = [];
   out.push(`# factory metrics`, "");
-  out.push(`${s.done}/${s.tasks} done \xB7 ${s.in_progress} in progress \xB7 ${s.todo} todo \xB7 ${s.blocked} blocked${s.since ? ` \xB7 since ${s.since.slice(0, 16).replace("T", " ")}` : ""}`, "");
-  out.push("| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |");
+  out.push(
+    `${s.done}/${s.tasks} done \xB7 ${s.in_progress} in progress \xB7 ${s.todo} todo \xB7 ${s.blocked} blocked${s.since ? ` \xB7 since ${s.since.slice(0, 16).replace("T", " ")}` : ""}`,
+    ""
+  );
+  out.push(
+    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |"
+  );
   out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const r of rows) {
-    out.push(`| ${r.task} | ${r.project} | ${r.status} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`);
+    out.push(
+      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
+    );
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();
   if (projects.length > 1 || projects[0] && projects[0] !== "-") {
-    out.push("", "## By project", "", "| project | tasks | done | in progress | todo | blocked | cancelled | work | tokens in/out |", "|---|---|---|---|---|---|---|---|---|");
+    out.push(
+      "",
+      "## By project",
+      "",
+      "| project | tasks | done | in progress | todo | blocked | cancelled | work | tokens in/out |",
+      "|---|---|---|---|---|---|---|---|---|"
+    );
     for (const pr of projects) {
       const rs = rows.filter((r) => r.project === pr);
       const n = (st) => rs.filter((r) => r.status === st).length;
       const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in));
       const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out));
-      out.push(`| ${pr === "-" ? "(ad hoc)" : pr} | ${rs.length} | ${n("done")} | ${n("doing") + n("review")} | ${n("todo")} | ${n("blocked")} | ${n("cancelled")} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} |`);
+      out.push(
+        `| ${pr === "-" ? "(ad hoc)" : pr} | ${rs.length} | ${n("done")} | ${n("doing") + n("review")} | ${n("todo")} | ${n("blocked")} | ${n("cancelled")} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} |`
+      );
     }
   }
   out.push("", "## Summary", "");
-  out.push(`- First-pass approval (done tasks with no rework): ${s.first_pass_rate == null ? "-" : `${Math.round(s.first_pass_rate * 100)}%`}`);
+  out.push(
+    `- First-pass approval (done tasks with no rework): ${s.first_pass_rate == null ? "-" : `${Math.round(s.first_pass_rate * 100)}%`}`
+  );
   out.push(`- Average lead time ${dur(s.avg_lead_ms)} \xB7 work ${dur(s.avg_work_ms)} \xB7 review ${dur(s.avg_review_ms)}`);
   out.push(`- Rework rounds ${s.rework_rounds}, merge conflicts ${s.conflicts}`);
-  out.push(`- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) \xB7 ${s.turns} turns`);
+  out.push(
+    `- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) \xB7 ${s.turns} turns`
+  );
   out.push(`- Lines changed in done tasks: +${s.lines_added} / -${s.lines_removed}`);
   return out.join("\n") + "\n";
 }
 function renderTsv({ rows }) {
-  return rows.map((r) => [
-    r.task,
-    r.status,
-    r.work_ms,
-    r.review_ms,
-    r.builder.turns + r.reviewer.turns,
-    r.builder.in + r.reviewer.in,
-    r.builder.out + r.reviewer.out,
-    r.builder_runs,
-    r.review_runs,
-    r.rework,
-    r.conflicts,
-    r.lead_ms ?? ""
-  ].join("	")).join("\n") + "\n";
+  return rows.map(
+    (r) => [
+      r.task,
+      r.status,
+      r.work_ms,
+      r.review_ms,
+      r.builder.turns + r.reviewer.turns,
+      r.builder.in + r.reviewer.in,
+      r.builder.out + r.reviewer.out,
+      r.builder_runs,
+      r.review_runs,
+      r.rework,
+      r.conflicts,
+      r.lead_ms ?? ""
+    ].join("	")
+  ).join("\n") + "\n";
 }
 function writeMetricsFile() {
   try {
     fs3.mkdirSync(STATE, { recursive: true });
     const data = compute();
     fs3.writeFileSync(METRICS_MD, render(data));
-    fs3.writeFileSync(path4.join(STATE, "metrics.tsv"), renderTsv(data));
+    fs3.writeFileSync(path5.join(STATE, "metrics.tsv"), renderTsv(data));
   } catch {
   }
 }

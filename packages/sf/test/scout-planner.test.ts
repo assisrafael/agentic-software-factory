@@ -16,7 +16,11 @@ const task = (fm: Record<string, unknown>) => ({ fm }) as unknown as Task;
 const proj = (fm: Record<string, unknown>, status = 'active', id = 'SF') => ({ fm, status, id }) as unknown as Project;
 
 test('parseTouches: clean JSON array', () => {
-  assert.deepEqual(parseTouches('["src/app.tsx","public/","test/a.test.ts"]'), ['src/app.tsx', 'public/', 'test/a.test.ts']);
+  assert.deepEqual(parseTouches('["src/app.tsx","public/","test/a.test.ts"]'), [
+    'src/app.tsx',
+    'public/',
+    'test/a.test.ts',
+  ]);
 });
 
 test('parseTouches: tolerates prose and fences, strips ./, dedupes', () => {
@@ -28,7 +32,8 @@ test('parseTouches: drops unsafe or non-string entries', () => {
 });
 
 test('parseTouches: garbage gives empty', () => {
-  for (const v of [null, undefined, '', 'no array', '[not json]', '{"a":1}']) assert.deepEqual(parseTouches(v), [], String(v));
+  for (const v of [null, undefined, '', 'no array', '[not json]', '{"a":1}'])
+    assert.deepEqual(parseTouches(v), [], String(v));
 });
 
 test('parseTouches: caps at 30', () => {
@@ -38,8 +43,10 @@ test('parseTouches: caps at 30', () => {
 
 test('answerOf: reads the result of a json output, object or array', () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-sp-out-'));
-  const a = path.join(d, 'a.json'); fs.writeFileSync(a, JSON.stringify({ result: '["x"]' }));
-  const b = path.join(d, 'b.json'); fs.writeFileSync(b, JSON.stringify([{ result: 'first' }, { result: 'last' }]));
+  const a = path.join(d, 'a.json');
+  fs.writeFileSync(a, JSON.stringify({ result: '["x"]' }));
+  const b = path.join(d, 'b.json');
+  fs.writeFileSync(b, JSON.stringify([{ result: 'first' }, { result: 'last' }]));
   assert.equal(answerOf(a), '["x"]');
   assert.equal(answerOf(b), 'last');
   assert.equal(answerOf(path.join(d, 'missing.json')), null);
@@ -56,9 +63,11 @@ test('needsScout: only an unscouted todo task with a repo and no footprint', () 
   assert.equal(needsScout(task({ ...base, touches: 'a.ts' }), cfg()), false);
   assert.equal(needsScout(task({ ...base, touches: [] }), cfg()), true);
   assert.equal(needsScout(task({ ...base, scouted: true }), cfg()), false);
-  const off = cfg(); off.scheduler.scout = false;
+  const off = cfg();
+  off.scheduler.scout = false;
   assert.equal(needsScout(task(base), off), false);
-  const noOverlap = cfg(); noOverlap.scheduler.overlap = 'off';
+  const noOverlap = cfg();
+  noOverlap.scheduler.overlap = 'off';
   assert.equal(needsScout(task(base), noOverlap), false);
 });
 

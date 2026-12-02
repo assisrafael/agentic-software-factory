@@ -7,7 +7,7 @@ argument-hint: <project id>
 
 Run from the factory folder (the one with `config.yml` and `projects/`), else set `$FACTORY_CONTROL`. Do not use the `asf` plugin and do not write memories.
 
-Input: a project id (e.g. `SF`), given as `$ARGUMENTS`. If none is given, run `node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.ts project list` and ask which.
+Input: a project id (e.g. `SF`), given as `$ARGUMENTS`. If none is given, run `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs project list` and ask which.
 
-1. Run `node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.ts project pause <id>`.
+1. Run `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs project pause <id>`.
 2. Reply in one line: the result (its tasks stop starting; running agents finish).

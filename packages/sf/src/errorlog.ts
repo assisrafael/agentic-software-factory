@@ -22,8 +22,11 @@ function controlDir(): string {
 
 // The line of an error worth showing: the `Error [CODE]: message` line of a Node stack, else the first line.
 export function errorHeadline(err: any): string {
-  const text = String(err && err.stack ? `${err.name}: ${err.message}\n${err.stack}` : err ?? '');
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const text = String(err && err.stack ? `${err.name}: ${err.message}\n${err.stack}` : (err ?? ''));
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
   const hit = lines.find((l) => /^(\w*Error)\b.*[:\[]/.test(l) || /\bERR_[A-Z_]+\b/.test(l));
   return (hit ?? lines[0] ?? 'unknown error').slice(0, 300);
 }
@@ -34,16 +37,27 @@ export function logError(name: string, err: any): string {
     const dir = path.join(controlDir(), '.dispatcher');
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${name}.log`);
-    try { if (fs.statSync(file).size > MAX_BYTES) fs.renameSync(file, `${file}.1`); } catch { /* no log yet */ }
-    const body = String(err && err.stack ? err.stack : err ?? '').replace(/\s+$/, '').slice(0, 20000);
+    try {
+      if (fs.statSync(file).size > MAX_BYTES) fs.renameSync(file, `${file}.1`);
+    } catch {
+      /* no log yet */
+    }
+    const body = String(err && err.stack ? err.stack : (err ?? ''))
+      .replace(/\s+$/, '')
+      .slice(0, 20000);
     fs.appendFileSync(file, `[${new Date().toISOString()}] ${errorHeadline(err)}\n${body}\n\n`);
     return file;
-  } catch { return ''; }
+  } catch {
+    return '';
+  }
 }
 
 // CLI: node errorlog <name> <text...>
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const [name, ...rest] = process.argv.slice(2);
-  if (!name || !/^[a-z][a-z0-9-]*$/.test(name) || !rest.length) { console.error('usage: errorlog.mjs <name> <text>'); process.exit(2); }
+  if (!name || !/^[a-z][a-z0-9-]*$/.test(name) || !rest.length) {
+    console.error('usage: errorlog.mjs <name> <text>');
+    process.exit(2);
+  }
   console.log(logError(name, rest.join(' ')));
 }

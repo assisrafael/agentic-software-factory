@@ -10,7 +10,7 @@ Input (`$ARGUMENTS`): a short description of the task. Output: one task file, st
 ## 1. Gather context (read-only)
 
 - `${CLAUDE_PLUGIN_ROOT}/README.md` ("Task file format", "Projects") for the format and naming rules.
-- `node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.ts project list` and `status` for projects, their statuses, and existing task names.
+- `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs project list` and `status` for projects, their statuses, and existing task names.
 - The target repo, if the description implies one: structure, conventions, tests, and the files the task would touch. For a project task, also that project's `project.md` and its tasks, so the new task fits its goal and does not duplicate one.
 
 ## 2. Interview (adaptive)
@@ -21,6 +21,7 @@ Start from the description and from what the repo and the project already tell y
 - **Scope and acceptance criteria:** what exactly is in and out, how to check it is done.
 - **Repo:** which repository (absent for research or writing tasks).
 - **Dependencies:** which existing tasks must be `done` first.
+- **Human prerequisites:** whether a person has to do something first (repo settings, secrets, token permissions, DNS, accounts, approvals). If so, offer to add a human task for it too: `assignee: human`, a clear instruction list in Details, and an optional `check:` shell command that exits 0 once the step is done (it runs in the factory folder with a minimal environment, so it cannot use tokens). Show it with the main task, and make the main task depend on it.
 - **Priority** (ad hoc only): `low | medium | high | critical`; a project task takes its project's.
 
 If the description is already complete, skip the interview and say what you assumed.
@@ -37,6 +38,8 @@ status: todo
 repo: /absolute/path        # omit for research or writing tasks
 depends_on: [TODO-0003]     # task names or ids; [] if none
 touches: [src/x.ts, test/]  # optional: only when it shares files with other tasks
+assignee: human             # human prerequisite tasks only; omit for agent tasks
+check: ./probe.sh           # optional, human tasks only: exit 0 completes the task
 priority: medium            # ad hoc tasks only
 ---
 
@@ -50,10 +53,11 @@ priority: medium            # ad hoc tasks only
 Rules:
 - One coherent change a builder can finish and a reviewer can check on its own (roughly 15 to 90 minutes). If it is bigger, propose splitting it into several tasks and add them one by one.
 - Acceptance criteria are checkable: a command that passes, a behavior to observe.
+- A human task is written like any other (same naming, numbering and sections); its Details are the steps for the person. The dispatcher never starts an agent for it and its dependents wait until it is `done`.
 - Do not write `## Log`, `## Result` or `## Review`, nor any status other than `todo`.
 - **Project task:** file `projects/<name>/tasks/<ID>-NNNN-<slug>.md`, NNNN = highest existing number in that project + 1 (4 digits), slug lowercase kebab-case. Every `depends_on` entry must resolve to an existing task, and must not create a cycle.
 - **Ad hoc task:** file `tasks/<slug>.md`; the name must be unique across all tasks.
 
 ## 4. Write and report
 
-Write the file after the user confirms. Reply in two lines: its path, and when it will start (`node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.ts dry-run` tells you): at once if its project is `active` or it is ad hoc and dependencies are met, otherwise why it waits (project paused or draft, unmet dependencies). Do not start the dispatcher.
+Write the file after the user confirms. Reply in two lines: its path, and when it will start (`node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs dry-run` tells you): at once if its project is `active` or it is ad hoc and dependencies are met, otherwise why it waits (project paused or draft, unmet dependencies). Do not start the dispatcher.

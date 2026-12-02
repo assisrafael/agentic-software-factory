@@ -11,10 +11,16 @@ const proj = await import('../src/projects.ts');
 const projectFile = (name: string) => path.join(control, 'projects', name, 'project.md');
 const write = (name: string, id: string, status: string, body = '') => {
   fs.mkdirSync(path.join(control, 'projects', name, 'tasks'), { recursive: true });
-  fs.writeFileSync(projectFile(name), `---\nid: ${id}\nstatus: ${status}\npriority: medium\n---\n\n# ${name}\n\n${body}`);
+  fs.writeFileSync(
+    projectFile(name),
+    `---\nid: ${id}\nstatus: ${status}\npriority: medium\n---\n\n# ${name}\n\n${body}`,
+  );
 };
 const task = (name: string, id: string, n: number, status: string) =>
-  fs.writeFileSync(path.join(control, 'projects', name, 'tasks', `${id}-000${n}-t.md`), `---\nstatus: ${status}\n---\n\n# t\n`);
+  fs.writeFileSync(
+    path.join(control, 'projects', name, 'tasks', `${id}-000${n}-t.md`),
+    `---\nstatus: ${status}\n---\n\n# t\n`,
+  );
 const statusOf = (name: string) => (fs.readFileSync(projectFile(name), 'utf8').match(/^status: (.*)$/m) || [])[1];
 
 test('newProject creates an active project and validates its arguments', () => {

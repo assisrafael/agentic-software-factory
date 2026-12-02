@@ -226,7 +226,8 @@ var listTasks2 = () => listTasks(ctx);
 function setFields2(file, fields) {
   if (fields.status && path3.basename(file) !== "project.md") {
     const before = (fs4.readFileSync(file, "utf8").match(/^status:\s*(.*)$/m) || [])[1];
-    if (fields.status !== before) event("status", path3.basename(file, ".md"), { from: before ?? null, to: fields.status });
+    if (fields.status !== before)
+      event("status", path3.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
   setFields(file, fields);
 }
@@ -300,7 +301,19 @@ import { EventEmitter } from "node:events";
 var agentExits = new EventEmitter();
 
 // packages/sf/src/agents/run.ts
-function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }) {
+function spawnClaude({
+  kind,
+  name,
+  cwd,
+  prompt,
+  cfg,
+  model,
+  effort,
+  addDirs,
+  logName,
+  meta = {},
+  onError
+}) {
   fs5.mkdirSync(path4.join(STATE, kind), { recursive: true });
   fs5.mkdirSync(LOGS, { recursive: true });
   const logPath = path4.join(LOGS, logName);
@@ -309,7 +322,8 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
   const out = fs5.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   for (const d of addDirs) args.push("--add-dir", d);
-  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length) args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
+  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
+    args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
   if (model) args.push("--model", String(model));
   if (effort) args.push("--effort", String(effort));
   const child = spawn(cfg.workers.claude_command, args, { cwd, detached: true, stdio: ["pipe", out, err] });
@@ -322,7 +336,10 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
   });
   child.stdin?.end(prompt);
   child.unref();
-  fs5.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
+  fs5.writeFileSync(
+    recordFile(kind, name),
+    JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta })
+  );
   return logPath;
 }
 function readUsage(outPath) {
@@ -353,7 +370,11 @@ function endRun(kind, name, rec, extra = {}) {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
   else if (rec.out) keepFailedOutput(rec.out);
-  event(`${kind.replace(/s$/, "")}_finished`, name, { wall_ms: Math.max(0, Math.round(ended - rec.started)), ...rec.out ? { usage: readUsage(rec.out) } : {}, ...extra });
+  event(`${kind.replace(/s$/, "")}_finished`, name, {
+    wall_ms: Math.max(0, Math.round(ended - rec.started)),
+    ...rec.out ? { usage: readUsage(rec.out) } : {},
+    ...extra
+  });
   removeRecord(kind, name);
 }
 function keepFailedOutput(outPath) {
@@ -382,7 +403,8 @@ function classifyRun(outPath) {
   const msg = String(o.result ?? "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 200);
   if (!o.is_error) return { kind: "ok", message: msg };
   if (LIMIT_RE.test(msg)) return { kind: "limit", message: msg };
-  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg)) return { kind: "transient", message: msg || String(o.terminal_reason) };
+  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg))
+    return { kind: "transient", message: msg || String(o.terminal_reason) };
   return { kind: "error", message: msg };
 }
 function readLimit(outPath) {
@@ -534,11 +556,16 @@ function collectReviews(cfg, say, act) {
     const cls = !timedOut && noVerdict && rec.out ? classifyRun(rec.out) : null;
     if (cls && retryable(cls) && retriesLeft(cfg, t, "review_retries")) {
       const r = (Number(t.fm.review_retries) || 0) + 1;
-      say(`${name}: reviewer ended on a ${cls.kind} failure; reviewed again (retry ${r} of ${cfg.recovery.max_retries})`);
+      say(
+        `${name}: reviewer ended on a ${cls.kind} failure; reviewed again (retry ${r} of ${cfg.recovery.max_retries})`
+      );
       act(() => {
         breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
         setFields2(t.file, { review_retries: r, review_verdict: "", updated: ts() });
-        appendLog2(t.file, `reviewer ended on a ${cls.kind} failure (${cls.message}); reviewed again, retry ${r} of ${cfg.recovery.max_retries}`);
+        appendLog2(
+          t.file,
+          `reviewer ended on a ${cls.kind} failure (${cls.message}); reviewed again, retry ${r} of ${cfg.recovery.max_retries}`
+        );
       });
       continue;
     }
@@ -551,33 +578,53 @@ function collectReviews(cfg, say, act) {
         appendLog2(t.file, `review approved (round ${round + 1}), waiting for your merge`);
         if (t.fm.pr && t.fm.repo) {
           const err = setApprovedLabel(String(t.fm.repo), String(t.fm.pr), cfg.merge.pr_label, true);
-          appendLog2(t.file, err ? `could not label PR ${t.fm.pr} ${cfg.merge.pr_label}: ${err}` : `PR ${t.fm.pr} labeled ${cfg.merge.pr_label}`);
+          appendLog2(
+            t.file,
+            err ? `could not label PR ${t.fm.pr} ${cfg.merge.pr_label}: ${err}` : `PR ${t.fm.pr} labeled ${cfg.merge.pr_label}`
+          );
         }
       });
     } else if (outcome === "blocked" || outcome === "rework") {
-      if (t.fm.pr && t.fm.repo) act(() => {
-        const err = setApprovedLabel(String(t.fm.repo), String(t.fm.pr), cfg.merge.pr_label, false);
-        if (err) appendLog2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`);
-      });
+      if (t.fm.pr && t.fm.repo)
+        act(() => {
+          const err = setApprovedLabel(String(t.fm.repo), String(t.fm.pr), cfg.merge.pr_label, false);
+          if (err) appendLog2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`);
+        });
       if (outcome === "blocked") {
         say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
         act(() => {
           setFields2(t.file, { status: "blocked", reviewed_sha: rec.sha, updated: ts() });
-          appendLog2(t.file, `review still requests changes after ${round} rework round(s); see ## Review, needs a human`);
+          appendLog2(
+            t.file,
+            `review still requests changes after ${round} rework round(s); see ## Review, needs a human`
+          );
         });
       } else {
         say(`${name}: review requested changes -> todo (rework round ${round + 1})`);
         act(() => {
           event("sent_back", name, { reason: "review", round: round + 1 });
-          setFields2(t.file, { status: "todo", review_verdict: "sent_back", reviewed_sha: rec.sha, rework_round: round + 1, rework_reason: "review", updated: ts() });
-          appendLog2(t.file, `review requested changes, sent back for rework round ${round + 1} of ${cfg.reviewer.max_rework_rounds}`);
+          setFields2(t.file, {
+            status: "todo",
+            review_verdict: "sent_back",
+            reviewed_sha: rec.sha,
+            rework_round: round + 1,
+            rework_reason: "review",
+            updated: ts()
+          });
+          appendLog2(
+            t.file,
+            `review requested changes, sent back for rework round ${round + 1} of ${cfg.reviewer.max_rework_rounds}`
+          );
         });
       }
     } else {
       say(`${name}: reviewer ${timedOut ? "timed out" : "ended without a verdict"}; leaving in review`);
       act(() => {
         setFields2(t.file, { review_verdict: "failed", reviewed_sha: rec.sha, updated: ts() });
-        appendLog2(t.file, `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : "ended without a verdict"} (log: ${rec.log}); not retrying, you decide`);
+        appendLog2(
+          t.file,
+          `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : "ended without a verdict"} (log: ${rec.log}); not retrying, you decide`
+        );
       });
     }
   }

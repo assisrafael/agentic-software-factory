@@ -18,7 +18,8 @@ export interface LocateOptions {
   bundleDir: string;
 }
 
-const isFactoryFolder = (d: string) => fs.existsSync(path.join(d, 'config.yml')) && fs.existsSync(path.join(d, 'projects'));
+const isFactoryFolder = (d: string) =>
+  fs.existsSync(path.join(d, 'config.yml')) && fs.existsSync(path.join(d, 'projects'));
 
 export function locatePluginRoot(o: LocateOptions): string {
   const env = o.env ?? process.env;

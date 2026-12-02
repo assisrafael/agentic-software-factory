@@ -18,12 +18,13 @@ The plugin gives you:
 | | |
 |---|---|
 | `/sf:project:plan <concept or id>` | Expand a concept into a draft project plan, after a short interview. |
-| `/sf:task:add <description>` | Add one task to a project or as an ad hoc task. |
+| `/sf:task:add <description>` | Add one task to a project or as an ad hoc task; asks whether a human has to do something first and can add that as a human task. |
 | `/sf:project:new <name> <ID> [priority] [description]` | Create an empty, active project without a plan; the description becomes its Goal. |
 | `/sf:project:approve <id>` | Approve a draft project: the planner writes its tasks, then the project waits paused for your review. |
 | `/sf:project:resume <id>`, `/sf:project:pause <id>` | Let a project's tasks start, or hold them. |
 | `/sf:project:done <id>`, `/sf:project:cancel <id>` | Close a finished project, or cancel one (its tasks must be finished or cancelled first). |
 | `/sf:task:cancel <task>` | Cancel one task. |
+| `/sf:task:done <task>` | Close a human task (`assignee: human`) once you have done the step. |
 | `/sf:task:resolve <task>` | Bring the base branch into a task's branch and PR now; a resolver handles conflicts. Works with any merge mode. |
 | `/sf:dispatcher:start` | Start the dispatcher in the background. |
 | `/sf:dispatcher:pause`, `/sf:dispatcher:resume` | Hold or release new agents; running ones finish. |
@@ -38,7 +39,7 @@ Run the commands from inside a *factory folder* (a folder with `config.yml` and 
 
 | Path | What it is |
 |---|---|
-| `packages/sf/` | The plugin: rules (`README.md`, `CLAUDE.md`), `config.example.yml`, the engine in `src/` (dispatcher and its scout, builder, reviewer, resolver and planner agents), `commands/`, and the sidebar mod in `hooks/` and `types/`. |
+| `packages/sf/` | The plugin: rules (`README.md`, `CLAUDE.md`), `config.example.yml`, the engine (TypeScript in `src/`, built and committed in `dist/`; dispatcher and its scout, builder, reviewer, resolver and planner agents), `commands/`, and the sidebar mod in `hooks/` and `types/`. |
 | `examples/factory/` | The sample factory: `config.yml`, `projects/`, `tasks/`, and `.dispatcher/` (runtime state, gitignored). Includes the `software-factory` project that builds this repo. |
 | `.repos/` | Repos the factory builds, gitignored. |
 | `.worktrees/` | One git worktree per task in progress, gitignored. |
@@ -48,10 +49,10 @@ Run the commands from inside a *factory folder* (a folder with `config.yml` and 
 From a factory folder such as `examples/factory/`:
 
 ```sh
-node ../../packages/sf/src/dispatch.mjs dry-run   # what would start
-node ../../packages/sf/src/dispatch.mjs run       # loop until nothing is todo/doing/review
-node ../../packages/sf/src/dispatch.mjs status
-node ../../packages/sf/src/watch.mjs              # live dashboard (p pause, s start, x stop)
+node ../../packages/sf/dist/dispatch.mjs dry-run   # what would start
+node ../../packages/sf/dist/dispatch.mjs run       # loop until nothing is todo/doing/review
+node ../../packages/sf/dist/dispatch.mjs status
+node ../../packages/sf/dist/watch.mjs              # live dashboard (p pause, s start, x stop)
 ```
 
 The dispatcher finds the factory folder as `$FACTORY_CONTROL`, else the current folder if it has `config.yml` and `projects/`, else a sibling `factory-control/`, else `examples/factory/`.

@@ -31,6 +31,7 @@ Convert the three modules, keep behavior and prompts. Unit-test the pure parts (
 - 2026-12-02 10:53 dispatcher started reviewer for 120639d
 - 2026-12-02 10:53 review approved (round 1), waiting for your merge
 - 2026-12-02 10:53 PR https://github.com/assisrafael/agentic-software-factory/pull/13 labeled approved
+- 2026-12-02T11:01:43Z resolver: merged main; build.mjs combined main's entries ext map with TS agents set, merge.mjs imports resolver.ts plus main's STATE, README lists overlap.ts, metrics.ts, run.ts; dist rebuilt, tests/typecheck pass
 
 ## Review
 

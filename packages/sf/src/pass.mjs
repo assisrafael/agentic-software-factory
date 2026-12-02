@@ -6,11 +6,11 @@ import { execFileSync } from 'node:child_process';
 import {
   agentBudget, ts, listTasks, setFields, appendLog, git, gitOk, baseBranch, syncBaseFromRemote, runnable, priorityOf, depRefs, resolveDep, readRecord, finish, event, markEligible,
 } from './lib.ts';
-import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.mjs';
-import { collectReviews, startReviews } from './agents/reviewer.mjs';
-import { collectResolvers } from './agents/resolver.mjs';
-import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.mjs';
-import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.mjs';
+import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
+import { collectReviews, startReviews } from './agents/reviewer.ts';
+import { collectResolvers } from './agents/resolver.ts';
+import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.ts';
+import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
 import { mergeApproved } from './merge.mjs';
 import { inflightFootprints, footprint, blockedBy } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';

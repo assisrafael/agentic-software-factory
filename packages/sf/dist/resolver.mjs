@@ -1,4 +1,4 @@
-// packages/sf/src/agents/resolver.mjs
+// packages/sf/src/agents/resolver.ts
 import fs5 from "node:fs";
 import path4 from "node:path";
 
@@ -376,7 +376,7 @@ function breakerSuccess() {
   if (b.failures || b.until) writeBreaker({ failures: 0 });
 }
 
-// packages/sf/src/agents/resolver.mjs
+// packages/sf/src/agents/resolver.ts
 var KIND = "resolvers";
 function incoming(repo, base, branch) {
   try {
@@ -471,20 +471,20 @@ function collectResolvers(cfg, say, act) {
     });
     const { repo, branch, worktree } = t.fm;
     const inProgress = worktree && fs5.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
-    const newTip = repo && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
+    const newTip = repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
     const resolved = !timedOut && !inProgress && newTip !== rec.tip;
     act(() => {
       endRun(KIND, name, rec, { resolved, timed_out: timedOut });
       if (resolved) {
-        appendLog2(t.file, `conflicts resolved at ${newTip.slice(0, 7)}; the new tip gets a new review`);
-        if (t.fm.pr && repo) {
+        appendLog2(t.file, `conflicts resolved at ${String(newTip).slice(0, 7)}; the new tip gets a new review`);
+        if (t.fm.pr && repo && branch) {
           try {
             git(repo, "push", "origin", branch);
             appendLog2(t.file, `pushed ${branch} to PR ${t.fm.pr}`);
           } catch (e) {
             appendLog2(t.file, `could not push ${branch}: ${String(e.message).split("\n")[0]}`);
           }
-          setApprovedLabel(repo, t.fm.pr, cfg.merge.pr_label, false);
+          setApprovedLabel(repo, String(t.fm.pr), cfg.merge.pr_label, false);
         }
       } else {
         if (inProgress) {
@@ -501,6 +501,8 @@ function collectResolvers(cfg, say, act) {
 }
 export {
   collectResolvers,
+  incoming,
+  resolverPrompt,
   resolving,
   startResolver
 };

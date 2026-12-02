@@ -1,4 +1,4 @@
-// packages/sf/src/agents/scout.mjs
+// packages/sf/src/agents/scout.ts
 import fs5 from "node:fs";
 
 // packages/sf/src/lib.ts
@@ -359,7 +359,7 @@ function breakerSuccess() {
   if (b.failures || b.until) writeBreaker({ failures: 0 });
 }
 
-// packages/sf/src/agents/scout.mjs
+// packages/sf/src/agents/scout.ts
 var KIND = "scouts";
 var hasTouches = (t) => Array.isArray(t.fm.touches) ? t.fm.touches.length > 0 : !!t.fm.touches;
 var needsScout = (t, cfg) => cfg.scheduler.scout && cfg.scheduler.overlap !== "off" && t.fm.status === "todo" && !!t.fm.repo && !t.fm.branch && !hasTouches(t) && t.fm.scouted !== true;
@@ -374,7 +374,7 @@ var scoutsReady = () => listRecords(KIND).some((n) => {
 function scoutPrompt(task) {
   return [
     "You are a scout for the software factory task pool. Your only job is to predict which files a task will edit.",
-    `Read the task file ${task.file}. The repository is your working directory (${task.fm.repo}).`,
+    `Read the task file ${task.file}. The repository is your working directory (${String(task.fm.repo)}).`,
     "Look at the repository (list files, read the relevant ones) and work out which files the implementation will most likely create or modify, including its tests and styles.",
     "",
     "Rules:",
@@ -392,7 +392,7 @@ function startScout(task, cfg) {
   spawnClaude({
     kind: KIND,
     name: task.name,
-    cwd: task.fm.repo,
+    cwd: String(task.fm.repo),
     cfg,
     model: cfg.scheduler.scout_model ?? cfg.reviewer.model ?? cfg.workers.model,
     effort: cfg.scheduler.scout_effort ?? "low",
@@ -475,6 +475,7 @@ function collectScouts(cfg, say, act) {
   }
 }
 export {
+  answerOf,
   collectScouts,
   liveScouts,
   needsScout,

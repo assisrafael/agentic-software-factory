@@ -5,10 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.FACTORY_CONTROL = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-planner-'));
-// @ts-expect-error planner.mjs is untyped JavaScript
-const { plannerPrompt } = await import('../src/agents/planner.mjs');
+const { plannerPrompt } = await import('../src/agents/planner.ts');
 
-const p = { id: 'TST', file: '/x/project.md', dir: '/x', fm: {} };
+const p = { id: 'TST', file: '/x/project.md', dir: '/x', fm: {} } as never;
 
 test('prompt requires touches on tasks editing shared files and lists them', () => {
   const prompt: string = plannerPrompt(p, []);

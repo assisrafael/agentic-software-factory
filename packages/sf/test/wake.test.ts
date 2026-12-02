@@ -7,9 +7,9 @@ import { spawn } from 'node:child_process';
 
 process.env.FACTORY_CONTROL = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-wake-'));
 const { STATE, agentsReady, recordFile } = await import('../src/lib.ts');
-const { sleepUntil } = await import('../src/wake.mjs');
+const { sleepUntil } = await import('../src/wake.ts');
 
-const putRecord = (kind, name, pid) => {
+const putRecord = (kind: string, name: string, pid: number) => {
   fs.mkdirSync(path.join(STATE, kind), { recursive: true });
   fs.writeFileSync(recordFile(kind, name), JSON.stringify({ pid, started: Date.now() }));
 };
@@ -18,7 +18,7 @@ test('wakes within one heartbeat step when an agent process has exited', async (
   for (const kind of ['builders', 'reviewers', 'resolvers']) {
     const child = spawn(process.execPath, ['-e', 'process.exit(0)']);
     await new Promise((r) => child.on('exit', r));
-    putRecord(kind, 't', child.pid);
+    putRecord(kind, 't', child.pid!);
     assert.equal(agentsReady(), true, kind);
     const t0 = Date.now(); let beats = 0;
     const woke = await sleepUntil(Date.now() + 60e3, { beat: () => beats++, shouldWake: agentsReady, stepMs: 200 });

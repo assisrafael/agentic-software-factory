@@ -16,7 +16,7 @@ import {
 } from './lib.ts';
 import { pass } from './pass.ts';
 import { isPlanning } from './agents/planner.ts';
-import { sleepUntil } from './wake.mjs';
+import { sleepUntil } from './wake.ts';
 import { readBuilder } from './agents/builder.ts';
 import * as proj from './projects.ts';
 import { resolveNow } from './merge.ts';

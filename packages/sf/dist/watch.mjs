@@ -636,7 +636,7 @@ var init_view = __esm({
   }
 });
 
-// packages/sf/src/errorlog.mjs
+// packages/sf/src/errorlog.ts
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

@@ -60,7 +60,7 @@ async function logFailure($: EngineInterface, err: string) {
   const head = headline(err)
   if (head === lastLogged) return
   lastLogged = head
-  try { await $.process.run(['node', VIEW.replace(/view\.mjs$/, 'errorlog.mjs'), 'sidebar', err.slice(0, 20000)], { timeoutMs: 5000 }) } catch { /* logging must never break the poll */ }
+  try { await $.process.run(['node', VIEW.replace(/src\/view\.mjs$/, 'dist/errorlog.mjs'), 'sidebar', err.slice(0, 20000)], { timeoutMs: 5000 }) } catch { /* logging must never break the poll */ }
 }
 
 async function poll($: EngineInterface) {

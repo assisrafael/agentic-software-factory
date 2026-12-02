@@ -2084,7 +2084,7 @@ function pass(cfg, dry) {
   return report;
 }
 
-// packages/sf/src/wake.mjs
+// packages/sf/src/wake.ts
 async function sleepUntil(end, { beat: beat2, shouldWake, stepMs = 15e3 }) {
   while (Date.now() < end) {
     beat2();

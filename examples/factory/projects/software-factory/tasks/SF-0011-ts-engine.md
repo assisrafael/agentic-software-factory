@@ -1,11 +1,11 @@
 ---
-status: review
+status: done
 pr: https://github.com/assisrafael/agentic-software-factory/pull/17
 repo: /root/workspace
 depends_on: [SF-0008, SF-0009, SF-0010, SF-0035, SF-0041]
 touches: [packages/sf/src/projects.mjs, packages/sf/src/merge.mjs, packages/sf/src/pass.mjs, packages/sf/src/dispatch.mjs]
 started: 2026-12-02 11:20
-updated: 2026-12-02 11:21
+updated: 2026-12-02 11:26
 branch: task/SF-0011-ts-engine
 worktree: /root/.worktrees/SF-0011-ts-engine
 base_sha: 807fd17aba8a2a57162ea904fc7aa7b9c896f515
@@ -41,6 +41,8 @@ Convert `projects`, `merge`, `pass` and `dispatch`. Keep CLI commands and output
 - 2026-12-02 11:20 dispatcher started reviewer for 49c6331
 - 2026-12-02 11:21 review approved (round 2), waiting for your merge
 - 2026-12-02 11:21 PR https://github.com/assisrafael/agentic-software-factory/pull/17 labeled approved
+- 2026-12-02 11:26 done: PR merged
+- 2026-12-02 11:26 removed worktree /root/.worktrees/SF-0011-ts-engine
 
 ## Result
 `projects`, `merge`, `pass` and `dispatch` are TypeScript (`.ts`); `dist/` rebuilt. New `test/projects.test.ts` covers the project lifecycle.

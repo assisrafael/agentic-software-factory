@@ -1,7 +1,7 @@
 ---
 status: todo
 repo: /root/workspace
-depends_on: [SF-0010, SF-0051]
+depends_on: [SF-0010]
 touches: [packages/sf/src/agents/reviewer.ts, packages/sf/src/pass.ts, packages/sf/src/view.ts, packages/sf/README.md, packages/sf/types/index.d.ts]
 ---
 

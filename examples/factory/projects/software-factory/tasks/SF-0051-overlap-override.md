@@ -1,8 +1,16 @@
 ---
-status: todo
+status: review
+pr: https://github.com/assisrafael/agentic-software-factory/pull/19
 repo: /root/workspace
 depends_on: [SF-0011]
 touches: [packages/sf/src/pass.ts, packages/sf/src/overlap.ts, packages/sf/src/view.ts, packages/sf/README.md, packages/sf/config.example.yml, packages/sf/types/index.d.ts]
+started: 2026-12-02 11:26
+updated: 2026-12-02 11:28
+branch: task/SF-0051-overlap-override
+worktree: /root/.worktrees/SF-0051-overlap-override
+base_sha: 46add90f9cf3e98a46840e15e85af2d75b8592ed
+review_verdict: approved
+reviewed_sha: 4f825635b76bebe3ff038e0c36b81f2361efb6c1
 ---
 
 # Per-task and per-project overlap override
@@ -21,3 +29,19 @@ A task or a project can switch overlap serialization off for itself, as `merge:`
 ## Acceptance criteria
 - Tests cover: a task with `off` starting while an overlapping task is in flight; a `serialize` task not held by an `off` task; the project value applying to its tasks and a task value overriding it; the global `off` still working; an unknown value.
 - `pnpm typecheck`, `pnpm test` and `pnpm build` pass; `dist/` is committed.
+
+## Log
+
+- 2026-12-02 11:26 dispatcher started builder in /root/.worktrees/SF-0051-overlap-override
+- 2026-12-02 11:45 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/19
+- 2026-12-02 11:45 assumption: `view.ts` in touches is `view.mjs`; unknown overlap values serialize like the global setting; `overlap off` shown in the sidebar only when set on the task or project
+- 2026-12-02 11:27 dispatcher started reviewer for 4f82563
+- 2026-12-02 11:28 review approved (round 1), waiting for your merge
+- 2026-12-02 11:28 PR https://github.com/assisrafael/agentic-software-factory/pull/19 labeled approved
+
+## Review
+
+### Round 1 (2026-12-02 11:27) - approved
+Checks: `pnpm typecheck`, `pnpm test` (80 pass, 0 fail) and `pnpm build:check` (dist matches the build) all pass. Acceptance criteria met; no out-of-scope changes.
+- nit: `packages/sf/test/overlap.test.ts` has no test for the scout skip (`needsScout` returns false for an `off` task via task or project value). The code in `src/agents/scout.ts:23` is correct; a one-line assertion would pin it.
+- nit: `packages/sf/src/dispatch.ts` (status) and `src/view.mjs` repeat the check `overlap off and set on task or project`; a tiny helper would avoid the duplication.

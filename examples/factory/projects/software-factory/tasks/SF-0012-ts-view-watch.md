@@ -1,7 +1,7 @@
 ---
 status: todo
 repo: /root/workspace
-depends_on: [SF-0011, SF-0051]
+depends_on: [SF-0011]
 touches: [packages/sf/src/view.mjs, packages/sf/src/watch.mjs]
 ---
 

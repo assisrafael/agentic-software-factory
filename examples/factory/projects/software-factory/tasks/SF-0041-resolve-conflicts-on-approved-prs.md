@@ -1,8 +1,15 @@
 ---
-status: todo
+status: review
 repo: /root/workspace
 depends_on: []
 touches: [packages/sf/src/merge.mjs, packages/sf/src/lib.mjs, packages/sf/src/agents/resolver.mjs, packages/sf/test/]
+started: 2026-12-02 10:46
+updated: 2026-12-02 10:47
+pr: https://github.com/assisrafael/agentic-software-factory/pull/10
+branch: task/SF-0041-resolve-conflicts-on-approved-prs
+worktree: /root/.worktrees/SF-0041-resolve-conflicts-on-approved-prs
+base_sha: 5d65043cce4c6b74097fb717c49e639785063881
+review_verdict: pending
 ---
 
 # Resolve merge conflicts on approved pull requests, whatever the merge mode
@@ -26,3 +33,11 @@ Add a conflict pass that runs for every merge mode:
 - Tests with a fake `gh` and a temporary git repository cover: an approved task with a `CONFLICTING` PR starts a resolver; `MERGEABLE` and `UNKNOWN` do nothing; a task that is not approved, or whose `reviewed_sha` differs from the tip, is skipped; a clean merge is pushed and applies the re-review policy; the round limit blocks the task.
 - The task log says what happened at each step (detected, resolver started, pushed, re-review needed or approval carried over).
 - `pnpm test` passes and the existing commands (`status`, `dry-run`) work.
+
+## Log
+
+- 2026-12-02 10:46 dispatcher started builder in /root/.worktrees/SF-0041-resolve-conflicts-on-approved-prs
+- 2026-12-02 10:47 conflict pass added (resolvePrConflicts in merge.mjs, runs before the auto-merge loop, which skips tasks it handled); tests in test/pr-conflicts.test.ts, dist rebuilt, README updated; pnpm test/typecheck pass, dry-run/status work
+- 2026-12-02 10:47 assumption: gh failures go to the dispatcher log once per task per pass, not the task log
+- 2026-12-02 10:47 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/10
+- 2026-12-02 10:47 dispatcher started reviewer for 9684292

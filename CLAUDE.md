@@ -28,4 +28,5 @@ This repo must stay portable: everything an agent needs to work here lives in it
 - The rules, task format and commands are in `packages/sf/README.md` and `packages/sf/CLAUDE.md`.
 - Run `/sf:` commands and the engine from the factory folder (`examples/factory/`) or with `$FACTORY_CONTROL` set.
 - After changing engine code, restart the dispatcher (`/sf:dispatcher:restart`): it loads its code only at start.
+- After the main checkout receives changes to `package.json` or `pnpm-lock.yaml` (a merged PR), run `pnpm install` there. The engine imports workspace packages such as `@software-factory/core`; until they are linked, the sidebar, `view.mjs` and any engine command fail with `ERR_MODULE_NOT_FOUND`.
 - Edit task files only at their factory path, never at the copy a builder's worktree holds.

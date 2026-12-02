@@ -25,8 +25,8 @@ import {
 import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
 import { collectReviews, startReviews } from './agents/reviewer.ts';
 import { collectResolvers } from './agents/resolver.ts';
-import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.mjs';
-import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.mjs';
+import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.ts';
+import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
 import { mergeApproved } from './merge.mjs';
 import { inflightFootprints, footprint, blockedBy } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';

@@ -44,3 +44,4 @@ PR #14. `pnpm lint`, `pnpm format:check`, `typecheck`, `test` (42 pass), `build:
 - Scope: diff is biome.json, package.json, lockfile, one README line, formatting of src/test/hooks and the rebuilt dist. Matches the task.
 - nit: `pnpm lint` prints 9 infos (e.g. `useTemplate` in packages/sf/test/run.test.ts:80). They do not fail the run; fine, or fix in a later task.
 - nit: Result shows the bad-file demo but the diff of existing files was not checked for logic changes beyond the formatter; a spot check found none (tests and dist rebuild identical).
+- 2026-12-02 merge with main (scout/planner TS conversion, #12): took main's planner.ts/scout.ts and reformatted them with Biome; dist/*.mjs regenerated with pnpm build instead of hand-merging; format:check, typecheck, tests (67) pass.

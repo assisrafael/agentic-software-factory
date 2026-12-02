@@ -1,4 +1,4 @@
-// packages/sf/src/agents/planner.mjs
+// packages/sf/src/agents/planner.ts
 import fs5 from "node:fs";
 import path4 from "node:path";
 
@@ -349,7 +349,7 @@ function breakerSuccess() {
   if (b.failures || b.until) writeBreaker({ failures: 0 });
 }
 
-// packages/sf/src/agents/planner.mjs
+// packages/sf/src/agents/planner.ts
 var KIND = "planners";
 var TASK_RE = (id) => new RegExp(`^${id}-\\d{4}-[a-z0-9]+(-[a-z0-9]+)*\\.md$`);
 var isPlanning = (p) => p.status === "planning" || String(p.fm.change) === "planning";
@@ -396,10 +396,16 @@ function plannerPrompt(p, existing) {
     "- Do not use the asf plugin. Do not write memories."
   ].join("\n");
 }
+var plannerRepos = (p, exists = fs5.existsSync) => [].concat(p.fm.repos ?? []).map(String).filter((r) => r.startsWith("/") && exists(r));
+var plannerAddDirs = (p, exists) => [
+  ROOT,
+  CONTROL,
+  ...plannerRepos(p, exists)
+];
+var badTaskFiles = (p, fresh, statusOf) => fresh.filter((f) => !TASK_RE(p.id).test(f) || statusOf(f) !== "todo");
 function startPlanner(p, cfg) {
   fs5.mkdirSync(tasksDir2(p), { recursive: true });
   const before = taskFiles(p);
-  const repos = [].concat(p.fm.repos ?? []).map(String).filter((r) => r.startsWith("/") && fs5.existsSync(r));
   history(p, "planner started");
   event("planner_started", p.name, {});
   spawnClaude({
@@ -413,7 +419,7 @@ function startPlanner(p, cfg) {
       p,
       before.map((f) => f.replace(/\.md$/, ""))
     ),
-    addDirs: [ROOT, CONTROL, ...repos],
+    addDirs: plannerAddDirs(p),
     logName: `${p.name}.planner.log`,
     meta: { before },
     onError: (e) => revert(p, `planner failed to start: ${e.message}`)
@@ -455,9 +461,7 @@ function collectPlanners(cfg, say, act) {
       continue;
     }
     const fresh = taskFiles(p).filter((f) => !(rec.before || []).includes(f));
-    const bad = fresh.filter(
-      (f) => !TASK_RE(p.id).test(f) || String(readTask(path4.join(tasksDir2(p), f), p).fm.status) !== "todo"
-    );
+    const bad = badTaskFiles(p, fresh, (f) => String(readTask(path4.join(tasksDir2(p), f), p).fm.status));
     act(() => endRun(KIND, name, rec, { timed_out: timedOut, tasks: fresh.length }));
     if (timedOut || !fresh.length || bad.length) {
       const why = timedOut ? "timed out" : !fresh.length ? "wrote no task files" : `bad task file(s): ${bad.join(", ")}`;
@@ -479,9 +483,12 @@ function planningWaiting() {
   return listProjects2().filter((p) => isPlanning(p) && !readRecord(KIND, p.name));
 }
 export {
+  badTaskFiles,
   collectPlanners,
   isPlanning,
   livePlanners,
+  plannerAddDirs,
+  plannerRepos,
   plannersReady,
   planningWaiting,
   startPlanner

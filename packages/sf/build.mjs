@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const entries = { dispatch: 'mjs', view: 'mjs', watch: 'mjs', metrics: 'ts' };
 const agents = ['builder', 'reviewer', 'scout', 'resolver', 'planner'];
-const tsAgents = new Set(['builder', 'reviewer', 'resolver']);
+const tsAgents = new Set(['builder', 'reviewer', 'scout', 'resolver', 'planner']); // all converted to TypeScript
 
 await build({
   entryPoints: [

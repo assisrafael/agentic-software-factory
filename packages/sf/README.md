@@ -102,6 +102,7 @@ node src/dispatch.mjs run       # loop until nothing is todo/doing/review
 node src/dispatch.mjs once      # a single pass
 node src/dispatch.mjs dry-run   # report what a pass would do, change nothing
 node src/dispatch.mjs status    # dispatcher and task overview
+node src/dispatch.mjs resolve <task>   # merge the base into a task's branch now; a resolver handles conflicts
 node src/dispatch.mjs stop      # stop the dispatcher (running builders keep going)
 node src/metrics.mjs            # metrics report (see "Metrics")
 node src/watch.mjs [seconds]      # live dashboard for a terminal sidebar (see "Dashboard")

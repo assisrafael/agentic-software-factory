@@ -24,8 +24,10 @@ The plugin gives you:
 | `/sf:project:resume <id>`, `/sf:project:pause <id>` | Let a project's tasks start, or hold them. |
 | `/sf:project:done <id>`, `/sf:project:cancel <id>` | Close a finished project, or cancel one (its tasks must be finished or cancelled first). |
 | `/sf:task:cancel <task>` | Cancel one task. |
+| `/sf:task:resolve <task>` | Bring the base branch into a task's branch and PR now; a resolver handles conflicts. Works with any merge mode. |
 | `/sf:dispatcher:start` | Start the dispatcher in the background. |
 | `/sf:dispatcher:pause`, `/sf:dispatcher:resume` | Hold or release new agents; running ones finish. |
+| `/sf:dispatcher:restart` | Stop and start the dispatcher so it loads new engine code; running agents keep going. |
 | `/sf:dispatcher:stop` | Stop the dispatcher; running agents keep going. |
 | `/sf:status` | Dispatcher, projects and tasks at a glance. |
 | `dispatcher-status` sidebar | Dispatcher, projects, tasks and plan usage. Needs a setup where plugin hooks are allowed. |

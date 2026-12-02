@@ -1,0 +1,26 @@
+---
+status: todo
+repo: /root/workspace
+depends_on: [SF-0011, SF-0035]
+touches: [packages/sf/src/wake.mjs, packages/sf/src/wake.ts, packages/sf/src/dispatch.mjs, packages/sf/src/dispatch.ts, packages/sf/test/wake.test.mjs, packages/sf/test/wake.test.ts]
+---
+
+# Event-driven wake for the dispatcher's sleep
+
+## Goal
+The dispatcher's sleep between passes ends in milliseconds when something relevant happens, using timers and event listeners, with a coarse interval kept only as a safety net.
+
+## Details
+SF-0035 made the sleep end when any agent finishes, but `sleepUntil` still polls: it wakes every 15 seconds, checks `agentsReady()`, the stop file and the config stamp, and sleeps again, so a finished agent can wait up to 15 seconds. Replace the polling loop with one `Promise.race` over these sources:
+- the pass deadline (`setTimeout` until `poll_interval_minutes` elapse);
+- `fs.watch` on the stop file, `config.yml` and the agent record folders (`.dispatcher/<kind>/`), debounced, so a stop, a config change or a record change wakes it at once;
+- `exit` events of agents the dispatcher started itself, when it is still their parent;
+- a 15-second interval that stays as the safety net: it writes the heartbeat (other containers need it) and checks the pids of orphaned agents, the ones started by a previous dispatcher, because Node cannot wait on a process it did not start.
+
+Why the interval and the pid check stay: `fs.watch` is unreliable on bind mounts and shared volumes, and the stop request must still work from another container. The result must degrade to today's behavior wherever events do not arrive. Always close watchers and clear timers when the sleep ends, so nothing leaks between passes. Keep the `sleepUntil(end, { beat, shouldWake, ... })` contract callers rely on, or update its callers and tests in the same change.
+
+## Acceptance criteria
+- Tests with `node:test` show: a stop file, a config edit and an agent record whose process exits each end the sleep in under 200 ms with watchers working; with watchers disabled (simulated), the same cases still end it within one safety-net step; with live agents and no events it sleeps to the deadline and keeps writing the heartbeat.
+- No watcher or timer remains after the sleep returns (verified in a test, for example by the process exiting cleanly).
+- The dispatcher's other behavior is unchanged: `status`, `dry-run` and `stop` work, and `run` still exits when no task is open.
+- `pnpm typecheck`, `pnpm test` and `pnpm build` pass; `dist/` is committed.

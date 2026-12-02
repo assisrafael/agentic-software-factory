@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   ROOT, CONTROL, listTasks, appendLog, git, gitOk, isAlive, baseBranch,
-  readRecord, removeRecord, listRecords, event,
+  readRecord, removeRecord, listRecords, event, setApprovedLabel,
 } from '../lib.mjs';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.mjs';
 
@@ -102,6 +102,12 @@ export function collectResolvers(cfg, say, act) {
       endRun(KIND, name, rec, { resolved, timed_out: timedOut });
       if (resolved) {
         appendLog(t.file, `conflicts resolved at ${newTip.slice(0, 7)}; the new tip gets a new review`);
+        // a task with a PR: publish the resolved branch and drop the approved label until the new tip is approved
+        if (t.fm.pr && repo) {
+          try { git(repo, 'push', 'origin', branch); appendLog(t.file, `pushed ${branch} to PR ${t.fm.pr}`); }
+          catch (e) { appendLog(t.file, `could not push ${branch}: ${String(e.message).split('\n')[0]}`); }
+          setApprovedLabel(repo, t.fm.pr, cfg.merge.pr_label, false);
+        }
       } else {
         if (inProgress) { try { git(worktree, 'merge', '--abort'); } catch { /* ignore */ } }
         appendLog(t.file, `resolver ${timedOut ? `stopped after ${cfg.resolver.max_minutes} min` : 'ended without finishing the merge'} (log: ${rec.log}); the merge is aborted and will be retried`);

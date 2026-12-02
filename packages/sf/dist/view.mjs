@@ -378,6 +378,11 @@ function buildView(now = Date.now()) {
   const paused = cfg.dispatcher.paused === true;
   const { by, total } = metricsByTask();
   const tasks = listTasks2();
+  let prStates = {};
+  try {
+    prStates = JSON.parse(readText(path4.join(STATE, "pr-state.json")));
+  } catch {
+  }
   const status = new Map(tasks.map((t) => [t.name, t.fm.status]));
   const logOf = (t) => {
     let sec = "";
@@ -407,11 +412,21 @@ function buildView(now = Date.now()) {
       info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `rework ${t.fm.rework_round} queued` : "ready";
     else if (st === "done") info = m && m.work > 0 ? `took ${age(m.work / 1e3)}` : "";
     else if (info == null) info = st;
+    let conflict = "";
+    if (st === "review" && t.fm.review_verdict === "approved") {
+      const seen = prStates[t.name];
+      if (seen && seen.state === "CONFLICTING" && seen.sha === t.fm.reviewed_sha && now - seen.at < 6e5) {
+        const rec = readRecord("resolvers", t.name);
+        conflict = rec && isAlive(rec.pid) ? "resolving" : "conflicts";
+        info = conflict === "resolving" ? "\u26A0 conflicts \xB7 resolver running" : "\u26A0 conflicts with the base";
+      }
+    }
     return {
       name: clean(t.name),
       project: t.project ? clean(t.project.id) : "",
       status: st,
       rank: st === "todo" && unmet ? 5 : RANK[st] ?? 9,
+      conflict,
       verdict: clean(t.fm.review_verdict ?? ""),
       merge: clean(mergeMode(t, cfg)),
       unmet,

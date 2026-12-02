@@ -4,13 +4,14 @@ repo: /root/workspace
 depends_on: [SF-0006]
 touches: [packages/sf/src/overlap.mjs, packages/sf/src/metrics.mjs, packages/sf/src/overlap.ts, packages/sf/src/metrics.ts]
 started: 2026-12-02 10:46
-updated: 2026-12-02 10:48
+updated: 2026-12-02 10:58
 pr: https://github.com/assisrafael/agentic-software-factory/pull/11
 branch: task/SF-0008-ts-overlap-metrics
 worktree: /root/.worktrees/SF-0008-ts-overlap-metrics
 base_sha: 5d65043cce4c6b74097fb717c49e639785063881
-review_verdict: approved
+review_verdict: pending
 reviewed_sha: f4b448f427ed54d472e1f9ca2bcb3142245a3679
+conflict_round: 1
 ---
 
 # Convert overlap and metrics to TypeScript
@@ -33,6 +34,12 @@ Convert both modules. Tests: glob, directory and file overlap in `entriesOverlap
 - 2026-12-02 10:47 dispatcher started reviewer for f4b448f
 - 2026-12-02 10:48 review approved (round 1), waiting for your merge
 - 2026-12-02 10:48 PR https://github.com/assisrafael/agentic-software-factory/pull/11 labeled approved
+- 2026-12-02 10:58 PR https://github.com/assisrafael/agentic-software-factory/pull/11 has merge conflicts with main (GitHub says CONFLICTING); merging origin/main into the branch
+- 2026-12-02 10:58 merging the base branch conflicted in packages/sf/src/pass.mjs; started a resolver (round 1 of 5)
+- 2026-12-02 resolver: resolved packages/sf/src/pass.mjs imports by combining both sides (overlap.ts and metrics.ts from this task, agents/run.ts from main); rebuilt dist; typecheck, 51 tests and build pass
+- 2026-12-02 10:58 conflicts resolved at 325504b; the new tip gets a new review
+- 2026-12-02 10:58 pushed task/SF-0008-ts-overlap-metrics to PR https://github.com/assisrafael/agentic-software-factory/pull/11
+- 2026-12-02 10:58 dispatcher started reviewer for 325504b
 
 ## Result
 overlap and metrics converted to TypeScript with unit tests; dist rebuilt and committed.

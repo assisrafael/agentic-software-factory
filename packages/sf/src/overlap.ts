@@ -6,16 +6,24 @@
 
 import fs from 'node:fs';
 import { git, gitOk, baseBranch } from './lib.ts';
+import type { Task } from './lib.ts';
+import type { Config, Scalar } from '@software-factory/core';
 
-const asList = (v) =>
+export interface Inflight {
+  name: string;
+  repo: string;
+  files: string[];
+}
+
+const asList = (v: Scalar | undefined): string[] =>
   (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, '')).filter(Boolean);
 
 // The part of a pattern before its first wildcard, with a directory marker.
-const stem = (p) => p.split('*')[0];
-const isGlob = (p) => p.includes('*');
+const stem = (p: string): string => p.split('*')[0] ?? '';
+const isGlob = (p: string): boolean => p.includes('*');
 
 // Do two footprint entries (a file, a directory or a glob) possibly touch the same file?
-export function entriesOverlap(a, b) {
+export function entriesOverlap(a: string, b: string): boolean {
   if (!isGlob(a) && !isGlob(b)) {
     const x = a.replace(/\/$/, '');
     const y = b.replace(/\/$/, '');
@@ -26,15 +34,15 @@ export function entriesOverlap(a, b) {
   return x.startsWith(y) || y.startsWith(x);
 }
 
-export const firstOverlap = (as, bs) => {
+export const firstOverlap = (as: string[], bs: string[]): string | null => {
   for (const a of as) for (const b of bs) if (entriesOverlap(a, b)) return a === b ? a : `${a} ~ ${b}`;
   return null;
 };
 
 // Files the task's branch and worktree have changed so far.
-function changedFiles(t, cfg) {
-  const { repo, branch, worktree } = t.fm;
-  const out = new Set();
+function changedFiles(t: Task, cfg: Config): Set<string> {
+  const { repo, branch, worktree } = t.fm as Record<string, string | undefined>;
+  const out = new Set<string>();
   if (!repo || !branch || !fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))
     return out;
   try {
@@ -50,23 +58,23 @@ function changedFiles(t, cfg) {
   return out;
 }
 
-export function footprint(t, cfg) {
+export function footprint(t: Task, cfg: Config): string[] {
   return [...new Set([...asList(t.fm.touches), ...changedFiles(t, cfg)])];
 }
 
 // A task is gated when it is about to start fresh work. Rework after a review
 // continues work that is already in flight, so it is not.
-export const gated = (t) => !t.fm.branch;
+export const gated = (t: Task): boolean => !t.fm.branch;
 
 // In-flight footprints: tasks that hold a branch which has not landed yet.
-export function inflightFootprints(tasks, cfg) {
+export function inflightFootprints(tasks: Task[], cfg: Config): Inflight[] {
   return tasks
     .filter((t) => (t.fm.status === 'doing' || t.fm.status === 'review') && t.fm.repo)
-    .map((t) => ({ name: t.name, repo: t.fm.repo, files: footprint(t, cfg) }));
+    .map((t) => ({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) }));
 }
 
 // → { by, on } when `t` overlaps an in-flight task in the same repo, else null.
-export function blockedBy(t, inflight, cfg) {
+export function blockedBy(t: Task, inflight: Inflight[], cfg: Config): { by: string; on: string } | null {
   if (cfg.scheduler.overlap === 'off' || !t.fm.repo || !gated(t)) return null;
   const mine = footprint(t, cfg);
   if (!mine.length) return null;

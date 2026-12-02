@@ -56,7 +56,7 @@ export const loadConfig = () => coreLoadConfig(CONFIG_FILE);
 // ---------------------------------------------------------------- events (metrics)
 
 // One JSON object per line in .dispatcher/events.jsonl: { t, at, type, task, ...data }.
-// src/metrics.mjs turns it into the report.
+// src/metrics.ts turns it into the report.
 export function event(type: string, task: string | null, data: Record<string, unknown> = {}): void {
   try {
     fs.mkdirSync(STATE, { recursive: true });

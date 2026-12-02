@@ -12,7 +12,85 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EVENTS, METRICS_MD, STATE, listTasks } from './lib.ts';
 
-const readEvents = () => {
+interface Usage {
+  in: number;
+  cache_read: number;
+  cache_create: number;
+  out: number;
+  turns: number;
+  models?: string[];
+}
+export interface FactoryEvent {
+  t: number;
+  at: string;
+  type: string;
+  task: string;
+  usage?: Usage;
+  wall_ms?: number;
+  to?: string;
+  reason?: string;
+  commits?: number;
+  files?: number;
+  added?: number;
+  removed?: number;
+  [key: string]: unknown;
+}
+interface Tokens {
+  in: number;
+  out: number;
+  turns: number;
+}
+export interface Row {
+  task: string;
+  project: string;
+  status: string;
+  work_ms: number;
+  review_ms: number;
+  queue_ms: number | null;
+  lead_ms: number | null;
+  builder_runs: number;
+  review_runs: number;
+  rework: number;
+  conflicts: number;
+  blocked: number;
+  builder: Tokens;
+  reviewer: Tokens;
+  commits: number | null;
+  files: number | null;
+  added: number | null;
+  removed: number | null;
+  is_done: boolean;
+}
+export interface Summary {
+  tasks: number;
+  done: number;
+  in_progress: number;
+  blocked: number;
+  todo: number;
+  first_pass_rate: number | null;
+  avg_lead_ms: number | null;
+  avg_work_ms: number | null;
+  avg_review_ms: number | null;
+  rework_rounds: number;
+  conflicts: number;
+  tokens_in: number;
+  tokens_out: number;
+  turns: number;
+  builder_tokens_in: number;
+  builder_tokens_out: number;
+  reviewer_tokens_in: number;
+  reviewer_tokens_out: number;
+  lines_added: number;
+  lines_removed: number;
+  since: string | null;
+}
+export interface Metrics {
+  rows: Row[];
+  summary: Summary;
+  events: FactoryEvent[];
+}
+
+const readEvents = (): FactoryEvent[] => {
   try {
     return fs
       .readFileSync(EVENTS, 'utf8')
@@ -24,7 +102,7 @@ const readEvents = () => {
   }
 };
 
-const dur = (ms) => {
+const dur = (ms: number | null | undefined): string => {
   if (ms == null || Number.isNaN(ms)) return '-';
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s}s`;
@@ -32,24 +110,25 @@ const dur = (ms) => {
   if (m < 60) return `${m}m${String(s % 60).padStart(2, '0')}s`;
   return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`;
 };
-const kfmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
-const sum = (a) => a.reduce((x, y) => x + (y || 0), 0);
-const avg = (a) => (a.length ? sum(a) / a.length : null);
+const kfmt = (n: number): string =>
+  n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+const sum = (a: (number | null | undefined)[]): number => a.reduce<number>((x, y) => x + (y || 0), 0);
+const avg = (a: number[]): number | null => (a.length ? sum(a) / a.length : null);
 
-export function compute() {
+export function compute(): Metrics {
   const events = readEvents();
   const all_ = listTasks();
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
   const projectOf = new Map(all_.map((t) => [t.name, t.project ? t.project.id : '-']));
   const names = [...new Set([...status.keys(), ...events.map((e) => e.task)])].sort();
-  const rows = names.map((name) => {
+  const rows: Row[] = names.map((name) => {
     const ev = events.filter((e) => e.task === name);
-    const first = (type) => ev.find((e) => e.type === type);
-    const all = (type) => ev.filter((e) => e.type === type);
+    const first = (type: string) => ev.find((e) => e.type === type);
+    const all = (type: string) => ev.filter((e) => e.type === type);
     const builders = [...all('worker_finished'), ...all('builder_finished')];
     const reviewers = all('reviewer_finished');
-    const usage = (list) => list.map((e) => e.usage).filter(Boolean);
-    const tok = (list) => ({
+    const usage = (list: FactoryEvent[]): Usage[] => list.map((e) => e.usage).filter((u): u is Usage => !!u);
+    const tok = (list: FactoryEvent[]): Tokens => ({
       in: sum(usage(list).map((u) => u.in + u.cache_read + u.cache_create)),
       out: sum(usage(list).map((u) => u.out)),
       turns: sum(usage(list).map((u) => u.turns)),
@@ -81,7 +160,7 @@ export function compute() {
     };
   });
   const finished = rows.filter((r) => r.is_done);
-  const total = (f) => sum(rows.map(f));
+  const total = (f: (r: Row) => number | null): number => sum(rows.map(f));
   const summary = {
     tasks: rows.length,
     done: finished.length,
@@ -108,8 +187,8 @@ export function compute() {
   return { rows, summary, events };
 }
 
-export function render({ rows, summary: s }) {
-  const out = [];
+export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>): string {
+  const out: string[] = [];
   out.push(`# factory metrics`, '');
   out.push(
     `${s.done}/${s.tasks} done · ${s.in_progress} in progress · ${s.todo} todo · ${s.blocked} blocked${s.since ? ` · since ${s.since.slice(0, 16).replace('T', ' ')}` : ''}`,
@@ -135,7 +214,7 @@ export function render({ rows, summary: s }) {
     );
     for (const pr of projects) {
       const rs = rows.filter((r) => r.project === pr);
-      const n = (st) => rs.filter((r) => r.status === st).length;
+      const n = (st: string): number => rs.filter((r) => r.status === st).length;
       const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in));
       const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out));
       out.push(
@@ -158,7 +237,7 @@ export function render({ rows, summary: s }) {
 
 // Plain TSV for the host-side dashboard (bash cannot parse the events file):
 // name, status, work_ms, review_ms, turns, tokens_in, tokens_out, builder_runs, review_runs, rework, conflicts, lead_ms
-export function renderTsv({ rows }) {
+export function renderTsv({ rows }: Pick<Metrics, 'rows'>): string {
   return (
     rows
       .map((r) =>
@@ -192,10 +271,10 @@ export function writeMetricsFile() {
   }
 }
 
-function timeline(name, events) {
+function timeline(name: string, events: FactoryEvent[]): string {
   const rows = events.filter((e) => e.task === name);
   if (!rows.length) return `no events for ${name}\n`;
-  const t0 = rows[0].t;
+  const t0 = rows[0]?.t ?? 0;
   return (
     rows
       .map((e) => {

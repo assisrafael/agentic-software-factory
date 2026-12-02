@@ -1144,7 +1144,7 @@ function collectResolvers(cfg, say, act) {
   }
 }
 
-// packages/sf/src/agents/scout.mjs
+// packages/sf/src/agents/scout.ts
 import fs9 from "node:fs";
 var KIND3 = "scouts";
 var hasTouches = (t) => Array.isArray(t.fm.touches) ? t.fm.touches.length > 0 : !!t.fm.touches;
@@ -1156,7 +1156,7 @@ var liveScouts = () => listRecords(KIND3).filter((n) => {
 function scoutPrompt(task) {
   return [
     "You are a scout for the software factory task pool. Your only job is to predict which files a task will edit.",
-    `Read the task file ${task.file}. The repository is your working directory (${task.fm.repo}).`,
+    `Read the task file ${task.file}. The repository is your working directory (${String(task.fm.repo)}).`,
     "Look at the repository (list files, read the relevant ones) and work out which files the implementation will most likely create or modify, including its tests and styles.",
     "",
     "Rules:",
@@ -1174,7 +1174,7 @@ function startScout(task, cfg) {
   spawnClaude({
     kind: KIND3,
     name: task.name,
-    cwd: task.fm.repo,
+    cwd: String(task.fm.repo),
     cfg,
     model: cfg.scheduler.scout_model ?? cfg.reviewer.model ?? cfg.workers.model,
     effort: cfg.scheduler.scout_effort ?? "low",
@@ -1257,7 +1257,7 @@ function collectScouts(cfg, say, act) {
   }
 }
 
-// packages/sf/src/agents/planner.mjs
+// packages/sf/src/agents/planner.ts
 import fs10 from "node:fs";
 import path7 from "node:path";
 var KIND4 = "planners";
@@ -1298,10 +1298,12 @@ function plannerPrompt(p, existing) {
     "- Do not use the asf plugin. Do not write memories."
   ].join("\n");
 }
+var plannerRepos = (p, exists = fs10.existsSync) => [].concat(p.fm.repos ?? []).map(String).filter((r) => r.startsWith("/") && exists(r));
+var plannerAddDirs = (p, exists) => [ROOT, CONTROL, ...plannerRepos(p, exists)];
+var badTaskFiles = (p, fresh, statusOf) => fresh.filter((f) => !TASK_RE(p.id).test(f) || statusOf(f) !== "todo");
 function startPlanner(p, cfg) {
   fs10.mkdirSync(tasksDir2(p), { recursive: true });
   const before = taskFiles(p);
-  const repos = [].concat(p.fm.repos ?? []).map(String).filter((r) => r.startsWith("/") && fs10.existsSync(r));
   history(p, "planner started");
   event("planner_started", p.name, {});
   spawnClaude({
@@ -1312,7 +1314,7 @@ function startPlanner(p, cfg) {
     model: cfg.planner.model ?? cfg.workers.model,
     effort: cfg.planner.effort ?? cfg.workers.effort,
     prompt: plannerPrompt(p, before.map((f) => f.replace(/\.md$/, ""))),
-    addDirs: [ROOT, CONTROL, ...repos],
+    addDirs: plannerAddDirs(p),
     logName: `${p.name}.planner.log`,
     meta: { before },
     onError: (e) => revert(p, `planner failed to start: ${e.message}`)
@@ -1354,7 +1356,7 @@ function collectPlanners(cfg, say, act) {
       continue;
     }
     const fresh = taskFiles(p).filter((f) => !(rec.before || []).includes(f));
-    const bad = fresh.filter((f) => !TASK_RE(p.id).test(f) || String(readTask(path7.join(tasksDir2(p), f), p).fm.status) !== "todo");
+    const bad = badTaskFiles(p, fresh, (f) => String(readTask(path7.join(tasksDir2(p), f), p).fm.status));
     act(() => endRun(KIND4, name, rec, { timed_out: timedOut, tasks: fresh.length }));
     if (timedOut || !fresh.length || bad.length) {
       const why = timedOut ? "timed out" : !fresh.length ? "wrote no task files" : `bad task file(s): ${bad.join(", ")}`;

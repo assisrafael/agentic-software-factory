@@ -31,6 +31,7 @@ Convert both. Keep behavior; the planner prompt is unchanged. Unit-test the pure
 - 2026-12-02 10:51 dispatcher started reviewer for ad55a42
 - 2026-12-02 10:52 review approved (round 1), waiting for your merge
 - 2026-12-02 10:52 PR https://github.com/assisrafael/agentic-software-factory/pull/12 labeled approved
+- 2026-12-02 conflict resolver: merged main; packages/sf/build.mjs combined (main's entries map with extensions plus this task's tsAgents set for scout/planner); dist rebuilt, typecheck and tests pass.
 
 ## Review
 

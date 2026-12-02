@@ -494,6 +494,9 @@ function buildView(now = Date.now()) {
     return { total: rs.length - c("cancelled"), doing: c("doing"), review: c("review"), blocked: c("blocked"), todo: c("todo"), done: c("done"), cancelled: c("cancelled") };
   };
   const projects = listProjects2().map((p) => ({ id: clean(p.id), name: clean(p.name), status: clean(p.status), priority: p.priority, planning: planningFor(p.name, now), counts: tally(rows.filter((r) => r.project === p.id)) })).sort((a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name));
+  for (const p of projects) {
+    if (p.status === "active" && p.counts.total > 0 && p.counts.done === p.counts.total) attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
+  }
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length) projects.push({ id: "", name: "ad hoc", status: "active", priority: "", planning: "", counts: tally(adhoc) });
   const reviewing = rows.filter((r) => r.status === "review" && r.verdict === "pending").length;

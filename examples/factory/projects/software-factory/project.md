@@ -2,6 +2,7 @@
 id: SF
 status: draft
 priority: high
+merge: manual               # the engine is not tested yet; switch to auto once the smoke test exists
 repos: [/root/workspace]
 ---
 
@@ -21,7 +22,7 @@ The workspace is one public git monorepo, `assisrafael/agentic-software-factory`
 ## Layout of the monorepo
 The monorepo root is the workspace folder itself (`/root/workspace`), with pnpm workspaces:
 - `packages/sf/`: the plugin that ships (engine, agents, skills, rules, config template, `.claude-plugin/plugin.json`). The marketplace entry points here and only here, so nothing else reaches the install cache.
-- `packages/sf-mod/`: the sidebar mod, its own plugin.
+- The sidebar mod lives inside `packages/sf/` (`hooks/`, `types/`) and ships with the plugin: it is useless without the engine.
 - `packages/sf-core/`: the shared library (parsing of task, project and config files, repo resolution) used by the engine, the dashboard and the mod.
 - `packages/docs/`: the docs site.
 - `examples/factory/`: the sample factory (today's `factory-control`: `config.yml`, `projects/`, `tasks/`, `.dispatcher/` gitignored), including this improvement project. It is part of the monorepo but not of any package.
@@ -34,7 +35,7 @@ The monorepo root is the workspace folder itself (`/root/workspace`), with pnpm 
 3. **Plugin package:** `packages/sf/` as an installable plugin named `sf`; marketplace entry at the repo root pointing at it; skills renamed to `/sf:...`; the rules ship in the plugin and agents read them from there plus an optional `RULES.md` in the factory folder for per-factory conventions; the start and stop skills run the engine from the plugin path. Depends on 2.
 4. **Init and cloning:** `/sf:init` scaffolds a factory folder (`config.yml` from the template, `projects/`, `tasks/`, `RULES.md`, a format version) in the user's workspace and creates `.repos/`; the planner and the init skill clone missing repos into `.repos/` (the engine never clones at run time). Depends on 3.
 5. **Versioning, migration and self-restart:** a format version in the factory folder; `/sf:migrate` upgrades `config.yml` and project and task files and shows what changed; the dispatcher restarts itself on a plugin version change once in-flight agents finish, and refuses to run on an unsupported format with a clear message. Depends on 3 and 4.
-6. **Sidebar mod package:** `packages/sf-mod/` as a separate plugin on `sf-core`, working with the plugin and factory locations of milestones 2 and 3. Depends on 1 and 2.
+6. **Sidebar mod:** `packages/sf/hooks/` (part of the `sf` plugin) on `sf-core`, working with the plugin and factory locations of milestones 2 and 3. Depends on 1 and 2.
 7. **Sample factory and tests:** make `examples/factory/` a neutral sample (the improvement project, the todo and notes projects with relative repo names and no personal paths); `node:test` unit tests across the engine; a smoke test that runs a dry-run and a pass with a fake agent against the sample factory; GitHub Actions running tests, lint, `claude plugin validate` and the smoke test. Depends on 3 and 4.
 8. **Docs site:** a small static site from the README and rules (getting started, concepts, commands, config reference), published with GitHub Pages. Depends on 3 to 5.
 9. **Publish:** LICENSE, package READMEs, marketplace validation, an install test from a clean workspace, release `v0.1.0`. Depends on 3 to 8.
@@ -64,11 +65,13 @@ The monorepo root is the workspace folder itself (`/root/workspace`), with pnpm 
 - **Cutover now, accepting disruption:** no waiting for TODO and NOTE to finish.
 - **Tests:** `node:test` unit tests plus a sample-factory smoke test, with CI on GitHub Actions.
 - **Docs site:** small and static, published with GitHub Pages.
+- **MIT license:** the public repo and the plugin are MIT-licensed; milestone 9 adds the LICENSE file.
+- **TODO and NOTE continue in place:** both projects keep running under `examples/factory/`, building the repos in `.repos/`.
 - **The factory improves itself:** this is a project in the sample factory with the monorepo as its target repo.
 
 ## Open questions
 - [x] Milestone 0 (the bootstrap and cutover) is done: the monorepo is at `/root/workspace`, pushed to `https://github.com/assisrafael/agentic-software-factory` as one import commit (`44f2543`). The old repos are kept as copies in `/root/old-factory-repos/`.
-- [ ] Which LICENSE for the public repo (for example MIT or Apache-2.0)? Milestone 9 needs the answer; tick this once decided and record it under Decisions.
-- [ ] The todo and notes projects are in flight and will be disrupted by the cutover. Tick this once you have decided what happens to them: continue under `examples/factory/` with repos in `.repos/`, or cancel the unfinished tasks.
+- [x] License: MIT.
+- [x] The todo and notes projects continue under `examples/factory/`, with their repos in `.repos/`.
 
 ## History

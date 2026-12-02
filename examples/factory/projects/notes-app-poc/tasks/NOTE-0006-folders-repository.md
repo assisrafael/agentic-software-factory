@@ -2,6 +2,9 @@
 status: todo
 repo: /root/workspace/.repos/notes-app
 depends_on: [NOTE-0004]
+touches: [src/lib/storage/folders.ts, src/lib/storage/folders.test.ts, src/lib/storage/types.ts, src/lib/storage/db.ts]
+scouted: true
+updated: 2026-12-02 02:03
 ---
 
 # Folders repository (nested tree)
@@ -15,3 +18,8 @@ src/lib/storage/folders.ts: create (with optional parent), get, rename, move (ch
 ## Acceptance criteria
 - Unit tests cover create nested, rename, move, rejecting cycles, tree building, and delete cascade including that notes are moved to the root and not deleted.
 - `npm test`, `npm run typecheck` and `npm run lint` pass.
+
+## Log
+
+- 2026-12-02 02:03 dispatcher started a scout to guess which files this task touches
+- 2026-12-02 02:03 scout guessed touches: src/lib/storage/folders.ts, src/lib/storage/folders.test.ts, src/lib/storage/types.ts, src/lib/storage/db.ts

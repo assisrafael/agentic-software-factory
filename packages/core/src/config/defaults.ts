@@ -15,6 +15,7 @@ export const DEFAULTS: Omit<Config, "warnings"> = {
     pr_label: "approved",
     pr_method: "squash",
   },
+  human: { check_timeout_seconds: 20 },
   planner: { model: null, effort: null, max_minutes: 20 },
   resolver: { model: null, effort: null, max_minutes: 20 },
   scheduler: {

@@ -5,6 +5,7 @@
 //
 // Usage: node src/dispatch.ts [run|once|dry-run|status|stop]
 //        node src/dispatch.ts cancel <task>
+//        node src/dispatch.ts task done <task>   close a human task (assignee: human)
 //        node src/dispatch.ts resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
 //        node src/dispatch.ts project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
 
@@ -20,6 +21,7 @@ import { sleepUntil } from './wake.ts';
 import { readBuilder } from './agents/builder.ts';
 import * as proj from './projects.ts';
 import { resolveNow } from './merge.ts';
+import { doneHumanTask } from './human.ts';
 import { overlapMode } from './overlap.ts';
 
 // ---------------------------------------------------------------- lock + commands
@@ -101,6 +103,13 @@ async function main(): Promise<void> {
     } catch (e) { console.error(errMessage(e)); process.exit(2); }
     return;
   }
+  if (cmd === 'task') {
+    try {
+      if (process.argv[3] !== 'done') throw new Error('usage: dispatch.mjs task done <task>');
+      console.log(doneHumanTask(process.argv[4]));
+    } catch (e) { console.error(errMessage(e)); process.exit(2); }
+    return;
+  }
   if (cmd === 'resolve') {
     try { console.log(resolveNow(process.argv[3], loadConfig())); } catch (e) { console.error(errMessage(e)); process.exit(2); }
     return;
@@ -119,7 +128,7 @@ async function main(): Promise<void> {
     console.log(r.length ? r.join('\n') : 'nothing to do');
     return;
   }
-  if (cmd !== 'run' && cmd !== 'once') { console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|cancel|project]'); process.exit(2); }
+  if (cmd !== 'run' && cmd !== 'once') { console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|cancel|task|project]'); process.exit(2); }
   acquireLock();
   migrateState();
   log(`dispatcher started (pid ${process.pid}, ${cmd})`);

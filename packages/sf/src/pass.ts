@@ -14,6 +14,7 @@ import { collectResolvers } from './agents/resolver.ts';
 import { collectFeedback } from './feedback.ts';
 import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.ts';
 import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
+import { isHuman, collectHumanChecks } from './human.ts';
 import { mergeApproved } from './merge.ts';
 import { inflightFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
@@ -77,6 +78,9 @@ export function pass(cfg: Config, dry: boolean): string[] {
   // 2c'. human feedback on pull requests: reviews and comments become rework
   collectFeedback(cfg, say, act);
 
+  // 2d0. human tasks whose check: passes are done
+  collectHumanChecks(cfg, say, act);
+
   // 2d. scouts that finished: record the files they expect each task to touch
   collectScouts(cfg, say, act);
 
@@ -139,6 +143,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
   for (const t of order) {
     if (t.fm.status !== 'todo') continue;
     const missing = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== 'done');
+    if (isHuman(t)) { if (!missing.length) act(() => markEligible(t.name)); continue; }   // a person's step: no agent, no slot, no footprint; it stays todo until closed (wait time starts here)
     if (missing.length) { waiting.push(`${t.name} (waiting for ${missing.join(', ')})`); continue; }
     if (!runnable(t)) { say(`${t.name}: ready, but project ${t.project?.name} is ${t.project?.status}`); continue; }
     if (Number(t.fm.retry_after) > Date.now()) { say(`${t.name}: retry ${t.fm.retries} waits until ${new Date(Number(t.fm.retry_after)).toISOString().slice(11, 16)} UTC`); continue; }

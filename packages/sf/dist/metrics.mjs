@@ -2,7 +2,7 @@
 
 // packages/sf/src/metrics.ts
 import fs3 from "node:fs";
-import path3 from "node:path";
+import path4 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/sf/src/lib.ts
@@ -143,6 +143,11 @@ var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
 var listTasks2 = () => listTasks(ctx);
 
+// packages/sf/src/human.ts
+import path3 from "node:path";
+var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
+var CHECKS = path3.join(STATE, "human-checks.json");
+
 // packages/sf/src/metrics.ts
 var readEvents = () => {
   try {
@@ -166,6 +171,7 @@ function compute() {
   const events = readEvents();
   const all_ = listTasks2();
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
+  const humans = new Set(all_.filter(isHuman).map((t) => t.name));
   const projectOf = new Map(all_.map((t) => [t.name, t.project ? t.project.id : "-"]));
   const projectNames = new Set(listProjects2().map((p) => p.name));
   const isProjectEvent = (name) => !status.has(name) && (projectNames.has(name) || !/^[A-Za-z][A-Za-z0-9]*-\d+/.test(name));
@@ -205,14 +211,16 @@ function compute() {
       files: done?.files ?? null,
       added: done?.added ?? null,
       removed: done?.removed ?? null,
-      is_done: !!done
+      is_done: !!done,
+      human: humans.has(name)
     };
   });
-  const finished = rows.filter((r) => r.is_done);
-  const total = (f) => sum(rows.map(f));
+  const agentRows = rows.filter((r) => !r.human);
+  const finished = agentRows.filter((r) => r.is_done);
+  const total = (f) => sum(agentRows.map(f));
   const summary = {
     tasks: rows.length,
-    done: finished.length,
+    done: rows.filter((r) => r.is_done).length,
     in_progress: rows.filter((r) => ["doing", "review"].includes(r.status)).length,
     blocked: rows.filter((r) => r.status === "blocked").length,
     todo: rows.filter((r) => r.status === "todo").length,
@@ -242,7 +250,7 @@ function render({ rows, summary: s }) {
   out.push("| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |");
   out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const r of rows) {
-    out.push(`| ${r.task} | ${r.project} | ${r.status} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`);
+    out.push(`| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`);
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();
   if (projects.length > 1 || projects[0] && projects[0] !== "-") {
@@ -284,7 +292,7 @@ function writeMetricsFile() {
     fs3.mkdirSync(STATE, { recursive: true });
     const data = compute();
     fs3.writeFileSync(METRICS_MD, render(data));
-    fs3.writeFileSync(path3.join(STATE, "metrics.tsv"), renderTsv(data));
+    fs3.writeFileSync(path4.join(STATE, "metrics.tsv"), renderTsv(data));
   } catch {
   }
 }

@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EVENTS, METRICS_MD, STATE, listProjects, listTasks } from './lib.ts';
+import { isHuman } from './human.ts';
 
 interface Usage { in: number; cache_read: number; cache_create: number; out: number; turns: number; models?: string[] }
 export interface FactoryEvent { t: number; at: string; type: string; task: string; usage?: Usage; wall_ms?: number; to?: string; reason?: string; commits?: number; files?: number; added?: number; removed?: number; [key: string]: unknown }
@@ -21,7 +22,7 @@ export interface Row {
   builder_runs: number; review_runs: number; rework: number; conflicts: number; blocked: number;
   builder: Tokens; reviewer: Tokens;
   commits: number | null; files: number | null; added: number | null; removed: number | null;
-  is_done: boolean;
+  is_done: boolean; human: boolean;
 }
 export interface Summary {
   tasks: number; done: number; in_progress: number; blocked: number; todo: number;
@@ -52,6 +53,7 @@ export function compute(): Metrics {
   const events = readEvents();
   const all_ = listTasks();
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
+  const humans = new Set(all_.filter(isHuman).map((t) => t.name));
   const projectOf = new Map(all_.map((t) => [t.name, t.project ? t.project.id : '-']));
   // Status events for project.md files carry the project's name as subject; those are not tasks. A project
   // that is gone from disk is recognised by its name not having the `<ID>-<number>-<slug>` shape of a task.
@@ -81,14 +83,16 @@ export function compute(): Metrics {
       blocked: all('status').filter((e) => e.to === 'blocked').length,
       builder: tok(builders), reviewer: tok(reviewers),
       commits: done?.commits ?? null, files: done?.files ?? null, added: done?.added ?? null, removed: done?.removed ?? null,
-      is_done: !!done,
+      is_done: !!done, human: humans.has(name),
     };
   });
-  const finished = rows.filter((r) => r.is_done);
-  const total = (f: (r: Row) => number | null): number => sum(rows.map(f));
+  // Human tasks are listed (their lead time is the wait for a person) but stay out of the agent figures.
+  const agentRows = rows.filter((r) => !r.human);
+  const finished = agentRows.filter((r) => r.is_done);
+  const total = (f: (r: Row) => number | null): number => sum(agentRows.map(f));
   const summary = {
     tasks: rows.length,
-    done: finished.length,
+    done: rows.filter((r) => r.is_done).length,
     in_progress: rows.filter((r) => ['doing', 'review'].includes(r.status)).length,
     blocked: rows.filter((r) => r.status === 'blocked').length,
     todo: rows.filter((r) => r.status === 'todo').length,
@@ -114,7 +118,7 @@ export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>):
   out.push('| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |');
   out.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const r of rows) {
-    out.push(`| ${r.task} | ${r.project} | ${r.status} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? '-'} | ${r.files ?? '-'} | ${r.added == null ? '-' : `+${r.added}/-${r.removed}`} |`);
+    out.push(`| ${r.task} | ${r.project} | ${r.status}${r.human ? ' (human)' : ''} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? '-'} | ${r.files ?? '-'} | ${r.added == null ? '-' : `+${r.added}/-${r.removed}`} |`);
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();
   if (projects.length > 1 || (projects[0] && projects[0] !== '-')) {

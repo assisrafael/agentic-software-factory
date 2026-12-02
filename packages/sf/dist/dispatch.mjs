@@ -450,7 +450,7 @@ var agentsReady = () => AGENT_KINDS.some((k) => listRecords(k).some((n) => {
 import fs14 from "node:fs";
 import { execFileSync as execFileSync3 } from "node:child_process";
 
-// packages/sf/src/agents/builder.mjs
+// packages/sf/src/agents/builder.ts
 import fs6 from "node:fs";
 import path4 from "node:path";
 
@@ -622,7 +622,7 @@ function activeHold(cfg) {
   return b ? { ...b, why: "circuit breaker open after repeated failures" } : null;
 }
 
-// packages/sf/src/agents/builder.mjs
+// packages/sf/src/agents/builder.ts
 var readBuilder = (name) => readRecord("builders", name);
 function workerPrompt(task, cfg, wt) {
   const repo = task.fm.repo;
@@ -634,7 +634,7 @@ function workerPrompt(task, cfg, wt) {
   ];
   if (repo) {
     lines.push(
-      `The dispatcher already created your git worktree at ${wt} on branch ${task.fm.branch}, based on ${task.fm.base_sha}. Your working directory is that worktree.`,
+      `The dispatcher already created your git worktree at ${wt} on branch ${String(task.fm.branch)}, based on ${String(task.fm.base_sha)}. Your working directory is that worktree.`,
       `Do not create or remove worktrees, do not switch branches, and never touch the main checkout of ${repo}.`,
       cfg.workers.run_tests ? "Run the repository's existing tests and checks before finishing." : "Do not spend time on running tests.",
       "Commit your work on the task branch with clear messages.",
@@ -662,6 +662,12 @@ function workerPrompt(task, cfg, wt) {
   );
   return lines.join("\n");
 }
+function worktreePlan(repo, cfg, name) {
+  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path4.resolve(repo, cfg.git.worktree_dir, name) };
+}
+function builderExitDecision(cls, cfg, t) {
+  return retryable(cls) && retriesLeft(cfg, t) ? "retry" : "blocked";
+}
 function startBuilder(task, cfg) {
   const name = task.name;
   const resuming = !!task.fm.resume;
@@ -672,8 +678,9 @@ function startBuilder(task, cfg) {
   if (repo) {
     if (!fs6.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir")) throw new Error(`repo is not a git repository: ${repo}`);
     const base = baseBranch(repo, cfg);
-    const branch = `${cfg.git.branch_prefix}${name}`;
-    wt = path4.resolve(repo, cfg.git.worktree_dir, name);
+    const plan = worktreePlan(repo, cfg, name);
+    const branch = plan.branch;
+    wt = plan.wt;
     const branchExists = gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`);
     if (!fs6.existsSync(wt)) {
       fs6.mkdirSync(path4.dirname(wt), { recursive: true });
@@ -744,7 +751,7 @@ function collectBuilders(tasks, cfg, say, act) {
         continue;
       }
       const cls = w.out ? classifyRun(w.out) : { kind: "crash", message: "no output" };
-      if (retryable(cls) && retriesLeft(cfg, t)) {
+      if (builderExitDecision(cls, cfg, t) === "retry") {
         const n = (Number(t.fm.retries) || 0) + 1;
         say(`${t.name}: builder ended on a ${cls.kind} failure -> todo, retry ${n} of ${cfg.recovery.max_retries}`);
         act(() => {
@@ -795,7 +802,7 @@ function recoverFailures(tasks, cfg, say, act) {
     if (t.fm.status === "blocked") {
       if (readBuilder(t.name)) continue;
       const out = path4.join(LOGS, `${t.name}.out.json`);
-      const cls = fs6.existsSync(out) ? classifyRun(out) : { kind: "none" };
+      const cls = fs6.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const startFailure = /dispatcher could not start the task|builder failed to start/.test(lastLog(t));
       if (cls.kind === "limit" && untouched(t, ranAt(out))) {
         say(`${t.name}: was blocked by the usage limit -> todo`);
@@ -815,7 +822,7 @@ function recoverFailures(tasks, cfg, say, act) {
     } else if (t.fm.status === "review" && t.fm.review_verdict === "failed") {
       if (readRecord("reviewers", t.name)) continue;
       const out = path4.join(LOGS, `${t.name}.review.out.json`);
-      const cls = fs6.existsSync(out) ? classifyRun(out) : { kind: "none" };
+      const cls = fs6.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const r = (Number(t.fm.review_retries) || 0) + 1;
       if (!(cls.kind === "limit" || retryable(cls) && retriesLeft(cfg, t, "review_retries")) || !untouched(t, ranAt(out))) continue;
       say(`${t.name}: review failed on a ${cls.kind} failure -> reviewed again`);
@@ -827,11 +834,17 @@ function recoverFailures(tasks, cfg, say, act) {
   }
 }
 
-// packages/sf/src/agents/reviewer.mjs
+// packages/sf/src/agents/reviewer.ts
 import fs7 from "node:fs";
 import path5 from "node:path";
 var KIND = "reviewers";
 var num = (v) => Number(v) || 0;
+function reviewOutcome(verdict, timedOut, round, maxRounds) {
+  if (timedOut) return "failed";
+  if (verdict === "approved") return "approved";
+  if (verdict === "changes_requested") return round >= maxRounds ? "blocked" : "rework";
+  return "failed";
+}
 function reviewPrompt(task, cfg, tip) {
   const round = num(task.fm.rework_round) + 1;
   return [
@@ -924,22 +937,23 @@ function collectReviews(cfg, say, act) {
       continue;
     }
     const round = num(t.fm.rework_round);
-    if (!timedOut && verdict === "approved") {
+    const outcome = reviewOutcome(verdict, timedOut, round, cfg.reviewer.max_rework_rounds);
+    if (outcome === "approved") {
       say(`${name}: review approved`);
       act(() => {
         setFields2(t.file, { reviewed_sha: rec.sha, updated: ts() });
         appendLog2(t.file, `review approved (round ${round + 1}), waiting for your merge`);
         if (t.fm.pr && t.fm.repo) {
-          const err = setApprovedLabel(t.fm.repo, t.fm.pr, cfg.merge.pr_label, true);
+          const err = setApprovedLabel(String(t.fm.repo), String(t.fm.pr), cfg.merge.pr_label, true);
           appendLog2(t.file, err ? `could not label PR ${t.fm.pr} ${cfg.merge.pr_label}: ${err}` : `PR ${t.fm.pr} labeled ${cfg.merge.pr_label}`);
         }
       });
-    } else if (!timedOut && verdict === "changes_requested") {
+    } else if (outcome === "blocked" || outcome === "rework") {
       if (t.fm.pr && t.fm.repo) act(() => {
-        const err = setApprovedLabel(t.fm.repo, t.fm.pr, cfg.merge.pr_label, false);
+        const err = setApprovedLabel(String(t.fm.repo), String(t.fm.pr), cfg.merge.pr_label, false);
         if (err) appendLog2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`);
       });
-      if (round >= cfg.reviewer.max_rework_rounds) {
+      if (outcome === "blocked") {
         say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
         act(() => {
           setFields2(t.file, { status: "blocked", reviewed_sha: rec.sha, updated: ts() });
@@ -971,9 +985,11 @@ function startReviews(cfg, say, act, dry, budget) {
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live2);
   for (const t of listTasks2()) {
     if (t.fm.status !== "review" || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
-    if (!gitOk(t.fm.repo, "rev-parse", "--verify", `refs/heads/${t.fm.branch}`)) continue;
+    const repo = String(t.fm.repo);
+    const branch = String(t.fm.branch);
+    if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     if (readRecord(KIND, t.name) || readRecord("resolvers", t.name)) continue;
-    const tip = git(t.fm.repo, "rev-parse", t.fm.branch);
+    const tip = git(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha === tip) {
       if (t.fm.review_verdict === "sent_back") {
         say(`${t.name}: rework made no new commits -> blocked`);
@@ -1003,7 +1019,7 @@ function startReviews(cfg, say, act, dry, budget) {
   }
 }
 
-// packages/sf/src/agents/resolver.mjs
+// packages/sf/src/agents/resolver.ts
 import fs8 from "node:fs";
 import path6 from "node:path";
 var KIND2 = "resolvers";
@@ -1099,20 +1115,20 @@ function collectResolvers(cfg, say, act) {
     });
     const { repo, branch, worktree } = t.fm;
     const inProgress = worktree && fs8.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
-    const newTip = repo && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
+    const newTip = repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
     const resolved = !timedOut && !inProgress && newTip !== rec.tip;
     act(() => {
       endRun(KIND2, name, rec, { resolved, timed_out: timedOut });
       if (resolved) {
-        appendLog2(t.file, `conflicts resolved at ${newTip.slice(0, 7)}; the new tip gets a new review`);
-        if (t.fm.pr && repo) {
+        appendLog2(t.file, `conflicts resolved at ${String(newTip).slice(0, 7)}; the new tip gets a new review`);
+        if (t.fm.pr && repo && branch) {
           try {
             git(repo, "push", "origin", branch);
             appendLog2(t.file, `pushed ${branch} to PR ${t.fm.pr}`);
           } catch (e) {
             appendLog2(t.file, `could not push ${branch}: ${String(e.message).split("\n")[0]}`);
           }
-          setApprovedLabel(repo, t.fm.pr, cfg.merge.pr_label, false);
+          setApprovedLabel(repo, String(t.fm.pr), cfg.merge.pr_label, false);
         }
       } else {
         if (inProgress) {
@@ -1469,6 +1485,22 @@ function prMergeable(repo, pr) {
     return { error: String(e.stderr || e.message).trim().split("\n")[0] };
   }
 }
+var PR_STATE_FILE = `${STATE}/pr-state.json`;
+function recordPrState(task, state, sha) {
+  try {
+    let all = {};
+    try {
+      all = JSON.parse(fs11.readFileSync(PR_STATE_FILE, "utf8"));
+    } catch {
+    }
+    if (all[task]?.state === state && all[task]?.sha === sha && Date.now() - all[task].at < 3e4) return;
+    all[task] = { state, sha, at: Date.now() };
+    fs11.mkdirSync(STATE, { recursive: true });
+    fs11.writeFileSync(`${PR_STATE_FILE}.tmp`, JSON.stringify(all));
+    fs11.renameSync(`${PR_STATE_FILE}.tmp`, PR_STATE_FILE);
+  } catch {
+  }
+}
 function resolvePrConflicts(cfg, say, act, budget) {
   const handled = /* @__PURE__ */ new Set();
   if (cfg.dispatcher.paused) return handled;
@@ -1485,6 +1517,7 @@ function resolvePrConflicts(cfg, say, act, budget) {
       say(`${t.name}: could not ask GitHub about PR ${pr}: ${state.error}`);
       continue;
     }
+    recordPrState(t.name, state, t.fm.reviewed_sha);
     if (state !== "CONFLICTING") continue;
     handled.add(t.name);
     if (gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD") || git(worktree, "status", "--porcelain", "--untracked-files=no")) {

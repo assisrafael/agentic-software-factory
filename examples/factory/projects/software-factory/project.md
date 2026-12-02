@@ -67,7 +67,7 @@ The monorepo root is the workspace folder itself (`/root/workspace`), with pnpm 
 - **The factory improves itself:** this is a project in the sample factory with the monorepo as its target repo.
 
 ## Open questions
-- [ ] Milestone 0 (the bootstrap and cutover) is manual and must be done before approval: the planner and builders need the monorepo to exist as a git repo at `/root/workspace` with the new layout. Do it, then tick this and update `repos:` if the path changed.
+- [x] Milestone 0 (the bootstrap and cutover) is done: the monorepo is at `/root/workspace`, pushed to `https://github.com/assisrafael/agentic-software-factory` as one import commit (`44f2543`). The old repos are kept as copies in `/root/old-factory-repos/`.
 - [ ] Which LICENSE for the public repo (for example MIT or Apache-2.0)? Milestone 9 needs the answer; tick this once decided and record it under Decisions.
 - [ ] The todo and notes projects are in flight and will be disrupted by the cutover. Tick this once you have decided what happens to them: continue under `examples/factory/` with repos in `.repos/`, or cancel the unfinished tasks.
 

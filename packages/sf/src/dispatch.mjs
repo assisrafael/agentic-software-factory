@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   ROOT, CONFIG_FILE, STATE, LOCK, BEAT, listProjects, loadConfig, migrateState, ts, listTasks, isAlive, readRecord, agentsReady,
-} from './lib.mjs';
+} from './lib.ts';
 import { pass } from './pass.mjs';
 import { isPlanning } from './agents/planner.mjs';
 import { sleepUntil } from './wake.mjs';

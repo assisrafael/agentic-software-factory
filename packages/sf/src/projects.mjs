@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process';
 import {
   PROJECTS_DIR, PROJECT_STATUSES, PRIORITIES, AGENT_KINDS, listProjects, listTasks, findTask, setFields, appendLog, git, gitOk, ts,
   readRecord, isAlive,
-} from './lib.mjs';
+} from './lib.ts';
 import { endRun } from './agents/run.mjs';
 
 const FINISHED = ['done', 'cancelled'];

@@ -2,7 +2,7 @@
 import fs4 from "node:fs";
 import path3 from "node:path";
 
-// packages/sf/src/lib.mjs
+// packages/sf/src/lib.ts
 import fs2 from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -27,13 +27,13 @@ ${k}: ${fmtValue(v)}`;
 ${block}
 ---${text.slice(m[0].length)}`);
 }
-function ts2(d = /* @__PURE__ */ new Date()) {
+function ts(d = /* @__PURE__ */ new Date()) {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 function appendLog(file, msg) {
   const text = fs.readFileSync(file, "utf8");
-  const line = `- ${ts2()} ${msg}`;
+  const line = `- ${ts()} ${msg}`;
   const idx = text.indexOf("\n## Log");
   if (idx === -1) {
     fs.writeFileSync(file, `${text.replace(/\s+$/, "")}
@@ -52,7 +52,7 @@ ${line}
 ${text.slice(end)}`);
 }
 
-// packages/sf/src/lib.mjs
+// packages/sf/src/lib.ts
 var ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 var CONTROL = process.env.FACTORY_CONTROL ? path.resolve(process.env.FACTORY_CONTROL) : fs2.existsSync(path.join(process.cwd(), "config.yml")) && fs2.existsSync(path.join(process.cwd(), "projects")) ? process.cwd() : fs2.existsSync(path.join(ROOT, "..", "factory-control")) ? path.resolve(ROOT, "..", "factory-control") : fs2.existsSync(path.join(ROOT, "..", "..", "examples", "factory")) ? path.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
 var TASKS_DIR = path.join(CONTROL, "tasks");
@@ -314,7 +314,7 @@ function workerPrompt(task, cfg, wt) {
 function startBuilder(task, cfg) {
   const name = task.name;
   const resuming = !!task.fm.resume;
-  const fields = { status: "doing", started: ts2(), updated: ts2(), ...resuming ? { resume: "" } : {} };
+  const fields = { status: "doing", started: ts(), updated: ts(), ...resuming ? { resume: "" } : {} };
   let cwd = ROOT;
   let wt = null;
   const repo = task.fm.repo;
@@ -349,7 +349,7 @@ function startBuilder(task, cfg) {
     addDirs: repo ? [ROOT, CONTROL, repo] : [ROOT, CONTROL],
     logName: `${name}.log`,
     onError: (e) => {
-      setFields2(task.file, { status: "blocked", updated: ts2() });
+      setFields2(task.file, { status: "blocked", updated: ts() });
       appendLog2(task.file, `builder failed to start: ${e.message}`);
     }
   });
@@ -374,7 +374,7 @@ function collectBuilders(tasks, cfg, say, act) {
               process.kill(-w.pid, "SIGTERM");
             } catch {
             }
-            setFields2(t.file, { status: "blocked", updated: ts2() });
+            setFields2(t.file, { status: "blocked", updated: ts() });
             appendLog2(t.file, `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`);
             endRun("builders", t.name, w, { outcome: "timeout" });
           });
@@ -386,7 +386,7 @@ function collectBuilders(tasks, cfg, say, act) {
         say(`${t.name}: builder hit the usage limit -> todo, retried after the reset`);
         act(() => {
           const until = holdForLimit(limit);
-          setFields2(t.file, { status: "todo", updated: ts2() });
+          setFields2(t.file, { status: "todo", updated: ts() });
           appendLog2(t.file, `builder hit the usage limit (${limit}); back to todo, new agents wait until ${hhmm(until)}`);
           endRun("builders", t.name, w, { outcome: "limit" });
         });
@@ -398,7 +398,7 @@ function collectBuilders(tasks, cfg, say, act) {
         say(`${t.name}: builder ended on a ${cls.kind} failure -> todo, retry ${n} of ${cfg.recovery.max_retries}`);
         act(() => {
           breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
-          setFields2(t.file, { status: "todo", retries: n, retry_after: Date.now() + backoffMs(cfg, n), updated: ts2() });
+          setFields2(t.file, { status: "todo", retries: n, retry_after: Date.now() + backoffMs(cfg, n), updated: ts() });
           appendLog2(t.file, `builder ended on a ${cls.kind} failure (${cls.message}); back to todo, retry ${n} of ${cfg.recovery.max_retries}`);
           endRun("builders", t.name, w, { outcome: cls.kind });
         });
@@ -407,7 +407,7 @@ function collectBuilders(tasks, cfg, say, act) {
       say(`${t.name}: builder exited without finishing -> blocked (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`);
       act(() => {
         breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || "no message"}`);
-        setFields2(t.file, { status: "blocked", updated: ts2() });
+        setFields2(t.file, { status: "blocked", updated: ts() });
         appendLog2(t.file, `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`);
         endRun("builders", t.name, w, { outcome: "no_result" });
       });
@@ -417,7 +417,7 @@ function collectBuilders(tasks, cfg, say, act) {
       if (age > cfg.dispatcher.stale_doing_hours * 36e5) {
         say(`${t.name}: stale doing with no builder -> todo`);
         act(() => {
-          setFields2(t.file, { status: "todo", updated: ts2() });
+          setFields2(t.file, { status: "todo", updated: ts() });
           appendLog2(t.file, "no builder found for a stale doing task, back to todo");
         });
       }
@@ -449,7 +449,7 @@ function recoverFailures(tasks, cfg, say, act) {
       if (cls.kind === "limit" && untouched(t, ranAt(out))) {
         say(`${t.name}: was blocked by the usage limit -> todo`);
         act(() => {
-          setFields2(t.file, { status: "todo", updated: ts2() });
+          setFields2(t.file, { status: "todo", updated: ts() });
           appendLog2(t.file, `blocked only by the usage limit (${cls.message}); back to todo automatically`);
         });
       } else if (retryable(cls) && untouched(t, ranAt(out)) || startFailure && Date.now() - stamp(t) > backoffMs(cfg, n)) {
@@ -457,7 +457,7 @@ function recoverFailures(tasks, cfg, say, act) {
         const why = startFailure ? "could not start" : `${cls.kind} failure`;
         say(`${t.name}: blocked by a ${why} -> todo, retry ${n} of ${cfg.recovery.max_retries}`);
         act(() => {
-          setFields2(t.file, { status: "todo", retries: n, retry_after: Date.now() + backoffMs(cfg, n), updated: ts2() });
+          setFields2(t.file, { status: "todo", retries: n, retry_after: Date.now() + backoffMs(cfg, n), updated: ts() });
           appendLog2(t.file, `blocked by a ${why}; back to todo automatically, retry ${n} of ${cfg.recovery.max_retries}`);
         });
       }
@@ -469,7 +469,7 @@ function recoverFailures(tasks, cfg, say, act) {
       if (!(cls.kind === "limit" || retryable(cls) && retriesLeft(cfg, t, "review_retries")) || !untouched(t, ranAt(out))) continue;
       say(`${t.name}: review failed on a ${cls.kind} failure -> reviewed again`);
       act(() => {
-        setFields2(t.file, { review_verdict: "", reviewed_sha: "", ...cls.kind === "limit" ? {} : { review_retries: r }, updated: ts2() });
+        setFields2(t.file, { review_verdict: "", reviewed_sha: "", ...cls.kind === "limit" ? {} : { review_retries: r }, updated: ts() });
         appendLog2(t.file, `review failed on a ${cls.kind} failure (${cls.message}); reviewed again automatically`);
       });
     }

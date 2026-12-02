@@ -1,7 +1,7 @@
 // packages/sf/src/agents/scout.mjs
 import fs5 from "node:fs";
 
-// packages/sf/src/lib.mjs
+// packages/sf/src/lib.ts
 import fs3 from "node:fs";
 import path2 from "node:path";
 import { fileURLToPath } from "node:url";
@@ -80,13 +80,13 @@ ${k}: ${fmtValue(v)}`;
 ${block}
 ---${text.slice(m[0].length)}`);
 }
-function ts2(d = /* @__PURE__ */ new Date()) {
+function ts(d = /* @__PURE__ */ new Date()) {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 function appendLog(file, msg) {
   const text = fs.readFileSync(file, "utf8");
-  const line = `- ${ts2()} ${msg}`;
+  const line = `- ${ts()} ${msg}`;
   const idx = text.indexOf("\n## Log");
   if (idx === -1) {
     fs.writeFileSync(file, `${text.replace(/\s+$/, "")}
@@ -162,7 +162,7 @@ function listTasks(ctx2) {
   return tasks;
 }
 
-// packages/sf/src/lib.mjs
+// packages/sf/src/lib.ts
 var ROOT = path2.resolve(path2.dirname(fileURLToPath(import.meta.url)), "..");
 var CONTROL = process.env.FACTORY_CONTROL ? path2.resolve(process.env.FACTORY_CONTROL) : fs3.existsSync(path2.join(process.cwd(), "config.yml")) && fs3.existsSync(path2.join(process.cwd(), "projects")) ? process.cwd() : fs3.existsSync(path2.join(ROOT, "..", "factory-control")) ? path2.resolve(ROOT, "..", "factory-control") : fs3.existsSync(path2.join(ROOT, "..", "..", "examples", "factory")) ? path2.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
 var TASKS_DIR = path2.join(CONTROL, "tasks");
@@ -400,7 +400,7 @@ function startScout(task, cfg) {
     addDirs: [ROOT, CONTROL],
     logName: `${task.name}.scout.log`,
     onError: (e) => {
-      setFields2(task.file, { scouted: true, updated: ts2() });
+      setFields2(task.file, { scouted: true, updated: ts() });
       appendLog2(task.file, `scout failed to start: ${e.message}; scheduling without a footprint`);
     }
   });
@@ -462,13 +462,13 @@ function collectScouts(cfg, say, act) {
     if (touches.length) {
       say(`${name}: scout guessed ${touches.join(", ")}`);
       act(() => {
-        setFields2(t.file, { touches, scouted: true, updated: ts2() });
+        setFields2(t.file, { touches, scouted: true, updated: ts() });
         appendLog2(t.file, `scout guessed touches: ${touches.join(", ")}`);
       });
     } else {
       say(`${name}: scout gave no usable answer${timedOut ? " (timed out)" : ""}; scheduling without a footprint`);
       act(() => {
-        setFields2(t.file, { scouted: true, updated: ts2() });
+        setFields2(t.file, { scouted: true, updated: ts() });
         appendLog2(t.file, `scout ${timedOut ? "timed out" : "gave no usable answer"} (log: ${rec.log}); scheduling without a footprint`);
       });
     }

@@ -2,7 +2,7 @@
 import fs5 from "node:fs";
 import path4 from "node:path";
 
-// packages/sf/src/lib.mjs
+// packages/sf/src/lib.ts
 import fs3 from "node:fs";
 import path2 from "node:path";
 import { execFileSync } from "node:child_process";
@@ -82,13 +82,13 @@ ${k}: ${fmtValue(v)}`;
 ${block}
 ---${text.slice(m[0].length)}`);
 }
-function ts2(d = /* @__PURE__ */ new Date()) {
+function ts(d = /* @__PURE__ */ new Date()) {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 function appendLog(file, msg) {
   const text = fs.readFileSync(file, "utf8");
-  const line = `- ${ts2()} ${msg}`;
+  const line = `- ${ts()} ${msg}`;
   const idx = text.indexOf("\n## Log");
   if (idx === -1) {
     fs.writeFileSync(file, `${text.replace(/\s+$/, "")}
@@ -165,7 +165,7 @@ function listTasks(ctx2) {
 }
 var runnable = (t) => !t.project || t.project.status === "active";
 
-// packages/sf/src/lib.mjs
+// packages/sf/src/lib.ts
 var ROOT = path2.resolve(path2.dirname(fileURLToPath(import.meta.url)), "..");
 var CONTROL = process.env.FACTORY_CONTROL ? path2.resolve(process.env.FACTORY_CONTROL) : fs3.existsSync(path2.join(process.cwd(), "config.yml")) && fs3.existsSync(path2.join(process.cwd(), "projects")) ? process.cwd() : fs3.existsSync(path2.join(ROOT, "..", "factory-control")) ? path2.resolve(ROOT, "..", "factory-control") : fs3.existsSync(path2.join(ROOT, "..", "..", "examples", "factory")) ? path2.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
 var TASKS_DIR = path2.join(CONTROL, "tasks");
@@ -197,6 +197,8 @@ function setFields2(file, fields) {
   setFields(file, fields);
 }
 var appendLog2 = appendLog;
+var errMessage = (e) => e instanceof Error ? e.message : String(e);
+var errStderr = (e) => String(e?.stderr ?? "");
 function git(repo, ...args) {
   return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
@@ -213,7 +215,7 @@ function setApprovedLabel(repo, pr, label, on = true) {
     } else gh("pr", "edit", String(pr), "--remove-label", label);
     return "";
   } catch (e) {
-    return String(e.stderr || e.message).split("\n")[0];
+    return String(errStderr(e) || errMessage(e)).split("\n")[0];
   }
 }
 var gitOk = (repo, ...args) => {
@@ -419,7 +421,7 @@ function reviewPrompt(task, cfg, tip) {
     "Rules:",
     "- Read-only. Do not modify tracked files, do not commit, stash, reset, checkout or merge, and do not create or remove worktrees or branches. Running checks is fine; remove any untracked files your checks created that are not gitignored, so `git status` is as you found it.",
     `- In the task file you may edit only: the \`## Review\` section (create it at the end of the file if missing) and the frontmatter fields \`review_verdict\` and \`updated\`. Do not touch \`status\`, and do not edit other task files.`,
-    `- Append one entry to \`## Review\`: a heading \`### Round ${round} (${ts2()}) - <verdict>\`, then findings as a list. Give each finding a severity (must-fix or nit), the file and line, what is wrong and why. Quote the failing command output for failed checks.`,
+    `- Append one entry to \`## Review\`: a heading \`### Round ${round} (${ts()}) - <verdict>\`, then findings as a list. Give each finding a severity (must-fix or nit), the file and line, what is wrong and why. Quote the failing command output for failed checks.`,
     "- Set `review_verdict: changes_requested` only if there is at least one must-fix: an unmet acceptance criterion, a failing test or check, a real bug, or out-of-scope changes. Otherwise set `review_verdict: approved` (nits are listed but do not block).",
     "- Do not use the asf plugin. Do not write memories."
   ].join("\n");
@@ -428,7 +430,7 @@ function startReviewer(task, cfg) {
   const { repo, branch, worktree } = task.fm;
   if (!worktree || !fs5.existsSync(worktree)) throw new Error(`worktree missing: ${worktree}`);
   const tip = git(repo, "rev-parse", branch);
-  setFields2(task.file, { review_verdict: "pending", updated: ts2() });
+  setFields2(task.file, { review_verdict: "pending", updated: ts() });
   appendLog2(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
   event("review_started", task.name, { round: num(task.fm.rework_round) + 1, sha: tip });
   spawnClaude({
@@ -443,7 +445,7 @@ function startReviewer(task, cfg) {
     logName: `${task.name}.review.log`,
     meta: { sha: tip },
     onError: (e) => {
-      setFields2(task.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts2() });
+      setFields2(task.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts() });
       appendLog2(task.file, `reviewer failed to start: ${e.message}`);
     }
   });
@@ -477,7 +479,7 @@ function collectReviews(cfg, say, act) {
       say(`${name}: reviewer hit the usage limit; reviewed again after the reset`);
       act(() => {
         const until = holdForLimit(limit);
-        setFields2(t.file, { review_verdict: "", updated: ts2() });
+        setFields2(t.file, { review_verdict: "", updated: ts() });
         appendLog2(t.file, `reviewer hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
       continue;
@@ -488,7 +490,7 @@ function collectReviews(cfg, say, act) {
       say(`${name}: reviewer ended on a ${cls.kind} failure; reviewed again (retry ${r} of ${cfg.recovery.max_retries})`);
       act(() => {
         breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
-        setFields2(t.file, { review_retries: r, review_verdict: "", updated: ts2() });
+        setFields2(t.file, { review_retries: r, review_verdict: "", updated: ts() });
         appendLog2(t.file, `reviewer ended on a ${cls.kind} failure (${cls.message}); reviewed again, retry ${r} of ${cfg.recovery.max_retries}`);
       });
       continue;
@@ -497,7 +499,7 @@ function collectReviews(cfg, say, act) {
     if (!timedOut && verdict === "approved") {
       say(`${name}: review approved`);
       act(() => {
-        setFields2(t.file, { reviewed_sha: rec.sha, updated: ts2() });
+        setFields2(t.file, { reviewed_sha: rec.sha, updated: ts() });
         appendLog2(t.file, `review approved (round ${round + 1}), waiting for your merge`);
         if (t.fm.pr && t.fm.repo) {
           const err = setApprovedLabel(t.fm.repo, t.fm.pr, cfg.merge.pr_label, true);
@@ -512,21 +514,21 @@ function collectReviews(cfg, say, act) {
       if (round >= cfg.reviewer.max_rework_rounds) {
         say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
         act(() => {
-          setFields2(t.file, { status: "blocked", reviewed_sha: rec.sha, updated: ts2() });
+          setFields2(t.file, { status: "blocked", reviewed_sha: rec.sha, updated: ts() });
           appendLog2(t.file, `review still requests changes after ${round} rework round(s); see ## Review, needs a human`);
         });
       } else {
         say(`${name}: review requested changes -> todo (rework round ${round + 1})`);
         act(() => {
           event("sent_back", name, { reason: "review", round: round + 1 });
-          setFields2(t.file, { status: "todo", review_verdict: "sent_back", reviewed_sha: rec.sha, rework_round: round + 1, rework_reason: "review", updated: ts2() });
+          setFields2(t.file, { status: "todo", review_verdict: "sent_back", reviewed_sha: rec.sha, rework_round: round + 1, rework_reason: "review", updated: ts() });
           appendLog2(t.file, `review requested changes, sent back for rework round ${round + 1} of ${cfg.reviewer.max_rework_rounds}`);
         });
       }
     } else {
       say(`${name}: reviewer ${timedOut ? "timed out" : "ended without a verdict"}; leaving in review`);
       act(() => {
-        setFields2(t.file, { review_verdict: "failed", reviewed_sha: rec.sha, updated: ts2() });
+        setFields2(t.file, { review_verdict: "failed", reviewed_sha: rec.sha, updated: ts() });
         appendLog2(t.file, `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : "ended without a verdict"} (log: ${rec.log}); not retrying, you decide`);
       });
     }
@@ -548,7 +550,7 @@ function startReviews(cfg, say, act, dry, budget) {
       if (t.fm.review_verdict === "sent_back") {
         say(`${t.name}: rework made no new commits -> blocked`);
         act(() => {
-          setFields2(t.file, { status: "blocked", updated: ts2() });
+          setFields2(t.file, { status: "blocked", updated: ts() });
           appendLog2(t.file, "rework finished without new commits; see ## Review");
         });
       }
@@ -565,7 +567,7 @@ function startReviews(cfg, say, act, dry, budget) {
       try {
         startReviewer(t, cfg);
       } catch (e) {
-        setFields2(t.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts2() });
+        setFields2(t.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts() });
         appendLog2(t.file, `dispatcher could not start the reviewer: ${e.message}`);
         say(`${t.name}: could not start reviewer (${e.message})`);
       }

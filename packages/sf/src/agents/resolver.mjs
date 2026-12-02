@@ -9,7 +9,7 @@ import path from 'node:path';
 import {
   ROOT, CONTROL, listTasks, appendLog, git, gitOk, isAlive, baseBranch,
   readRecord, removeRecord, listRecords, event, setApprovedLabel,
-} from '../lib.mjs';
+} from '../lib.ts';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.mjs';
 
 const KIND = 'resolvers';

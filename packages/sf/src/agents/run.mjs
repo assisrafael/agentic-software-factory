@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { STATE, LOGS, recordFile, removeRecord, event, ts } from '../lib.mjs';
+import { STATE, LOGS, recordFile, removeRecord, event, ts } from '../lib.ts';
 
 // Starts a detached headless `claude -p` process (prompt on stdin) and writes its
 // record to .dispatcher/<kind>/<name>.json. `meta` is stored in the record.

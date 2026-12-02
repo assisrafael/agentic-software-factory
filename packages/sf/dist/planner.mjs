@@ -2,7 +2,7 @@
 import fs5 from "node:fs";
 import path4 from "node:path";
 
-// packages/sf/src/lib.mjs
+// packages/sf/src/lib.ts
 import fs3 from "node:fs";
 import path2 from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,7 +81,7 @@ ${k}: ${fmtValue(v)}`;
 ${block}
 ---${text.slice(m[0].length)}`);
 }
-function ts2(d = /* @__PURE__ */ new Date()) {
+function ts(d = /* @__PURE__ */ new Date()) {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
@@ -131,7 +131,7 @@ function readTask(full, project = null) {
   };
 }
 
-// packages/sf/src/lib.mjs
+// packages/sf/src/lib.ts
 var ROOT = path2.resolve(path2.dirname(fileURLToPath(import.meta.url)), "..");
 var CONTROL = process.env.FACTORY_CONTROL ? path2.resolve(process.env.FACTORY_CONTROL) : fs3.existsSync(path2.join(process.cwd(), "config.yml")) && fs3.existsSync(path2.join(process.cwd(), "projects")) ? process.cwd() : fs3.existsSync(path2.join(ROOT, "..", "factory-control")) ? path2.resolve(ROOT, "..", "factory-control") : fs3.existsSync(path2.join(ROOT, "..", "..", "examples", "factory")) ? path2.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
 var TASKS_DIR = path2.join(CONTROL, "tasks");
@@ -344,7 +344,7 @@ var plannersReady = () => listRecords(KIND).some((n) => {
 function history(p, line) {
   let text = fs5.readFileSync(p.file, "utf8").replace(/\s*$/, "\n");
   if (!text.includes("\n## History")) text += "\n## History\n";
-  fs5.writeFileSync(p.file, `${text}- ${ts2()} ${line}
+  fs5.writeFileSync(p.file, `${text}- ${ts()} ${line}
 `);
 }
 function plannerPrompt(p, existing) {

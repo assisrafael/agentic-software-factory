@@ -5,7 +5,7 @@ import fs3 from "node:fs";
 import path3 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
-// packages/sf/src/lib.mjs
+// packages/sf/src/lib.ts
 import fs2 from "node:fs";
 import path2 from "node:path";
 import { fileURLToPath } from "node:url";
@@ -125,7 +125,7 @@ function listTasks(ctx2) {
   return tasks;
 }
 
-// packages/sf/src/lib.mjs
+// packages/sf/src/lib.ts
 var ROOT = path2.resolve(path2.dirname(fileURLToPath(import.meta.url)), "..");
 var CONTROL = process.env.FACTORY_CONTROL ? path2.resolve(process.env.FACTORY_CONTROL) : fs2.existsSync(path2.join(process.cwd(), "config.yml")) && fs2.existsSync(path2.join(process.cwd(), "projects")) ? process.cwd() : fs2.existsSync(path2.join(ROOT, "..", "factory-control")) ? path2.resolve(ROOT, "..", "factory-control") : fs2.existsSync(path2.join(ROOT, "..", "..", "examples", "factory")) ? path2.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
 var TASKS_DIR = path2.join(CONTROL, "tasks");

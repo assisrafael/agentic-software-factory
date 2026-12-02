@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   LOGS, ROOT, CONTROL, CONFIG_FILE, ts, setFields, appendLog, git, gitOk, baseBranch, isAlive, readRecord,
-} from '../lib.mjs';
+} from '../lib.ts';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm, classifyRun, retryable, retriesLeft, backoffMs, breakerFailure } from './run.mjs';
 
 export const readBuilder = (name) => readRecord('builders', name);

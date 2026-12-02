@@ -2,7 +2,7 @@
 import fs5 from "node:fs";
 import path4 from "node:path";
 
-// packages/sf/src/lib.mjs
+// packages/sf/src/lib.ts
 import fs3 from "node:fs";
 import path2 from "node:path";
 import { execFileSync } from "node:child_process";
@@ -66,13 +66,13 @@ function parseFrontmatter(text) {
   }
   return fm;
 }
-function ts2(d = /* @__PURE__ */ new Date()) {
+function ts(d = /* @__PURE__ */ new Date()) {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 function appendLog(file, msg) {
   const text = fs.readFileSync(file, "utf8");
-  const line = `- ${ts2()} ${msg}`;
+  const line = `- ${ts()} ${msg}`;
   const idx = text.indexOf("\n## Log");
   if (idx === -1) {
     fs.writeFileSync(file, `${text.replace(/\s+$/, "")}
@@ -148,7 +148,7 @@ function listTasks(ctx2) {
   return tasks;
 }
 
-// packages/sf/src/lib.mjs
+// packages/sf/src/lib.ts
 var ROOT = path2.resolve(path2.dirname(fileURLToPath(import.meta.url)), "..");
 var CONTROL = process.env.FACTORY_CONTROL ? path2.resolve(process.env.FACTORY_CONTROL) : fs3.existsSync(path2.join(process.cwd(), "config.yml")) && fs3.existsSync(path2.join(process.cwd(), "projects")) ? process.cwd() : fs3.existsSync(path2.join(ROOT, "..", "factory-control")) ? path2.resolve(ROOT, "..", "factory-control") : fs3.existsSync(path2.join(ROOT, "..", "..", "examples", "factory")) ? path2.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
 var TASKS_DIR = path2.join(CONTROL, "tasks");
@@ -173,6 +173,8 @@ function event(type, task, data = {}) {
 var ctx = { control: CONTROL };
 var listTasks2 = () => listTasks(ctx);
 var appendLog2 = appendLog;
+var errMessage = (e) => e instanceof Error ? e.message : String(e);
+var errStderr = (e) => String(e?.stderr ?? "");
 function git(repo, ...args) {
   return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
@@ -189,7 +191,7 @@ function setApprovedLabel(repo, pr, label, on = true) {
     } else gh("pr", "edit", String(pr), "--remove-label", label);
     return "";
   } catch (e) {
-    return String(e.stderr || e.message).split("\n")[0];
+    return String(errStderr(e) || errMessage(e)).split("\n")[0];
   }
 }
 var gitOk = (repo, ...args) => {

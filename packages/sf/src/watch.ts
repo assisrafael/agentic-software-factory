@@ -19,9 +19,9 @@ type ViewData = ReturnType<View['buildView']>;
 
 // The view is loaded dynamically so that a failure to load the engine (a missing package, a syntax error)
 // is logged and explained instead of dying with a bare stack.
-let buildView: View['buildView'], setPaused: View['setPaused'], requestStop: View['requestStop'], startDispatcher: View['startDispatcher'], age: View['age'], fit: View['fit'];
+let buildView: View['buildView'], setPaused: View['setPaused'], requestStop: View['requestStop'], startDispatcher: View['startDispatcher'], age: View['age'], fit: View['fit'], agentsLine: View['agentsLine'];
 try {
-  ({ buildView, setPaused, requestStop, startDispatcher, age, fit } = await import('./view.ts'));
+  ({ buildView, setPaused, requestStop, startDispatcher, age, fit, agentsLine } = await import('./view.ts'));
 } catch (e) {
   const file = logError('watch', e);
   console.error(`watch: cannot load the engine: ${errorHeadline(e)}${file ? `\nfull error in ${file}` : ''}`);
@@ -66,7 +66,7 @@ function draw() {
   const c = v.counts; const cn = (k: string): number => (c as Record<string, number>)[k] ?? 0; const out: string[] = [];
 
   const dotc = v.paused ? YEL : v.running ? GRN : RED;
-  out.push(`${B('factory')} ${dotc(ascii ? '*' : '●')} ${v.paused ? 'paused' : v.running ? 'running' : 'stopped'}${v.heartbeatAge >= 0 ? ` ${D(`hb ${v.heartbeatAge}s`)}` : ''}  ${D(`builders ${v.builders} reviewers ${v.reviewers} · max agents ${v.maxAgents}`)}`);
+  out.push(`${B('factory')} ${dotc(ascii ? '*' : '●')} ${v.paused ? 'paused' : v.running ? 'running' : 'stopped'}${v.heartbeatAge >= 0 ? ` ${D(`hb ${v.heartbeatAge}s`)}` : ''}  ${D(agentsLine(v))}`);
   if (msg) out.push(YEL(fit(msg, cols)));
 
   const bw = Math.max(10, cols - 11);

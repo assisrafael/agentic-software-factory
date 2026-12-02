@@ -1,8 +1,13 @@
 ---
-status: todo
+status: doing
 repo: /root/workspace
 depends_on: [SF-0010]
 touches: [packages/sf/src/agents/reviewer.ts, packages/sf/src/pass.ts, packages/sf/src/view.ts, packages/sf/README.md, packages/sf/types/index.d.ts]
+started: 2026-12-02 15:11
+updated: 2026-12-02 15:11
+branch: task/SF-0050-human-pr-feedback
+worktree: /root/.worktrees/SF-0050-human-pr-feedback
+base_sha: 8b483051faca3c4a27769326a7c3aeb114920a17
 ---
 
 # Handle human review feedback on a task's pull request
@@ -23,3 +28,9 @@ Today nothing reads GitHub reviews or comments; only the factory's own reviewer 
 - Tests with a stubbed `gh` cover: a `CHANGES_REQUESTED` review, a `COMMENTED` review with inline comments, an empty comment (ignored), an approval (ignored), a bot comment (ignored), a comment older than `feedback_at` (ignored), the second pass after handling (no repeat), and the rework limit.
 - A fixture task goes to `todo` with the human entry in `## Review` and `rework_round` increased; the builder prompt contains the human entry and the outside-data warning.
 - `pnpm typecheck`, `pnpm test` and `pnpm build` pass; `dist/` is committed.
+
+## Log
+
+- 2026-12-02 11:34 dispatcher started builder in /root/.worktrees/SF-0050-human-pr-feedback
+- 2026-12-02 11:35 builder hit the usage limit (You've hit your 5-hour limit · resets 3:10pm (UTC)); back to todo, new agents wait until 15:11 UTC
+- 2026-12-02 15:11 dispatcher started builder in /root/.worktrees/SF-0050-human-pr-feedback

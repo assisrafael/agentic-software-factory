@@ -20,14 +20,14 @@ const NEXT = 5 // tasks listed after the ones in progress
 
 const empty: DispatcherView = {
   state: 'none', message: '', at: 0, running: false, paused: false, heartbeatAge: -1,
-  maxAgents: '?', builders: 0, reviewers: 0,
+  maxAgents: '?', builders: 0, reviewers: 0, agents: { total: 0, builders: 0, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
   counts: { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 },
   doneSeconds: 0, projects: [], rows: [], attention: [], notes: [], logTail: [], totals: '',
   limits: [], notice: '', stale: '', confirm: '', showDone: false,
 }
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-7' })
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-8' })
 
 const COLOR: Record<string, string> = { doing: 'cyan', review: 'yellow', blocked: 'red', done: 'green', todo: 'gray', cancelled: 'gray' }
 const ICON: Record<string, string> = { doing: '●', review: '◐', blocked: '✗', done: '✓', todo: '○', cancelled: '–' }
@@ -42,6 +42,12 @@ const hot = (p: number) => (p >= 90 ? 'red' : p >= 70 ? 'yellow' : 'green')
 const PROJECT_ICON: Record<string, { icon: string; color: string }> = {
   active: { icon: '▸', color: 'cyan' }, paused: { icon: '‖', color: 'yellow' }, draft: { icon: '✎', color: 'gray' },
   planning: { icon: '⟳', color: 'cyan' }, done: { icon: '✓', color: 'green' }, cancelled: { icon: '✕', color: 'gray' },
+}
+// 'agents 2/3 · 1 builder · 1 resolver': running agent processes of every kind against the slot limit.
+const KIND = { builders: 'builder', reviewers: 'reviewer', scouts: 'scout', resolvers: 'resolver', planners: 'planner' } as const
+const agentsLine = (v: DispatcherView) => {
+  const parts = (Object.keys(KIND) as (keyof typeof KIND)[]).filter(k => v.agents[k] > 0).map(k => `${v.agents[k]} ${KIND[k]}${v.agents[k] > 1 ? 's' : ''}`)
+  return [`agents ${v.agents.total}/${v.maxAgents}`, ...parts].join(' · ')
 }
 const fit = (t: string, w: number) => (t.length > w ? `${t.slice(0, Math.max(1, w - 1))}…` : t)
 const age = (s: number) =>
@@ -152,7 +158,7 @@ export const register: Register = on => {
           <Text color={dot}>● {v.paused ? 'paused' : v.running ? 'running' : 'stopped'}</Text>
           {v.heartbeatAge >= 0 && <Text dimColor> hb {v.heartbeatAge}s</Text>}
         </Text>
-        <Text dimColor>{fit(`builders ${v.builders} reviewers ${v.reviewers} · max agents ${v.maxAgents}`, cols)}</Text>
+        <Text dimColor>{fit(agentsLine(v), cols)}</Text>
         {v.notice !== '' && <Text color="yellow">{fit(v.notice, cols)}</Text>}
         {v.stale !== '' && <Text color="yellow" dimColor>{fit(`stale: ${v.stale}`, cols)}</Text>}
 

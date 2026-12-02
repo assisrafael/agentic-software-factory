@@ -4,14 +4,20 @@ A pool of tasks and projects written in markdown and built by background Claude 
 
 ## Install
 
-Clone the repo, then:
+From GitHub, on Claude Code 2.1.275 or later:
 
 ```sh
-claude plugin marketplace add ./packages/sf
+/plugin install sf --marketplace assisrafael/agentic-software-factory
+```
+
+Or from a clone of the repo:
+
+```sh
+claude plugin marketplace add .
 claude plugin install sf@software-factory
 ```
 
-The marketplace lives in `packages/sf/`, so installing straight from the GitHub repo does not work yet (planned in the `software-factory` project).
+The root marketplace (`.claude-plugin/marketplace.json`) lists `sf` with source `./packages/sf`, so only that folder reaches the install cache.
 
 The plugin gives you:
 

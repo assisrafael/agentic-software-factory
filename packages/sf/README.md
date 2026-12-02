@@ -22,6 +22,8 @@ repo: /path/to/repo     # optional: omit for research/writing tasks
 depends_on: []          # task filenames (without .md) that must be done first
 touches: []             # optional: files, dirs/ or globs the task will edit; overlapping tasks run one at a time
 overlap: serialize      # optional: serialize | off, overrides scheduler.overlap for this task (see "The dispatcher", step 4)
+assignee: agent         # optional: agent (default) | human, see "Human tasks"
+check: ./probe.sh       # optional, human tasks only: a shell command, exit 0 completes the task
 ---
 
 # Short title
@@ -40,6 +42,14 @@ Context, constraints, acceptance criteria.
 ```
 
 Optional frontmatter fields (set by the dispatcher and agents; you may set `merge: manual` or `merge: auto` to override `merge.mode` for one task; the same field in `project.md` does it for a project; `overlap: serialize|off` works the same way for the overlap rules): `branch`, `pr`, `worktree`, `base_sha`, `started`, `updated`, and for reviews `review_verdict` (`pending`, `approved`, `changes_requested`, `sent_back`, `failed`), `reviewed_sha` (the branch tip that was last reviewed) and `rework_round` (review rework), `conflict_round` (merge conflicts), `rework_reason`, `feedback_at` and `merge_attempts`.
+
+## Human tasks
+
+A step only a person can do (grant a token permission, enable Pages) is a task with `assignee: human` (default `agent`) and, optionally, `check: <shell command>`. The Details say what to do; `repo` is optional and ignored. The dispatcher never starts a scout, builder, reviewer or resolver for it, it takes no agent slot and never holds other tasks by its `touches`. It stays `todo` until closed, and its dependents wait for it like for any task (`project done` refuses while it is open).
+
+- **Check:** each pass, once its dependencies are `done`, the `check:` runs in the factory folder, at most once a minute per task, with a timeout (`human.check_timeout_seconds`, default 20) and a minimal environment (`PATH`, `HOME`, `LANG`, `LC_ALL`, `TZ`, `USER`, `TMPDIR`, `FACTORY_CONTROL`, no other variables, so no tokens). Exit 0 sets `status: done` and logs the first line of output; anything else, a timeout included, leaves it as it is and adds one quiet line to the pass report.
+- **By hand:** `node src/dispatch.ts task done <task>` sets `done` and logs `done by the human`. It refuses a task that is not a human task or is already finished.
+- **Metrics:** human tasks are listed (their lead time is the wait for a person) but left out of builder, reviewer and rework figures and the first-pass rate.
 
 ## Statuses
 

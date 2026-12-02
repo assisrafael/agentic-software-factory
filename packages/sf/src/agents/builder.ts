@@ -17,6 +17,7 @@ import {
   baseBranch,
   isAlive,
   readRecord,
+  repoOf,
 } from '../lib.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
@@ -41,7 +42,7 @@ type TaskWithResume = Task & { resuming?: boolean };
 export const readBuilder = (name: string) => readRecord('builders', name);
 
 export function workerPrompt(task: TaskWithResume, cfg: Config, wt: string | null): string {
-  const repo = task.fm.repo as string | undefined;
+  const repo = repoOf(task);
   const lines: string[] = [
     'You are a builder for the software factory task pool.',
     `Read ${path.join(ROOT, 'README.md')} (the rules) and ${CONFIG_FILE} (the settings) first.`,
@@ -117,7 +118,7 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
   };
   let cwd = ROOT;
   let wt: string | null = null;
-  const repo = task.fm.repo as string | undefined;
+  const repo = repoOf(task);
   if (repo) {
     if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--git-dir'))
       throw new Error(`repo is not a git repository: ${repo}`);

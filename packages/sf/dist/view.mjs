@@ -256,7 +256,7 @@ function locate(o) {
 // packages/sf/src/lib.ts
 var LOC = locate({ bundleDir: path3.dirname(fileURLToPath(import.meta.url)) });
 var ROOT = LOC.pluginRoot;
-var WORKSPACE = LOC.workspaceRoot;
+var WORKSPACE = LOC.workspaceRoot ?? path3.dirname(LOC.factory);
 var CONTROL = LOC.factory;
 var TASKS_DIR = path3.join(CONTROL, "tasks");
 var PROJECTS_DIR = path3.join(CONTROL, "projects");

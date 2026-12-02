@@ -28,6 +28,7 @@ import {
   finish,
   event,
   setApprovedLabel,
+  repoOf,
 } from './lib.ts';
 
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -101,7 +102,8 @@ export function resolveNow(ref: string | undefined, cfg: Config): string {
   const tasks = listTasks();
   const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
   if (!t) throw new Error(`no task "${ref}"`);
-  const { repo, branch, worktree, pr } = t.fm as Record<string, string | undefined>;
+  const { branch, worktree, pr } = t.fm as Record<string, string | undefined>;
+  const repo = repoOf(t);
   if (t.fm.status !== 'review') throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
   if (!repo || !branch || !worktree || !fs.existsSync(worktree))
     throw new Error(`${t.name} has no worktree to merge in`);
@@ -213,7 +215,8 @@ export function resolvePrConflicts(cfg: Config, say: Say, act: Act, budget: Budg
   const handled = new Set<string>();
   if (cfg.dispatcher.paused) return handled;
   for (const t of listTasks()) {
-    const { repo, branch, worktree, pr } = t.fm as Record<string, string | undefined>;
+    const { branch, worktree, pr } = t.fm as Record<string, string | undefined>;
+    const repo = repoOf(t);
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch || !pr) continue;
     if (t.fm.review_verdict !== 'approved') continue;
     if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
@@ -302,7 +305,8 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
   const handled = resolvePrConflicts(cfg, say, act, budget);
   for (const t of listTasks()) {
     if (handled.has(t.name)) continue; // the conflict pass already dealt with it this cycle
-    const { repo, branch, worktree } = t.fm as Record<string, string | undefined>;
+    const { branch, worktree } = t.fm as Record<string, string | undefined>;
+    const repo = repoOf(t);
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch) continue;
     // merge mode: the task's `merge:`, else its project's, else `merge.mode` in config.yml
     if (String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode) !== 'auto') continue;

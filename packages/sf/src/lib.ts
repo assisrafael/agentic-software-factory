@@ -13,6 +13,7 @@ import {
   setFields as coreSetFields,
   appendLog as coreAppendLog,
   ts,
+  resolveRepo,
   locate,
 } from '@software-factory/core';
 import type { Config, Project, Scalar, Task } from '@software-factory/core';
@@ -40,7 +41,7 @@ export interface AgentRecord {
 // current folder if it is a factory folder, else a sibling `factory-control/`, else the monorepo's `examples/factory/`, else ROOT.
 const LOC = locate({ bundleDir: path.dirname(fileURLToPath(import.meta.url)) });
 export const ROOT = LOC.pluginRoot;
-export const WORKSPACE = LOC.workspaceRoot;
+export const WORKSPACE = LOC.workspaceRoot ?? path.dirname(LOC.factory); // no workspace found: the folder beside the factory
 export const CONTROL = LOC.factory;
 export const TASKS_DIR = path.join(CONTROL, 'tasks'); // ad hoc tasks, too small for a project
 export const PROJECTS_DIR = path.join(CONTROL, 'projects'); // projects/<name>/project.md + projects/<name>/tasks/
@@ -53,6 +54,27 @@ export const BEAT = path.join(STATE, 'heartbeat');
 export const EVENTS = path.join(STATE, 'events.jsonl');
 export const ELIGIBLE = path.join(STATE, 'eligible.json');
 export const METRICS_MD = path.join(STATE, 'metrics.md');
+
+// ---------------------------------------------------------------- repos
+
+// The local path of a task's `repo:` (a name under .repos/, a GitHub URL or an absolute path), or undefined
+// without one. An unresolvable reference is returned as written, so callers fail on it like on a missing path.
+export function repoOf(t: Task, workspace: string = WORKSPACE): string | undefined {
+  const ref = t.fm.repo;
+  if (!ref) return undefined;
+  const r = resolveRepo(String(ref), workspace);
+  return r.path || String(ref);
+}
+
+// Why a task's repo cannot be used (naming the reference, the path looked at and the fix), or null when it is fine
+// or the task has no repo. The engine never clones: a missing repo is for a person to clone into .repos/.
+export function repoProblem(t: Task, workspace: string = WORKSPACE): string | null {
+  const ref = t.fm.repo;
+  if (!ref) return null;
+  const r = resolveRepo(String(ref), workspace);
+  if (r.ok) return null;
+  return `repo ${String(ref)} is not usable (looked at ${r.path || 'no path'}): ${r.error ?? 'unknown problem'}. Fix it, then set status: todo`;
+}
 
 // ---------------------------------------------------------------- config
 
@@ -216,7 +238,7 @@ export function finish(t: Task, cfg: Config, why: string): void {
   setFields(t.file, { status: 'done', updated: ts() });
   appendLog(t.file, `done: ${why}`);
   const wt = t.fm.worktree as string | undefined;
-  const repo = t.fm.repo as string | undefined;
+  const repo = repoOf(t);
   if (repo && wt && fs.existsSync(wt)) {
     try {
       git(repo, 'worktree', 'remove', wt);

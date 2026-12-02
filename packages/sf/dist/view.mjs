@@ -1,4 +1,4 @@
-// packages/sf/src/view.mjs
+// packages/sf/src/view.ts
 import fs5 from "node:fs";
 import path4 from "node:path";
 import { spawn } from "node:child_process";
@@ -305,7 +305,7 @@ function activeHold(cfg) {
   return b ? { ...b, why: "circuit breaker open after repeated failures" } : null;
 }
 
-// packages/sf/src/view.mjs
+// packages/sf/src/view.ts
 var STOP = path4.join(STATE, "stop");
 var LOG = path4.join(STATE, "dispatcher.log");
 var clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
@@ -460,7 +460,7 @@ function buildView(now = Date.now()) {
   }
   const active = rows.filter((r) => r.status === "doing" || r.status === "review" || r.status === "todo" && !r.unmet).length;
   const hold = activeHold(cfg);
-  if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until)}`);
+  if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
   if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
   else if (!running && active > 0) attention.push("dispatcher is not running, work is waiting");
   const n = (s) => rows.filter((r) => r.status === s).length;
@@ -527,13 +527,14 @@ if (process.argv[1] === fileURLToPath2(import.meta.url)) {
   if (cmd === "json") console.log(JSON.stringify(buildView()));
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
-    console.error("usage: view.mjs [json|pause|resume|start|stop]");
+    console.error("usage: view [json|pause|resume|start|stop]");
     process.exit(2);
   }
 }
 export {
   age,
   buildView,
+  clean,
   fit,
   kf,
   requestStop,

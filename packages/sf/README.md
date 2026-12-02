@@ -9,7 +9,7 @@ A pool of tasks written in markdown and implemented by background agents. This f
 - `projects/<name>/` holds a project: `project.md` and `tasks/`, one `.md` file per task (see "Projects" below). `tasks/` directly in the control folder holds **ad hoc tasks**, too small for a project. No task may live anywhere else.
 - `README.md` (this file) holds the conventions and the factory folder's `config.yml` holds the settings (copy `config.example.yml` there to start; without it the defaults apply). Agents must follow both.
 - `src/` holds the dispatcher: `dispatch.ts` (CLI, lock, loop), `pass.ts` (one scheduling pass), `merge.ts`, `projects.ts`, `overlap.ts`, `metrics.ts`, `lib.ts` (config, task files, git, events) and `agents/` (`builder`, `reviewer`, `scout`, `resolver`, `planner`, and `run.ts`, the shared `claude -p` runner). `.dispatcher/` holds its runtime state and agent logs.
-- The sidebar mod (`hooks/register.tsx`, command `dispatcher-status`) ships inside the `sf` plugin, since it is useless without it. It only loads where the machine's policy allows plugin hooks; in claude-box it does not (`allowManagedHooksOnly`), so use `src/watch.mjs` there. The mod's data and actions come from the same `src/view.mjs` the dashboard uses, so both show the same thing.
+- The sidebar mod (`hooks/register.tsx`, command `dispatcher-status`) ships inside the `sf` plugin, since it is useless without it. It only loads where the machine's policy allows plugin hooks; in claude-box it does not (`allowManagedHooksOnly`), so use `src/watch.ts` there. The mod's data and actions come from the same `src/view.ts` the dashboard uses, so both show the same thing.
 - Every `.md` file in a project's `tasks/` folder, or in the top-level `tasks/`, is a task.
 
 ## Task file format
@@ -106,7 +106,7 @@ node src/dispatch.ts status    # dispatcher and task overview
 node src/dispatch.ts resolve <task>   # merge the base into a task's branch now; a resolver handles conflicts
 node src/dispatch.ts stop      # stop the dispatcher (running builders keep going)
 node dist/metrics.mjs            # metrics report (see "Metrics")
-node src/watch.mjs [seconds]      # live dashboard for a terminal sidebar (see "Dashboard")
+node src/watch.ts [seconds]      # live dashboard for a terminal sidebar (see "Dashboard")
 ```
 
 Each pass re-reads `config.yml` and then:
@@ -163,7 +163,7 @@ Per task: lead time (eligible to done), queue wait, builder and reviewer time, r
 
 ## Dashboard
 
-`node src/watch.mjs [seconds] [--ascii] [--no-color] [--line]` is a live dashboard for a terminal split, and it can control the dispatcher. It is plain Node, and the data and actions live in `src/view.mjs` (`node src/view.mjs json|pause|resume|start|stop`), which the Claude Code mod uses too. It reads files: the task files, `.dispatcher/` and `config.yml`. Keys: `q` quit, `r` refresh, `d` show or hide finished tasks, `a` toggle ASCII, `p` pause or resume the dispatcher (sets `dispatcher.paused` in `config.yml`; running agents finish, no new ones start, and the dispatcher applies a config change right away), `x` stop it (press twice; writes `.dispatcher/stop`), `s` start it. `s` starts the dispatcher inside the container the dashboard runs in, so quitting the dashboard stops it too (it asks for a second `q`); to keep it running, start it with `claude-box bg` instead. It shows:
+`node src/watch.ts [seconds] [--ascii] [--no-color] [--line]` is a live dashboard for a terminal split, and it can control the dispatcher. It is plain Node, and the data and actions live in `src/view.ts` (`node src/view.ts json|pause|resume|start|stop`), which the Claude Code mod uses too. It reads files: the task files, `.dispatcher/` and `config.yml`. Keys: `q` quit, `r` refresh, `d` show or hide finished tasks, `a` toggle ASCII, `p` pause or resume the dispatcher (sets `dispatcher.paused` in `config.yml`; running agents finish, no new ones start, and the dispatcher applies a config change right away), `x` stop it (press twice; writes `.dispatcher/stop`), `s` start it. `s` starts the dispatcher inside the container the dashboard runs in, so quitting the dashboard stops it too (it asks for a second `q`); to keep it running, start it with `claude-box bg` instead. It shows:
 
 - the dispatcher state (running, paused or stopped, heartbeat age), the builders and reviewers running, and the agent limit (`max agents`);
 - a progress bar of the pool and the counts;
@@ -172,9 +172,9 @@ Per task: lead time (eligible to done), queue wait, builder and reviewer time, r
 - turns and tokens (in/out) per task and in total, from `.dispatcher/metrics.tsv`. They cover finished runs only, because a run reports its usage when it ends;
 - the last lines of the dispatcher log.
 
-`--ascii` (or `WATCH_ASCII=1`) uses plain ASCII icons and bar. `--no-color` (or `NO_COLOR=1`) drops all colors and styles and gives each stage its own bar character. `--line` prints one line and exits, for a tmux status bar: `set -g status-right '#(node /path/to/watch.mjs --line)'` gives `software factory up 2/15 · 1 working · 2 review · ! 3 need you`.
+`--ascii` (or `WATCH_ASCII=1`) uses plain ASCII icons and bar. `--no-color` (or `NO_COLOR=1`) drops all colors and styles and gives each stage its own bar character. `--line` prints one line and exits, for a tmux status bar: `set -g status-right '#(node /path/to/watch.ts --line)'` gives `software factory up 2/15 · 1 working · 2 review · ! 3 need you`.
 
-Everything it reads comes from files that agents write, so it strips control characters before printing. `p`, `x` and `s` write files and start a process, so run it inside the box (`./claude-box ~/ai-workspace/software-factory-poc/factory-definition node src/watch.mjs`), where that is harmless. Do not run a copy from `~/ai-workspace` on the host without reading it first: the box can edit this file. See the claude-box README on why the host should not execute code from `~/ai-workspace`; copy a reviewed version outside it instead.
+Everything it reads comes from files that agents write, so it strips control characters before printing. `p`, `x` and `s` write files and start a process, so run it inside the box (`./claude-box ~/ai-workspace/software-factory-poc/factory-definition node src/watch.ts`), where that is harmless. Do not run a copy from `~/ai-workspace` on the host without reading it first: the box can edit this file. See the claude-box README on why the host should not execute code from `~/ai-workspace`; copy a reviewed version outside it instead.
 
 ## Self-healing
 

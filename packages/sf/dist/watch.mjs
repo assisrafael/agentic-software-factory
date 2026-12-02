@@ -400,11 +400,12 @@ var init_run = __esm({
   }
 });
 
-// packages/sf/src/view.mjs
+// packages/sf/src/view.ts
 var view_exports = {};
 __export(view_exports, {
   age: () => age,
   buildView: () => buildView,
+  clean: () => clean,
   fit: () => fit,
   kf: () => kf,
   requestStop: () => requestStop,
@@ -554,7 +555,7 @@ function buildView(now = Date.now()) {
   }
   const active = rows.filter((r) => r.status === "doing" || r.status === "review" || r.status === "todo" && !r.unmet).length;
   const hold = activeHold(cfg);
-  if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until)}`);
+  if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
   if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
   else if (!running && active > 0) attention.push("dispatcher is not running, work is waiting");
   const n = (s) => rows.filter((r) => r.status === s).length;
@@ -617,7 +618,7 @@ function startDispatcher() {
 }
 var STOP, LOG, clean, short, age, kf, fit, readText, mergeMode;
 var init_view = __esm({
-  "packages/sf/src/view.mjs"() {
+  "packages/sf/src/view.ts"() {
     "use strict";
     init_lib();
     init_overlap();
@@ -643,7 +644,7 @@ var init_view = __esm({
       if (cmd === "json") console.log(JSON.stringify(buildView()));
       else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
       else {
-        console.error("usage: view.mjs [json|pause|resume|start|stop]");
+        console.error("usage: view [json|pause|resume|start|stop]");
         process.exit(2);
       }
     }
@@ -698,7 +699,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   console.log(logError(name, rest.join(" ")));
 }
 
-// packages/sf/src/watch.mjs
+// packages/sf/src/watch.ts
 var buildView2;
 var setPaused2;
 var requestStop2;
@@ -733,8 +734,10 @@ var YEL = paint(33);
 var CYA = paint(36);
 var GRY = paint(90);
 var COLOR = { doing: CYA, review: YEL, blocked: RED, done: GRN, todo: GRY };
-var icon = (s) => ascii ? { doing: "*", review: "~", blocked: "x", done: "+" }[s] ?? "." : { doing: "\u25CF", review: "\u25D0", blocked: "\u2717", done: "\u2713" }[s] ?? "\u25CB";
-var barChar = (s) => ascii ? { done: "#", review: "=", doing: ">", blocked: "x" }[s] ?? "." : noColor ? { done: "\u2588", review: "\u2593", doing: "\u2592", blocked: "\u259E" }[s] ?? "\u2591" : s === "todo" ? "\u2591" : "\u2588";
+var col = (s) => COLOR[s] ?? GRY;
+var pick = (m, s) => m[s];
+var icon = (s) => ascii ? pick({ doing: "*", review: "~", blocked: "x", done: "+" }, s) ?? "." : pick({ doing: "\u25CF", review: "\u25D0", blocked: "\u2717", done: "\u2713" }, s) ?? "\u25CB";
+var barChar = (s) => ascii ? pick({ done: "#", review: "=", doing: ">", blocked: "x" }, s) ?? "." : noColor ? pick({ done: "\u2588", review: "\u2593", doing: "\u2592", blocked: "\u259E" }, s) ?? "\u2591" : s === "todo" ? "\u2591" : "\u2588";
 var showDone = false;
 var msg = "";
 var confirm = "";
@@ -755,16 +758,17 @@ function draw() {
   const cols = process.stdout.columns || 44;
   const lines = process.stdout.rows || 24;
   const c = v.counts;
+  const cn = (k) => c[k] ?? 0;
   const out = [];
   const dotc = v.paused ? YEL : v.running ? GRN : RED;
   out.push(`${B("factory")} ${dotc(ascii ? "*" : "\u25CF")} ${v.paused ? "paused" : v.running ? "running" : "stopped"}${v.heartbeatAge >= 0 ? ` ${D(`hb ${v.heartbeatAge}s`)}` : ""}  ${D(`builders ${v.builders} reviewers ${v.reviewers} \xB7 max agents ${v.maxAgents}`)}`);
   if (msg) out.push(YEL(fit2(msg, cols)));
   const bw = Math.max(10, cols - 11);
   const cell = (n) => n > 0 ? Math.max(1, Math.floor(n * bw / c.total)) : 0;
-  const seg = { done: cell(c.done), review: cell(c.review), doing: cell(c.doing), blocked: cell(c.blocked) };
+  const seg = { done: cell(c.done), review: cell(c.review), doing: cell(c.doing), blocked: cell(c.blocked), todo: 0 };
   seg.todo = Math.max(0, bw - seg.done - seg.review - seg.doing - seg.blocked);
-  out.push(["done", "review", "doing", "blocked", "todo"].map((s) => COLOR[s](barChar(s).repeat(seg[s]))).join("") + ` ${c.done}/${c.total}`);
-  out.push(D(fit2(["doing", "review", "blocked", "todo"].filter((s) => c[s] > 0).map((s) => `${c[s]} ${s}`).join(" \xB7 "), cols)));
+  out.push(["done", "review", "doing", "blocked", "todo"].map((s) => col(s)(barChar(s).repeat(seg[s] ?? 0))).join("") + ` ${c.done}/${c.total}`);
+  out.push(D(fit2(["doing", "review", "blocked", "todo"].filter((s) => cn(s) > 0).map((s) => `${cn(s)} ${s}`).join(" \xB7 "), cols)));
   out.push("");
   if (v.attention.length) {
     out.push(`${B(YEL("NEEDS YOU"))} ${D(`(${v.attention.length})`)}`);
@@ -784,7 +788,7 @@ function draw() {
   for (const r of visible.slice(0, room)) {
     const info = infow >= 32 && r.stats && r.status !== "blocked" && r.status !== "todo" ? `${r.info}${r.info ? " \xB7 " : ""}${r.stats}` : r.info;
     const nm = fit2(r.name, namew);
-    let l = `${(COLOR[r.status] ?? GRY)(`${icon(r.status)} ${r.status.padEnd(7)}`)} ${nm}`;
+    let l = `${col(r.status)(`${icon(r.status)} ${r.status.padEnd(7)}`)} ${nm}`;
     if (infow >= 8 && info) l += `${" ".repeat(Math.max(0, namew - nm.length))} ${(r.status === "blocked" ? RED : D)(fit2(info, infow))}`;
     out.push(l);
   }

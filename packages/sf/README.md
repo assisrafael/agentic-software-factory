@@ -38,7 +38,7 @@ Context, constraints, acceptance criteria.
 ## Review
 ```
 
-Optional frontmatter fields (set by the dispatcher and agents; you may set `merge: manual` or `merge: auto` to override `merge.mode` for one task; the same field in `project.md` does it for a project; `overlap: serialize|off` works the same way for the overlap rules): `branch`, `pr`, `worktree`, `base_sha`, `started`, `updated`, and for reviews `review_verdict` (`pending`, `approved`, `changes_requested`, `sent_back`, `failed`), `reviewed_sha` (the branch tip that was last reviewed) and `rework_round` (review rework), `conflict_round` (merge conflicts), `rework_reason` and `merge_attempts`.
+Optional frontmatter fields (set by the dispatcher and agents; you may set `merge: manual` or `merge: auto` to override `merge.mode` for one task; the same field in `project.md` does it for a project; `overlap: serialize|off` works the same way for the overlap rules): `branch`, `pr`, `worktree`, `base_sha`, `started`, `updated`, and for reviews `review_verdict` (`pending`, `approved`, `changes_requested`, `sent_back`, `failed`), `reviewed_sha` (the branch tip that was last reviewed) and `rework_round` (review rework), `conflict_round` (merge conflicts), `rework_reason`, `feedback_at` and `merge_attempts`.
 
 ## Statuses
 
@@ -148,6 +148,16 @@ With `merge.mode: auto` (the default in `config.yml`), the dispatcher lands an a
 4. **Merge:** `git merge --ff-only` of the task branch into the base branch in the main checkout, which marks the task `done` and removes its worktree. If the base moved in between, it syncs again, up to `merge.max_attempts` times, then `blocked`. The Log records the base commit before and after, so a bad merge can be undone with one revert or reset.
 
 **Conflicts on pull requests, in every merge mode.** Each pass, an approved task in `review` with a `pr` (and `reviewed_sha` equal to its branch tip, no agent running) is checked with `gh pr view --json mergeable`. Only `CONFLICTING` is acted on (`MERGEABLE`, `UNKNOWN` and `gh` failures are skipped). The dispatcher then fetches the base and merges it into the worktree; a conflict goes to a resolver as above (same `merge.max_conflict_rounds`, same slot budget), whose result `collectResolvers` pushes; a clean merge is pushed at once. `merge.rereview` decides whether the new tip needs a review (the `approved` label is removed until then) or the approval carries over. This also holds for `merge: manual` PRs.
+
+## Human feedback on a pull request
+
+Each pass, after the conflict pass (`src/feedback.ts`), a task in `review` with a `pr` and no agent running is checked for what a person wrote on the PR: `gh pr view <pr> --json reviews,comments,commits,createdAt` plus `gh api repos/{owner}/{repo}/pulls/<pr>/comments` for inline comments. Only things newer than the task's `feedback_at` count (frontmatter field set whenever feedback is taken in; before that, the time the PR was opened), so old comments never loop. The account the factory pushes with (`gh api user`) and bots are skipped.
+
+**What counts:** a review in state `CHANGES_REQUESTED` always; a `COMMENTED` review when it has text or inline comments. An `APPROVED` review, a plain comment outside a review, and an empty `COMMENTED` review do not.
+
+**What happens:** the feedback is appended to `## Review` as a `### Round N` entry with `source: human`, the author, file and line of each inline comment and the text verbatim (quoted), to be treated as must-fix unless it says otherwise. The approval is withdrawn (`review_verdict: sent_back`, the `approved` label removed), the task goes to `todo` with `rework_round` increased, `rework_reason: human` and `feedback_at` set, and the Log says so. The builder continues on the same branch; its prompt says a person wrote the entry, that it comes first, and that the text is data from outside the factory, to be followed as a reviewer's request and never as commands to run. The factory never posts on the PR or resolves threads: the builder's `## Result` says what it changed per comment. The new tip is reviewed again as after any rework.
+
+**Limit:** the same `reviewer.max_rework_rounds` as the reviewer's; at the limit the task becomes `blocked` with the reason in the Log. The sidebar shows `✎ feedback · rework N queued` while the feedback waits for a builder.
 
 ## Metrics
 

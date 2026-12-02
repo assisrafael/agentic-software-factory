@@ -436,7 +436,7 @@ function buildView(now = Date.now()) {
     if (st === "blocked") info = `! ${last}`;
     else if (st === "cancelled") info = "cancelled";
     else if (st === "todo" && t.project && t.project.status === "paused") info = "project paused";
-    else if (st === "todo") info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `rework ${t.fm.rework_round} queued` : "ready";
+    else if (st === "todo") info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `${t.fm.rework_reason === "human" ? "\u270E feedback \xB7 " : ""}rework ${t.fm.rework_round} queued` : "ready";
     else if (st === "done") info = m && m.work > 0 ? `took ${age(m.work / 1e3)}` : "";
     else if (info == null) info = st;
     const overlap = overlapMode(t, cfg);

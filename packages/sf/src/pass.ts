@@ -11,6 +11,7 @@ import {
 import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
 import { collectReviews, startReviews } from './agents/reviewer.ts';
 import { collectResolvers } from './agents/resolver.ts';
+import { collectFeedback } from './feedback.ts';
 import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.ts';
 import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
 import { mergeApproved } from './merge.ts';
@@ -72,6 +73,9 @@ export function pass(cfg: Config, dry: boolean): string[] {
 
   // 2c. resolvers that finished: check the merge they were asked to complete
   collectResolvers(cfg, say, act);
+
+  // 2c'. human feedback on pull requests: reviews and comments become rework
+  collectFeedback(cfg, say, act);
 
   // 2d. scouts that finished: record the files they expect each task to touch
   collectScouts(cfg, say, act);

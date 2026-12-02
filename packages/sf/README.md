@@ -146,7 +146,7 @@ With `merge.mode: auto` (the default in `config.yml`), the dispatcher lands an a
 3. **Re-review:** with `merge.rereview: overlap` (default), a clean sync keeps the approval if no file was changed on both sides; if some file was, the new tip gets a fresh review. `always` and `never` do what they say.
 4. **Merge:** `git merge --ff-only` of the task branch into the base branch in the main checkout, which marks the task `done` and removes its worktree. If the base moved in between, it syncs again, up to `merge.max_attempts` times, then `blocked`. The Log records the base commit before and after, so a bad merge can be undone with one revert or reset.
 
-Tasks with a PR (`git.open_pr: true`) are not auto-merged yet.
+**Conflicts on pull requests, in every merge mode.** Each pass, an approved task in `review` with a `pr` (and `reviewed_sha` equal to its branch tip, no agent running) is checked with `gh pr view --json mergeable`. Only `CONFLICTING` is acted on (`MERGEABLE`, `UNKNOWN` and `gh` failures are skipped). The dispatcher then fetches the base and merges it into the worktree; a conflict goes to a resolver as above (same `merge.max_conflict_rounds`, same slot budget), whose result `collectResolvers` pushes; a clean merge is pushed at once. `merge.rereview` decides whether the new tip needs a review (the `approved` label is removed until then) or the approval carries over. This also holds for `merge: manual` PRs.
 
 ## Metrics
 

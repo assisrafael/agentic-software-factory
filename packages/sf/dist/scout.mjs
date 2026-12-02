@@ -1,23 +1,12 @@
 // packages/sf/src/agents/scout.mjs
-import fs3 from "node:fs";
+import fs5 from "node:fs";
 
 // packages/sf/src/lib.mjs
-import fs from "node:fs";
-import path from "node:path";
+import fs3 from "node:fs";
+import path2 from "node:path";
 import { fileURLToPath } from "node:url";
-var ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-var CONTROL = process.env.FACTORY_CONTROL ? path.resolve(process.env.FACTORY_CONTROL) : fs.existsSync(path.join(process.cwd(), "config.yml")) && fs.existsSync(path.join(process.cwd(), "projects")) ? process.cwd() : fs.existsSync(path.join(ROOT, "..", "factory-control")) ? path.resolve(ROOT, "..", "factory-control") : fs.existsSync(path.join(ROOT, "..", "..", "examples", "factory")) ? path.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
-var TASKS_DIR = path.join(CONTROL, "tasks");
-var PROJECTS_DIR = path.join(CONTROL, "projects");
-var CONFIG_FILE = path.join(CONTROL, "config.yml");
-var STATE = path.join(CONTROL, ".dispatcher");
-var BUILDERS = path.join(STATE, "builders");
-var LOGS = path.join(STATE, "logs");
-var LOCK = path.join(STATE, "lock");
-var BEAT = path.join(STATE, "heartbeat");
-var EVENTS = path.join(STATE, "events.jsonl");
-var ELIGIBLE = path.join(STATE, "eligible.json");
-var METRICS_MD = path.join(STATE, "metrics.md");
+
+// packages/core/src/config/parse.ts
 function stripComment(line) {
   let q = null;
   for (let i = 0; i < line.length; i++) {
@@ -51,7 +40,8 @@ function splitList(s) {
 function parseScalar(v) {
   v = v.trim();
   if (v === "") return null;
-  if (v.startsWith("[") && v.endsWith("]")) return splitList(v.slice(1, -1)).map(parseScalar).filter((x) => x !== null);
+  if (v.startsWith("[") && v.endsWith("]"))
+    return splitList(v.slice(1, -1)).map(parseScalar).filter((x) => x !== null);
   if (v.startsWith('"') && v.endsWith('"') || v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1);
   if (v === "true") return true;
   if (v === "false") return false;
@@ -59,22 +49,12 @@ function parseScalar(v) {
   if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
   return v;
 }
-function event(type, task, data = {}) {
-  try {
-    fs.mkdirSync(STATE, { recursive: true });
-    const t = Date.now();
-    fs.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + "\n");
-  } catch {
-  }
-}
-var ts = () => {
-  const d = /* @__PURE__ */ new Date();
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-};
-var PRIORITIES = ["low", "medium", "high", "critical"];
+
+// packages/core/src/tasks/frontmatter.ts
+import fs from "node:fs";
+var FM = /^---\n([\s\S]*?)\n---/;
 function parseFrontmatter(text) {
-  const m = text.match(/^---\n([\s\S]*?)\n---/);
+  const m = text.match(FM);
   const fm = {};
   if (m) {
     for (const l of m[1].split("\n")) {
@@ -84,66 +64,29 @@ function parseFrontmatter(text) {
   }
   return fm;
 }
-function listProjects() {
-  if (!fs.existsSync(PROJECTS_DIR)) return [];
-  const out = [];
-  for (const d of fs.readdirSync(PROJECTS_DIR).sort()) {
-    const dir = path.join(PROJECTS_DIR, d);
-    const file = path.join(dir, "project.md");
-    if (!fs.existsSync(file)) continue;
-    const text = fs.readFileSync(file, "utf8");
-    const fm = parseFrontmatter(text);
-    out.push({
-      name: d,
-      dir,
-      file,
-      fm,
-      id: String(fm.id ?? ""),
-      status: String(fm.status ?? "active"),
-      priority: PRIORITIES.includes(String(fm.priority)) ? String(fm.priority) : "medium",
-      title: (text.match(/^# (.+)$/m) || [])[1] || d
-    });
-  }
-  return out;
-}
-function listTasks() {
-  const tasks = [];
-  for (const p of listProjects()) {
-    const dir = path.join(p.dir, "tasks");
-    if (!fs.existsSync(dir)) continue;
-    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".md")).sort()) tasks.push(readTask(path.join(dir, f), p));
-  }
-  if (fs.existsSync(TASKS_DIR)) for (const f of fs.readdirSync(TASKS_DIR).filter((x) => x.endsWith(".md")).sort()) tasks.push(readTask(path.join(TASKS_DIR, f), null));
-  return tasks;
-}
-function readTask(full, project = null) {
-  const text = fs.readFileSync(full, "utf8");
-  const file = path.basename(full);
-  const title = (text.match(/^# (.+)$/m) || [])[1] || file;
-  return { name: file.replace(/\.md$/, ""), file: full, fm: parseFrontmatter(text), title, project };
-}
 var fmtValue = (v) => Array.isArray(v) ? `[${v.join(", ")}]` : String(v);
 function setFields(file, fields) {
-  let text = fs.readFileSync(file, "utf8");
-  const m = text.match(/^---\n([\s\S]*?)\n---/);
+  const text = fs.readFileSync(file, "utf8");
+  const m = text.match(FM);
   if (!m) throw new Error(`no frontmatter in ${file}`);
   let block = m[1];
-  const before = (block.match(/^status:\s*(.*)$/m) || [])[1];
-  if (fields.status && fields.status !== before && path.basename(file) !== "project.md") event("status", path.basename(file, ".md"), { from: before ?? null, to: fields.status });
   for (const [k, v] of Object.entries(fields)) {
     if (v === null || v === void 0) continue;
     const re = new RegExp(`^${k}:.*$`, "m");
     block = re.test(block) ? block.replace(re, () => `${k}: ${fmtValue(v)}`) : `${block}
 ${k}: ${fmtValue(v)}`;
   }
-  text = `---
+  fs.writeFileSync(file, `---
 ${block}
----` + text.slice(m[0].length);
-  fs.writeFileSync(file, text);
+---${text.slice(m[0].length)}`);
+}
+function ts2(d = /* @__PURE__ */ new Date()) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 function appendLog(file, msg) {
   const text = fs.readFileSync(file, "utf8");
-  const line = `- ${ts()} ${msg}`;
+  const line = `- ${ts2()} ${msg}`;
   const idx = text.indexOf("\n## Log");
   if (idx === -1) {
     fs.writeFileSync(file, `${text.replace(/\s+$/, "")}
@@ -161,6 +104,96 @@ ${line}
 ${line}
 ${text.slice(end)}`);
 }
+
+// packages/core/src/tasks/files.ts
+import fs2 from "node:fs";
+import path from "node:path";
+
+// packages/core/src/tasks/types.ts
+var PRIORITIES = ["low", "medium", "high", "critical"];
+
+// packages/core/src/tasks/files.ts
+var projectsDir = (ctx2) => path.join(ctx2.control, "projects");
+var tasksDir = (ctx2) => path.join(ctx2.control, "tasks");
+var mdFiles = (dir) => fs2.existsSync(dir) ? fs2.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
+function listProjects(ctx2) {
+  const root = projectsDir(ctx2);
+  if (!fs2.existsSync(root)) return [];
+  const out = [];
+  for (const d of fs2.readdirSync(root).sort()) {
+    const dir = path.join(root, d);
+    const file = path.join(dir, "project.md");
+    if (!fs2.existsSync(file)) continue;
+    const text = fs2.readFileSync(file, "utf8");
+    const fm = parseFrontmatter(text);
+    const priority = String(fm.priority);
+    out.push({
+      name: d,
+      dir,
+      file,
+      fm,
+      id: String(fm.id ?? ""),
+      status: String(fm.status ?? "active"),
+      priority: PRIORITIES.includes(priority) ? priority : "medium",
+      title: (text.match(/^# (.+)$/m) || [])[1] || d
+    });
+  }
+  return out;
+}
+function readTask(full, project = null) {
+  const text = fs2.readFileSync(full, "utf8");
+  const file = path.basename(full);
+  return {
+    name: file.replace(/\.md$/, ""),
+    file: full,
+    fm: parseFrontmatter(text),
+    title: (text.match(/^# (.+)$/m) || [])[1] || file,
+    project
+  };
+}
+function listTasks(ctx2) {
+  const tasks = [];
+  for (const p of listProjects(ctx2)) {
+    const dir = path.join(p.dir, "tasks");
+    for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), p));
+  }
+  const adhoc = tasksDir(ctx2);
+  for (const f of mdFiles(adhoc)) tasks.push(readTask(path.join(adhoc, f), null));
+  return tasks;
+}
+
+// packages/sf/src/lib.mjs
+var ROOT = path2.resolve(path2.dirname(fileURLToPath(import.meta.url)), "..");
+var CONTROL = process.env.FACTORY_CONTROL ? path2.resolve(process.env.FACTORY_CONTROL) : fs3.existsSync(path2.join(process.cwd(), "config.yml")) && fs3.existsSync(path2.join(process.cwd(), "projects")) ? process.cwd() : fs3.existsSync(path2.join(ROOT, "..", "factory-control")) ? path2.resolve(ROOT, "..", "factory-control") : fs3.existsSync(path2.join(ROOT, "..", "..", "examples", "factory")) ? path2.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
+var TASKS_DIR = path2.join(CONTROL, "tasks");
+var PROJECTS_DIR = path2.join(CONTROL, "projects");
+var CONFIG_FILE = path2.join(CONTROL, "config.yml");
+var STATE = path2.join(CONTROL, ".dispatcher");
+var BUILDERS = path2.join(STATE, "builders");
+var LOGS = path2.join(STATE, "logs");
+var LOCK = path2.join(STATE, "lock");
+var BEAT = path2.join(STATE, "heartbeat");
+var EVENTS = path2.join(STATE, "events.jsonl");
+var ELIGIBLE = path2.join(STATE, "eligible.json");
+var METRICS_MD = path2.join(STATE, "metrics.md");
+function event(type, task, data = {}) {
+  try {
+    fs3.mkdirSync(STATE, { recursive: true });
+    const t = Date.now();
+    fs3.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + "\n");
+  } catch {
+  }
+}
+var ctx = { control: CONTROL };
+var listTasks2 = () => listTasks(ctx);
+function setFields2(file, fields) {
+  if (fields.status && path2.basename(file) !== "project.md") {
+    const before = (fs3.readFileSync(file, "utf8").match(/^status:\s*(.*)$/m) || [])[1];
+    if (fields.status !== before) event("status", path2.basename(file, ".md"), { from: before ?? null, to: fields.status });
+  }
+  setFields(file, fields);
+}
+var appendLog2 = appendLog;
 var isAlive = (pid) => {
   try {
     process.kill(pid, 0);
@@ -168,40 +201,40 @@ var isAlive = (pid) => {
     return false;
   }
   try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const stat = fs3.readFileSync(`/proc/${pid}/stat`, "utf8");
     return stat[stat.lastIndexOf(")") + 2] !== "Z";
   } catch {
     return true;
   }
 };
-var recordFile = (kind, name) => path.join(STATE, kind, `${name}.json`);
+var recordFile = (kind, name) => path2.join(STATE, kind, `${name}.json`);
 var readRecord = (kind, name) => {
   try {
-    return JSON.parse(fs.readFileSync(recordFile(kind, name), "utf8"));
+    return JSON.parse(fs3.readFileSync(recordFile(kind, name), "utf8"));
   } catch {
     return null;
   }
 };
-var removeRecord = (kind, name) => fs.rmSync(recordFile(kind, name), { force: true });
+var removeRecord = (kind, name) => fs3.rmSync(recordFile(kind, name), { force: true });
 var listRecords = (kind) => {
   try {
-    return fs.readdirSync(path.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+    return fs3.readdirSync(path2.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
   } catch {
     return [];
   }
 };
 
 // packages/sf/src/agents/run.mjs
-import fs2 from "node:fs";
-import path2 from "node:path";
+import fs4 from "node:fs";
+import path3 from "node:path";
 import { spawn } from "node:child_process";
 function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }) {
-  fs2.mkdirSync(path2.join(STATE, kind), { recursive: true });
-  fs2.mkdirSync(LOGS, { recursive: true });
-  const logPath = path2.join(LOGS, logName);
+  fs4.mkdirSync(path3.join(STATE, kind), { recursive: true });
+  fs4.mkdirSync(LOGS, { recursive: true });
+  const logPath = path3.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
-  const err = fs2.openSync(logPath, "a");
-  const out = fs2.openSync(outPath, "w");
+  const err = fs4.openSync(logPath, "a");
+  const out = fs4.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   for (const d of addDirs) args.push("--add-dir", d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length) args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
@@ -216,12 +249,12 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
   });
   child.stdin.end(prompt);
   child.unref();
-  fs2.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
+  fs4.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
   return logPath;
 }
 function readUsage(outPath) {
   try {
-    const d = JSON.parse(fs2.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs4.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
     return {
@@ -242,7 +275,7 @@ function readUsage(outPath) {
 function endRun(kind, name, rec, extra = {}) {
   let ended = Date.now();
   try {
-    if (rec.out) ended = Math.min(ended, fs2.statSync(rec.out).mtimeMs);
+    if (rec.out) ended = Math.min(ended, fs4.statSync(rec.out).mtimeMs);
   } catch {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
@@ -252,21 +285,21 @@ function endRun(kind, name, rec, extra = {}) {
 }
 function keepFailedOutput(outPath) {
   try {
-    if (!fs2.statSync(outPath).size) return null;
+    if (!fs4.statSync(outPath).size) return null;
     const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
-    fs2.copyFileSync(outPath, dest);
+    fs4.copyFileSync(outPath, dest);
     return dest;
   } catch {
     return null;
   }
 }
-var LIMIT_FILE = path2.join(STATE, "limit");
+var LIMIT_FILE = path3.join(STATE, "limit");
 var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
 var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
   let o;
   try {
-    const raw = fs2.readFileSync(outPath, "utf8");
+    const raw = fs4.readFileSync(outPath, "utf8");
     if (!raw.trim()) return { kind: "crash", message: "no output" };
     const d = JSON.parse(raw);
     o = Array.isArray(d) ? d[d.length - 1] : d;
@@ -299,25 +332,25 @@ function resetAt(msg, now = Date.now()) {
 function holdForLimit(msg) {
   const until = resetAt(msg);
   try {
-    fs2.mkdirSync(STATE, { recursive: true });
-    fs2.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
+    fs4.mkdirSync(STATE, { recursive: true });
+    fs4.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
   } catch {
   }
   return until;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path2.join(STATE, "breaker.json");
+var BREAKER_FILE = path3.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
-    return JSON.parse(fs2.readFileSync(BREAKER_FILE, "utf8"));
+    return JSON.parse(fs4.readFileSync(BREAKER_FILE, "utf8"));
   } catch {
     return { failures: 0 };
   }
 };
 var writeBreaker = (b) => {
   try {
-    fs2.mkdirSync(STATE, { recursive: true });
-    fs2.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+    fs4.mkdirSync(STATE, { recursive: true });
+    fs4.writeFileSync(BREAKER_FILE, JSON.stringify(b));
   } catch {
   }
 };
@@ -354,7 +387,7 @@ function scoutPrompt(task) {
   ].join("\n");
 }
 function startScout(task, cfg) {
-  appendLog(task.file, "dispatcher started a scout to guess which files this task touches");
+  appendLog2(task.file, "dispatcher started a scout to guess which files this task touches");
   event("scout_started", task.name, {});
   spawnClaude({
     kind: KIND,
@@ -367,8 +400,8 @@ function startScout(task, cfg) {
     addDirs: [ROOT, CONTROL],
     logName: `${task.name}.scout.log`,
     onError: (e) => {
-      setFields(task.file, { scouted: true, updated: ts() });
-      appendLog(task.file, `scout failed to start: ${e.message}; scheduling without a footprint`);
+      setFields2(task.file, { scouted: true, updated: ts2() });
+      appendLog2(task.file, `scout failed to start: ${e.message}; scheduling without a footprint`);
     }
   });
 }
@@ -387,7 +420,7 @@ function parseTouches(text) {
 }
 function answerOf(outPath) {
   try {
-    const d = JSON.parse(fs3.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs5.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return o.result;
   } catch {
@@ -395,7 +428,7 @@ function answerOf(outPath) {
   }
 }
 function collectScouts(cfg, say, act) {
-  const byName = new Map(listTasks().map((t) => [t.name, t]));
+  const byName = new Map(listTasks2().map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
     const t = byName.get(name);
@@ -420,7 +453,7 @@ function collectScouts(cfg, say, act) {
       act(() => {
         const until = holdForLimit(limit);
         endRun(KIND, name, rec, { limit: true });
-        appendLog(t.file, `scout hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
+        appendLog2(t.file, `scout hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
       continue;
     }
@@ -429,14 +462,14 @@ function collectScouts(cfg, say, act) {
     if (touches.length) {
       say(`${name}: scout guessed ${touches.join(", ")}`);
       act(() => {
-        setFields(t.file, { touches, scouted: true, updated: ts() });
-        appendLog(t.file, `scout guessed touches: ${touches.join(", ")}`);
+        setFields2(t.file, { touches, scouted: true, updated: ts2() });
+        appendLog2(t.file, `scout guessed touches: ${touches.join(", ")}`);
       });
     } else {
       say(`${name}: scout gave no usable answer${timedOut ? " (timed out)" : ""}; scheduling without a footprint`);
       act(() => {
-        setFields(t.file, { scouted: true, updated: ts() });
-        appendLog(t.file, `scout ${timedOut ? "timed out" : "gave no usable answer"} (log: ${rec.log}); scheduling without a footprint`);
+        setFields2(t.file, { scouted: true, updated: ts2() });
+        appendLog2(t.file, `scout ${timedOut ? "timed out" : "gave no usable answer"} (log: ${rec.log}); scheduling without a footprint`);
       });
     }
   }

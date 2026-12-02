@@ -1,11 +1,11 @@
 ---
-status: review
+status: done
 pr: https://github.com/assisrafael/agentic-software-factory/pull/3
 repo: /root/workspace
 depends_on: [SF-0001]
 touches: [packages/core/, packages/sf/package.json, pnpm-lock.yaml]
 started: 2026-12-02 09:31
-updated: 2026-12-02 09:46
+updated: 2026-12-02 09:47
 branch: task/SF-0002-core-package-scaffold
 worktree: /root/.worktrees/SF-0002-core-package-scaffold
 base_sha: 926aebf27d8e2e53110283dd237ce2ff5ca092bd
@@ -39,6 +39,9 @@ Create `packages/core/` with `package.json` (name `@software-factory/core`, priv
 - 2026-12-02 09:45 dispatcher started reviewer for c0d69b7
 - 2026-12-02 09:46 review approved (round 1), waiting for your merge
 - 2026-12-02 09:46 PR https://github.com/assisrafael/agentic-software-factory/pull/3 labeled approved
+- 2026-12-02 09:47 PR merged, but the local base branch could not be updated: Command failed: git -C /root/workspace merge --ff-only origin/main
+- 2026-12-02 09:47 done: PR merged
+- 2026-12-02 09:47 removed worktree /root/.worktrees/SF-0002-core-package-scaffold
 
 ## Review
 

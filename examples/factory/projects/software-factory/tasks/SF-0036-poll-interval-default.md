@@ -1,10 +1,10 @@
 ---
-status: review
+status: done
 repo: /root/workspace
 depends_on: [SF-0035]
 touches: [packages/sf/config.example.yml, packages/sf/README.md, examples/factory/config.yml]
 started: 2026-12-02 09:37
-updated: 2026-12-02 09:39
+updated: 2026-12-02 09:47
 pr: https://github.com/assisrafael/agentic-software-factory/pull/4
 branch: task/SF-0036-poll-interval-default
 worktree: /root/.worktrees/SF-0036-poll-interval-default
@@ -34,6 +34,9 @@ With agents waking the dispatcher (SF-0035), the poll interval only bounds how l
 - 2026-12-02 09:50 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/4
 - 2026-12-02 09:38 dispatcher started reviewer for f0088c3
 - 2026-12-02 09:39 review approved (round 1), waiting for your merge
+- 2026-12-02 09:47 PR merged, but the local base branch could not be updated: Command failed: git -C /root/workspace merge --ff-only origin/main
+- 2026-12-02 09:47 done: PR merged
+- 2026-12-02 09:47 removed worktree /root/.worktrees/SF-0036-poll-interval-default
 
 ## Result
 Default poll interval is 1 in lib.mjs, config.example.yml and the sample config; README explains what it governs. typecheck and test pass, build is a placeholder.

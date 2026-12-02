@@ -29,7 +29,7 @@ import {
 import { pass } from './pass.mjs';
 import { isPlanning } from './agents/planner.mjs';
 import { sleepUntil } from './wake.mjs';
-import { readBuilder } from './agents/builder.mjs';
+import { readBuilder } from './agents/builder.ts';
 import * as proj from './projects.mjs';
 import { resolveNow } from './merge.mjs';
 

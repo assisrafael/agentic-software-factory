@@ -1,4 +1,4 @@
-// packages/sf/src/agents/builder.mjs
+// packages/sf/src/agents/builder.ts
 import fs4 from "node:fs";
 import path3 from "node:path";
 
@@ -293,7 +293,7 @@ function breakerSuccess() {
   if (b.failures || b.until) writeBreaker({ failures: 0 });
 }
 
-// packages/sf/src/agents/builder.mjs
+// packages/sf/src/agents/builder.ts
 var readBuilder = (name) => readRecord("builders", name);
 function workerPrompt(task, cfg, wt) {
   const repo = task.fm.repo;
@@ -305,7 +305,7 @@ function workerPrompt(task, cfg, wt) {
   ];
   if (repo) {
     lines.push(
-      `The dispatcher already created your git worktree at ${wt} on branch ${task.fm.branch}, based on ${task.fm.base_sha}. Your working directory is that worktree.`,
+      `The dispatcher already created your git worktree at ${wt} on branch ${String(task.fm.branch)}, based on ${String(task.fm.base_sha)}. Your working directory is that worktree.`,
       `Do not create or remove worktrees, do not switch branches, and never touch the main checkout of ${repo}.`,
       cfg.workers.run_tests ? "Run the repository's existing tests and checks before finishing." : "Do not spend time on running tests.",
       "Commit your work on the task branch with clear messages.",
@@ -338,10 +338,21 @@ function workerPrompt(task, cfg, wt) {
   );
   return lines.join("\n");
 }
+function worktreePlan(repo, cfg, name) {
+  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path3.resolve(repo, cfg.git.worktree_dir, name) };
+}
+function builderExitDecision(cls, cfg, t) {
+  return retryable(cls) && retriesLeft(cfg, t) ? "retry" : "blocked";
+}
 function startBuilder(task, cfg) {
   const name = task.name;
   const resuming = !!task.fm.resume;
-  const fields = { status: "doing", started: ts(), updated: ts(), ...resuming ? { resume: "" } : {} };
+  const fields = {
+    status: "doing",
+    started: ts(),
+    updated: ts(),
+    ...resuming ? { resume: "" } : {}
+  };
   let cwd = ROOT;
   let wt = null;
   const repo = task.fm.repo;
@@ -349,8 +360,9 @@ function startBuilder(task, cfg) {
     if (!fs4.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
       throw new Error(`repo is not a git repository: ${repo}`);
     const base = baseBranch(repo, cfg);
-    const branch = `${cfg.git.branch_prefix}${name}`;
-    wt = path3.resolve(repo, cfg.git.worktree_dir, name);
+    const plan = worktreePlan(repo, cfg, name);
+    const branch = plan.branch;
+    wt = plan.wt;
     const branchExists = gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`);
     if (!fs4.existsSync(wt)) {
       fs4.mkdirSync(path3.dirname(wt), { recursive: true });
@@ -425,7 +437,7 @@ function collectBuilders(tasks, cfg, say, act) {
         continue;
       }
       const cls = w.out ? classifyRun(w.out) : { kind: "crash", message: "no output" };
-      if (retryable(cls) && retriesLeft(cfg, t)) {
+      if (builderExitDecision(cls, cfg, t) === "retry") {
         const n = (Number(t.fm.retries) || 0) + 1;
         say(`${t.name}: builder ended on a ${cls.kind} failure -> todo, retry ${n} of ${cfg.recovery.max_retries}`);
         act(() => {
@@ -484,7 +496,7 @@ function recoverFailures(tasks, cfg, say, act) {
     if (t.fm.status === "blocked") {
       if (readBuilder(t.name)) continue;
       const out = path3.join(LOGS, `${t.name}.out.json`);
-      const cls = fs4.existsSync(out) ? classifyRun(out) : { kind: "none" };
+      const cls = fs4.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const startFailure = /dispatcher could not start the task|builder failed to start/.test(lastLog(t));
       if (cls.kind === "limit" && untouched(t, ranAt(out))) {
         say(`${t.name}: was blocked by the usage limit -> todo`);
@@ -507,7 +519,7 @@ function recoverFailures(tasks, cfg, say, act) {
     } else if (t.fm.status === "review" && t.fm.review_verdict === "failed") {
       if (readRecord("reviewers", t.name)) continue;
       const out = path3.join(LOGS, `${t.name}.review.out.json`);
-      const cls = fs4.existsSync(out) ? classifyRun(out) : { kind: "none" };
+      const cls = fs4.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const r = (Number(t.fm.review_retries) || 0) + 1;
       if (!(cls.kind === "limit" || retryable(cls) && retriesLeft(cfg, t, "review_retries")) || !untouched(t, ranAt(out)))
         continue;
@@ -525,8 +537,11 @@ function recoverFailures(tasks, cfg, say, act) {
   }
 }
 export {
+  builderExitDecision,
   collectBuilders,
   readBuilder,
   recoverFailures,
-  startBuilder
+  startBuilder,
+  workerPrompt,
+  worktreePlan
 };

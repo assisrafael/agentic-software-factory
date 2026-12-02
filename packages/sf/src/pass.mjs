@@ -22,9 +22,9 @@ import {
   event,
   markEligible,
 } from './lib.ts';
-import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.mjs';
-import { collectReviews, startReviews } from './agents/reviewer.mjs';
-import { collectResolvers } from './agents/resolver.mjs';
+import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
+import { collectReviews, startReviews } from './agents/reviewer.ts';
+import { collectResolvers } from './agents/resolver.ts';
 import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.mjs';
 import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.mjs';
 import { mergeApproved } from './merge.mjs';

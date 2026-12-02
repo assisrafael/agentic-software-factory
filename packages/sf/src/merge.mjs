@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { startResolver } from './agents/resolver.mjs';
+import { startResolver } from './agents/resolver.ts';
 import {
   STATE,
   ts,

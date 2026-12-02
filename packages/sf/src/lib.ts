@@ -19,6 +19,11 @@ import type { Config, Project, Scalar, Task } from '@software-factory/core';
 export type { Frontmatter, Project, Task } from '@software-factory/core';
 export interface AgentRecord {
   pid: number;
+  started: number;
+  out?: string;
+  log?: string;
+  sha?: string;
+  tip?: string;
   [key: string]: unknown;
 }
 

@@ -21,12 +21,17 @@ import {
   event,
   setApprovedLabel,
 } from '../lib.ts';
+import type { Task } from '../lib.ts';
+import type { Config } from '@software-factory/core';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
+
+type Say = (msg: string) => void;
+type Act = (fn: () => void) => void;
 
 const KIND = 'resolvers';
 
 // What landed on the base branch since the task branched, as a short list for the prompt.
-function incoming(repo, base, branch) {
+export function incoming(repo: string, base: string, branch: string): { mb: string; log: string } {
   try {
     const mb = git(repo, 'merge-base', base, branch);
     const log = git(repo, 'log', '--format=%h %an: %s', '--max-count=40', `${mb}..${base}`);
@@ -36,7 +41,14 @@ function incoming(repo, base, branch) {
   }
 }
 
-function resolverPrompt(task, cfg, base, files, tip, inc) {
+export function resolverPrompt(
+  task: Task,
+  cfg: Config,
+  base: string,
+  files: string[],
+  tip: string,
+  inc: { mb: string; log: string },
+): string {
   const { branch, worktree } = task.fm;
   return [
     'You are a merge conflict resolver for the software factory task pool. You do one thing: finish a merge that has conflicts, so that both sides keep their intent.',
@@ -69,8 +81,8 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
   ].join('\n');
 }
 
-export function startResolver(task, cfg, files) {
-  const { repo, branch, worktree } = task.fm;
+export function startResolver(task: Task, cfg: Config, files: string[]): void {
+  const { repo, branch, worktree } = task.fm as { repo: string; branch: string; worktree: string };
   const base = baseBranch(repo, cfg);
   const tip = git(repo, 'rev-parse', branch);
   const inc = incoming(repo, base, branch);
@@ -86,7 +98,7 @@ export function startResolver(task, cfg, files) {
     addDirs: [ROOT, CONTROL, repo],
     logName: `${task.name}.resolve.log`,
     meta: { tip },
-    onError: (e) => {
+    onError: (e: Error) => {
       try {
         git(worktree, 'merge', '--abort');
       } catch {
@@ -97,10 +109,10 @@ export function startResolver(task, cfg, files) {
   });
 }
 
-export const resolving = (name) => !!readRecord(KIND, name);
+export const resolving = (name: string): boolean => !!readRecord(KIND, name);
 
 // Resolvers that finished (or ran too long): check the outcome and clean up.
-export function collectResolvers(cfg, say, act) {
+export function collectResolvers(cfg: Config, say: Say, act: Act): void {
   const byName = new Map(listTasks().map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
@@ -127,25 +139,27 @@ export function collectResolvers(cfg, say, act) {
         const until = holdForLimit(limit);
         appendLog(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
-    const { repo, branch, worktree } = t.fm;
+    const { repo, branch, worktree } = t.fm as Record<string, string | undefined>;
     const inProgress =
       worktree && fs.existsSync(worktree) && gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD');
     const newTip =
-      repo && gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`) ? git(repo, 'rev-parse', branch) : rec.tip;
+      repo && branch && gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)
+        ? git(repo, 'rev-parse', branch)
+        : rec.tip;
     const resolved = !timedOut && !inProgress && newTip !== rec.tip;
     act(() => {
       endRun(KIND, name, rec, { resolved, timed_out: timedOut });
       if (resolved) {
-        appendLog(t.file, `conflicts resolved at ${newTip.slice(0, 7)}; the new tip gets a new review`);
+        appendLog(t.file, `conflicts resolved at ${String(newTip).slice(0, 7)}; the new tip gets a new review`);
         // a task with a PR: publish the resolved branch and drop the approved label until the new tip is approved
-        if (t.fm.pr && repo) {
+        if (t.fm.pr && repo && branch) {
           try {
             git(repo, 'push', 'origin', branch);
             appendLog(t.file, `pushed ${branch} to PR ${t.fm.pr}`);
-          } catch (e) {
+          } catch (e: any) {
             appendLog(t.file, `could not push ${branch}: ${String(e.message).split('\n')[0]}`);
           }
-          setApprovedLabel(repo, t.fm.pr, cfg.merge.pr_label, false);
+          setApprovedLabel(repo, String(t.fm.pr), cfg.merge.pr_label, false);
         }
       } else {
         if (inProgress) {

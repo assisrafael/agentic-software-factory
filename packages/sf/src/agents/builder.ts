@@ -18,6 +18,8 @@ import {
   isAlive,
   readRecord,
 } from '../lib.ts';
+import type { Task } from '../lib.ts';
+import type { Config } from '@software-factory/core';
 import {
   spawnClaude,
   endRun,
@@ -30,12 +32,17 @@ import {
   backoffMs,
   breakerFailure,
 } from './run.ts';
+import type { RunClass } from './run.ts';
 
-export const readBuilder = (name) => readRecord('builders', name);
+type Say = (msg: string) => void;
+type Act = (fn: () => void) => void;
+type TaskWithResume = Task & { resuming?: boolean };
 
-function workerPrompt(task, cfg, wt) {
-  const repo = task.fm.repo;
-  const lines = [
+export const readBuilder = (name: string) => readRecord('builders', name);
+
+export function workerPrompt(task: TaskWithResume, cfg: Config, wt: string | null): string {
+  const repo = task.fm.repo as string | undefined;
+  const lines: string[] = [
     'You are a builder for the software factory task pool.',
     `Read ${path.join(ROOT, 'README.md')} (the rules) and ${CONFIG_FILE} (the settings) first.`,
     `Your task file is ${task.file}. Implement it according to its Goal, Details and acceptance criteria. Edit the task file only at that exact path. When the repo you work in is the monorepo that also holds the factory folder, the worktree contains a copy of the task file: never edit or commit that copy, because the dispatcher reads only the path above (a status or PR written into the copy is lost and pollutes the pull request).`,
@@ -43,7 +50,7 @@ function workerPrompt(task, cfg, wt) {
   ];
   if (repo) {
     lines.push(
-      `The dispatcher already created your git worktree at ${wt} on branch ${task.fm.branch}, based on ${task.fm.base_sha}. Your working directory is that worktree.`,
+      `The dispatcher already created your git worktree at ${wt} on branch ${String(task.fm.branch)}, based on ${String(task.fm.base_sha)}. Your working directory is that worktree.`,
       `Do not create or remove worktrees, do not switch branches, and never touch the main checkout of ${repo}.`,
       cfg.workers.run_tests
         ? "Run the repository's existing tests and checks before finishing."
@@ -83,19 +90,36 @@ function workerPrompt(task, cfg, wt) {
   return lines.join('\n');
 }
 
-export function startBuilder(task, cfg) {
+// Where a task's branch and worktree live: `<branch_prefix><name>` and `<repo>/<worktree_dir>/<name>`.
+export function worktreePlan(repo: string, cfg: Config, name: string): { branch: string; wt: string } {
+  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path.resolve(repo, cfg.git.worktree_dir, name) };
+}
+
+// What to do with a builder that ended while its task is still `doing` (and not on the usage limit):
+// go back to todo for another try when the failure is transient and retries are left, else block.
+export function builderExitDecision(cls: RunClass, cfg: Config, t: Task): 'retry' | 'blocked' {
+  return retryable(cls) && retriesLeft(cfg, t) ? 'retry' : 'blocked';
+}
+
+export function startBuilder(task: TaskWithResume, cfg: Config): void {
   const name = task.name;
   const resuming = !!task.fm.resume;
-  const fields = { status: 'doing', started: ts(), updated: ts(), ...(resuming ? { resume: '' } : {}) };
+  const fields: Record<string, string | number> = {
+    status: 'doing',
+    started: ts(),
+    updated: ts(),
+    ...(resuming ? { resume: '' } : {}),
+  };
   let cwd = ROOT;
-  let wt = null;
-  const repo = task.fm.repo;
+  let wt: string | null = null;
+  const repo = task.fm.repo as string | undefined;
   if (repo) {
     if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--git-dir'))
       throw new Error(`repo is not a git repository: ${repo}`);
     const base = baseBranch(repo, cfg);
-    const branch = `${cfg.git.branch_prefix}${name}`;
-    wt = path.resolve(repo, cfg.git.worktree_dir, name);
+    const plan = worktreePlan(repo, cfg, name);
+    const branch = plan.branch;
+    wt = plan.wt;
     const branchExists = gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`);
     if (!fs.existsSync(wt)) {
       fs.mkdirSync(path.dirname(wt), { recursive: true });
@@ -122,7 +146,7 @@ export function startBuilder(task, cfg) {
     prompt: workerPrompt(task, cfg, wt),
     addDirs: repo ? [ROOT, CONTROL, repo] : [ROOT, CONTROL],
     logName: `${name}.log`,
-    onError: (e) => {
+    onError: (e: Error) => {
       setFields(task.file, { status: 'blocked', updated: ts() });
       appendLog(task.file, `builder failed to start: ${e.message}`);
     },
@@ -130,7 +154,7 @@ export function startBuilder(task, cfg) {
 }
 
 // Builders that ended (or ran too long), and `doing` tasks nobody is working on.
-export function collectBuilders(tasks, cfg, say, act) {
+export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act): void {
   for (const t of tasks) {
     if (t.fm.status !== 'doing') {
       const w0 = readBuilder(t.name);
@@ -173,8 +197,8 @@ export function collectBuilders(tasks, cfg, say, act) {
         });
         continue;
       }
-      const cls = w.out ? classifyRun(w.out) : { kind: 'crash', message: 'no output' };
-      if (retryable(cls) && retriesLeft(cfg, t)) {
+      const cls: RunClass = w.out ? classifyRun(w.out) : ({ kind: 'crash', message: 'no output' } satisfies RunClass);
+      if (builderExitDecision(cls, cfg, t) === 'retry') {
         const n = (Number(t.fm.retries) || 0) + 1;
         say(`${t.name}: builder ended on a ${cls.kind} failure -> todo, retry ${n} of ${cfg.recovery.max_retries}`);
         act(() => {
@@ -220,18 +244,18 @@ export function collectBuilders(tasks, cfg, say, act) {
 // because the dispatcher could not start it (repo or `claude` not reachable yet). Each goes
 // back to work by itself, within `recovery.max_retries` and after a backoff. A task a person
 // touched after the failure is left alone.
-export function recoverFailures(tasks, cfg, say, act) {
+export function recoverFailures(tasks: Task[], cfg: Config, say: Say, act: Act): void {
   if (!cfg.recovery.enabled) return;
-  const ranAt = (file) => {
+  const ranAt = (file: string): number => {
     try {
       return fs.statSync(file).mtimeMs;
     } catch {
       return 0;
     }
   };
-  const stamp = (t) => Date.parse(String(t.fm.updated ?? '').replace(' ', 'T'));
-  const untouched = (t, endedMs) => Number.isNaN(stamp(t)) || stamp(t) <= endedMs + 2 * 60e3;
-  const lastLog = (t) => {
+  const stamp = (t: Task): number => Date.parse(String(t.fm.updated ?? '').replace(' ', 'T'));
+  const untouched = (t: Task, endedMs: number): boolean => Number.isNaN(stamp(t)) || stamp(t) <= endedMs + 2 * 60e3;
+  const lastLog = (t: Task): string => {
     const l = fs
       .readFileSync(t.file, 'utf8')
       .split('\n')
@@ -243,7 +267,7 @@ export function recoverFailures(tasks, cfg, say, act) {
     if (t.fm.status === 'blocked') {
       if (readBuilder(t.name)) continue;
       const out = path.join(LOGS, `${t.name}.out.json`);
-      const cls = fs.existsSync(out) ? classifyRun(out) : { kind: 'none' };
+      const cls: RunClass = fs.existsSync(out) ? classifyRun(out) : { kind: 'error', message: '' };
       const startFailure = /dispatcher could not start the task|builder failed to start/.test(lastLog(t));
       if (cls.kind === 'limit' && untouched(t, ranAt(out))) {
         say(`${t.name}: was blocked by the usage limit -> todo`);
@@ -269,7 +293,7 @@ export function recoverFailures(tasks, cfg, say, act) {
     } else if (t.fm.status === 'review' && t.fm.review_verdict === 'failed') {
       if (readRecord('reviewers', t.name)) continue;
       const out = path.join(LOGS, `${t.name}.review.out.json`);
-      const cls = fs.existsSync(out) ? classifyRun(out) : { kind: 'none' };
+      const cls: RunClass = fs.existsSync(out) ? classifyRun(out) : { kind: 'error', message: '' };
       const r = (Number(t.fm.review_retries) || 0) + 1;
       if (
         !(cls.kind === 'limit' || (retryable(cls) && retriesLeft(cfg, t, 'review_retries'))) ||

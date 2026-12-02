@@ -3,11 +3,17 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { DispatcherView } from '../types'
 
-// A right sidebar that mirrors dispatcher/watch.mjs. All data and actions come from
-// packages/sf/dispatcher/view.mjs (run with node), the same module the terminal dashboard uses; this
-// file only draws. The session runs in the monorepo root.
+// A right sidebar that mirrors src/watch.mjs. All data and actions come from
+// packages/sf/src/view.mjs (run with node), the same module the terminal dashboard uses; this
+// file only draws. The session runs in the monorepo root or inside a factory folder (examples/factory).
 const PANE = 'dispatcher-status'
-const VIEW = 'packages/sf/dispatcher/view.mjs'
+const VIEWS = ['packages/sf/src/view.mjs', '../../packages/sf/src/view.mjs']
+let VIEW = VIEWS[0]
+// The first candidate that exists from the session's folder; VIEWS[0] when none does.
+async function findView($: EngineInterface) {
+  for (const v of VIEWS) if (await $.fs.exists(v)) return (VIEW = v)
+  return (VIEW = VIEWS[0])
+}
 const EVERY_MS = 3000
 const WIDTH = 46
 const NEXT = 5 // tasks listed after the ones in progress
@@ -42,7 +48,7 @@ async function poll($: EngineInterface) {
   const keep = await read($, view)
   let next: DispatcherView = { ...empty, limits: keep.limits, notice: keep.notice, confirm: keep.confirm, showDone: keep.showDone }
   try {
-    if (!(await $.fs.exists(VIEW))) {
+    if (!(await $.fs.exists(await findView($)))) {
       next = { ...next, state: 'none' }
     } else {
       const ran = await $.process.run(['node', VIEW, 'json'], { timeoutMs: 10000 })
@@ -86,7 +92,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const v = await read($, view)
-    if (v.state === 'none') return <Text dimColor>No {VIEW} in this folder.</Text>
+    if (v.state === 'none') return <Text dimColor>No {VIEWS[0]} in this folder.</Text>
     if (v.state === 'error') return <Text color="red">Status failed: {v.message}</Text>
 
     const cols = Math.max(24, e.props.bodyColumns ?? WIDTH)

@@ -1,8 +1,8 @@
 // The dashboard's data and actions, shared by the terminal dashboard (watch.mjs) and the
 // Claude Code mod (mods/dispatcher-status), so both show the same thing.
 //
-//   node dispatcher/view.mjs json     the view as JSON
-//   node dispatcher/view.mjs pause | resume | start | stop      -> { "message": "..." }
+//   node src/view.mjs json     the view as JSON
+//   node src/view.mjs pause | resume | start | stop      -> { "message": "..." }
 //
 // Everything read from files is untrusted (agents write into them): control characters
 // are stripped before anything leaves this module.
@@ -165,7 +165,7 @@ export function startDispatcher() {
   if (v.running || lockAge < 30000) return 'dispatcher is already running (or just started)';
   fs.mkdirSync(STATE, { recursive: true });
   const out = fs.openSync(LOG, 'a');
-  const child = spawn(process.execPath, [path.join(ROOT, 'dispatcher', 'dispatch.mjs'), 'run'], { cwd: ROOT, detached: true, stdio: ['ignore', out, out] });
+  const child = spawn(process.execPath, [path.join(ROOT, 'src', 'dispatch.mjs'), 'run'], { cwd: ROOT, detached: true, stdio: ['ignore', out, out] });
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }

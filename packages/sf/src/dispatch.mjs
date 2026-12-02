@@ -3,9 +3,9 @@
 // This file is the CLI: lock, loop, status, stop. One scheduling pass is in pass.mjs;
 // the agents it starts (builder, reviewer, scout, resolver) are in agents/.
 //
-// Usage: node dispatcher/dispatch.mjs [run|once|dry-run|status|stop]
-//        node dispatcher/dispatch.mjs cancel <task>
-//        node dispatcher/dispatch.mjs project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
+// Usage: node src/dispatch.mjs [run|once|dry-run|status|stop]
+//        node src/dispatch.mjs cancel <task>
+//        node src/dispatch.mjs project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
 
 import fs from 'node:fs';
 import os from 'node:os';

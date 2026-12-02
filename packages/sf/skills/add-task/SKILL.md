@@ -1,16 +1,16 @@
 ---
 name: add-task
-description: Add one new task (code, research or writing) to a software factory project or as an ad hoc task, after a short adaptive interview. Use when the user types /add-task <description>.
+description: Add one new task (code, research or writing) to a software factory project or as an ad hoc task, after a short adaptive interview. Use when the user types /sf:add-task <description>.
 ---
 
 # Add a task
 
-Input: a short description of the task. Output: one task file, status `todo`, in a project's `tasks/` folder or in the ad hoc `tasks/` folder of the control folder (`examples/factory/`, relative to `/root/workspace`). For a whole new body of work use `/plan-project` instead. Do not use the `asf` plugin and do not write memories.
+Input: a short description of the task. Output: one task file, status `todo`, in a project's `tasks/` folder or in the ad hoc `tasks/` folder of the control folder (`examples/factory/`, relative to `/root/workspace`). For a whole new body of work use `/sf:plan-project` instead. Do not use the `asf` plugin and do not write memories.
 
 ## 1. Gather context (read-only)
 
-- `packages/sf/README.md` ("Task file format", "Projects") for the format and naming rules.
-- `node packages/sf/dispatcher/dispatch.mjs project list` and `status` for projects, their statuses, and existing task names.
+- `${CLAUDE_PLUGIN_ROOT}/README.md` ("Task file format", "Projects") for the format and naming rules.
+- `node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.mjs project list` and `status` for projects, their statuses, and existing task names.
 - The target repo, if the description implies one: structure, conventions, tests, and the files the task would touch. For a project task, also that project's `project.md` and its tasks, so the new task fits its goal and does not duplicate one.
 
 ## 2. Interview (adaptive)
@@ -56,4 +56,4 @@ Rules:
 
 ## 4. Write and report
 
-Write the file after the user confirms. Reply in two lines: its path, and when it will start (`node packages/sf/dispatcher/dispatch.mjs dry-run` tells you): at once if its project is `active` or it is ad hoc and dependencies are met, otherwise why it waits (project paused or draft, unmet dependencies). Do not start the dispatcher.
+Write the file after the user confirms. Reply in two lines: its path, and when it will start (`node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.mjs dry-run` tells you): at once if its project is `active` or it is ad hoc and dependencies are met, otherwise why it waits (project paused or draft, unmet dependencies). Do not start the dispatcher.

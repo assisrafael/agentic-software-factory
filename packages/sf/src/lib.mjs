@@ -9,10 +9,11 @@ import { fileURLToPath } from 'node:url';
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // The factory has three parts: this definition (rules, config, engine), a control folder
 // with the tasks and the dispatcher's runtime state, and the product repo the tasks
-// target. CONTROL is $FACTORY_CONTROL, else a sibling `factory-control/`, else the monorepo's `examples/factory/`, else ROOT
+// target. CONTROL is $FACTORY_CONTROL, else the current folder if it is a factory folder (config.yml + projects/), else a sibling `factory-control/`, else the monorepo's `examples/factory/`, else ROOT
 // (tasks/ and .dispatcher/ next to the engine, the old single-folder layout).
 export const CONTROL = process.env.FACTORY_CONTROL
   ? path.resolve(process.env.FACTORY_CONTROL)
+  : fs.existsSync(path.join(process.cwd(), 'config.yml')) && fs.existsSync(path.join(process.cwd(), 'projects')) ? process.cwd()   // run from inside a factory folder (plugin install)
   : fs.existsSync(path.join(ROOT, '..', 'factory-control')) ? path.resolve(ROOT, '..', 'factory-control')
   : fs.existsSync(path.join(ROOT, '..', '..', 'examples', 'factory')) ? path.resolve(ROOT, '..', '..', 'examples', 'factory')   // the monorepo's sample factory
   : ROOT;
@@ -115,7 +116,7 @@ export function loadConfig() {
 // ---------------------------------------------------------------- events (metrics)
 
 // One JSON object per line in .dispatcher/events.jsonl: { t, at, type, task, ...data }.
-// dispatcher/metrics.mjs turns it into the report.
+// src/metrics.mjs turns it into the report.
 export function event(type, task, data = {}) {
   try {
     fs.mkdirSync(STATE, { recursive: true });

@@ -60,10 +60,12 @@ function resolveConflict(t, cfg, files, say, budget) {
 }
 
 export function mergeApproved(cfg, say, act, budget) {
-  if (cfg.merge.mode !== 'auto' || cfg.dispatcher.paused) return;
+  if (cfg.dispatcher.paused) return;
   for (const t of listTasks()) {
     const { repo, branch, worktree } = t.fm;
-    if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch || t.fm.merge === 'manual') continue;
+    if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch) continue;
+    // merge mode: the task's `merge:`, else its project's, else `merge.mode` in config.yml
+    if (String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode) !== 'auto') continue;
     if (t.fm.review_verdict !== 'approved') continue;
     if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
     let tip = git(repo, 'rev-parse', branch);

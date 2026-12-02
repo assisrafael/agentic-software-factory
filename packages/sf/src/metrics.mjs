@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Metrics report for the software factory task pool, built from .dispatcher/events.jsonl.
-//   node dispatcher/metrics.mjs            table + summary (markdown)
-//   node dispatcher/metrics.mjs --json     the same numbers as JSON
-//   node dispatcher/metrics.mjs <task>     one task's timeline
+//   node src/metrics.mjs            table + summary (markdown)
+//   node src/metrics.mjs --json     the same numbers as JSON
+//   node src/metrics.mjs <task>     one task's timeline
 // The dispatcher also rewrites .dispatcher/metrics.md after every pass, so it can be
 // read from the host without node (cat ~/ai-workspace/software-factory-poc/factory-control/.dispatcher/metrics.md);
-// it also writes .dispatcher/metrics.tsv, which dispatcher/watch.mjs reads.
+// it also writes .dispatcher/metrics.tsv, which src/watch.mjs reads.
 
 import fs from 'node:fs';
 import path from 'node:path';

@@ -2,5 +2,15 @@
   "name": "agentic-software-factory",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.25.1"
+  "packageManager": "pnpm@12.25.1",
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "scripts": {
+    "typecheck": "tsc -p packages/sf/tsconfig.json",
+    "test": "node --test \"packages/*/src/**/*.test.ts\"",
+    "build": "echo \"build: placeholder until SF-0003\""
+  }
 }

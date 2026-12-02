@@ -1,11 +1,11 @@
 ---
-status: review
+status: done
 pr: https://github.com/assisrafael/agentic-software-factory/pull/6
 repo: /root/workspace
 depends_on: [SF-0002]
 touches: [packages/core/src/, packages/sf/src/lib.mjs]
 started: 2026-12-02 10:12
-updated: 2026-12-02 10:13
+updated: 2026-12-02 10:37
 branch: task/SF-0004-core-config
 worktree: /root/.worktrees/SF-0004-core-config
 base_sha: a74aea202eb4e712cd1b02e6f98e8410b2e61c2e
@@ -45,6 +45,8 @@ Move `stripComment`, `splitList`, `parseScalar`, `DEFAULTS`, `EFFORTS`, `loadCon
 - 2026-12-02 10:12 dispatcher started reviewer for 927e57c
 - 2026-12-02 10:13 review approved (round 2), waiting for your merge
 - 2026-12-02 10:13 PR https://github.com/assisrafael/agentic-software-factory/pull/6 labeled approved
+- 2026-12-02 10:37 done: PR merged
+- 2026-12-02 10:37 removed worktree /root/.worktrees/SF-0004-core-config
 
 ## Result
 Config parsing, DEFAULTS, EFFORTS, validation and a typed `Config` now live in `packages/core/src/config`; `lib.mjs` re-exports them. `pnpm typecheck` and `pnpm test` (10 tests) pass; `dispatch.mjs dry-run` behaves as before. The `dist/` criterion is unmet because the bundle step (SF-0003) does not exist yet.

@@ -1,10 +1,10 @@
 ---
-status: review
+status: done
 repo: /root/workspace
 depends_on: [SF-0001, SF-0002]
 touches: [package.json, packages/sf/dist/, packages/sf/build.mjs, .gitignore]
 started: 2026-12-02 09:47
-updated: 2026-12-02 10:23
+updated: 2026-12-02 10:37
 pr: https://github.com/assisrafael/agentic-software-factory/pull/5
 branch: task/SF-0003-esbuild-bundle
 worktree: /root/.worktrees/SF-0003-esbuild-bundle
@@ -41,6 +41,8 @@ One esbuild bundle per entry point: `dispatch`, `view`, `watch`, `metrics` and e
 - 2026-12-02 10:23 dispatcher started reviewer for 0c38bc8
 - 2026-12-02 10:23 review approved (round 1), waiting for your merge
 - 2026-12-02 10:23 PR https://github.com/assisrafael/agentic-software-factory/pull/5 labeled approved
+- 2026-12-02 10:37 done: PR merged
+- 2026-12-02 10:37 removed worktree /root/.worktrees/SF-0003-esbuild-bundle
 
 ## Review
 

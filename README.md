@@ -21,6 +21,8 @@ The plugin gives you:
 | `/sf:task:add <description>` | Add one task to a project or as an ad hoc task. |
 | `/sf:project:approve <id>` | Approve a draft project: the planner writes its tasks, then the project waits paused for your review. |
 | `/sf:project:resume <id>`, `/sf:project:pause <id>` | Let a project's tasks start, or hold them. |
+| `/sf:project:done <id>`, `/sf:project:cancel <id>` | Close a finished project, or cancel one (its tasks must be finished or cancelled first). |
+| `/sf:task:cancel <task>` | Cancel one task. |
 | `/sf:dispatcher:start` | Start the dispatcher in the background. |
 | `/sf:dispatcher:pause`, `/sf:dispatcher:resume` | Hold or release new agents; running ones finish. |
 | `/sf:dispatcher:stop` | Stop the dispatcher; running agents keep going. |

@@ -1,6 +1,6 @@
 ---
 id: NOTE
-status: active
+status: done
 priority: medium
 repos: [/root/workspace/.repos/notes-app]
 ---
@@ -61,3 +61,4 @@ A markdown note-taking single-page app that runs entirely in the browser, built 
 - 2026-12-02 01:09 planner started
 - 2026-12-02 01:10 planner wrote 30 task(s) (NOTE-0001-scaffold .. NOTE-0030-readme); project paused: inspect the tasks, then `project resume NOTE`
 - 2026-12-02 01:11 status: active
+- 2026-12-02 09:03 status: done

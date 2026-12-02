@@ -245,6 +245,12 @@ var listRecords = (kind) => {
 import fs4 from "node:fs";
 import path3 from "node:path";
 import { spawn } from "node:child_process";
+
+// packages/sf/src/wake.ts
+import { EventEmitter } from "node:events";
+var agentExits = new EventEmitter();
+
+// packages/sf/src/agents/run.ts
 function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }) {
   fs4.mkdirSync(path3.join(STATE, kind), { recursive: true });
   fs4.mkdirSync(LOGS, { recursive: true });
@@ -262,6 +268,7 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
     removeRecord(kind, name);
     onError(e);
   });
+  child.on("exit", () => agentExits.emit("exit"));
   child.stdin?.on("error", () => {
   });
   child.stdin?.end(prompt);

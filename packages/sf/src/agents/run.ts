@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { STATE, LOGS, recordFile, removeRecord, event } from '../lib.ts';
 import type { AgentRecord, Task } from '../lib.ts';
+import { agentExits } from '../wake.ts';
 import type { Config } from '@software-factory/core';
 
 export type RunKind = 'limit' | 'transient' | 'crash' | 'error' | 'ok';
@@ -43,6 +44,7 @@ export function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDi
   if (effort) args.push('--effort', String(effort));
   const child = spawn(cfg.workers.claude_command, args, { cwd, detached: true, stdio: ['pipe', out, err] });
   child.on('error', (e: Error) => { removeRecord(kind, name); onError(e); });
+  child.on('exit', () => agentExits.emit('exit'));
   child.stdin?.on('error', () => {});
   child.stdin?.end(prompt);
   child.unref();

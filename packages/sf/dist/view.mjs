@@ -277,6 +277,12 @@ var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cf
 // packages/sf/src/agents/run.ts
 import fs4 from "node:fs";
 import path3 from "node:path";
+
+// packages/sf/src/wake.ts
+import { EventEmitter } from "node:events";
+var agentExits = new EventEmitter();
+
+// packages/sf/src/agents/run.ts
 var LIMIT_FILE = path3.join(STATE, "limit");
 function limitHold() {
   try {

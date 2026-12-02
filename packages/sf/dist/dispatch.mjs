@@ -1464,9 +1464,107 @@ function resolveNow(ref, cfg) {
   }
   return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
 }
+function prMergeable(repo, pr) {
+  try {
+    return execFileSync2("gh", ["pr", "view", String(pr), "--json", "mergeable", "--jq", ".mergeable"], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch (e) {
+    return { error: String(e.stderr || e.message).trim().split("\n")[0] };
+  }
+}
+var PR_STATE_FILE = `${STATE}/pr-state.json`;
+function recordPrState(task, state, sha) {
+  try {
+    let all = {};
+    try {
+      all = JSON.parse(fs11.readFileSync(PR_STATE_FILE, "utf8"));
+    } catch {
+    }
+    if (all[task]?.state === state && all[task]?.sha === sha && Date.now() - all[task].at < 3e4) return;
+    all[task] = { state, sha, at: Date.now() };
+    fs11.mkdirSync(STATE, { recursive: true });
+    fs11.writeFileSync(`${PR_STATE_FILE}.tmp`, JSON.stringify(all));
+    fs11.renameSync(`${PR_STATE_FILE}.tmp`, PR_STATE_FILE);
+  } catch {
+  }
+}
+function resolvePrConflicts(cfg, say, act, budget) {
+  const handled = /* @__PURE__ */ new Set();
+  if (cfg.dispatcher.paused) return handled;
+  for (const t of listTasks2()) {
+    const { repo, branch, worktree, pr } = t.fm;
+    if (t.fm.status !== "review" || !runnable(t) || !repo || !branch || !pr) continue;
+    if (t.fm.review_verdict !== "approved") continue;
+    if (!fs11.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    if (t.fm.reviewed_sha !== git(repo, "rev-parse", branch)) continue;
+    if (live("reviewers", t.name) || live("builders", t.name) || live("resolvers", t.name)) continue;
+    if (!worktree || !fs11.existsSync(worktree)) continue;
+    const state = prMergeable(repo, pr);
+    if (typeof state === "object") {
+      say(`${t.name}: could not ask GitHub about PR ${pr}: ${state.error}`);
+      continue;
+    }
+    recordPrState(t.name, state, t.fm.reviewed_sha);
+    if (state !== "CONFLICTING") continue;
+    handled.add(t.name);
+    if (gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD") || git(worktree, "status", "--porcelain", "--untracked-files=no")) {
+      say(`${t.name}: PR ${pr} conflicts, but its worktree has a merge in progress or uncommitted changes`);
+      continue;
+    }
+    if (act.dry) {
+      say(`${t.name}: PR ${pr} conflicts with the base -> would merge the base and resolve`);
+      continue;
+    }
+    try {
+      const base = baseBranch(repo, cfg);
+      try {
+        git(worktree, "fetch", "origin", base);
+      } catch {
+      }
+      const target = gitOk(worktree, "rev-parse", "--verify", `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
+      appendLog2(t.file, `PR ${pr} has merge conflicts with ${base} (GitHub says CONFLICTING); merging ${target} into the branch`);
+      const mb = git(repo, "merge-base", target, branch);
+      const onBranch = new Set(names(git(repo, "diff", "--name-only", mb, branch)));
+      const overlap = names(git(repo, "diff", "--name-only", mb, target)).filter((f) => onBranch.has(f));
+      try {
+        git(worktree, "merge", "--no-edit", target);
+      } catch {
+        const files = names(git(worktree, "diff", "--name-only", "--diff-filter=U"));
+        if (!files.length) {
+          try {
+            git(worktree, "merge", "--abort");
+          } catch {
+          }
+          throw new Error(`merging ${target} failed without conflicts`);
+        }
+        resolveConflict(t, cfg, files, say, budget);
+        continue;
+      }
+      const tip = git(repo, "rev-parse", branch);
+      git(worktree, "push", "origin", branch);
+      const carry = cfg.merge.rereview === "never" || cfg.merge.rereview === "overlap" && overlap.length === 0;
+      event("synced", t.name, { overlap: overlap.length, carried: carry, pr: true });
+      if (carry) {
+        setFields2(t.file, { reviewed_sha: tip, updated: ts() });
+        appendLog2(t.file, `merged ${target} cleanly and pushed ${branch} to PR ${pr}; no file changed on both sides, so the approval carries over`);
+        say(`${t.name}: PR ${pr} conflicts fixed by a clean merge, pushed; approval carried over`);
+      } else {
+        const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+        setFields2(t.file, { updated: ts() });
+        appendLog2(t.file, `merged ${target} cleanly and pushed ${branch} to PR ${pr}; ${overlap.length ? `${overlap.join(", ")} changed on both sides` : "re-review is required by merge.rereview"}, so the new tip gets a new review${err ? ` (could not remove the ${cfg.merge.pr_label} label: ${err})` : ""}`);
+        say(`${t.name}: PR ${pr} conflicts fixed by a clean merge, pushed -> needs a new review`);
+      }
+    } catch (e) {
+      say(`${t.name}: conflict pass failed: ${String(e.message).split("\n")[0]}`);
+      appendLog2(t.file, `conflict pass failed: ${String(e.message).split("\n")[0]}`);
+    }
+  }
+  return handled;
+}
 function mergeApproved(cfg, say, act, budget) {
   if (cfg.dispatcher.paused) return;
+  const handled = resolvePrConflicts(cfg, say, act, budget);
   for (const t of listTasks2()) {
+    if (handled.has(t.name)) continue;
     const { repo, branch, worktree } = t.fm;
     if (t.fm.status !== "review" || !runnable(t) || !repo || !branch) continue;
     if (String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode) !== "auto") continue;
@@ -1557,10 +1655,10 @@ function mergeApproved(cfg, say, act, budget) {
   }
 }
 
-// packages/sf/src/overlap.mjs
+// packages/sf/src/overlap.ts
 import fs12 from "node:fs";
 var asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
-var stem = (p) => p.split("*")[0];
+var stem = (p) => p.split("*")[0] ?? "";
 var isGlob = (p) => p.includes("*");
 function entriesOverlap(a, b) {
   if (!isGlob(a) && !isGlob(b)) {
@@ -1595,7 +1693,7 @@ function footprint(t, cfg) {
 }
 var gated = (t) => !t.fm.branch;
 function inflightFootprints(tasks, cfg) {
-  return tasks.filter((t) => (t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo).map((t) => ({ name: t.name, repo: t.fm.repo, files: footprint(t, cfg) }));
+  return tasks.filter((t) => (t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo).map((t) => ({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) }));
 }
 function blockedBy(t, inflight, cfg) {
   if (cfg.scheduler.overlap === "off" || !t.fm.repo || !gated(t)) return null;
@@ -1609,7 +1707,7 @@ function blockedBy(t, inflight, cfg) {
   return null;
 }
 
-// packages/sf/src/metrics.mjs
+// packages/sf/src/metrics.ts
 import fs13 from "node:fs";
 import path8 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
@@ -1643,7 +1741,7 @@ function compute() {
     const all = (type) => ev.filter((e) => e.type === type);
     const builders = [...all("worker_finished"), ...all("builder_finished")];
     const reviewers = all("reviewer_finished");
-    const usage = (list) => list.map((e) => e.usage).filter(Boolean);
+    const usage = (list) => list.map((e) => e.usage).filter((u) => !!u);
     const tok = (list) => ({
       in: sum(usage(list).map((u) => u.in + u.cache_read + u.cache_create)),
       out: sum(usage(list).map((u) => u.out)),
@@ -1759,7 +1857,7 @@ function timeline(name, events) {
   const rows = events.filter((e) => e.task === name);
   if (!rows.length) return `no events for ${name}
 `;
-  const t0 = rows[0].t;
+  const t0 = rows[0]?.t ?? 0;
   return rows.map((e) => {
     const { t, at, type, task, usage, ...rest } = e;
     const u = usage ? ` ${(usage.models || []).join(",")} turns=${usage.turns} in=${kfmt(usage.in + usage.cache_read + usage.cache_create)} out=${kfmt(usage.out)}` : "";

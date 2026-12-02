@@ -79,6 +79,7 @@ export function buildView(now = Date.now()) {
   const { by, total } = metricsByTask();
 
   const tasks = listTasks();
+  let prStates = {}; try { prStates = JSON.parse(readText(path.join(STATE, 'pr-state.json'))); } catch { /* none yet */ }
   const status = new Map(tasks.map((t) => [t.name, t.fm.status]));
   const logOf = (t) => {
     let sec = ''; let last = '';
@@ -102,9 +103,19 @@ export function buildView(now = Date.now()) {
     else if (st === 'todo') info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `rework ${t.fm.rework_round} queued` : 'ready';
     else if (st === 'done') info = m && m.work > 0 ? `took ${age(m.work / 1000)}` : '';
     else if (info == null) info = st;
+    // An approved task whose PR GitHub reported as conflicting (recorded by the dispatcher's conflict pass, at this tip, in the last 10 minutes).
+    let conflict = '';
+    if (st === 'review' && t.fm.review_verdict === 'approved') {
+      const seen = prStates[t.name];
+      if (seen && seen.state === 'CONFLICTING' && seen.sha === t.fm.reviewed_sha && now - seen.at < 600000) {
+        const rec = readRecord('resolvers', t.name);
+        conflict = rec && isAlive(rec.pid) ? 'resolving' : 'conflicts';
+        info = conflict === 'resolving' ? '⚠ conflicts · resolver running' : '⚠ conflicts with the base';
+      }
+    }
     return {
       name: clean(t.name), project: t.project ? clean(t.project.id) : '', status: st, rank: st === 'todo' && unmet ? 5 : RANK[st] ?? 9,
-      verdict: clean(t.fm.review_verdict ?? ''), merge: clean(mergeMode(t, cfg)), unmet, last,
+      conflict, verdict: clean(t.fm.review_verdict ?? ''), merge: clean(mergeMode(t, cfg)), unmet, last,
       info: clean(info), stats: m && m.turns > 0 ? `${m.turns}t ${kf(m.in)}/${kf(m.out)}` : '',
       workSeconds: m ? m.work / 1000 : 0,
     };

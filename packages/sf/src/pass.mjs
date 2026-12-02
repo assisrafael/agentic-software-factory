@@ -12,8 +12,8 @@ import { collectResolvers } from './agents/resolver.mjs';
 import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.ts';
 import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
 import { mergeApproved } from './merge.mjs';
-import { inflightFootprints, footprint, blockedBy } from './overlap.mjs';
-import { writeMetricsFile } from './metrics.mjs';
+import { inflightFootprints, footprint, blockedBy } from './overlap.ts';
+import { writeMetricsFile } from './metrics.ts';
 import { activeHold, breakerFailure, hhmm } from './agents/run.ts';
 
 export function pass(cfg, dry) {

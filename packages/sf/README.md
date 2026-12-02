@@ -8,7 +8,7 @@ A pool of tasks written in markdown and implemented by background agents. This f
 
 - `projects/<name>/` holds a project: `project.md` and `tasks/`, one `.md` file per task (see "Projects" below). `tasks/` directly in the control folder holds **ad hoc tasks**, too small for a project. No task may live anywhere else.
 - `README.md` (this file) holds the conventions and the factory folder's `config.yml` holds the settings (copy `config.example.yml` there to start; without it the defaults apply). Agents must follow both.
-- `src/` holds the dispatcher: `dispatch.mjs` (CLI, lock, loop), `pass.mjs` (one scheduling pass), `merge.mjs`, `overlap.mjs`, `metrics.mjs`, `lib.ts` (config, task files, git, events) and `agents/` (`builder`, `reviewer`, `scout`, `resolver`, `planner`, and `run.mjs`, the shared `claude -p` runner). `.dispatcher/` holds its runtime state and agent logs.
+- `src/` holds the dispatcher: `dispatch.mjs` (CLI, lock, loop), `pass.mjs` (one scheduling pass), `merge.mjs`, `overlap.ts`, `metrics.ts`, `lib.ts` (config, task files, git, events) and `agents/` (`builder`, `reviewer`, `scout`, `resolver`, `planner`, and `run.mjs`, the shared `claude -p` runner). `.dispatcher/` holds its runtime state and agent logs.
 - The sidebar mod (`hooks/register.tsx`, command `dispatcher-status`) ships inside the `sf` plugin, since it is useless without it. It only loads where the machine's policy allows plugin hooks; in claude-box it does not (`allowManagedHooksOnly`), so use `src/watch.mjs` there. The mod's data and actions come from the same `src/view.mjs` the dashboard uses, so both show the same thing.
 - Every `.md` file in a project's `tasks/` folder, or in the top-level `tasks/`, is a task.
 
@@ -104,7 +104,7 @@ node src/dispatch.mjs dry-run   # report what a pass would do, change nothing
 node src/dispatch.mjs status    # dispatcher and task overview
 node src/dispatch.mjs resolve <task>   # merge the base into a task's branch now; a resolver handles conflicts
 node src/dispatch.mjs stop      # stop the dispatcher (running builders keep going)
-node src/metrics.mjs            # metrics report (see "Metrics")
+node dist/metrics.mjs            # metrics report (see "Metrics")
 node src/watch.mjs [seconds]      # live dashboard for a terminal sidebar (see "Dashboard")
 ```
 
@@ -146,16 +146,16 @@ With `merge.mode: auto` (the default in `config.yml`), the dispatcher lands an a
 3. **Re-review:** with `merge.rereview: overlap` (default), a clean sync keeps the approval if no file was changed on both sides; if some file was, the new tip gets a fresh review. `always` and `never` do what they say.
 4. **Merge:** `git merge --ff-only` of the task branch into the base branch in the main checkout, which marks the task `done` and removes its worktree. If the base moved in between, it syncs again, up to `merge.max_attempts` times, then `blocked`. The Log records the base commit before and after, so a bad merge can be undone with one revert or reset.
 
-Tasks with a PR (`git.open_pr: true`) are not auto-merged yet.
+**Conflicts on pull requests, in every merge mode.** Each pass, an approved task in `review` with a `pr` (and `reviewed_sha` equal to its branch tip, no agent running) is checked with `gh pr view --json mergeable`. Only `CONFLICTING` is acted on (`MERGEABLE`, `UNKNOWN` and `gh` failures are skipped). The dispatcher then fetches the base and merges it into the worktree; a conflict goes to a resolver as above (same `merge.max_conflict_rounds`, same slot budget), whose result `collectResolvers` pushes; a clean merge is pushed at once. `merge.rereview` decides whether the new tip needs a review (the `approved` label is removed until then) or the approval carries over. This also holds for `merge: manual` PRs.
 
 ## Metrics
 
 The dispatcher records every step in `.dispatcher/events.jsonl` (one JSON object per line): when a task becomes eligible, each builder and reviewer start and finish with its wall time, turns and tokens (read from `claude -p --output-format json`), status changes, rework, merge conflicts and base syncs, and on completion the commits, files and lines the task changed. Only tokens and turns are recorded, not cost.
 
 ```
-node src/metrics.mjs             # per-task table and summary
-node src/metrics.mjs <task>      # one task's timeline
-node src/metrics.mjs --json      # the same numbers as JSON
+node dist/metrics.mjs             # per-task table and summary
+node dist/metrics.mjs <task>      # one task's timeline
+node dist/metrics.mjs --json      # the same numbers as JSON
 ```
 
 Per task: lead time (eligible to done), queue wait, builder and reviewer time, runs, rework rounds, conflicts, turns, tokens (input includes cache reads and writes) and size. The summary adds the first-pass approval rate, averages and token totals. The dispatcher rewrites `.dispatcher/metrics.md` (the report) and `.dispatcher/metrics.tsv` (what the dashboard reads) after every pass, so you can read the report on the host without node: `cat ~/ai-workspace/software-factory-poc/factory-control/.dispatcher/metrics.md`. Tasks that ran before metrics existed have no history.
@@ -220,7 +220,7 @@ Each builder handles exactly one task.
 
 ### Model and effort
 
-`workers.model` and `workers.effort` choose the default model and effort level of every agent (builders use them directly); `reviewer.model`, `scout_model`, `resolver.model` and their `effort` keys override them per agent, and when left `null` they inherit. A model is an alias (`sonnet`, `opus`, `fable`) or a full name, and effort is one of `low`, `medium`, `high`, `xhigh`, `max`. `null` means the CLI's default, which can change when Claude Code updates, so pin them for comparable metrics. An invalid effort is ignored with a warning in the dispatcher log. The models a run actually used show in `node src/metrics.mjs <task>`. A change applies to runs started after the next pass (a dispatcher started before this feature needs a restart once).
+`workers.model` and `workers.effort` choose the default model and effort level of every agent (builders use them directly); `reviewer.model`, `scout_model`, `resolver.model` and their `effort` keys override them per agent, and when left `null` they inherit. A model is an alias (`sonnet`, `opus`, `fable`) or a full name, and effort is one of `low`, `medium`, `high`, `xhigh`, `max`. `null` means the CLI's default, which can change when Claude Code updates, so pin them for comparable metrics. An invalid effort is ignored with a warning in the dispatcher log. The models a run actually used show in `node dist/metrics.mjs <task>`. A change applies to runs started after the next pass (a dispatcher started before this feature needs a restart once).
 
 ### Unattended permissions
 

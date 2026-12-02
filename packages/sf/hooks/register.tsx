@@ -27,7 +27,7 @@ const empty: DispatcherView = {
 }
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-5' })
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-6' })
 
 const COLOR: Record<string, string> = { doing: 'cyan', review: 'yellow', blocked: 'red', done: 'green', todo: 'gray', cancelled: 'gray' }
 const ICON: Record<string, string> = { doing: '●', review: '◐', blocked: '✗', done: '✓', todo: '○', cancelled: '–' }
@@ -171,14 +171,15 @@ export const register: Register = on => {
             <Text dimColor>PROJECTS</Text>
             {projs.map(p => {
               const pc = p.counts
-              const tag = p.status === 'active' ? '' : ` ${p.status}`
+              const tag = p.status === 'active' || p.planning !== '' ? '' : ` ${p.status}`
               const prio = p.priority && p.priority !== 'medium' ? ` ${p.priority}` : ''
               const busy = pc.doing + pc.review ? ` · ${pc.doing + pc.review} active` : ''
               const blk = pc.blocked ? ` · ${pc.blocked} blocked` : ''
+              const plan = p.planning !== '' ? ` · planning tasks · ${p.planning}` : ''
               return (
                 <Text>
                   <Text color={p.status === 'paused' ? 'yellow' : p.status === 'active' ? 'cyan' : 'gray'}>{p.status === 'paused' ? '‖' : '▸'} </Text>
-                  {fit(`${p.id || p.name}${tag}${prio} ${pc.done}/${pc.total}${busy}${blk}`, cols - 2)}
+                  {fit(`${p.id || p.name}${tag}${prio} ${pc.done}/${pc.total}${busy}${blk}${plan}`, cols - 2)}
                 </Text>
               )
             })}

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ROOT, CONFIG_FILE, STATE, BEAT, listProjects, listTasks, depRefs, resolveDep, readRecord, loadConfig } from './lib.mjs';
+import { ROOT, CONFIG_FILE, STATE, BEAT, listProjects, listTasks, depRefs, resolveDep, readRecord, isAlive, loadConfig } from './lib.mjs';
 import { activeHold, hhmm } from './agents/run.mjs';
 
 const STOP = path.join(STATE, 'stop');
@@ -37,6 +37,12 @@ function metricsByTask() {
     total.work += m.work; total.turns += m.turns; total.in += m.in; total.out += m.out;
   }
   return { by, total };
+}
+
+// How long the project's planner has been running, e.g. '3m', or '' when none is.
+function planningFor(name, now) {
+  const r = readRecord('planners', name);
+  return r && r.started && isAlive(r.pid) ? age(Math.floor((now - r.started) / 1000)) : '';
 }
 
 // The state of a task as one line (without the token stats, which the renderer adds when wide).
@@ -126,9 +132,9 @@ export function buildView(now = Date.now()) {
 
   const n = (s) => rows.filter((r) => r.status === s).length;
   const tally = (rs) => { const c = (s) => rs.filter((r) => r.status === s).length; return { total: rs.length - c('cancelled'), doing: c('doing'), review: c('review'), blocked: c('blocked'), todo: c('todo'), done: c('done'), cancelled: c('cancelled') }; };
-  const projects = listProjects().map((p) => ({ id: clean(p.id), name: clean(p.name), status: clean(p.status), priority: p.priority, counts: tally(rows.filter((r) => r.project === p.id)) }));
+  const projects = listProjects().map((p) => ({ id: clean(p.id), name: clean(p.name), status: clean(p.status), priority: p.priority, planning: planningFor(p.name, now), counts: tally(rows.filter((r) => r.project === p.id)) }));
   const adhoc = rows.filter((r) => !r.project);
-  if (adhoc.length) projects.push({ id: '', name: 'ad hoc', status: 'active', priority: '', counts: tally(adhoc) });
+  if (adhoc.length) projects.push({ id: '', name: 'ad hoc', status: 'active', priority: '', planning: '', counts: tally(adhoc) });
   const reviewing = rows.filter((r) => r.status === 'review' && r.verdict === 'pending').length;
   return {
     at: now, running, paused, heartbeatAge, maxAgents: String(cfg.dispatcher.max_parallel_workers ?? '?'),

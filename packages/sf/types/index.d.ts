@@ -25,6 +25,7 @@ export type ViewProject = {
   name: string
   status: string // active | paused | done | cancelled
   priority: string
+  planning: string // age of the running planner, '' when none
   counts: { total: number; doing: number; review: number; blocked: number; todo: number; done: number; cancelled: number }
 }
 

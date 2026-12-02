@@ -1,7 +1,7 @@
 ---
 status: todo
 repo: /root/workspace
-depends_on: [SF-0011, SF-0035]
+depends_on: [SF-0011, SF-0035, SF-0051]
 touches: [packages/sf/src/wake.mjs, packages/sf/src/wake.ts, packages/sf/src/dispatch.mjs, packages/sf/src/dispatch.ts, packages/sf/test/wake.test.mjs, packages/sf/test/wake.test.ts]
 ---
 

@@ -1,16 +1,16 @@
 ---
-status: review
+status: done
 repo: /root/workspace
 depends_on: [SF-0006]
 touches: [packages/sf/src/overlap.mjs, packages/sf/src/metrics.mjs, packages/sf/src/overlap.ts, packages/sf/src/metrics.ts]
 started: 2026-12-02 10:46
-updated: 2026-12-02 10:58
+updated: 2026-12-02 11:00
 pr: https://github.com/assisrafael/agentic-software-factory/pull/11
 branch: task/SF-0008-ts-overlap-metrics
 worktree: /root/.worktrees/SF-0008-ts-overlap-metrics
 base_sha: 5d65043cce4c6b74097fb717c49e639785063881
-review_verdict: pending
-reviewed_sha: f4b448f427ed54d472e1f9ca2bcb3142245a3679
+review_verdict: approved
+reviewed_sha: 325504b0a95678a04df45cf02c4ad65f64d0ba22
 conflict_round: 1
 ---
 
@@ -40,6 +40,10 @@ Convert both modules. Tests: glob, directory and file overlap in `entriesOverlap
 - 2026-12-02 10:58 conflicts resolved at 325504b; the new tip gets a new review
 - 2026-12-02 10:58 pushed task/SF-0008-ts-overlap-metrics to PR https://github.com/assisrafael/agentic-software-factory/pull/11
 - 2026-12-02 10:58 dispatcher started reviewer for 325504b
+- 2026-12-02 10:59 review approved (round 1), waiting for your merge
+- 2026-12-02 10:59 PR https://github.com/assisrafael/agentic-software-factory/pull/11 labeled approved
+- 2026-12-02 11:00 done: PR merged
+- 2026-12-02 11:00 removed worktree /root/.worktrees/SF-0008-ts-overlap-metrics
 
 ## Result
 overlap and metrics converted to TypeScript with unit tests; dist rebuilt and committed.
@@ -51,3 +55,11 @@ Checks at f4b448f: `pnpm typecheck` exit 0; `pnpm test` 31 pass, 0 fail; `pnpm b
 - nit: `packages/sf/src/metrics.ts:3-5` header comment still says `node src/metrics.mjs ...`; the README now says `node dist/metrics.mjs`.
 - nit: `packages/sf/src/view.mjs:29` and `packages/sf/src/agents/scout.mjs:2` still mention `metrics.mjs` / `overlap.mjs` in comments.
 - nit: `footprint` tests cover only the no-git case (changed files from a branch are untested), as the builder noted in the Log.
+
+### Round 1 (2026-12-02 10:58) - approved
+
+Checks at 325504b (merge of origin/main): `pnpm typecheck` exit 0; `pnpm test` 51 pass, 0 fail; `pnpm build:check` exit 0 (dist matches sources). No mode changes on tracked files, worktree clean. The merge resolution in `pass.mjs` combines both sides correctly; other diffs from main (run.ts, merge.mjs, errorlog.mjs, watch) come from the merge, not this task. Acceptance criteria met.
+
+- nit: `packages/sf/src/metrics.ts:3-5` header comment still says `node src/metrics.mjs`; the README uses `node dist/metrics.mjs`.
+- nit: `packages/sf/src/view.mjs:29` and `packages/sf/src/agents/scout.mjs:2` comments still mention `metrics.mjs` / `overlap.mjs`.
+- nit: `footprint` tests cover only the no-git case (branch changed files untested).

@@ -1,9 +1,9 @@
 // packages/sf/src/agents/scout.ts
-import fs5 from "node:fs";
+import fs6 from "node:fs";
 
 // packages/sf/src/lib.ts
-import fs3 from "node:fs";
-import path2 from "node:path";
+import fs4 from "node:fs";
+import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // packages/core/src/config/parse.ts
@@ -162,35 +162,69 @@ function listTasks(ctx2) {
   return tasks;
 }
 
+// packages/core/src/locations/index.ts
+import fs3 from "node:fs";
+import path2 from "node:path";
+var isFactoryFolder = (d) => fs3.existsSync(path2.join(d, "config.yml")) && fs3.existsSync(path2.join(d, "projects"));
+function locatePluginRoot(o) {
+  const env = o.env ?? process.env;
+  return env.CLAUDE_PLUGIN_ROOT ? path2.resolve(env.CLAUDE_PLUGIN_ROOT) : path2.resolve(o.bundleDir, "..");
+}
+function locateFactory(o) {
+  const env = o.env ?? process.env;
+  const cwd = o.cwd ?? process.cwd();
+  const root = locatePluginRoot(o);
+  if (env.FACTORY_CONTROL) return path2.resolve(env.FACTORY_CONTROL);
+  if (isFactoryFolder(cwd)) return cwd;
+  const sibling = path2.join(root, "..", "factory-control");
+  if (fs3.existsSync(sibling)) return path2.resolve(sibling);
+  const sample = path2.join(root, "..", "..", "examples", "factory");
+  if (fs3.existsSync(sample)) return path2.resolve(sample);
+  return root;
+}
+function locateWorkspace(factory, env = process.env) {
+  if (env.FACTORY_WORKSPACE) return path2.resolve(env.FACTORY_WORKSPACE);
+  for (let d = path2.resolve(factory); ; d = path2.dirname(d)) {
+    if (fs3.existsSync(path2.join(d, ".repos"))) return d;
+    if (path2.dirname(d) === d) return null;
+  }
+}
+function locate(o) {
+  const factory = locateFactory(o);
+  return { pluginRoot: locatePluginRoot(o), factory, workspaceRoot: locateWorkspace(factory, o.env) };
+}
+
 // packages/sf/src/lib.ts
-var ROOT = path2.resolve(path2.dirname(fileURLToPath(import.meta.url)), "..");
-var CONTROL = process.env.FACTORY_CONTROL ? path2.resolve(process.env.FACTORY_CONTROL) : fs3.existsSync(path2.join(process.cwd(), "config.yml")) && fs3.existsSync(path2.join(process.cwd(), "projects")) ? process.cwd() : fs3.existsSync(path2.join(ROOT, "..", "factory-control")) ? path2.resolve(ROOT, "..", "factory-control") : fs3.existsSync(path2.join(ROOT, "..", "..", "examples", "factory")) ? path2.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
-var TASKS_DIR = path2.join(CONTROL, "tasks");
-var PROJECTS_DIR = path2.join(CONTROL, "projects");
-var CONFIG_FILE = path2.join(CONTROL, "config.yml");
-var STATE = path2.join(CONTROL, ".dispatcher");
-var BUILDERS = path2.join(STATE, "builders");
-var LOGS = path2.join(STATE, "logs");
-var LOCK = path2.join(STATE, "lock");
-var BEAT = path2.join(STATE, "heartbeat");
-var EVENTS = path2.join(STATE, "events.jsonl");
-var ELIGIBLE = path2.join(STATE, "eligible.json");
-var METRICS_MD = path2.join(STATE, "metrics.md");
+var LOC = locate({ bundleDir: path3.dirname(fileURLToPath(import.meta.url)) });
+var ROOT = LOC.pluginRoot;
+var WORKSPACE = LOC.workspaceRoot;
+var CONTROL = LOC.factory;
+var TASKS_DIR = path3.join(CONTROL, "tasks");
+var PROJECTS_DIR = path3.join(CONTROL, "projects");
+var CONFIG_FILE = path3.join(CONTROL, "config.yml");
+var STATE = path3.join(CONTROL, ".dispatcher");
+var BUILDERS = path3.join(STATE, "builders");
+var LOGS = path3.join(STATE, "logs");
+var LOCK = path3.join(STATE, "lock");
+var BEAT = path3.join(STATE, "heartbeat");
+var EVENTS = path3.join(STATE, "events.jsonl");
+var ELIGIBLE = path3.join(STATE, "eligible.json");
+var METRICS_MD = path3.join(STATE, "metrics.md");
 function event(type, task, data = {}) {
   try {
-    fs3.mkdirSync(STATE, { recursive: true });
+    fs4.mkdirSync(STATE, { recursive: true });
     const t = Date.now();
-    fs3.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + "\n");
+    fs4.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + "\n");
   } catch {
   }
 }
 var ctx = { control: CONTROL };
 var listTasks2 = () => listTasks(ctx);
 function setFields2(file, fields) {
-  if (fields.status && path2.basename(file) !== "project.md") {
-    const before = (fs3.readFileSync(file, "utf8").match(/^status:\s*(.*)$/m) || [])[1];
+  if (fields.status && path3.basename(file) !== "project.md") {
+    const before = (fs4.readFileSync(file, "utf8").match(/^status:\s*(.*)$/m) || [])[1];
     if (fields.status !== before)
-      event("status", path2.basename(file, ".md"), { from: before ?? null, to: fields.status });
+      event("status", path3.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
   setFields(file, fields);
 }
@@ -202,24 +236,24 @@ var isAlive = (pid) => {
     return false;
   }
   try {
-    const stat = fs3.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const stat = fs4.readFileSync(`/proc/${pid}/stat`, "utf8");
     return stat[stat.lastIndexOf(")") + 2] !== "Z";
   } catch {
     return true;
   }
 };
-var recordFile = (kind, name) => path2.join(STATE, kind, `${name}.json`);
+var recordFile = (kind, name) => path3.join(STATE, kind, `${name}.json`);
 var readRecord = (kind, name) => {
   try {
-    return JSON.parse(fs3.readFileSync(recordFile(kind, name), "utf8"));
+    return JSON.parse(fs4.readFileSync(recordFile(kind, name), "utf8"));
   } catch {
     return null;
   }
 };
-var removeRecord = (kind, name) => fs3.rmSync(recordFile(kind, name), { force: true });
+var removeRecord = (kind, name) => fs4.rmSync(recordFile(kind, name), { force: true });
 var listRecords = (kind) => {
   try {
-    return fs3.readdirSync(path2.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+    return fs4.readdirSync(path3.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
   } catch {
     return [];
   }
@@ -229,8 +263,8 @@ var listRecords = (kind) => {
 var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
 
 // packages/sf/src/agents/run.ts
-import fs4 from "node:fs";
-import path3 from "node:path";
+import fs5 from "node:fs";
+import path4 from "node:path";
 import { spawn } from "node:child_process";
 
 // packages/sf/src/wake.ts
@@ -251,12 +285,12 @@ function spawnClaude({
   meta = {},
   onError
 }) {
-  fs4.mkdirSync(path3.join(STATE, kind), { recursive: true });
-  fs4.mkdirSync(LOGS, { recursive: true });
-  const logPath = path3.join(LOGS, logName);
+  fs5.mkdirSync(path4.join(STATE, kind), { recursive: true });
+  fs5.mkdirSync(LOGS, { recursive: true });
+  const logPath = path4.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
-  const err = fs4.openSync(logPath, "a");
-  const out = fs4.openSync(outPath, "w");
+  const err = fs5.openSync(logPath, "a");
+  const out = fs5.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   for (const d of addDirs) args.push("--add-dir", d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
@@ -273,7 +307,7 @@ function spawnClaude({
   });
   child.stdin?.end(prompt);
   child.unref();
-  fs4.writeFileSync(
+  fs5.writeFileSync(
     recordFile(kind, name),
     JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta })
   );
@@ -281,7 +315,7 @@ function spawnClaude({
 }
 function readUsage(outPath) {
   try {
-    const d = JSON.parse(fs4.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs5.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
     return {
@@ -302,7 +336,7 @@ function readUsage(outPath) {
 function endRun(kind, name, rec, extra = {}) {
   let ended = Date.now();
   try {
-    if (rec.out) ended = Math.min(ended, fs4.statSync(rec.out).mtimeMs);
+    if (rec.out) ended = Math.min(ended, fs5.statSync(rec.out).mtimeMs);
   } catch {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
@@ -316,21 +350,21 @@ function endRun(kind, name, rec, extra = {}) {
 }
 function keepFailedOutput(outPath) {
   try {
-    if (!fs4.statSync(outPath).size) return null;
+    if (!fs5.statSync(outPath).size) return null;
     const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
-    fs4.copyFileSync(outPath, dest);
+    fs5.copyFileSync(outPath, dest);
     return dest;
   } catch {
     return null;
   }
 }
-var LIMIT_FILE = path3.join(STATE, "limit");
+var LIMIT_FILE = path4.join(STATE, "limit");
 var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
 var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
   let o;
   try {
-    const raw = fs4.readFileSync(outPath, "utf8");
+    const raw = fs5.readFileSync(outPath, "utf8");
     if (!raw.trim()) return { kind: "crash", message: "no output" };
     const d = JSON.parse(raw);
     o = Array.isArray(d) ? d[d.length - 1] : d;
@@ -364,25 +398,25 @@ function resetAt(msg, now = Date.now()) {
 function holdForLimit(msg) {
   const until = resetAt(msg);
   try {
-    fs4.mkdirSync(STATE, { recursive: true });
-    fs4.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
+    fs5.mkdirSync(STATE, { recursive: true });
+    fs5.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
   } catch {
   }
   return until;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path3.join(STATE, "breaker.json");
+var BREAKER_FILE = path4.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
-    return JSON.parse(fs4.readFileSync(BREAKER_FILE, "utf8"));
+    return JSON.parse(fs5.readFileSync(BREAKER_FILE, "utf8"));
   } catch {
     return { failures: 0 };
   }
 };
 var writeBreaker = (b) => {
   try {
-    fs4.mkdirSync(STATE, { recursive: true });
-    fs4.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+    fs5.mkdirSync(STATE, { recursive: true });
+    fs5.writeFileSync(BREAKER_FILE, JSON.stringify(b));
   } catch {
   }
 };
@@ -452,7 +486,7 @@ function parseTouches(text) {
 }
 function answerOf(outPath) {
   try {
-    const d = JSON.parse(fs5.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs6.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return o.result;
   } catch {

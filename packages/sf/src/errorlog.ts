@@ -9,18 +9,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { locateFactory } from '@software-factory/core';
 import { fileURLToPath } from 'node:url';
 
 const MAX_BYTES = 200 * 1024;
 
-// The factory folder as lib.mjs finds it ($FACTORY_CONTROL, the current folder if it is one, the monorepo's sample factory),
-// else the temp folder, so an error is never lost for want of a place to put it.
+// The factory folder as lib.ts finds it, else the temp folder, so an error is never lost for want of a place to put it.
 function controlDir(): string {
-  const has = (d: string) => fs.existsSync(path.join(d, 'config.yml')) && fs.existsSync(path.join(d, 'projects'));
-  if (process.env.FACTORY_CONTROL) return path.resolve(process.env.FACTORY_CONTROL);
-  if (has(process.cwd())) return process.cwd();
-  const sample = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples', 'factory');
-  return has(sample) ? sample : os.tmpdir();
+  const dir = locateFactory({ bundleDir: path.dirname(fileURLToPath(import.meta.url)) });
+  return fs.existsSync(path.join(dir, 'config.yml')) || process.env.FACTORY_CONTROL ? dir : os.tmpdir();
 }
 
 // The line of an error worth showing: the `Error [CODE]: message` line of a Node stack, else the first line.

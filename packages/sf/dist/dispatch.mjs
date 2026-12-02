@@ -1469,6 +1469,22 @@ function prMergeable(repo, pr) {
     return { error: String(e.stderr || e.message).trim().split("\n")[0] };
   }
 }
+var PR_STATE_FILE = `${STATE}/pr-state.json`;
+function recordPrState(task, state, sha) {
+  try {
+    let all = {};
+    try {
+      all = JSON.parse(fs11.readFileSync(PR_STATE_FILE, "utf8"));
+    } catch {
+    }
+    if (all[task]?.state === state && all[task]?.sha === sha && Date.now() - all[task].at < 3e4) return;
+    all[task] = { state, sha, at: Date.now() };
+    fs11.mkdirSync(STATE, { recursive: true });
+    fs11.writeFileSync(`${PR_STATE_FILE}.tmp`, JSON.stringify(all));
+    fs11.renameSync(`${PR_STATE_FILE}.tmp`, PR_STATE_FILE);
+  } catch {
+  }
+}
 function resolvePrConflicts(cfg, say, act, budget) {
   const handled = /* @__PURE__ */ new Set();
   if (cfg.dispatcher.paused) return handled;
@@ -1485,6 +1501,7 @@ function resolvePrConflicts(cfg, say, act, budget) {
       say(`${t.name}: could not ask GitHub about PR ${pr}: ${state.error}`);
       continue;
     }
+    recordPrState(t.name, state, t.fm.reviewed_sha);
     if (state !== "CONFLICTING") continue;
     handled.add(t.name);
     if (gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD") || git(worktree, "status", "--porcelain", "--untracked-files=no")) {
@@ -1715,7 +1732,9 @@ function compute() {
   const all_ = listTasks2();
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
   const projectOf = new Map(all_.map((t) => [t.name, t.project ? t.project.id : "-"]));
-  const names2 = [.../* @__PURE__ */ new Set([...status.keys(), ...events.map((e) => e.task)])].sort();
+  const projectNames = new Set(listProjects2().map((p) => p.name));
+  const isProjectEvent = (name) => !status.has(name) && (projectNames.has(name) || !/^[A-Za-z][A-Za-z0-9]*-\d+/.test(name));
+  const names2 = [.../* @__PURE__ */ new Set([...status.keys(), ...events.map((e) => e.task).filter((n) => !isProjectEvent(n))])].sort();
   const rows = names2.map((name) => {
     const ev = events.filter((e) => e.task === name);
     const first = (type) => ev.find((e) => e.type === type);

@@ -9,6 +9,12 @@ import { git, gitOk, baseBranch } from './lib.ts';
 import type { Task } from './lib.ts';
 import type { Config, Scalar } from '@software-factory/core';
 
+// The overlap mode that applies to a task: its own `overlap:`, else its project's, else
+// `scheduler.overlap` (the same precedence as `merge:`). Only the exact value `off` switches
+// serialization off; anything else, an unknown value included, serializes like the global setting.
+export const overlapMode = (t: Task, cfg: Config): 'serialize' | 'off' =>
+  String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === 'off' ? 'off' : 'serialize';
+
 export interface Inflight { name: string; repo: string; files: string[] }
 
 const asList = (v: Scalar | undefined): string[] => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, '')).filter(Boolean);
@@ -58,13 +64,13 @@ export const gated = (t: Task): boolean => !t.fm.branch;
 // In-flight footprints: tasks that hold a branch which has not landed yet.
 export function inflightFootprints(tasks: Task[], cfg: Config): Inflight[] {
   return tasks
-    .filter((t) => (t.fm.status === 'doing' || t.fm.status === 'review') && t.fm.repo)
+    .filter((t) => (t.fm.status === 'doing' || t.fm.status === 'review') && t.fm.repo && overlapMode(t, cfg) !== 'off')
     .map((t) => ({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) }));
 }
 
 // → { by, on } when `t` overlaps an in-flight task in the same repo, else null.
 export function blockedBy(t: Task, inflight: Inflight[], cfg: Config): { by: string; on: string } | null {
-  if (cfg.scheduler.overlap === 'off' || !t.fm.repo || !gated(t)) return null;
+  if (overlapMode(t, cfg) === 'off' || !t.fm.repo || !gated(t)) return null;
   const mine = footprint(t, cfg);
   if (!mine.length) return null;
   for (const o of inflight) {

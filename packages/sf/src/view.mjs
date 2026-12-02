@@ -12,6 +12,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ROOT, CONFIG_FILE, STATE, BEAT, listProjects, PRIORITIES, listTasks, depRefs, resolveDep, readRecord, isAlive, loadConfig } from './lib.ts';
+import { overlapMode } from './overlap.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 
 const STOP = path.join(STATE, 'stop');
@@ -103,6 +104,9 @@ export function buildView(now = Date.now()) {
     else if (st === 'todo') info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `rework ${t.fm.rework_round} queued` : 'ready';
     else if (st === 'done') info = m && m.work > 0 ? `took ${age(m.work / 1000)}` : '';
     else if (info == null) info = st;
+    // `overlap off` set on the task or its project (not just the global setting) is worth showing.
+    const overlap = overlapMode(t, cfg);
+    if (overlap === 'off' && (t.fm.overlap != null || t.project?.fm.overlap != null) && st !== 'done' && st !== 'cancelled') info = info ? `${info} · overlap off` : 'overlap off';
     // An approved task whose PR GitHub reported as conflicting (recorded by the dispatcher's conflict pass, at this tip, in the last 10 minutes).
     let conflict = '';
     if (st === 'review' && t.fm.review_verdict === 'approved') {
@@ -115,7 +119,7 @@ export function buildView(now = Date.now()) {
     }
     return {
       name: clean(t.name), project: t.project ? clean(t.project.id) : '', status: st, rank: st === 'todo' && unmet ? 5 : RANK[st] ?? 9,
-      conflict, verdict: clean(t.fm.review_verdict ?? ''), merge: clean(mergeMode(t, cfg)), unmet, last,
+      conflict, verdict: clean(t.fm.review_verdict ?? ''), merge: clean(mergeMode(t, cfg)), overlap, unmet, last,
       info: clean(info), stats: m && m.turns > 0 ? `${m.turns}t ${kf(m.in)}/${kf(m.out)}` : '',
       workSeconds: m ? m.work / 1000 : 0,
     };

@@ -35,7 +35,7 @@ reviewer:
   effort: low                   # reviewer effort; null = same as workers.effort
 
 scheduler:
-  overlap: serialize            # serialize = hold a task that touches files an in-flight task also touches (declared `touches` + what its branch changed); off = start by dependencies only
+  overlap: serialize            # serialize = hold a task that touches files an in-flight task also touches (declared `touches` + what its branch changed); off = start by dependencies only. A task or project can override this with `overlap: serialize|off` in its frontmatter (task over project over this), e.g. `overlap: off` on a repo-wide formatting task so it neither holds nor is held; its PR may then conflict with the others, which the conflict pass resolves
   scout: true                   # a short read-only run guesses `touches` for eligible tasks that declare none (needs overlap: serialize)
   max_parallel_scouts: 2        # scouts running at once (also limited by max_parallel_workers)
   scout_minutes: 5              # a scout that runs longer is stopped; the task is scheduled without a footprint

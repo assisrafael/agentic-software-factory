@@ -224,6 +224,9 @@ var listRecords = (kind) => {
   }
 };
 
+// packages/sf/src/overlap.ts
+var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
+
 // packages/sf/src/agents/run.ts
 import fs4 from "node:fs";
 import path3 from "node:path";
@@ -362,7 +365,7 @@ function breakerSuccess() {
 // packages/sf/src/agents/scout.ts
 var KIND = "scouts";
 var hasTouches = (t) => Array.isArray(t.fm.touches) ? t.fm.touches.length > 0 : !!t.fm.touches;
-var needsScout = (t, cfg) => cfg.scheduler.scout && cfg.scheduler.overlap !== "off" && t.fm.status === "todo" && !!t.fm.repo && !t.fm.branch && !hasTouches(t) && t.fm.scouted !== true;
+var needsScout = (t, cfg) => cfg.scheduler.scout && overlapMode(t, cfg) !== "off" && t.fm.status === "todo" && !!t.fm.repo && !t.fm.branch && !hasTouches(t) && t.fm.scouted !== true;
 var liveScouts = () => listRecords(KIND).filter((n) => {
   const r = readRecord(KIND, n);
   return r && isAlive(r.pid);

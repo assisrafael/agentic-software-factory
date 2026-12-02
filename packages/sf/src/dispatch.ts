@@ -20,6 +20,7 @@ import { sleepUntil } from './wake.ts';
 import { readBuilder } from './agents/builder.ts';
 import * as proj from './projects.ts';
 import { resolveNow } from './merge.ts';
+import { overlapMode } from './overlap.ts';
 
 // ---------------------------------------------------------------- lock + commands
 
@@ -69,6 +70,7 @@ async function main(): Promise<void> {
   if (cmd === 'status') {
     const h = lockHolder();
     console.log(h ? `dispatcher running (pid ${h.pid})` : 'dispatcher not running');
+    const cfg = loadConfig();
     for (const t of listTasks()) {
       const w = readBuilder(t.name);
       const r = readRecord('reviewers', t.name);
@@ -76,6 +78,7 @@ async function main(): Promise<void> {
       if (t.fm.status === 'review') note = r && isAlive(r.pid) ? `  [reviewing, pid ${r.pid}]` : t.fm.review_verdict ? `  [review: ${t.fm.review_verdict}]` : '  [awaiting review]';
       if (t.fm.status === 'review' && readRecord('resolvers', t.name)) note = '  [resolving conflicts]';
       else if (t.fm.status === 'todo' && Number(t.fm.rework_round) > 0) note = `  [rework ${t.fm.rework_round}]`;
+      if (overlapMode(t, cfg) === 'off' && (t.fm.overlap != null || t.project?.fm.overlap != null)) note += '  [overlap off]';
       console.log(`${String(t.fm.status).padEnd(9)} ${t.name}${t.project ? '' : '  (ad hoc)'}${note}`);
     }
     return;

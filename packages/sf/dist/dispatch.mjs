@@ -1145,10 +1145,65 @@ function collectResolvers(cfg, say, act) {
 }
 
 // packages/sf/src/agents/scout.ts
+import fs10 from "node:fs";
+
+// packages/sf/src/overlap.ts
 import fs9 from "node:fs";
+var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
+var asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
+var stem = (p) => p.split("*")[0] ?? "";
+var isGlob = (p) => p.includes("*");
+function entriesOverlap(a, b) {
+  if (!isGlob(a) && !isGlob(b)) {
+    const x2 = a.replace(/\/$/, "");
+    const y2 = b.replace(/\/$/, "");
+    return x2 === y2 || x2.startsWith(`${y2}/`) || y2.startsWith(`${x2}/`);
+  }
+  const x = stem(a);
+  const y = stem(b);
+  return x.startsWith(y) || y.startsWith(x);
+}
+var firstOverlap = (as, bs) => {
+  for (const a of as) for (const b of bs) if (entriesOverlap(a, b)) return a === b ? a : `${a} ~ ${b}`;
+  return null;
+};
+function changedFiles(t, cfg) {
+  const { repo, branch, worktree } = t.fm;
+  const out = /* @__PURE__ */ new Set();
+  if (!repo || !branch || !fs9.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) return out;
+  try {
+    const mb = git(repo, "merge-base", baseBranch(repo, cfg), branch);
+    for (const f of git(repo, "diff", "--name-only", mb, branch).split("\n")) if (f) out.add(f);
+    if (worktree && fs9.existsSync(worktree)) {
+      for (const l of git(worktree, "status", "--porcelain").split("\n")) if (l.length > 3) out.add(l.slice(3).replace(/^.* -> /, ""));
+    }
+  } catch {
+  }
+  return out;
+}
+function footprint(t, cfg) {
+  return [.../* @__PURE__ */ new Set([...asList(t.fm.touches), ...changedFiles(t, cfg)])];
+}
+var gated = (t) => !t.fm.branch;
+function inflightFootprints(tasks, cfg) {
+  return tasks.filter((t) => (t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo && overlapMode(t, cfg) !== "off").map((t) => ({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) }));
+}
+function blockedBy(t, inflight, cfg) {
+  if (overlapMode(t, cfg) === "off" || !t.fm.repo || !gated(t)) return null;
+  const mine = footprint(t, cfg);
+  if (!mine.length) return null;
+  for (const o of inflight) {
+    if (o.repo !== t.fm.repo || o.name === t.name) continue;
+    const on = firstOverlap(mine, o.files);
+    if (on) return { by: o.name, on };
+  }
+  return null;
+}
+
+// packages/sf/src/agents/scout.ts
 var KIND3 = "scouts";
 var hasTouches = (t) => Array.isArray(t.fm.touches) ? t.fm.touches.length > 0 : !!t.fm.touches;
-var needsScout = (t, cfg) => cfg.scheduler.scout && cfg.scheduler.overlap !== "off" && t.fm.status === "todo" && !!t.fm.repo && !t.fm.branch && !hasTouches(t) && t.fm.scouted !== true;
+var needsScout = (t, cfg) => cfg.scheduler.scout && overlapMode(t, cfg) !== "off" && t.fm.status === "todo" && !!t.fm.repo && !t.fm.branch && !hasTouches(t) && t.fm.scouted !== true;
 var liveScouts = () => listRecords(KIND3).filter((n) => {
   const r = readRecord(KIND3, n);
   return r && isAlive(r.pid);
@@ -1202,7 +1257,7 @@ function parseTouches(text) {
 }
 function answerOf(outPath) {
   try {
-    const d = JSON.parse(fs9.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs10.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return o.result;
   } catch {
@@ -1258,19 +1313,19 @@ function collectScouts(cfg, say, act) {
 }
 
 // packages/sf/src/agents/planner.ts
-import fs10 from "node:fs";
+import fs11 from "node:fs";
 import path7 from "node:path";
 var KIND4 = "planners";
 var TASK_RE = (id) => new RegExp(`^${id}-\\d{4}-[a-z0-9]+(-[a-z0-9]+)*\\.md$`);
 var isPlanning = (p) => p.status === "planning" || String(p.fm.change) === "planning";
 var tasksDir2 = (p) => path7.join(p.dir, "tasks");
-var taskFiles = (p) => fs10.existsSync(tasksDir2(p)) ? fs10.readdirSync(tasksDir2(p)).filter((f) => f.endsWith(".md")).sort() : [];
+var taskFiles = (p) => fs11.existsSync(tasksDir2(p)) ? fs11.readdirSync(tasksDir2(p)).filter((f) => f.endsWith(".md")).sort() : [];
 var SHARED_FILES = ["package.json", "the lockfile (pnpm-lock.yaml, package-lock.json, yarn.lock)", "shared type or index files (types.ts, index.ts, barrel files)", "the app shell (main entry, router, root layout)"];
 var SHARED_FILES_RULE = `every task that edits one of these files MUST list it in \`touches\`: ${SHARED_FILES.join("; ")}. Without \`touches\` the dispatcher cannot tell that tasks collide and they merge-conflict.`;
 function history(p, line) {
-  let text = fs10.readFileSync(p.file, "utf8").replace(/\s*$/, "\n");
+  let text = fs11.readFileSync(p.file, "utf8").replace(/\s*$/, "\n");
   if (!text.includes("\n## History")) text += "\n## History\n";
-  fs10.writeFileSync(p.file, `${text}- ${ts()} ${line}
+  fs11.writeFileSync(p.file, `${text}- ${ts()} ${line}
 `);
 }
 function plannerPrompt(p, existing) {
@@ -1302,11 +1357,11 @@ function plannerPrompt(p, existing) {
     "- Do not use the asf plugin. Do not write memories."
   ].join("\n");
 }
-var plannerRepos = (p, exists = fs10.existsSync) => [].concat(p.fm.repos ?? []).map(String).filter((r) => r.startsWith("/") && exists(r));
+var plannerRepos = (p, exists = fs11.existsSync) => [].concat(p.fm.repos ?? []).map(String).filter((r) => r.startsWith("/") && exists(r));
 var plannerAddDirs = (p, exists) => [ROOT, CONTROL, ...plannerRepos(p, exists)];
 var badTaskFiles = (p, fresh, statusOf) => fresh.filter((f) => !TASK_RE(p.id).test(f) || statusOf(f) !== "todo");
 function startPlanner(p, cfg) {
-  fs10.mkdirSync(tasksDir2(p), { recursive: true });
+  fs11.mkdirSync(tasksDir2(p), { recursive: true });
   const before = taskFiles(p);
   history(p, "planner started");
   event("planner_started", p.name, {});
@@ -1380,7 +1435,7 @@ function planningWaiting() {
 }
 
 // packages/sf/src/merge.ts
-import fs11 from "node:fs";
+import fs12 from "node:fs";
 import { execFileSync as execFileSync2 } from "node:child_process";
 var errMessage2 = (e) => e instanceof Error ? e.message : String(e);
 var errStderr2 = (e) => String(e?.stderr ?? "");
@@ -1437,7 +1492,7 @@ function resolveNow(ref, cfg) {
   if (!t) throw new Error(`no task "${ref}"`);
   const { repo, branch, worktree, pr } = t.fm;
   if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
-  if (!repo || !branch || !worktree || !fs11.existsSync(worktree)) throw new Error(`${t.name} has no worktree to merge in`);
+  if (!repo || !branch || !worktree || !fs12.existsSync(worktree)) throw new Error(`${t.name} has no worktree to merge in`);
   if (live("resolvers", t.name)) throw new Error(`${t.name} already has a resolver running`);
   if (live("reviewers", t.name)) throw new Error(`${t.name} is being reviewed; wait for the review to finish`);
   if (gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD")) throw new Error(`${t.name} has a merge in progress in ${worktree}; finish or abort it first`);
@@ -1499,15 +1554,15 @@ function recordPrState(task, state, sha) {
   try {
     let all = {};
     try {
-      all = JSON.parse(fs11.readFileSync(PR_STATE_FILE, "utf8"));
+      all = JSON.parse(fs12.readFileSync(PR_STATE_FILE, "utf8"));
     } catch {
     }
     const prev = all[task];
     if (prev && prev.state === state && prev.sha === sha && Date.now() - prev.at < 3e4) return;
     all[task] = { state, sha, at: Date.now() };
-    fs11.mkdirSync(STATE, { recursive: true });
-    fs11.writeFileSync(`${PR_STATE_FILE}.tmp`, JSON.stringify(all));
-    fs11.renameSync(`${PR_STATE_FILE}.tmp`, PR_STATE_FILE);
+    fs12.mkdirSync(STATE, { recursive: true });
+    fs12.writeFileSync(`${PR_STATE_FILE}.tmp`, JSON.stringify(all));
+    fs12.renameSync(`${PR_STATE_FILE}.tmp`, PR_STATE_FILE);
   } catch {
   }
 }
@@ -1518,10 +1573,10 @@ function resolvePrConflicts(cfg, say, act, budget) {
     const { repo, branch, worktree, pr } = t.fm;
     if (t.fm.status !== "review" || !runnable(t) || !repo || !branch || !pr) continue;
     if (t.fm.review_verdict !== "approved") continue;
-    if (!fs11.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    if (!fs12.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     if (t.fm.reviewed_sha !== git(repo, "rev-parse", branch)) continue;
     if (live("reviewers", t.name) || live("builders", t.name) || live("resolvers", t.name)) continue;
-    if (!worktree || !fs11.existsSync(worktree)) continue;
+    if (!worktree || !fs12.existsSync(worktree)) continue;
     const state = prMergeable(repo, pr);
     if (typeof state === "object") {
       say(`${t.name}: could not ask GitHub about PR ${pr}: ${state.error}`);
@@ -1593,7 +1648,7 @@ function mergeApproved(cfg, say, act, budget) {
     if (t.fm.status !== "review" || !runnable(t) || !repo || !branch) continue;
     if (String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode) !== "auto") continue;
     if (t.fm.review_verdict !== "approved") continue;
-    if (!fs11.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    if (!fs12.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     let tip = git(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha !== tip) continue;
     if (live("reviewers", t.name) || live("builders", t.name) || live("resolvers", t.name)) continue;
@@ -1621,7 +1676,7 @@ function mergeApproved(cfg, say, act, budget) {
       });
       continue;
     }
-    if (!worktree || !fs11.existsSync(worktree)) {
+    if (!worktree || !fs12.existsSync(worktree)) {
       say(`${t.name}: approved, but its worktree is missing; merge it by hand`);
       continue;
     }
@@ -1677,58 +1732,6 @@ function mergeApproved(cfg, say, act, budget) {
       appendLog2(t.file, `merge step failed: ${String(errMessage2(e)).split("\n")[0]}`);
     }
   }
-}
-
-// packages/sf/src/overlap.ts
-import fs12 from "node:fs";
-var asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
-var stem = (p) => p.split("*")[0] ?? "";
-var isGlob = (p) => p.includes("*");
-function entriesOverlap(a, b) {
-  if (!isGlob(a) && !isGlob(b)) {
-    const x2 = a.replace(/\/$/, "");
-    const y2 = b.replace(/\/$/, "");
-    return x2 === y2 || x2.startsWith(`${y2}/`) || y2.startsWith(`${x2}/`);
-  }
-  const x = stem(a);
-  const y = stem(b);
-  return x.startsWith(y) || y.startsWith(x);
-}
-var firstOverlap = (as, bs) => {
-  for (const a of as) for (const b of bs) if (entriesOverlap(a, b)) return a === b ? a : `${a} ~ ${b}`;
-  return null;
-};
-function changedFiles(t, cfg) {
-  const { repo, branch, worktree } = t.fm;
-  const out = /* @__PURE__ */ new Set();
-  if (!repo || !branch || !fs12.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) return out;
-  try {
-    const mb = git(repo, "merge-base", baseBranch(repo, cfg), branch);
-    for (const f of git(repo, "diff", "--name-only", mb, branch).split("\n")) if (f) out.add(f);
-    if (worktree && fs12.existsSync(worktree)) {
-      for (const l of git(worktree, "status", "--porcelain").split("\n")) if (l.length > 3) out.add(l.slice(3).replace(/^.* -> /, ""));
-    }
-  } catch {
-  }
-  return out;
-}
-function footprint(t, cfg) {
-  return [.../* @__PURE__ */ new Set([...asList(t.fm.touches), ...changedFiles(t, cfg)])];
-}
-var gated = (t) => !t.fm.branch;
-function inflightFootprints(tasks, cfg) {
-  return tasks.filter((t) => (t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo).map((t) => ({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) }));
-}
-function blockedBy(t, inflight, cfg) {
-  if (cfg.scheduler.overlap === "off" || !t.fm.repo || !gated(t)) return null;
-  const mine = footprint(t, cfg);
-  if (!mine.length) return null;
-  for (const o of inflight) {
-    if (o.repo !== t.fm.repo || o.name === t.name) continue;
-    const on = firstOverlap(mine, o.files);
-    if (on) return { by: o.name, on };
-  }
-  return null;
 }
 
 // packages/sf/src/metrics.ts
@@ -2071,7 +2074,7 @@ function pass(cfg, dry) {
       continue;
     }
     budget.left--;
-    if (t.fm.repo) inflight.push({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) });
+    if (t.fm.repo && overlapMode(t, cfg) !== "off") inflight.push({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) });
     say(`${t.name}: ${dry ? "would start" : "starting"} builder`);
     act(() => event("builder_started", t.name, { round: Number(t.fm.rework_round) || 0, reason: t.fm.rework_reason ?? null }));
     act(() => {
@@ -2368,6 +2371,7 @@ async function main() {
   if (cmd === "status") {
     const h = lockHolder();
     console.log(h ? `dispatcher running (pid ${h.pid})` : "dispatcher not running");
+    const cfg = loadConfig2();
     for (const t of listTasks2()) {
       const w = readBuilder(t.name);
       const r = readRecord("reviewers", t.name);
@@ -2375,6 +2379,7 @@ async function main() {
       if (t.fm.status === "review") note = r && isAlive(r.pid) ? `  [reviewing, pid ${r.pid}]` : t.fm.review_verdict ? `  [review: ${t.fm.review_verdict}]` : "  [awaiting review]";
       if (t.fm.status === "review" && readRecord("resolvers", t.name)) note = "  [resolving conflicts]";
       else if (t.fm.status === "todo" && Number(t.fm.rework_round) > 0) note = `  [rework ${t.fm.rework_round}]`;
+      if (overlapMode(t, cfg) === "off" && (t.fm.overlap != null || t.project?.fm.overlap != null)) note += "  [overlap off]";
       console.log(`${String(t.fm.status).padEnd(9)} ${t.name}${t.project ? "" : "  (ad hoc)"}${note}`);
     }
     return;

@@ -14,7 +14,7 @@ import { collectResolvers } from './agents/resolver.ts';
 import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.ts';
 import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
 import { mergeApproved } from './merge.ts';
-import { inflightFootprints, footprint, blockedBy } from './overlap.ts';
+import { inflightFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
 import { activeHold, breakerFailure, hhmm } from './agents/run.ts';
 
@@ -157,7 +157,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
     if (held) { say(`${t.name}: held, overlaps ${held.by} (${held.on})`); continue; }
     if (budget.left <= 0) { say(`${t.name}: eligible, no free agent slot`); continue; }
     budget.left--;
-    if (t.fm.repo) inflight.push({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) });
+    if (t.fm.repo && overlapMode(t, cfg) !== 'off') inflight.push({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) });
     say(`${t.name}: ${dry ? 'would start' : 'starting'} builder`);
     act(() => event('builder_started', t.name, { round: Number(t.fm.rework_round) || 0, reason: t.fm.rework_reason ?? null }));
     act(() => {

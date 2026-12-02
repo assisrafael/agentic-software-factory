@@ -15,3 +15,15 @@ test('prompt requires touches on tasks editing shared files and lists them', () 
   for (const f of ['package.json', 'lockfile', 'index files', 'app shell']) assert.ok(prompt.includes(f), f);
   assert.match(prompt, /Prefer splitting the work so independent tasks own separate files/);
 });
+
+test('prompt tells the planner to write human tasks for what agents cannot do', () => {
+  const prompt: string = plannerPrompt(p, []);
+  assert.match(prompt, /Human steps: a step only a person can do/);
+  assert.match(prompt, /GitHub Pages/);
+  assert.match(prompt, /`assignee: human`/);
+  assert.match(prompt, /numbered instruction list/);
+  assert.match(prompt, /`check:` frontmatter command that exits 0/);
+  assert.match(prompt, /gh api repos\/<owner>\/<repo>\/pages/);
+  assert.match(prompt, /never give a human task a `repo`/);
+  assert.match(prompt, /Do not invent human steps/);
+});

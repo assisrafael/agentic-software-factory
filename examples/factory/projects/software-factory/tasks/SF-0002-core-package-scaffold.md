@@ -25,3 +25,9 @@ Create `packages/core/` with `package.json` (name `@software-factory/core`, priv
 ## Log
 
 - 2026-12-02 09:31 dispatcher started builder in /root/.worktrees/SF-0002-core-package-scaffold
+- 2026-12-02 09:38 assumption: root `typecheck` also runs core's tsconfig and root `test` glob also covers `packages/*/test/**/*.test.ts`
+- 2026-12-02 09:40 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/3; pnpm typecheck and pnpm test pass
+- 2026-12-02 merge of main: resolved the task file conflict by keeping main's `## Log` section and moving this branch's two log lines (misplaced under Acceptance criteria) into it, keeping `## Result`
+
+## Result
+`packages/core` scaffolded; `packages/sf` depends on it via `workspace:*`. PR: https://github.com/assisrafael/agentic-software-factory/pull/3

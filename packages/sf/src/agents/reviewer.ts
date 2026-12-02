@@ -20,6 +20,7 @@ import {
   listRecords,
   event,
   setApprovedLabel,
+  repoOf,
 } from '../lib.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
@@ -164,7 +165,7 @@ export function collectReviews(cfg: Config, say: Say, act: Act): void {
         appendLog(t.file, `review approved (round ${round + 1}), waiting for your merge`);
         // the reviewer marks the PR approved, whoever merges it later
         if (t.fm.pr && t.fm.repo) {
-          const err = setApprovedLabel(String(t.fm.repo), String(t.fm.pr), cfg.merge.pr_label, true);
+          const err = setApprovedLabel(repoOf(t) as string, String(t.fm.pr), cfg.merge.pr_label, true);
           appendLog(
             t.file,
             err
@@ -176,7 +177,7 @@ export function collectReviews(cfg: Config, say: Say, act: Act): void {
     } else if (outcome === 'blocked' || outcome === 'rework') {
       if (t.fm.pr && t.fm.repo)
         act(() => {
-          const err = setApprovedLabel(String(t.fm.repo), String(t.fm.pr), cfg.merge.pr_label, false);
+          const err = setApprovedLabel(repoOf(t) as string, String(t.fm.pr), cfg.merge.pr_label, false);
           if (err) appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`);
         });
       if (outcome === 'blocked') {
@@ -229,7 +230,7 @@ export function startReviews(cfg: Config, say: Say, act: Act, dry: boolean, budg
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
   for (const t of listTasks()) {
     if (t.fm.status !== 'review' || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
-    const repo = String(t.fm.repo);
+    const repo = repoOf(t) as string;
     const branch = String(t.fm.branch);
     if (!gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
     if (readRecord(KIND, t.name) || readRecord('resolvers', t.name)) continue;

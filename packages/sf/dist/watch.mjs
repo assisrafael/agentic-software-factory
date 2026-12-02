@@ -358,7 +358,7 @@ var init_lib = __esm({
     init_src();
     LOC = locate({ bundleDir: path4.dirname(fileURLToPath2(import.meta.url)) });
     ROOT = LOC.pluginRoot;
-    WORKSPACE = LOC.workspaceRoot;
+    WORKSPACE = LOC.workspaceRoot ?? path4.dirname(LOC.factory);
     CONTROL = LOC.factory;
     TASKS_DIR = path4.join(CONTROL, "tasks");
     PROJECTS_DIR = path4.join(CONTROL, "projects");

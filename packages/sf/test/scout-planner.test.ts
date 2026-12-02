@@ -81,8 +81,9 @@ test('isPlanning: status planning or change: planning', () => {
 test('plannerRepos / plannerAddDirs: absolute, existing repos after ROOT and CONTROL', () => {
   const exists = (f: string) => f !== '/gone';
   const p = proj({ repos: ['/a', 'relative', '/gone', '/b'] });
-  assert.deepEqual(plannerRepos(p, exists), ['/a', '/b']);
-  assert.deepEqual(plannerAddDirs(p, exists), [ROOT, CONTROL, '/a', '/b']);
+  assert.deepEqual(plannerRepos(p, exists, '/ws'), ['/a', '/ws/.repos/relative', '/b']);
+  const q = proj({ repos: ['/a', '/gone', '/b'] });
+  assert.deepEqual(plannerAddDirs(q, exists), [ROOT, CONTROL, '/a', '/b']);
   assert.deepEqual(plannerAddDirs(proj({ repos: '/single' }), exists), [ROOT, CONTROL, '/single']);
   assert.deepEqual(plannerAddDirs(proj({}), exists), [ROOT, CONTROL]);
 });

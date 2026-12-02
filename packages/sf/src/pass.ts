@@ -23,6 +23,8 @@ import {
   finish,
   event,
   markEligible,
+  repoOf,
+  repoProblem,
 } from './lib.ts';
 import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
 import { collectReviews, startReviews } from './agents/reviewer.ts';
@@ -70,7 +72,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
       if (state === 'MERGED') {
         say(`${t.name}: PR merged -> done`);
         act(() => {
-          const err = t.fm.repo ? syncBaseFromRemote(String(t.fm.repo), cfg) : null;
+          const err = t.fm.repo ? syncBaseFromRemote(repoOf(t) as string, cfg) : null;
           if (err) appendLog(t.file, `PR merged, but the local base branch could not be updated: ${err}`);
           finish(t, cfg, 'PR merged');
         });
@@ -83,7 +85,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
       }
       continue;
     }
-    const repo = t.fm.repo as string | undefined;
+    const repo = repoOf(t);
     const branch = t.fm.branch as string | undefined;
     if (!repo || !branch || !fs.existsSync(repo)) continue;
     const base = baseBranch(repo, cfg);
@@ -223,6 +225,15 @@ export function pass(cfg: Config, dry: boolean): string[] {
       say(`${t.name}: ready, but project ${t.project?.name} is ${t.project?.status}`);
       continue;
     }
+    const repoErr = repoProblem(t);
+    if (repoErr) {
+      say(`${t.name}: ${repoErr} -> blocked`);
+      act(() => {
+        setFields(t.file, { status: 'blocked', updated: ts() });
+        appendLog(t.file, repoErr);
+      });
+      continue;
+    }
     if (Number(t.fm.retry_after) > Date.now()) {
       say(
         `${t.name}: retry ${t.fm.retries} waits until ${new Date(Number(t.fm.retry_after)).toISOString().slice(11, 16)} UTC`,
@@ -267,7 +278,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
     }
     budget.left--;
     if (t.fm.repo && overlapMode(t, cfg) !== 'off')
-      inflight.push({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) });
+      inflight.push({ name: t.name, repo: repoOf(t) as string, files: footprint(t, cfg) });
     say(`${t.name}: ${dry ? 'would start' : 'starting'} builder`);
     act(() =>
       event('builder_started', t.name, { round: Number(t.fm.rework_round) || 0, reason: t.fm.rework_reason ?? null }),

@@ -5,7 +5,7 @@
 // actually changed so far. A held task starts once the task it overlaps has landed.
 
 import fs from 'node:fs';
-import { git, gitOk, baseBranch } from './lib.ts';
+import { git, gitOk, baseBranch, repoOf } from './lib.ts';
 import type { Task } from './lib.ts';
 import type { Config, Scalar } from '@software-factory/core';
 
@@ -47,7 +47,8 @@ export const firstOverlap = (as: string[], bs: string[]): string | null => {
 
 // Files the task's branch and worktree have changed so far.
 function changedFiles(t: Task, cfg: Config): Set<string> {
-  const { repo, branch, worktree } = t.fm as Record<string, string | undefined>;
+  const { branch, worktree } = t.fm as Record<string, string | undefined>;
+  const repo = repoOf(t);
   const out = new Set<string>();
   if (!repo || !branch || !fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))
     return out;
@@ -76,7 +77,7 @@ export const gated = (t: Task): boolean => !t.fm.branch;
 export function inflightFootprints(tasks: Task[], cfg: Config): Inflight[] {
   return tasks
     .filter((t) => (t.fm.status === 'doing' || t.fm.status === 'review') && t.fm.repo && overlapMode(t, cfg) !== 'off')
-    .map((t) => ({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) }));
+    .map((t) => ({ name: t.name, repo: repoOf(t) as string, files: footprint(t, cfg) }));
 }
 
 // → { by, on } when `t` overlaps an in-flight task in the same repo, else null.
@@ -85,7 +86,7 @@ export function blockedBy(t: Task, inflight: Inflight[], cfg: Config): { by: str
   const mine = footprint(t, cfg);
   if (!mine.length) return null;
   for (const o of inflight) {
-    if (o.repo !== t.fm.repo || o.name === t.name) continue;
+    if (o.repo !== repoOf(t) || o.name === t.name) continue;
     const on = firstOverlap(mine, o.files);
     if (on) return { by: o.name, on };
   }

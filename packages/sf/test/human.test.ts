@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { DEFAULTS } from '@software-factory/core';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-human-'));
+fs.mkdirSync(path.join(root, '.git'));
 const control = path.join(root, 'control');
 const tasksDir = path.join(control, 'projects/p/tasks');
 fs.mkdirSync(tasksDir, { recursive: true });
@@ -152,4 +153,16 @@ test('metrics list human tasks but leave them out of agent figures', () => {
   assert.equal(m.summary.first_pass_rate, 1);
   assert.equal(m.summary.avg_lead_ms, 5 * 6e4);
   assert.match(render(m), /P-0051-human \| P \| done \(human\)/);
+});
+
+test('a todo task whose repo is missing becomes blocked with the fix in the Log', () => {
+  write('P-0009-missing', 'status: todo\nrepo: nonexistent');
+  const out = pass(cfg(), false);
+  assert.ok(
+    out.some((l) => l.startsWith('P-0009-missing') && l.includes('-> blocked') && l.includes('nonexistent')),
+    out.join('\n'),
+  );
+  assert.equal(status('P-0009-missing'), 'blocked');
+  assert.match(fs.readFileSync(path.join(tasksDir, 'P-0009-missing.md'), 'utf8'), /\.repos\/nonexistent.*clone/);
+  fs.rmSync(path.join(tasksDir, 'P-0009-missing.md'));
 });

@@ -17,6 +17,7 @@ import {
   listRecords,
   event,
   listTasks,
+  repoOf,
 } from '../lib.ts';
 import type { AgentRecord, Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
@@ -53,7 +54,7 @@ export const scoutsReady = (): boolean =>
 function scoutPrompt(task: Task): string {
   return [
     'You are a scout for the software factory task pool. Your only job is to predict which files a task will edit.',
-    `Read the task file ${task.file}. The repository is your working directory (${String(task.fm.repo)}).`,
+    `Read the task file ${task.file}. The repository is your working directory (${String(repoOf(task))}).`,
     'Look at the repository (list files, read the relevant ones) and work out which files the implementation will most likely create or modify, including its tests and styles.',
     '',
     'Rules:',
@@ -72,7 +73,7 @@ export function startScout(task: Task, cfg: Config): void {
   spawnClaude({
     kind: KIND,
     name: task.name,
-    cwd: String(task.fm.repo),
+    cwd: String(repoOf(task)),
     cfg,
     model: cfg.scheduler.scout_model ?? cfg.reviewer.model ?? cfg.workers.model,
     effort: cfg.scheduler.scout_effort ?? 'low',

@@ -7,8 +7,8 @@ import type { DispatcherView } from '../types'
 // packages/sf/src/view.mjs (run with node), the same module the terminal dashboard uses; this
 // file only draws. The session runs in the monorepo root or inside a factory folder (examples/factory).
 const PANE = 'dispatcher-status'
-const VIEWS = ['packages/sf/src/view.mjs', '../../packages/sf/src/view.mjs']
-let VIEW = VIEWS[0]
+const VIEWS = ['packages/sf/src/view.mjs', '../../packages/sf/src/view.mjs'] as const
+let VIEW: string = VIEWS[0]
 // The first candidate that exists from the session's folder; VIEWS[0] when none does.
 async function findView($: EngineInterface) {
   for (const v of VIEWS) if (await $.fs.exists(v)) return (VIEW = v)
@@ -27,7 +27,7 @@ const empty: DispatcherView = {
 }
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'dispatcher-status', key: 'view' } as const, empty, { shape: 'view-5' })
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-5' })
 
 const COLOR: Record<string, string> = { doing: 'cyan', review: 'yellow', blocked: 'red', done: 'green', todo: 'gray', cancelled: 'gray' }
 const ICON: Record<string, string> = { doing: '●', review: '◐', blocked: '✗', done: '✓', todo: '○', cancelled: '–' }

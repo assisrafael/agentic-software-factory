@@ -4,8 +4,7 @@ A monorepo for an agentic software factory: a pool of tasks and projects written
 
 | Path | What it is |
 |---|---|
-| `packages/sf/` | The factory's definition: rules (`README.md`, `CLAUDE.md`), `config.example.yml`, and the dispatcher with its agents (scout, builder, reviewer, resolver, planner). The future plugin. |
-| `packages/sf-mod/` | The sidebar mod (`dispatcher-status`) that shows the dispatcher, projects, tasks and plan usage. |
+| `packages/sf/` | The factory's definition: rules (`README.md`, `CLAUDE.md`), `config.example.yml`, the dispatcher with its agents (scout, builder, reviewer, resolver, planner), the skills and the sidebar mod. The `sf` Claude plugin. |
 | `examples/factory/` | The sample factory: `config.yml`, `projects/`, `tasks/`, and `.dispatcher/` (runtime state, gitignored). Includes the `software-factory` project that builds this repo. |
 | `packages/sf/skills/` | The `sf` plugin's skills: `/sf:start-dispatcher`, `/sf:plan-project`, `/sf:add-task`. |
 | `.repos/` | Repos the factory builds (cloned or moved here), gitignored. |

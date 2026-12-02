@@ -57,6 +57,6 @@ export type DispatcherView = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'dispatcher-status': { view: Shaped<DispatcherView> }
+    sf: { view: Shaped<DispatcherView> }
   }
 }

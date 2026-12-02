@@ -73,3 +73,30 @@ test('buildView on a fixture factory', () => {
   assert.equal(v.totals, 'total 5t · 2k in / 300 out · 1m work');
   assert.ok(!/[\x00-\x1f\x7f]/.test(JSON.stringify(v.rows)));
 });
+
+const project = (name: string, id: string, status: string, tasks: string[]) => {
+  fs.mkdirSync(path.join(control, 'projects', name, 'tasks'), { recursive: true });
+  fs.writeFileSync(
+    path.join(control, 'projects', name, 'project.md'),
+    `---\nid: ${id}\nstatus: ${status}\npriority: medium\n---\n\n# ${name}\n`,
+  );
+  tasks.forEach((s, i) =>
+    fs.writeFileSync(
+      path.join(control, 'projects', name, 'tasks', `${id}-000${i + 1}-t.md`),
+      `---\nstatus: ${s}\n---\n\n# t\n`,
+    ),
+  );
+};
+
+test('only an active project with every task done is flagged as complete', () => {
+  project('fin', 'FIN', 'active', ['done', 'done', 'cancelled']);
+  project('todo-one', 'TOD', 'active', ['done', 'todo']);
+  project('doing-one', 'DOI', 'active', ['done', 'doing']);
+  project('review-one', 'REV', 'active', ['done', 'review']);
+  project('blocked-one', 'BLK', 'active', ['done', 'blocked']);
+  project('paused-one', 'PAU', 'paused', ['done']);
+  project('draft-one', 'DRA', 'draft', ['done']);
+  project('empty', 'EMP', 'active', []);
+  const done = buildView(Date.now()).attention.filter((a: string) => a.includes('complete:'));
+  assert.deepEqual(done, ['fin complete: close it with /sf:project:done FIN']);
+});

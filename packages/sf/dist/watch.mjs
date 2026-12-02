@@ -281,12 +281,28 @@ var init_tasks = __esm({
   }
 });
 
+// packages/core/src/repos/resolve.ts
+var init_resolve = __esm({
+  "packages/core/src/repos/resolve.ts"() {
+    "use strict";
+  }
+});
+
+// packages/core/src/repos/index.ts
+var init_repos = __esm({
+  "packages/core/src/repos/index.ts"() {
+    "use strict";
+    init_resolve();
+  }
+});
+
 // packages/core/src/index.ts
 var init_src = __esm({
   "packages/core/src/index.ts"() {
     "use strict";
     init_config();
     init_tasks();
+    init_repos();
   }
 });
 
@@ -620,6 +636,10 @@ function buildView(now = Date.now()) {
   })).sort(
     (a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name)
   );
+  for (const p of projects) {
+    if (p.status === "active" && p.counts.total > 0 && p.counts.done === p.counts.total)
+      attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
+  }
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length)
     projects.push({

@@ -6,7 +6,18 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import type { Config } from '@software-factory/core';
 import type { Act, Say, Task } from './lib.ts';
-import { ts, listTasks, runnable, setFields, appendLog, setApprovedLabel, event, readRecord, isAlive } from './lib.ts';
+import {
+  ts,
+  listTasks,
+  runnable,
+  setFields,
+  appendLog,
+  setApprovedLabel,
+  event,
+  readRecord,
+  isAlive,
+  git,
+} from './lib.ts';
 
 const num = (v: unknown): number => Number(v) || 0;
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -14,6 +25,7 @@ const errMessage = (e: unknown): string => (e instanceof Error ? e.message : Str
 type Author = { login?: string; is_bot?: boolean; type?: string } | null | undefined;
 export type PrReview = { id?: string | number; author?: Author; body?: string; state?: string; submittedAt?: string };
 export type PrInline = {
+  id?: number;
   user?: Author;
   body?: string;
   path?: string;
@@ -28,10 +40,15 @@ export type Feedback = {
     author: string;
     state: string;
     body: string;
-    inline: { author: string; path: string; line: string; body: string }[];
+    inline: { id: string; author: string; path: string; line: string; body: string }[];
   }[];
   count: number;
 };
+
+// Every reply the factory posts on a PR carries this marker, so the feedback pass never reads its own words as feedback
+// (the factory often acts as the person's own account).
+export const MARKER = '<!-- sf-factory -->';
+const marked = (s: unknown): boolean => String(s ?? '').includes(MARKER);
 
 const login = (a: Author): string => String(a?.login ?? '');
 const isBot = (a: Author): boolean =>
@@ -42,24 +59,25 @@ const after = (when: string | undefined, since: string): boolean => {
   return Number.isFinite(t) && (!Number.isFinite(s) || t > s);
 };
 
-// What counts, as pure data: reviews and inline comments written by a person (not `self`, not a bot) after `since`.
+// What counts, as pure data: reviews and inline comments written by a person (not a bot; the account the factory acts as is NOT excluded, since in a single-user setup it is the person's own) after `since`.
 // CHANGES_REQUESTED always counts; COMMENTED counts with text or inline comments; APPROVED, DISMISSED, PENDING never do.
-export function selectFeedback(reviews: PrReview[], inline: PrInline[], since: string, self = ''): Feedback | null {
+export function selectFeedback(reviews: PrReview[], inline: PrInline[], since: string): Feedback | null {
   const out: Feedback['reviews'] = [];
   let latest = '';
   for (const r of reviews) {
     const who = login(r.author);
-    if (!who || who === self || isBot(r.author) || !after(r.submittedAt, since)) continue;
+    if (!who || isBot(r.author) || marked(r.body) || !after(r.submittedAt, since)) continue;
     const state = String(r.state ?? '');
     const mine = inline
       .filter(
         (c) =>
           String(c.pull_request_review_id ?? '') === String(r.id ?? '') &&
-          login(c.user) !== self &&
           !isBot(c.user) &&
+          !marked(c.body) &&
           String(c.body ?? '').trim(),
       )
       .map((c) => ({
+        id: String(c.id ?? ''),
         author: login(c.user),
         path: String(c.path ?? ''),
         line: String(c.line ?? c.original_line ?? ''),
@@ -114,23 +132,6 @@ export function appendReview(file: string, entry: string): void {
 const gh = (repo: string, ...a: string[]): string =>
   execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
-// Cached for the process, not per repo: the factory uses one account.
-let selfLogin: string | null | undefined;
-// The account the factory pushes and labels with; its own reviews and comments are not feedback. '' if unknown.
-function factoryLogin(repo: string): string {
-  if (selfLogin !== undefined && selfLogin !== null) return selfLogin;
-  try {
-    selfLogin = gh(repo, 'api', 'user', '--jq', '.login').trim();
-  } catch {
-    selfLogin = null;
-    return '';
-  }
-  return selfLogin;
-}
-export const resetFeedbackCache = (): void => {
-  selfLogin = undefined;
-};
-
 // `--paginate --slurp` wraps the pages in one outer array; flatten it into a single list.
 const pages = (out: string): any[] => {
   const v = JSON.parse(out);
@@ -157,6 +158,166 @@ const live = (t: Task): boolean =>
     return !!r && isAlive(r.pid);
   });
 
+const prNumber = (pr: string): string => String(pr).replace(/^.*\//, '');
+const threadsOf = (t: Task): string[] =>
+  (Array.isArray(t.fm.feedback_threads) ? t.fm.feedback_threads.map(String) : []).filter(Boolean);
+
+// Tell the person their comment was taken in: a reply on each inline thread (and one PR comment for review-level text).
+// A failure is logged and never blocks the task. Returns the ids of the threads' root comments.
+function replyTaken(t: Task, repo: string, pr: string, fb: Feedback, text: string): string[] {
+  const n = prNumber(pr);
+  const ids: string[] = [];
+  const fail = (e: unknown): void => appendLog(t.file, `could not reply on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+  for (const r of fb.reviews) {
+    for (const c of r.inline) {
+      if (!c.id) continue;
+      ids.push(c.id);
+      try {
+        gh(
+          repo,
+          'api',
+          '-X',
+          'POST',
+          `repos/{owner}/{repo}/pulls/${n}/comments/${c.id}/replies`,
+          '-f',
+          `body=${text}\n\n${MARKER}`,
+        );
+      } catch (e) {
+        fail(e);
+      }
+    }
+  }
+  if (fb.reviews.some((r) => r.body)) {
+    try {
+      gh(repo, 'pr', 'comment', n, '--body', `${text}\n\n${MARKER}`);
+    } catch (e) {
+      fail(e);
+    }
+  }
+  return ids;
+}
+
+// The builder's per-comment notes in `## Result`: `- <file>:<line> fixed: <what changed>` or `- <file>:<line> not done: <why>`.
+export function resultNotes(text: string): { path: string; line: string; fixed: boolean; note: string }[] {
+  const idx = text.search(/^## Result[ \t]*$/m);
+  if (idx === -1) return [];
+  const rest = text.slice(idx + 1);
+  const m = rest.search(/\n## /);
+  const body = m === -1 ? rest : rest.slice(0, m);
+  const out: { path: string; line: string; fixed: boolean; note: string }[] = [];
+  for (const l of body.split('\n')) {
+    const x = l.match(/^\s*[-*]\s+`?([^\s`:]+)(?::(\d+))?`?:?\s+(fixed|not done)\b\s*[:\-]?\s*(.*)$/i);
+    if (x) out.push({ path: x[1]!, line: x[2] ?? '', fixed: x[3]!.toLowerCase() === 'fixed', note: x[4]!.trim() });
+  }
+  return out;
+}
+
+// After the reworked tip is approved: answer each thread with what changed and resolve the ones the builder fixed.
+// A thread the builder did not report on, or did not fix, gets a reply and stays open.
+function closeThreads(say: Say, act: Act): void {
+  for (const t of listTasks()) {
+    const ids = threadsOf(t);
+    const repo = t.fm.repo as string | undefined;
+    const pr = t.fm.pr as string | undefined;
+    if (
+      !ids.length ||
+      t.fm.status !== 'review' ||
+      t.fm.review_verdict !== 'approved' ||
+      !runnable(t) ||
+      !repo ||
+      !pr ||
+      !t.fm.branch ||
+      live(t)
+    )
+      continue;
+    let tip = '';
+    try {
+      tip = git(repo, 'rev-parse', String(t.fm.branch));
+    } catch {
+      continue;
+    }
+    if (t.fm.reviewed_sha !== tip) continue;
+    if (act.dry) {
+      say(`${t.name}: would answer and resolve ${ids.length} thread(s) on PR ${pr}`);
+      continue;
+    }
+    act(() => {
+      const n = prNumber(pr);
+      const notes = resultNotes(fs.readFileSync(t.file, 'utf8'));
+      let nodes: { id: string; resolved: boolean; first: string }[] = [];
+      let paths = new Map<string, { path: string; line: string }>();
+      try {
+        paths = new Map(
+          pages(gh(repo, 'api', `repos/{owner}/{repo}/pulls/${n}/comments`, '--paginate', '--slurp')).map((c) => [
+            String(c.id),
+            { path: String(c.path ?? ''), line: String(c.line ?? c.original_line ?? '') },
+          ]),
+        );
+        const nwo = gh(repo, 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner').trim().split('/');
+        const q =
+          'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{databaseId}}}}}}}';
+        const res = JSON.parse(
+          gh(repo, 'api', 'graphql', '-f', `query=${q}`, '-f', `o=${nwo[0]}`, '-f', `r=${nwo[1]}`, '-F', `n=${n}`),
+        );
+        nodes = (res.data?.repository?.pullRequest?.reviewThreads?.nodes ?? []).map((x: any) => ({
+          id: String(x.id),
+          resolved: !!x.isResolved,
+          first: String(x.comments?.nodes?.[0]?.databaseId ?? ''),
+        }));
+      } catch (e) {
+        appendLog(t.file, `could not read the review threads of PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+      }
+      const sha = tip.slice(0, 7);
+      let resolved = 0;
+      for (const id of ids) {
+        const where = paths.get(id);
+        const note = where
+          ? notes.find((x) => x.path === where.path && (!x.line || !where.line || x.line === where.line))
+          : undefined;
+        const text = note
+          ? note.fixed
+            ? `Addressed in ${sha}${note.note ? `: ${note.note}` : '.'}`
+            : `Not changed${note.note ? `: ${note.note}` : '.'} Leaving this thread open for you.`
+          : `Reworked in ${sha} and the new tip is approved; the builder left no note for this comment, so I leave the thread open for you.`;
+        try {
+          gh(
+            repo,
+            'api',
+            '-X',
+            'POST',
+            `repos/{owner}/{repo}/pulls/${n}/comments/${id}/replies`,
+            '-f',
+            `body=${text}\n\n${MARKER}`,
+          );
+        } catch (e) {
+          appendLog(t.file, `could not reply on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+          continue;
+        }
+        const node = nodes.find((x) => x.first === id);
+        if (note?.fixed && node && !node.resolved) {
+          try {
+            gh(
+              repo,
+              'api',
+              'graphql',
+              '-f',
+              'query=mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}',
+              '-f',
+              `t=${node.id}`,
+            );
+            resolved++;
+          } catch (e) {
+            appendLog(t.file, `could not resolve a thread on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+          }
+        }
+      }
+      setFields(t.file, { feedback_threads: [], updated: ts() });
+      appendLog(t.file, `answered ${ids.length} review thread(s) on PR ${pr}, resolved ${resolved}`);
+      say(`${t.name}: answered ${ids.length} thread(s) on PR ${pr}, resolved ${resolved}`);
+    });
+  }
+}
+
 // Runs each cycle after the conflict pass. Returns the names of the tasks it sent back or blocked.
 export function collectFeedback(cfg: Config, say: Say, act: Act): Set<string> {
   const handled = new Set<string>();
@@ -165,7 +326,7 @@ export function collectFeedback(cfg: Config, say: Say, act: Act): Set<string> {
     const pr = t.fm.pr as string | undefined;
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !pr || !fs.existsSync(repo)) continue;
     if (live(t)) continue;
-    let data: ReturnType<typeof readPr>;
+    let data;
     try {
       data = readPr(repo, String(pr));
     } catch (e) {
@@ -173,7 +334,7 @@ export function collectFeedback(cfg: Config, say: Say, act: Act): Set<string> {
       continue;
     }
     const since = String(t.fm.feedback_at || data.createdAt || '');
-    const fb = selectFeedback(data.reviews, data.inline, since, factoryLogin(repo));
+    const fb = selectFeedback(data.reviews, data.inline, since);
     if (!fb) continue;
     handled.add(t.name);
     const round = num(t.fm.rework_round);
@@ -186,6 +347,16 @@ export function collectFeedback(cfg: Config, say: Say, act: Act): Set<string> {
     }
     act(() => {
       appendReview(t.file, feedbackEntry(fb, round + 1, String(pr)));
+      const taken = replyTaken(
+        t,
+        repo,
+        String(pr),
+        fb,
+        round >= limit
+          ? 'Taken in, but the rework limit is reached, so a person has to look at this.'
+          : `Taken in: rework round ${round + 1} is queued; I will reply here when it is done.`,
+      );
+      const threads = [...new Set([...threadsOf(t), ...taken])];
       const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
       if (err) appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
       if (round >= limit) {
@@ -194,6 +365,7 @@ export function collectFeedback(cfg: Config, say: Say, act: Act): Set<string> {
           status: 'blocked',
           review_verdict: 'changes_requested',
           feedback_at: fb.at,
+          feedback_threads: threads,
           updated: ts(),
         });
         appendLog(
@@ -210,6 +382,7 @@ export function collectFeedback(cfg: Config, say: Say, act: Act): Set<string> {
         rework_round: round + 1,
         rework_reason: 'human',
         feedback_at: fb.at,
+        feedback_threads: threads,
         updated: ts(),
       });
       appendLog(
@@ -218,5 +391,6 @@ export function collectFeedback(cfg: Config, say: Say, act: Act): Set<string> {
       );
     });
   }
+  closeThreads(say, act);
   return handled;
 }

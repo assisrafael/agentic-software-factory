@@ -258,6 +258,18 @@ var readRecord = (kind, name) => {
     return null;
   }
 };
+var listRecords = (kind) => {
+  try {
+    return fs3.readdirSync(path2.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+  } catch {
+    return [];
+  }
+};
+var AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
+var liveAgentCounts = () => Object.fromEntries(AGENT_KINDS.map((k) => [k, listRecords(k).filter((name) => {
+  const r = readRecord(k, name);
+  return r && isAlive(r.pid);
+}).length]));
 
 // packages/sf/src/overlap.ts
 var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
@@ -310,6 +322,12 @@ var STOP = path4.join(STATE, "stop");
 var LOG = path4.join(STATE, "dispatcher.log");
 var clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
 var short = (n) => (/^\d+/.exec(n) || [n])[0];
+var KIND = { builders: "builder", reviewers: "reviewer", scouts: "scout", resolvers: "resolver", planners: "planner" };
+var agentsLine = (v) => {
+  const a = v.agents ?? { total: 0 };
+  const parts = Object.entries(KIND).filter(([k]) => a[k] > 0).map(([k, w]) => `${a[k]} ${w}${a[k] > 1 ? "s" : ""}`);
+  return [`agents ${a.total}/${v.maxAgents}`, ...parts].join(" \xB7 ");
+};
 var age = (s) => s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}m`;
 var kf = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`;
 var fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
@@ -380,6 +398,7 @@ function buildView(now = Date.now()) {
   const running = heartbeatAge >= 0 && heartbeatAge <= 60;
   const paused = cfg.dispatcher.paused === true;
   const { by, total } = metricsByTask();
+  const agentCounts = liveAgentCounts();
   const tasks = listTasks2();
   let prStates = {};
   try {
@@ -480,6 +499,7 @@ function buildView(now = Date.now()) {
     maxAgents: String(cfg.dispatcher.max_parallel_workers ?? "?"),
     builders: n("doing"),
     reviewers: reviewing,
+    agents: { ...agentCounts, total: Object.values(agentCounts).reduce((a, b) => a + b, 0) },
     counts: { total: rows.length - n("cancelled"), cancelled: n("cancelled"), doing: n("doing"), review: n("review"), blocked: n("blocked"), todo: n("todo"), done: n("done") },
     doneSeconds: rows.filter((r) => r.status === "done").reduce((a, r) => a + r.workSeconds, 0),
     projects,
@@ -533,6 +553,7 @@ if (process.argv[1] === fileURLToPath2(import.meta.url)) {
 }
 export {
   age,
+  agentsLine,
   buildView,
   fit,
   kf,

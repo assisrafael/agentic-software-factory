@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ROOT, CONFIG_FILE, STATE, BEAT, listProjects, PRIORITIES, listTasks, depRefs, resolveDep, readRecord, isAlive, loadConfig } from './lib.ts';
+import { ROOT, CONFIG_FILE, STATE, BEAT, listProjects, PRIORITIES, listTasks, depRefs, resolveDep, readRecord, isAlive, loadConfig, liveAgentCounts } from './lib.ts';
 import { overlapMode } from './overlap.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 
@@ -20,6 +20,13 @@ const LOG = path.join(STATE, 'dispatcher.log');
 const clean = (s) => String(s ?? '').replace(/[\x00-\x1f\x7f]/g, '');
 const short = (n) => (/^\d+/.exec(n) || [n])[0];
 
+// 'agents 2/3 · 1 builder · 1 resolver': running agent processes of every kind against the slot limit.
+const KIND = { builders: 'builder', reviewers: 'reviewer', scouts: 'scout', resolvers: 'resolver', planners: 'planner' };
+export const agentsLine = (v) => {
+  const a = v.agents ?? { total: 0 };
+  const parts = Object.entries(KIND).filter(([k]) => a[k] > 0).map(([k, w]) => `${a[k]} ${w}${a[k] > 1 ? 's' : ''}`);
+  return [`agents ${a.total}/${v.maxAgents}`, ...parts].join(' · ');
+};
 export const age = (s) => (s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`);
 export const kf = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`);
 export const fit = (t, w) => (t.length > w ? `${t.slice(0, Math.max(1, w - 1))}…` : t);
@@ -78,6 +85,7 @@ export function buildView(now = Date.now()) {
   const running = heartbeatAge >= 0 && heartbeatAge <= 60;
   const paused = cfg.dispatcher.paused === true;
   const { by, total } = metricsByTask();
+  const agentCounts = liveAgentCounts();
 
   const tasks = listTasks();
   let prStates = {}; try { prStates = JSON.parse(readText(path.join(STATE, 'pr-state.json'))); } catch { /* none yet */ }
@@ -158,7 +166,7 @@ export function buildView(now = Date.now()) {
   const reviewing = rows.filter((r) => r.status === 'review' && r.verdict === 'pending').length;
   return {
     at: now, running, paused, heartbeatAge, maxAgents: String(cfg.dispatcher.max_parallel_workers ?? '?'),
-    builders: n('doing'), reviewers: reviewing,
+    builders: n('doing'), reviewers: reviewing, agents: { ...agentCounts, total: Object.values(agentCounts).reduce((a, b) => a + b, 0) },
     counts: { total: rows.length - n('cancelled'), cancelled: n('cancelled'), doing: n('doing'), review: n('review'), blocked: n('blocked'), todo: n('todo'), done: n('done') },
     doneSeconds: rows.filter((r) => r.status === 'done').reduce((a, r) => a + r.workSeconds, 0),
     projects, rows, attention, notes, logTail,

@@ -428,10 +428,11 @@ var listRecords = (kind) => {
   }
 };
 var AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
-var liveAgents = () => AGENT_KINDS.reduce((n, k) => n + listRecords(k).filter((name) => {
+var liveAgentCounts = () => Object.fromEntries(AGENT_KINDS.map((k) => [k, listRecords(k).filter((name) => {
   const r = readRecord(k, name);
   return r && isAlive(r.pid);
-}).length, 0);
+}).length]));
+var liveAgents = () => Object.values(liveAgentCounts()).reduce((a, b) => a + b, 0);
 var agentBudget = (cfg) => ({ left: Math.max(0, cfg.dispatcher.max_parallel_workers - liveAgents()) });
 function migrateState() {
   const old = path2.join(STATE, "workers");

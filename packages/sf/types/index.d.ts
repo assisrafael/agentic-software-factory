@@ -44,6 +44,8 @@ export type DispatcherView = {
   maxAgents: string
   builders: number
   reviewers: number
+  /** running agent processes per kind, and in all (the slots in use) */
+  agents: { total: number; builders: number; reviewers: number; scouts: number; resolvers: number; planners: number }
   counts: { total: number; doing: number; review: number; blocked: number; todo: number; done: number; cancelled: number }
   doneSeconds: number
   projects: ViewProject[]

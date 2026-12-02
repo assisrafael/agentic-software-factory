@@ -16,3 +16,8 @@ Create `packages/core/` with `package.json` (name `@software-factory/core`, priv
 ## Acceptance criteria
 - `pnpm install` links the workspace package; `pnpm typecheck` and `pnpm test` pass.
 - `packages/sf/package.json` lists the dependency as `workspace:*`.
+- 2026-12-02 09:38 assumption: root `typecheck` also runs core's tsconfig and root `test` glob also covers `packages/*/test/**/*.test.ts`
+- 2026-12-02 09:40 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/3; pnpm typecheck and pnpm test pass
+
+## Result
+`packages/core` scaffolded; `packages/sf` depends on it via `workspace:*`. PR: https://github.com/assisrafael/agentic-software-factory/pull/3

@@ -6,14 +6,24 @@ import path from 'node:path';
 
 const control = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-view-'));
 process.env.FACTORY_CONTROL = control;
-const write = (rel: string, text: string) => { const f = path.join(control, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+const write = (rel: string, text: string) => {
+  const f = path.join(control, rel);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, text);
+};
 
 write('config.yml', 'dispatcher:\n  paused: false\n  max_parallel_workers: 3\n');
 write('projects/demo/project.md', '---\nid: DEMO\nstatus: active\npriority: high\n---\n\n# Demo\n');
-write('projects/demo/tasks/DEMO-0001-first.md', '---\nstatus: done\n---\n\n# First\n\n## Log\n- 2026-01-01 10:00 done\n');
+write(
+  'projects/demo/tasks/DEMO-0001-first.md',
+  '---\nstatus: done\n---\n\n# First\n\n## Log\n- 2026-01-01 10:00 done\n',
+);
 write('projects/demo/tasks/DEMO-0002-second.md', '---\nstatus: todo\ndepends_on: [DEMO-0001]\n---\n\n# Second\n');
 write('projects/demo/tasks/DEMO-0003-third.md', '---\nstatus: todo\ndepends_on: [DEMO-0009]\n---\n\n# Third\n');
-write('projects/demo/tasks/DEMO-0004-fourth.md', '---\nstatus: blocked\n---\n\n# Fourth\n\n## Log\n- 2026-01-01 10:00 bad\u001b[31m thing\n');
+write(
+  'projects/demo/tasks/DEMO-0004-fourth.md',
+  '---\nstatus: blocked\n---\n\n# Fourth\n\n## Log\n- 2026-01-01 10:00 bad\u001b[31m thing\n',
+);
 write('tasks/ADHOC-1.md', '---\nstatus: review\nreview_verdict: approved\nmerge: manual\n---\n\n# Adhoc\n');
 write('.dispatcher/metrics.tsv', 'DEMO-0001-first\tdone\t60000\t0\t5\t2000\t300\n');
 
@@ -26,9 +36,14 @@ test('clean strips control characters', () => {
 });
 
 test('formatting helpers', () => {
-  assert.equal(age(5), '5s'); assert.equal(age(120), '2m'); assert.equal(age(3700), '1h01m');
-  assert.equal(kf(999), '999'); assert.equal(kf(1500), '2k'); assert.equal(kf(2_500_000), '2.5M');
-  assert.equal(fit('abcdef', 4), 'abc…'); assert.equal(fit('abc', 4), 'abc');
+  assert.equal(age(5), '5s');
+  assert.equal(age(120), '2m');
+  assert.equal(age(3700), '1h01m');
+  assert.equal(kf(999), '999');
+  assert.equal(kf(1500), '2k');
+  assert.equal(kf(2_500_000), '2.5M');
+  assert.equal(fit('abcdef', 4), 'abc…');
+  assert.equal(fit('abc', 4), 'abc');
 });
 
 test('buildView on a fixture factory', () => {
@@ -45,7 +60,13 @@ test('buildView on a fixture factory', () => {
   assert.equal(by['DEMO-0004-fourth']?.info, '! bad[31m thing');
   assert.equal(by['ADHOC-1']?.info.startsWith('approved · held for you'), true);
   assert.equal(by['ADHOC-1']?.project, '');
-  assert.deepEqual(v.projects.map((p) => [p.id, p.name, p.counts.total]), [['DEMO', 'demo', 4], ['', 'ad hoc', 1]]);
+  assert.deepEqual(
+    v.projects.map((p) => [p.id, p.name, p.counts.total]),
+    [
+      ['DEMO', 'demo', 4],
+      ['', 'ad hoc', 1],
+    ],
+  );
   assert.ok(v.attention.some((a) => a.startsWith('DEMO-0004-fourth blocked:')));
   assert.ok(v.attention.some((a) => a.includes('ADHOC-1 approved, held for you')));
   assert.ok(v.attention.includes('dispatcher is not running, work is waiting'));

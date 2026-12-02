@@ -11,7 +11,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ROOT, CONFIG_FILE, STATE, BEAT, listProjects, PRIORITIES, listTasks, depRefs, resolveDep, readRecord, isAlive, loadConfig, liveAgentCounts } from './lib.ts';
+import {
+  ROOT,
+  CONFIG_FILE,
+  STATE,
+  BEAT,
+  listProjects,
+  PRIORITIES,
+  listTasks,
+  depRefs,
+  resolveDep,
+  readRecord,
+  isAlive,
+  loadConfig,
+  liveAgentCounts,
+} from './lib.ts';
 import type { Task } from './lib.ts';
 import type { Config, Priority } from '@software-factory/core';
 import { overlapMode } from './overlap.ts';
@@ -23,23 +37,59 @@ export const clean = (s: unknown): string => String(s ?? '').replace(/[\x00-\x1f
 const short = (n: string) => (/^\d+/.exec(n) || [n])[0];
 
 // 'agents 2/3 · 1 builder · 1 resolver': running agent processes of every kind against the slot limit.
-const KIND: Record<string, string> = { builders: 'builder', reviewers: 'reviewer', scouts: 'scout', resolvers: 'resolver', planners: 'planner' };
+const KIND: Record<string, string> = {
+  builders: 'builder',
+  reviewers: 'reviewer',
+  scouts: 'scout',
+  resolvers: 'resolver',
+  planners: 'planner',
+};
 export const agentsLine = (v: { agents?: Record<string, number>; maxAgents: string }): string => {
   const a: Record<string, number> = v.agents ?? { total: 0 };
-  const parts = Object.entries(KIND).filter(([k]) => (a[k] ?? 0) > 0).map(([k, w]) => `${a[k]} ${w}${(a[k] ?? 0) > 1 ? 's' : ''}`);
+  const parts = Object.entries(KIND)
+    .filter(([k]) => (a[k] ?? 0) > 0)
+    .map(([k, w]) => `${a[k]} ${w}${(a[k] ?? 0) > 1 ? 's' : ''}`);
   return [`agents ${a.total}/${v.maxAgents}`, ...parts].join(' · ');
 };
-export const age = (s: number): string => (s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`);
-export const kf = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`);
+export const age = (s: number): string =>
+  s < 60
+    ? `${Math.floor(s)}s`
+    : s < 3600
+      ? `${Math.floor(s / 60)}m`
+      : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
+export const kf = (n: number): string =>
+  n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`;
 export const fit = (t: string, w: number): string => (t.length > w ? `${t.slice(0, Math.max(1, w - 1))}…` : t);
 
-const readText = (f: string): string => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+const readText = (f: string): string => {
+  try {
+    return fs.readFileSync(f, 'utf8');
+  } catch {
+    return '';
+  }
+};
 
 interface Row {
-  name: string; project: string; status: string; rank: number; conflict: string; verdict: string; merge: string; overlap: string;
-  unmet: string; last: string; info: string; stats: string; workSeconds: number;
+  name: string;
+  project: string;
+  status: string;
+  rank: number;
+  conflict: string;
+  verdict: string;
+  merge: string;
+  overlap: string;
+  unmet: string;
+  last: string;
+  info: string;
+  stats: string;
+  workSeconds: number;
 }
-interface Metric { work: number; turns: number; in: number; out: number }
+interface Metric {
+  work: number;
+  turns: number;
+  in: number;
+  out: number;
+}
 
 function metricsByTask() {
   // name, status, work_ms, review_ms, turns, tokens_in, tokens_out, ... (metrics.ts renderTsv)
@@ -50,7 +100,10 @@ function metricsByTask() {
     if (f.length < 7) continue;
     const m = { work: Number(f[2]) + Number(f[3]), turns: Number(f[4]), in: Number(f[5]), out: Number(f[6]) };
     by.set(clean(f[0]), m);
-    total.work += m.work; total.turns += m.turns; total.in += m.in; total.out += m.out;
+    total.work += m.work;
+    total.turns += m.turns;
+    total.in += m.in;
+    total.out += m.out;
   }
   return { by, total };
 }
@@ -66,8 +119,12 @@ function planningFor(name: string, now: number): string {
 const mergeMode = (t: Task, cfg: Config): string => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
 
 function describe(t: Task, now: number, mtime: number, cfg: Config): string | null {
-  const fm = t.fm; const a = age((now - mtime) / 1000);
-  const started = (kind: string): number | null => { const r = readRecord(kind, t.name); return r && r.started ? Math.floor((now - r.started) / 1000) : null; };
+  const fm = t.fm;
+  const a = age((now - mtime) / 1000);
+  const started = (kind: string): number | null => {
+    const r = readRecord(kind, t.name);
+    return r && r.started ? Math.floor((now - r.started) / 1000) : null;
+  };
   switch (fm.status) {
     case 'doing': {
       const run = started('builders') ?? started('workers');
@@ -76,13 +133,22 @@ function describe(t: Task, now: number, mtime: number, cfg: Config): string | nu
     }
     case 'review':
       switch (fm.review_verdict) {
-        case 'pending': { const run = started('reviewers'); return run != null ? `reviewing ${age(run)}` : 'reviewing'; }
-        case 'approved': return mergeMode(t, cfg) !== 'auto' ? `approved · held for you · ${a}` : `approved · merging · ${a}`;
-        case 'sent_back': case 'changes_requested': return `rework queued · ${a}`;
-        case 'failed': return `review failed · ${a}`;
-        default: return `awaiting review · ${a}`;
+        case 'pending': {
+          const run = started('reviewers');
+          return run != null ? `reviewing ${age(run)}` : 'reviewing';
+        }
+        case 'approved':
+          return mergeMode(t, cfg) !== 'auto' ? `approved · held for you · ${a}` : `approved · merging · ${a}`;
+        case 'sent_back':
+        case 'changes_requested':
+          return `rework queued · ${a}`;
+        case 'failed':
+          return `review failed · ${a}`;
+        default:
+          return `awaiting review · ${a}`;
       }
-    default: return null;
+    default:
+      return null;
   }
 }
 
@@ -96,89 +162,191 @@ export function buildView(now = Date.now()) {
   const agentCounts = liveAgentCounts();
 
   const tasks = listTasks();
-  let prStates: Record<string, { state?: string; sha?: string; at: number }> = {}; try { prStates = JSON.parse(readText(path.join(STATE, 'pr-state.json'))); } catch { /* none yet */ }
+  let prStates: Record<string, { state?: string; sha?: string; at: number }> = {};
+  try {
+    prStates = JSON.parse(readText(path.join(STATE, 'pr-state.json')));
+  } catch {
+    /* none yet */
+  }
   const status = new Map(tasks.map((t) => [t.name, t.fm.status]));
   const logOf = (t: Task): string => {
-    let sec = ''; let last = '';
+    let sec = '';
+    let last = '';
     for (const line of readText(t.file).split('\n')) {
-      if (line.startsWith('## ')) sec = line; else if (sec === '## Log' && line.startsWith('- ')) last = line;
+      if (line.startsWith('## ')) sec = line;
+      else if (sec === '## Log' && line.startsWith('- ')) last = line;
     }
     return clean(last.replace(/^- [0-9-]+ [0-9:]+ /, ''));
   };
 
   const RANK: Record<string, number> = { doing: 1, review: 2, blocked: 3, todo: 4, done: 6, cancelled: 7 };
-  const rows: Row[] = tasks.map((t): Row => {
-    const st = String(t.fm.status ?? '');
-    const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== 'done').map(short).join(',');
-    let mtime = 0; try { mtime = fs.statSync(t.file).mtimeMs; } catch { /* gone */ }
-    const m = by.get(t.name);
-    const last = logOf(t);
-    let info = describe(t, now, mtime, cfg);
-    if (st === 'blocked') info = `! ${last}`;
-    else if (st === 'cancelled') info = 'cancelled';
-    else if (st === 'todo' && t.project && t.project.status === 'paused') info = 'project paused';
-    else if (st === 'todo') info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `${t.fm.rework_reason === 'human' ? '✎ feedback · ' : ''}rework ${t.fm.rework_round} queued` : 'ready';
-    else if (st === 'done') info = m && m.work > 0 ? `took ${age(m.work / 1000)}` : '';
-    else if (info == null) info = st;
-    // `overlap off` set on the task or its project (not just the global setting) is worth showing.
-    const overlap = overlapMode(t, cfg);
-    if (overlap === 'off' && (t.fm.overlap != null || t.project?.fm.overlap != null) && st !== 'done' && st !== 'cancelled') info = info ? `${info} · overlap off` : 'overlap off';
-    // An approved task whose PR GitHub reported as conflicting (recorded by the dispatcher's conflict pass, at this tip, in the last 10 minutes).
-    let conflict = '';
-    if (st === 'review' && t.fm.review_verdict === 'approved') {
-      const seen = prStates[t.name];
-      if (seen && seen.state === 'CONFLICTING' && seen.sha === t.fm.reviewed_sha && now - seen.at < 600000) {
-        const rec = readRecord('resolvers', t.name);
-        conflict = rec && isAlive(rec.pid) ? 'resolving' : 'conflicts';
-        info = conflict === 'resolving' ? '⚠ conflicts · resolver running' : '⚠ conflicts with the base';
+  const rows: Row[] = tasks
+    .map((t): Row => {
+      const st = String(t.fm.status ?? '');
+      const unmet = depRefs(t)
+        .filter((d) => resolveDep(tasks, d)?.fm.status !== 'done')
+        .map(short)
+        .join(',');
+      let mtime = 0;
+      try {
+        mtime = fs.statSync(t.file).mtimeMs;
+      } catch {
+        /* gone */
       }
-    }
-    return {
-      name: clean(t.name), project: t.project ? clean(t.project.id) : '', status: st, rank: st === 'todo' && unmet ? 5 : RANK[st] ?? 9,
-      conflict, verdict: clean(t.fm.review_verdict ?? ''), merge: clean(mergeMode(t, cfg)), overlap, unmet, last,
-      info: clean(info), stats: m && m.turns > 0 ? `${m.turns}t ${kf(m.in)}/${kf(m.out)}` : '',
-      workSeconds: m ? m.work / 1000 : 0,
-    };
-  }).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
+      const m = by.get(t.name);
+      const last = logOf(t);
+      let info = describe(t, now, mtime, cfg);
+      if (st === 'blocked') info = `! ${last}`;
+      else if (st === 'cancelled') info = 'cancelled';
+      else if (st === 'todo' && t.project && t.project.status === 'paused') info = 'project paused';
+      else if (st === 'todo')
+        info = unmet
+          ? `waits ${unmet}`
+          : t.fm.rework_round
+            ? `${t.fm.rework_reason === 'human' ? '✎ feedback · ' : ''}rework ${t.fm.rework_round} queued`
+            : 'ready';
+      else if (st === 'done') info = m && m.work > 0 ? `took ${age(m.work / 1000)}` : '';
+      else if (info == null) info = st;
+      // `overlap off` set on the task or its project (not just the global setting) is worth showing.
+      const overlap = overlapMode(t, cfg);
+      if (
+        overlap === 'off' &&
+        (t.fm.overlap != null || t.project?.fm.overlap != null) &&
+        st !== 'done' &&
+        st !== 'cancelled'
+      )
+        info = info ? `${info} · overlap off` : 'overlap off';
+      // An approved task whose PR GitHub reported as conflicting (recorded by the dispatcher's conflict pass, at this tip, in the last 10 minutes).
+      let conflict = '';
+      if (st === 'review' && t.fm.review_verdict === 'approved') {
+        const seen = prStates[t.name];
+        if (seen && seen.state === 'CONFLICTING' && seen.sha === t.fm.reviewed_sha && now - seen.at < 600000) {
+          const rec = readRecord('resolvers', t.name);
+          conflict = rec && isAlive(rec.pid) ? 'resolving' : 'conflicts';
+          info = conflict === 'resolving' ? '⚠ conflicts · resolver running' : '⚠ conflicts with the base';
+        }
+      }
+      return {
+        name: clean(t.name),
+        project: t.project ? clean(t.project.id) : '',
+        status: st,
+        rank: st === 'todo' && unmet ? 5 : (RANK[st] ?? 9),
+        conflict,
+        verdict: clean(t.fm.review_verdict ?? ''),
+        merge: clean(mergeMode(t, cfg)),
+        overlap,
+        unmet,
+        last,
+        info: clean(info),
+        stats: m && m.turns > 0 ? `${m.turns}t ${kf(m.in)}/${kf(m.out)}` : '',
+        workSeconds: m ? m.work / 1000 : 0,
+      };
+    })
+    .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
 
-  const logTail = readText(LOG).split('\n').filter((l) => l.trim()).slice(-7).map(clean);
+  const logTail = readText(LOG)
+    .split('\n')
+    .filter((l) => l.trim())
+    .slice(-7)
+    .map(clean);
 
   // Needs you / notes.
-  const attention = []; const notes = [];
+  const attention = [];
+  const notes = [];
   for (const r of rows) {
     if (r.status === 'blocked') attention.push(`${r.name} blocked: ${r.last}`);
     if (r.status !== 'review') continue;
-    if (r.verdict === 'approved' && r.merge !== 'auto') attention.push(`${r.name} approved, held for you: merge it by hand`);
+    if (r.verdict === 'approved' && r.merge !== 'auto')
+      attention.push(`${r.name} approved, held for you: merge it by hand`);
     else if (r.verdict === 'failed') attention.push(`${r.name}: review failed, read its ## Review and Log`);
     else if (r.verdict === 'approved') {
-      const mine = readText(LOG).split('\n').filter((l) => l.includes(`${r.name}:`)).slice(-4).map(clean);
-      let streak = 0; for (const l of mine) streak = l.includes('waiting to merge') ? streak + 1 : 0;
+      const mine = readText(LOG)
+        .split('\n')
+        .filter((l) => l.includes(`${r.name}:`))
+        .slice(-4)
+        .map(clean);
+      let streak = 0;
+      for (const l of mine) streak = l.includes('waiting to merge') ? streak + 1 : 0;
       const why = (mine[mine.length - 1] || '').split('waiting to merge: ')[1] ?? '';
       if (streak >= 2) attention.push(`${r.name} approved, still cannot merge: ${why}`);
       else if (streak === 1) notes.push(`${r.name} approved, merge waiting (retries next pass): ${why}`);
     }
   }
-  const active = rows.filter((r) => r.status === 'doing' || r.status === 'review' || (r.status === 'todo' && !r.unmet)).length;
+  const active = rows.filter(
+    (r) => r.status === 'doing' || r.status === 'review' || (r.status === 'todo' && !r.unmet),
+  ).length;
   const hold = activeHold(cfg);
   if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
   if (paused) attention.push('dispatcher is paused (dispatcher.paused in config.yml)');
   else if (!running && active > 0) attention.push('dispatcher is not running, work is waiting');
 
   const n = (s: string) => rows.filter((r) => r.status === s).length;
-  const tally = (rs: Row[]) => { const c = (s: string) => rs.filter((r) => r.status === s).length; return { total: rs.length - c('cancelled'), doing: c('doing'), review: c('review'), blocked: c('blocked'), todo: c('todo'), done: c('done'), cancelled: c('cancelled') }; };
-  const projects = listProjects().map((p) => ({ id: clean(p.id), name: clean(p.name), status: clean(p.status), priority: p.priority as Priority | '', planning: planningFor(p.name, now), counts: tally(rows.filter((r) => r.project === p.id)) }))
+  const tally = (rs: Row[]) => {
+    const c = (s: string) => rs.filter((r) => r.status === s).length;
+    return {
+      total: rs.length - c('cancelled'),
+      doing: c('doing'),
+      review: c('review'),
+      blocked: c('blocked'),
+      todo: c('todo'),
+      done: c('done'),
+      cancelled: c('cancelled'),
+    };
+  };
+  const projects = listProjects()
+    .map((p) => ({
+      id: clean(p.id),
+      name: clean(p.name),
+      status: clean(p.status),
+      priority: p.priority as Priority | '',
+      planning: planningFor(p.name, now),
+      counts: tally(rows.filter((r) => r.project === p.id)),
+    }))
     // highest priority first (critical, high, medium, low), then by name; the ad hoc row is added last
-    .sort((a, b) => PRIORITIES.indexOf(b.priority as Priority) - PRIORITIES.indexOf(a.priority as Priority) || a.name.localeCompare(b.name));
+    .sort(
+      (a, b) =>
+        PRIORITIES.indexOf(b.priority as Priority) - PRIORITIES.indexOf(a.priority as Priority) ||
+        a.name.localeCompare(b.name),
+    );
   const adhoc = rows.filter((r) => !r.project);
-  if (adhoc.length) projects.push({ id: '', name: 'ad hoc', status: 'active', priority: '' as Priority | '', planning: '', counts: tally(adhoc) });
+  if (adhoc.length)
+    projects.push({
+      id: '',
+      name: 'ad hoc',
+      status: 'active',
+      priority: '' as Priority | '',
+      planning: '',
+      counts: tally(adhoc),
+    });
   const reviewing = rows.filter((r) => r.status === 'review' && r.verdict === 'pending').length;
   return {
-    at: now, running, paused, heartbeatAge, maxAgents: String(cfg.dispatcher.max_parallel_workers ?? '?'),
-    builders: n('doing'), reviewers: reviewing, agents: { ...agentCounts, total: Object.values(agentCounts).reduce((a, b) => a + b, 0) },
-    counts: { total: rows.length - n('cancelled'), cancelled: n('cancelled'), doing: n('doing'), review: n('review'), blocked: n('blocked'), todo: n('todo'), done: n('done') },
+    at: now,
+    running,
+    paused,
+    heartbeatAge,
+    maxAgents: String(cfg.dispatcher.max_parallel_workers ?? '?'),
+    builders: n('doing'),
+    reviewers: reviewing,
+    agents: { ...agentCounts, total: Object.values(agentCounts).reduce((a, b) => a + b, 0) },
+    counts: {
+      total: rows.length - n('cancelled'),
+      cancelled: n('cancelled'),
+      doing: n('doing'),
+      review: n('review'),
+      blocked: n('blocked'),
+      todo: n('todo'),
+      done: n('done'),
+    },
     doneSeconds: rows.filter((r) => r.status === 'done').reduce((a, r) => a + r.workSeconds, 0),
-    projects, rows, attention, notes, logTail,
-    totals: total.turns > 0 ? `total ${total.turns}t · ${kf(total.in)} in / ${kf(total.out)} out · ${Math.floor(total.work / 60000)}m work` : '',
+    projects,
+    rows,
+    attention,
+    notes,
+    logTail,
+    totals:
+      total.turns > 0
+        ? `total ${total.turns}t · ${kf(total.in)} in / ${kf(total.out)} out · ${Math.floor(total.work / 60000)}m work`
+        : '',
   };
 }
 
@@ -188,7 +356,8 @@ export function setPaused(paused: boolean): string {
   const file = CONFIG_FILE;
   const src = readText(file);
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
-  if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src)) return `could not find dispatcher.paused in ${CONFIG_FILE}`;
+  if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
+    return `could not find dispatcher.paused in ${CONFIG_FILE}`;
   fs.writeFileSync(file, out);
   return paused ? 'paused: running agents finish, no new ones start' : 'resumed: new agents start on the next cycle';
 }
@@ -197,28 +366,47 @@ export function requestStop(): string {
   const v = buildView();
   if (!v.running) return 'dispatcher is not running';
   fs.mkdirSync(STATE, { recursive: true });
-  fs.writeFileSync(STOP, String(Date.now()));   // honored within ~15s, also from another container
+  fs.writeFileSync(STOP, String(Date.now())); // honored within ~15s, also from another container
   return 'stop requested (within 15 s); running agents keep going';
 }
 
 export function startDispatcher(): string {
   const v = buildView();
-  let lockAge = Infinity; try { lockAge = Date.now() - fs.statSync(path.join(STATE, 'lock')).mtimeMs; } catch { /* none */ }
+  let lockAge = Infinity;
+  try {
+    lockAge = Date.now() - fs.statSync(path.join(STATE, 'lock')).mtimeMs;
+  } catch {
+    /* none */
+  }
   if (v.running || lockAge < 30000) return 'dispatcher is already running (or just started)';
   fs.mkdirSync(STATE, { recursive: true });
   const out = fs.openSync(LOG, 'a');
   // bundled (dist/) it sits next to this file as dispatch.mjs; from src/ it is dispatch.ts
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const dispatcher = [path.join(here, 'dispatch.mjs'), path.join(here, 'dispatch.ts')].find((f) => fs.existsSync(f)) ?? path.join(here, 'dispatch.mjs');
-  const child = spawn(process.execPath, [dispatcher, 'run'], { cwd: ROOT, detached: true, stdio: ['ignore', out, out] });
+  const dispatcher =
+    [path.join(here, 'dispatch.mjs'), path.join(here, 'dispatch.ts')].find((f) => fs.existsSync(f)) ??
+    path.join(here, 'dispatch.mjs');
+  const child = spawn(process.execPath, [dispatcher, 'run'], {
+    cwd: ROOT,
+    detached: true,
+    stdio: ['ignore', out, out],
+  });
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const cmd = process.argv[2] || 'json';
-  const act: Record<string, () => string> = { pause: () => setPaused(true), resume: () => setPaused(false), stop: requestStop, start: startDispatcher };
+  const act: Record<string, () => string> = {
+    pause: () => setPaused(true),
+    resume: () => setPaused(false),
+    stop: requestStop,
+    start: startDispatcher,
+  };
   if (cmd === 'json') console.log(JSON.stringify(buildView()));
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
-  else { console.error('usage: view [json|pause|resume|start|stop]'); process.exit(2); }
+  else {
+    console.error('usage: view [json|pause|resume|start|stop]');
+    process.exit(2);
+  }
 }

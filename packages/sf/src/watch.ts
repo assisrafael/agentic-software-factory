@@ -19,7 +19,13 @@ type ViewData = ReturnType<View['buildView']>;
 
 // The view is loaded dynamically so that a failure to load the engine (a missing package, a syntax error)
 // is logged and explained instead of dying with a bare stack.
-let buildView: View['buildView'], setPaused: View['setPaused'], requestStop: View['requestStop'], startDispatcher: View['startDispatcher'], age: View['age'], fit: View['fit'], agentsLine: View['agentsLine'];
+let buildView: View['buildView'],
+  setPaused: View['setPaused'],
+  requestStop: View['requestStop'],
+  startDispatcher: View['startDispatcher'],
+  age: View['age'],
+  fit: View['fit'],
+  agentsLine: View['agentsLine'];
 try {
   ({ buildView, setPaused, requestStop, startDispatcher, age, fit, agentsLine } = await import('./view.ts'));
 } catch (e) {
@@ -34,21 +40,49 @@ let ascii = !!process.env.WATCH_ASCII;
 let noColor = !!process.env.NO_COLOR;
 let line = false;
 for (const a of args) {
-  if (a === '--ascii') ascii = true; else if (a === '--no-color') noColor = true; else if (a === '--line') line = true;
+  if (a === '--ascii') ascii = true;
+  else if (a === '--no-color') noColor = true;
+  else if (a === '--line') line = true;
   else if (/^\d+$/.test(a)) every = Number(a);
 }
 
-const paint = (code: number) => (s: string): string => (noColor ? s : `\x1b[${code}m${s}\x1b[0m`);
-const B = paint(1), D = paint(2), RED = paint(31), GRN = paint(32), YEL = paint(33), CYA = paint(36), GRY = paint(90);
-const COLOR: Record<string, ((s: string) => string) | undefined> = { doing: CYA, review: YEL, blocked: RED, done: GRN, todo: GRY };
+const paint =
+  (code: number) =>
+  (s: string): string =>
+    noColor ? s : `\x1b[${code}m${s}\x1b[0m`;
+const B = paint(1),
+  D = paint(2),
+  RED = paint(31),
+  GRN = paint(32),
+  YEL = paint(33),
+  CYA = paint(36),
+  GRY = paint(90);
+const COLOR: Record<string, ((s: string) => string) | undefined> = {
+  doing: CYA,
+  review: YEL,
+  blocked: RED,
+  done: GRN,
+  todo: GRY,
+};
 const col = (s: string): ((t: string) => string) => COLOR[s] ?? GRY;
 const pick = (m: Record<string, string>, s: string): string | undefined => m[s];
-const icon = (s: string): string => (ascii ? pick({ doing: '*', review: '~', blocked: 'x', done: '+' }, s) ?? '.' : pick({ doing: '●', review: '◐', blocked: '✗', done: '✓' }, s) ?? '○');
+const icon = (s: string): string =>
+  ascii
+    ? (pick({ doing: '*', review: '~', blocked: 'x', done: '+' }, s) ?? '.')
+    : (pick({ doing: '●', review: '◐', blocked: '✗', done: '✓' }, s) ?? '○');
 // Bar fill per stage: colors tell them apart; without color the shapes do.
-const barChar = (s: string): string => (ascii ? pick({ done: '#', review: '=', doing: '>', blocked: 'x' }, s) ?? '.'
-  : noColor ? pick({ done: '█', review: '▓', doing: '▒', blocked: '▞' }, s) ?? '░' : s === 'todo' ? '░' : '█');
+const barChar = (s: string): string =>
+  ascii
+    ? (pick({ done: '#', review: '=', doing: '>', blocked: 'x' }, s) ?? '.')
+    : noColor
+      ? (pick({ done: '█', review: '▓', doing: '▒', blocked: '▞' }, s) ?? '░')
+      : s === 'todo'
+        ? '░'
+        : '█';
 
-let showDone = false; let msg = ''; let confirm = '';
+let showDone = false;
+let msg = '';
+let confirm = '';
 
 function oneLine(v: ViewData): string {
   const c = v.counts;
@@ -61,20 +95,42 @@ function oneLine(v: ViewData): string {
 
 function draw() {
   const v = buildView();
-  if (line) { console.log(oneLine(v)); return; }
-  const cols = process.stdout.columns || 44; const lines = process.stdout.rows || 24;
-  const c = v.counts; const cn = (k: string): number => (c as Record<string, number>)[k] ?? 0; const out: string[] = [];
+  if (line) {
+    console.log(oneLine(v));
+    return;
+  }
+  const cols = process.stdout.columns || 44;
+  const lines = process.stdout.rows || 24;
+  const c = v.counts;
+  const cn = (k: string): number => (c as Record<string, number>)[k] ?? 0;
+  const out: string[] = [];
 
   const dotc = v.paused ? YEL : v.running ? GRN : RED;
-  out.push(`${B('factory')} ${dotc(ascii ? '*' : '●')} ${v.paused ? 'paused' : v.running ? 'running' : 'stopped'}${v.heartbeatAge >= 0 ? ` ${D(`hb ${v.heartbeatAge}s`)}` : ''}  ${D(agentsLine(v))}`);
+  out.push(
+    `${B('factory')} ${dotc(ascii ? '*' : '●')} ${v.paused ? 'paused' : v.running ? 'running' : 'stopped'}${v.heartbeatAge >= 0 ? ` ${D(`hb ${v.heartbeatAge}s`)}` : ''}  ${D(agentsLine(v))}`,
+  );
   if (msg) out.push(YEL(fit(msg, cols)));
 
   const bw = Math.max(10, cols - 11);
   const cell = (n: number) => (n > 0 ? Math.max(1, Math.floor((n * bw) / c.total)) : 0);
   const seg = { done: cell(c.done), review: cell(c.review), doing: cell(c.doing), blocked: cell(c.blocked), todo: 0 };
   seg.todo = Math.max(0, bw - seg.done - seg.review - seg.doing - seg.blocked);
-  out.push(['done', 'review', 'doing', 'blocked', 'todo'].map((s) => col(s)(barChar(s).repeat((seg as Record<string, number>)[s] ?? 0))).join('') + ` ${c.done}/${c.total}`);
-  out.push(D(fit(['doing', 'review', 'blocked', 'todo'].filter((s) => cn(s) > 0).map((s) => `${cn(s)} ${s}`).join(' · '), cols)));
+  out.push(
+    ['done', 'review', 'doing', 'blocked', 'todo']
+      .map((s) => col(s)(barChar(s).repeat((seg as Record<string, number>)[s] ?? 0)))
+      .join('') + ` ${c.done}/${c.total}`,
+  );
+  out.push(
+    D(
+      fit(
+        ['doing', 'review', 'blocked', 'todo']
+          .filter((s) => cn(s) > 0)
+          .map((s) => `${cn(s)} ${s}`)
+          .join(' · '),
+        cols,
+      ),
+    ),
+  );
 
   out.push('');
   if (v.attention.length) {
@@ -90,19 +146,28 @@ function draw() {
   const infow = cols - 10 - namew - 1;
   const tailLines = lines >= 36 ? 7 : lines >= 28 ? 4 : 0;
   const footLines = lines >= 24 ? 2 : 0;
-  if (lines >= 20) out.push(D(fit(`  ${'STAGE'.padEnd(7)} ${'TASK'.padEnd(namew)}${infow >= 8 ? ' STATE' : ''}`, cols)));
-  const room = Math.max(3, lines - 1 - out.length - (footLines ? footLines + 1 : 0) - (tailLines ? tailLines + 1 : 0) - 1);
+  if (lines >= 20)
+    out.push(D(fit(`  ${'STAGE'.padEnd(7)} ${'TASK'.padEnd(namew)}${infow >= 8 ? ' STATE' : ''}`, cols)));
+  const room = Math.max(
+    3,
+    lines - 1 - out.length - (footLines ? footLines + 1 : 0) - (tailLines ? tailLines + 1 : 0) - 1,
+  );
 
   const visible = v.rows.filter((r) => showDone || r.status !== 'done');
   for (const r of visible.slice(0, room)) {
-    const info = infow >= 32 && r.stats && r.status !== 'blocked' && r.status !== 'todo' ? `${r.info}${r.info ? ' · ' : ''}${r.stats}` : r.info;
+    const info =
+      infow >= 32 && r.stats && r.status !== 'blocked' && r.status !== 'todo'
+        ? `${r.info}${r.info ? ' · ' : ''}${r.stats}`
+        : r.info;
     const nm = fit(r.name, namew);
     let l = `${col(r.status)(`${icon(r.status)} ${r.status.padEnd(7)}`)} ${nm}`;
-    if (infow >= 8 && info) l += `${' '.repeat(Math.max(0, namew - nm.length))} ${(r.status === 'blocked' ? RED : D)(fit(info, infow))}`;
+    if (infow >= 8 && info)
+      l += `${' '.repeat(Math.max(0, namew - nm.length))} ${(r.status === 'blocked' ? RED : D)(fit(info, infow))}`;
     out.push(l);
   }
   if (visible.length > room) out.push(D(`  +${visible.length - room} more`));
-  if (!showDone && c.done > 0) out.push(`${GRN(icon('done'))} ${D(fit(`done ${c.done} · took ${age(v.doneSeconds)} · d to show`, cols - 2))}`);
+  if (!showDone && c.done > 0)
+    out.push(`${GRN(icon('done'))} ${D(fit(`done ${c.done} · took ${age(v.doneSeconds)} · d to show`, cols - 2))}`);
 
   if (footLines) {
     out.push('');
@@ -120,16 +185,34 @@ function draw() {
 function key(k: string): void {
   if (k !== 'x' && k !== 'q') confirm = '';
   switch (k) {
-    case 'q': case '\x03': process.exit(0); break;
-    case 'd': showDone = !showDone; break;
-    case 'a': ascii = !ascii; break;
-    case 'p': msg = setPaused(!buildView().paused); break;
-    case 's': msg = startDispatcher(); break;
+    case 'q':
+    case '\x03':
+      process.exit(0);
+      break;
+    case 'd':
+      showDone = !showDone;
+      break;
+    case 'a':
+      ascii = !ascii;
+      break;
+    case 'p':
+      msg = setPaused(!buildView().paused);
+      break;
+    case 's':
+      msg = startDispatcher();
+      break;
     case 'x':
       if (!buildView().running) msg = 'dispatcher is not running';
-      else if (confirm === 'x') { msg = requestStop(); confirm = ''; } else { confirm = 'x'; msg = 'press x again to stop the dispatcher'; }
+      else if (confirm === 'x') {
+        msg = requestStop();
+        confirm = '';
+      } else {
+        confirm = 'x';
+        msg = 'press x again to stop the dispatcher';
+      }
       break;
-    default: break;
+    default:
+      break;
   }
 }
 
@@ -137,16 +220,29 @@ function key(k: string): void {
 // .dispatcher/watch.log; the next good refresh clears the mark.
 let lastError = '';
 function safeDraw() {
-  try { draw(); lastError = ''; }
-  catch (e) {
+  try {
+    draw();
+    lastError = '';
+  } catch (e) {
     const head = errorHeadline(e);
-    if (head !== lastError) logError('watch', e);   // log a repeating error once, not on every refresh
+    if (head !== lastError) logError('watch', e); // log a repeating error once, not on every refresh
     lastError = head;
-    if (!line) process.stdout.write(`\x1b[${process.stdout.rows || 24};1H\x1b[2K${YEL(fit(`stale: ${head}`, process.stdout.columns || 44))}`);
+    if (!line)
+      process.stdout.write(
+        `\x1b[${process.stdout.rows || 24};1H\x1b[2K${YEL(fit(`stale: ${head}`, process.stdout.columns || 44))}`,
+      );
   }
 }
 
-if (line) { try { draw(); } catch (e) { logError('watch', e); console.log(`factory ? (${errorHeadline(e)})`); } process.exit(0); }
+if (line) {
+  try {
+    draw();
+  } catch (e) {
+    logError('watch', e);
+    console.log(`factory ? (${errorHeadline(e)})`);
+  }
+  process.exit(0);
+}
 
 const restore = () => process.stdout.write('\x1b[?25h\x1b[?1049l');
 process.on('exit', restore);
@@ -154,8 +250,19 @@ for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(0));
 process.stdout.write('\x1b[?1049h\x1b[?25l');
 process.stdout.on('resize', safeDraw);
 if (process.stdin.isTTY) {
-  process.stdin.setRawMode(true); process.stdin.resume(); process.stdin.setEncoding('utf8');
-  process.stdin.on('data', (k: string) => { msg = ''; try { key(k); } catch (e) { msg = errorHeadline(e); logError('watch', e); } safeDraw(); });
+  process.stdin.setRawMode(true);
+  process.stdin.resume();
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (k: string) => {
+    msg = '';
+    try {
+      key(k);
+    } catch (e) {
+      msg = errorHeadline(e);
+      logError('watch', e);
+    }
+    safeDraw();
+  });
 }
 safeDraw();
 setInterval(safeDraw, every * 1000);

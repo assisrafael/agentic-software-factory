@@ -345,10 +345,15 @@ var init_lib = __esm({
       }
     };
     AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
-    liveAgentCounts = () => Object.fromEntries(AGENT_KINDS.map((k) => [k, listRecords(k).filter((name) => {
-      const r = readRecord(k, name);
-      return r && isAlive(r.pid);
-    }).length]));
+    liveAgentCounts = () => Object.fromEntries(
+      AGENT_KINDS.map((k) => [
+        k,
+        listRecords(k).filter((name) => {
+          const r = readRecord(k, name);
+          return r && isAlive(r.pid);
+        }).length
+      ])
+    );
   }
 });
 
@@ -531,11 +536,13 @@ function buildView(now = Date.now()) {
     if (st === "blocked") info = `! ${last}`;
     else if (st === "cancelled") info = "cancelled";
     else if (st === "todo" && t.project && t.project.status === "paused") info = "project paused";
-    else if (st === "todo") info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `${t.fm.rework_reason === "human" ? "\u270E feedback \xB7 " : ""}rework ${t.fm.rework_round} queued` : "ready";
+    else if (st === "todo")
+      info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `${t.fm.rework_reason === "human" ? "\u270E feedback \xB7 " : ""}rework ${t.fm.rework_round} queued` : "ready";
     else if (st === "done") info = m && m.work > 0 ? `took ${age(m.work / 1e3)}` : "";
     else if (info == null) info = st;
     const overlap = overlapMode(t, cfg);
-    if (overlap === "off" && (t.fm.overlap != null || t.project?.fm.overlap != null) && st !== "done" && st !== "cancelled") info = info ? `${info} \xB7 overlap off` : "overlap off";
+    if (overlap === "off" && (t.fm.overlap != null || t.project?.fm.overlap != null) && st !== "done" && st !== "cancelled")
+      info = info ? `${info} \xB7 overlap off` : "overlap off";
     let conflict = "";
     if (st === "review" && t.fm.review_verdict === "approved") {
       const seen = prStates[t.name];
@@ -567,7 +574,8 @@ function buildView(now = Date.now()) {
   for (const r of rows) {
     if (r.status === "blocked") attention.push(`${r.name} blocked: ${r.last}`);
     if (r.status !== "review") continue;
-    if (r.verdict === "approved" && r.merge !== "auto") attention.push(`${r.name} approved, held for you: merge it by hand`);
+    if (r.verdict === "approved" && r.merge !== "auto")
+      attention.push(`${r.name} approved, held for you: merge it by hand`);
     else if (r.verdict === "failed") attention.push(`${r.name}: review failed, read its ## Review and Log`);
     else if (r.verdict === "approved") {
       const mine = readText(LOG).split("\n").filter((l) => l.includes(`${r.name}:`)).slice(-4).map(clean);
@@ -578,7 +586,9 @@ function buildView(now = Date.now()) {
       else if (streak === 1) notes.push(`${r.name} approved, merge waiting (retries next pass): ${why}`);
     }
   }
-  const active = rows.filter((r) => r.status === "doing" || r.status === "review" || r.status === "todo" && !r.unmet).length;
+  const active = rows.filter(
+    (r) => r.status === "doing" || r.status === "review" || r.status === "todo" && !r.unmet
+  ).length;
   const hold = activeHold(cfg);
   if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
   if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
@@ -586,11 +596,36 @@ function buildView(now = Date.now()) {
   const n = (s) => rows.filter((r) => r.status === s).length;
   const tally = (rs) => {
     const c = (s) => rs.filter((r) => r.status === s).length;
-    return { total: rs.length - c("cancelled"), doing: c("doing"), review: c("review"), blocked: c("blocked"), todo: c("todo"), done: c("done"), cancelled: c("cancelled") };
+    return {
+      total: rs.length - c("cancelled"),
+      doing: c("doing"),
+      review: c("review"),
+      blocked: c("blocked"),
+      todo: c("todo"),
+      done: c("done"),
+      cancelled: c("cancelled")
+    };
   };
-  const projects = listProjects2().map((p) => ({ id: clean(p.id), name: clean(p.name), status: clean(p.status), priority: p.priority, planning: planningFor(p.name, now), counts: tally(rows.filter((r) => r.project === p.id)) })).sort((a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name));
+  const projects = listProjects2().map((p) => ({
+    id: clean(p.id),
+    name: clean(p.name),
+    status: clean(p.status),
+    priority: p.priority,
+    planning: planningFor(p.name, now),
+    counts: tally(rows.filter((r) => r.project === p.id))
+  })).sort(
+    (a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name)
+  );
   const adhoc = rows.filter((r) => !r.project);
-  if (adhoc.length) projects.push({ id: "", name: "ad hoc", status: "active", priority: "", planning: "", counts: tally(adhoc) });
+  if (adhoc.length)
+    projects.push({
+      id: "",
+      name: "ad hoc",
+      status: "active",
+      priority: "",
+      planning: "",
+      counts: tally(adhoc)
+    });
   const reviewing = rows.filter((r) => r.status === "review" && r.verdict === "pending").length;
   return {
     at: now,
@@ -601,7 +636,15 @@ function buildView(now = Date.now()) {
     builders: n("doing"),
     reviewers: reviewing,
     agents: { ...agentCounts, total: Object.values(agentCounts).reduce((a, b) => a + b, 0) },
-    counts: { total: rows.length - n("cancelled"), cancelled: n("cancelled"), doing: n("doing"), review: n("review"), blocked: n("blocked"), todo: n("todo"), done: n("done") },
+    counts: {
+      total: rows.length - n("cancelled"),
+      cancelled: n("cancelled"),
+      doing: n("doing"),
+      review: n("review"),
+      blocked: n("blocked"),
+      todo: n("todo"),
+      done: n("done")
+    },
     doneSeconds: rows.filter((r) => r.status === "done").reduce((a, r) => a + r.workSeconds, 0),
     projects,
     rows,
@@ -615,7 +658,8 @@ function setPaused(paused) {
   const file = CONFIG_FILE;
   const src = readText(file);
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
-  if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src)) return `could not find dispatcher.paused in ${CONFIG_FILE}`;
+  if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
+    return `could not find dispatcher.paused in ${CONFIG_FILE}`;
   fs6.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
@@ -638,7 +682,11 @@ function startDispatcher() {
   const out = fs6.openSync(LOG, "a");
   const here = path5.dirname(fileURLToPath3(import.meta.url));
   const dispatcher = [path5.join(here, "dispatch.mjs"), path5.join(here, "dispatch.ts")].find((f) => fs6.existsSync(f)) ?? path5.join(here, "dispatch.mjs");
-  const child = spawn(process.execPath, [dispatcher, "run"], { cwd: ROOT, detached: true, stdio: ["ignore", out, out] });
+  const child = spawn(process.execPath, [dispatcher, "run"], {
+    cwd: ROOT,
+    detached: true,
+    stdio: ["ignore", out, out]
+  });
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }
@@ -653,7 +701,13 @@ var init_view = __esm({
     LOG = path5.join(STATE, "dispatcher.log");
     clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
     short = (n) => (/^\d+/.exec(n) || [n])[0];
-    KIND = { builders: "builder", reviewers: "reviewer", scouts: "scout", resolvers: "resolver", planners: "planner" };
+    KIND = {
+      builders: "builder",
+      reviewers: "reviewer",
+      scouts: "scout",
+      resolvers: "resolver",
+      planners: "planner"
+    };
     agentsLine = (v) => {
       const a = v.agents ?? { total: 0 };
       const parts = Object.entries(KIND).filter(([k]) => (a[k] ?? 0) > 0).map(([k, w]) => `${a[k]} ${w}${(a[k] ?? 0) > 1 ? "s" : ""}`);
@@ -672,7 +726,12 @@ var init_view = __esm({
     mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
     if (process.argv[1] === fileURLToPath3(import.meta.url)) {
       const cmd = process.argv[2] || "json";
-      const act = { pause: () => setPaused(true), resume: () => setPaused(false), stop: requestStop, start: startDispatcher };
+      const act = {
+        pause: () => setPaused(true),
+        resume: () => setPaused(false),
+        stop: requestStop,
+        start: startDispatcher
+      };
       if (cmd === "json") console.log(JSON.stringify(buildView()));
       else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
       else {
@@ -766,7 +825,13 @@ var GRN = paint(32);
 var YEL = paint(33);
 var CYA = paint(36);
 var GRY = paint(90);
-var COLOR = { doing: CYA, review: YEL, blocked: RED, done: GRN, todo: GRY };
+var COLOR = {
+  doing: CYA,
+  review: YEL,
+  blocked: RED,
+  done: GRN,
+  todo: GRY
+};
 var col = (s) => COLOR[s] ?? GRY;
 var pick = (m, s) => m[s];
 var icon = (s) => ascii ? pick({ doing: "*", review: "~", blocked: "x", done: "+" }, s) ?? "." : pick({ doing: "\u25CF", review: "\u25D0", blocked: "\u2717", done: "\u2713" }, s) ?? "\u25CB";
@@ -794,14 +859,25 @@ function draw() {
   const cn = (k) => c[k] ?? 0;
   const out = [];
   const dotc = v.paused ? YEL : v.running ? GRN : RED;
-  out.push(`${B("factory")} ${dotc(ascii ? "*" : "\u25CF")} ${v.paused ? "paused" : v.running ? "running" : "stopped"}${v.heartbeatAge >= 0 ? ` ${D(`hb ${v.heartbeatAge}s`)}` : ""}  ${D(agentsLine2(v))}`);
+  out.push(
+    `${B("factory")} ${dotc(ascii ? "*" : "\u25CF")} ${v.paused ? "paused" : v.running ? "running" : "stopped"}${v.heartbeatAge >= 0 ? ` ${D(`hb ${v.heartbeatAge}s`)}` : ""}  ${D(agentsLine2(v))}`
+  );
   if (msg) out.push(YEL(fit2(msg, cols)));
   const bw = Math.max(10, cols - 11);
   const cell = (n) => n > 0 ? Math.max(1, Math.floor(n * bw / c.total)) : 0;
   const seg = { done: cell(c.done), review: cell(c.review), doing: cell(c.doing), blocked: cell(c.blocked), todo: 0 };
   seg.todo = Math.max(0, bw - seg.done - seg.review - seg.doing - seg.blocked);
-  out.push(["done", "review", "doing", "blocked", "todo"].map((s) => col(s)(barChar(s).repeat(seg[s] ?? 0))).join("") + ` ${c.done}/${c.total}`);
-  out.push(D(fit2(["doing", "review", "blocked", "todo"].filter((s) => cn(s) > 0).map((s) => `${cn(s)} ${s}`).join(" \xB7 "), cols)));
+  out.push(
+    ["done", "review", "doing", "blocked", "todo"].map((s) => col(s)(barChar(s).repeat(seg[s] ?? 0))).join("") + ` ${c.done}/${c.total}`
+  );
+  out.push(
+    D(
+      fit2(
+        ["doing", "review", "blocked", "todo"].filter((s) => cn(s) > 0).map((s) => `${cn(s)} ${s}`).join(" \xB7 "),
+        cols
+      )
+    )
+  );
   out.push("");
   if (v.attention.length) {
     out.push(`${B(YEL("NEEDS YOU"))} ${D(`(${v.attention.length})`)}`);
@@ -815,18 +891,24 @@ function draw() {
   const infow = cols - 10 - namew - 1;
   const tailLines = lines >= 36 ? 7 : lines >= 28 ? 4 : 0;
   const footLines = lines >= 24 ? 2 : 0;
-  if (lines >= 20) out.push(D(fit2(`  ${"STAGE".padEnd(7)} ${"TASK".padEnd(namew)}${infow >= 8 ? " STATE" : ""}`, cols)));
-  const room = Math.max(3, lines - 1 - out.length - (footLines ? footLines + 1 : 0) - (tailLines ? tailLines + 1 : 0) - 1);
+  if (lines >= 20)
+    out.push(D(fit2(`  ${"STAGE".padEnd(7)} ${"TASK".padEnd(namew)}${infow >= 8 ? " STATE" : ""}`, cols)));
+  const room = Math.max(
+    3,
+    lines - 1 - out.length - (footLines ? footLines + 1 : 0) - (tailLines ? tailLines + 1 : 0) - 1
+  );
   const visible = v.rows.filter((r) => showDone || r.status !== "done");
   for (const r of visible.slice(0, room)) {
     const info = infow >= 32 && r.stats && r.status !== "blocked" && r.status !== "todo" ? `${r.info}${r.info ? " \xB7 " : ""}${r.stats}` : r.info;
     const nm = fit2(r.name, namew);
     let l = `${col(r.status)(`${icon(r.status)} ${r.status.padEnd(7)}`)} ${nm}`;
-    if (infow >= 8 && info) l += `${" ".repeat(Math.max(0, namew - nm.length))} ${(r.status === "blocked" ? RED : D)(fit2(info, infow))}`;
+    if (infow >= 8 && info)
+      l += `${" ".repeat(Math.max(0, namew - nm.length))} ${(r.status === "blocked" ? RED : D)(fit2(info, infow))}`;
     out.push(l);
   }
   if (visible.length > room) out.push(D(`  +${visible.length - room} more`));
-  if (!showDone && c.done > 0) out.push(`${GRN(icon("done"))} ${D(fit2(`done ${c.done} \xB7 took ${age2(v.doneSeconds)} \xB7 d to show`, cols - 2))}`);
+  if (!showDone && c.done > 0)
+    out.push(`${GRN(icon("done"))} ${D(fit2(`done ${c.done} \xB7 took ${age2(v.doneSeconds)} \xB7 d to show`, cols - 2))}`);
   if (footLines) {
     out.push("");
     if (v.totals) out.push(D(fit2(v.totals, cols)));
@@ -881,7 +963,10 @@ function safeDraw() {
     const head = errorHeadline(e);
     if (head !== lastError) logError("watch", e);
     lastError = head;
-    if (!line) process.stdout.write(`\x1B[${process.stdout.rows || 24};1H\x1B[2K${YEL(fit2(`stale: ${head}`, process.stdout.columns || 44))}`);
+    if (!line)
+      process.stdout.write(
+        `\x1B[${process.stdout.rows || 24};1H\x1B[2K${YEL(fit2(`stale: ${head}`, process.stdout.columns || 44))}`
+      );
   }
 }
 if (line) {

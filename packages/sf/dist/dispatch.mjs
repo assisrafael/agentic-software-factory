@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 var DEFAULTS = {
   dispatcher: { poll_interval_minutes: 1, max_parallel_workers: 3, stale_doing_hours: 2, paused: false },
-  git: { branch_prefix: "task/", worktree_dir: "../.worktrees", open_pr: true, draft_pr: false, base_branch: null },
+  git: { branch_prefix: "task/", worktree_dir: ".worktrees", open_pr: true, draft_pr: false, base_branch: null },
   recovery: { enabled: true, max_retries: 3, backoff_minutes: 10, breaker_failures: 3, breaker_minutes: 30 },
   merge: {
     mode: "auto",
@@ -867,8 +867,8 @@ function workerPrompt(task, cfg, wt) {
   );
   return lines.join("\n");
 }
-function worktreePlan(repo, cfg, name) {
-  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path6.resolve(repo, cfg.git.worktree_dir, name) };
+function worktreePlan(workspace, cfg, name) {
+  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path6.resolve(workspace, cfg.git.worktree_dir, name) };
 }
 function builderExitDecision(cls, cfg, t) {
   return retryable(cls) && retriesLeft(cfg, t) ? "retry" : "blocked";
@@ -889,7 +889,7 @@ function startBuilder(task, cfg) {
     if (!fs9.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
       throw new Error(`repo is not a git repository: ${repo}`);
     const base = baseBranch(repo, cfg);
-    const plan = worktreePlan(repo, cfg, name);
+    const plan = worktreePlan(WORKSPACE, cfg, name);
     const branch = plan.branch;
     wt = plan.wt;
     const branchExists = gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`);

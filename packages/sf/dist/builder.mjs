@@ -445,8 +445,8 @@ function workerPrompt(task, cfg, wt) {
   );
   return lines.join("\n");
 }
-function worktreePlan(repo, cfg, name) {
-  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path5.resolve(repo, cfg.git.worktree_dir, name) };
+function worktreePlan(workspace, cfg, name) {
+  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path5.resolve(workspace, cfg.git.worktree_dir, name) };
 }
 function builderExitDecision(cls, cfg, t) {
   return retryable(cls) && retriesLeft(cfg, t) ? "retry" : "blocked";
@@ -467,7 +467,7 @@ function startBuilder(task, cfg) {
     if (!fs6.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
       throw new Error(`repo is not a git repository: ${repo}`);
     const base = baseBranch(repo, cfg);
-    const plan = worktreePlan(repo, cfg, name);
+    const plan = worktreePlan(WORKSPACE, cfg, name);
     const branch = plan.branch;
     wt = plan.wt;
     const branchExists = gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`);

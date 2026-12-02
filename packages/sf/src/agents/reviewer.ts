@@ -7,12 +7,29 @@ import {
   ROOT, CONTROL, CONFIG_FILE, ts, listTasks, runnable, setFields, appendLog, git, gitOk, isAlive,
   readRecord, removeRecord, listRecords, event, setApprovedLabel,
 } from '../lib.ts';
+import type { Task } from '../lib.ts';
+import type { Config } from '@software-factory/core';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm, classifyRun, retryable, retriesLeft, breakerFailure } from './run.ts';
 
 const KIND = 'reviewers';
-const num = (v) => Number(v) || 0;
+const num = (v: unknown): number => Number(v) || 0;
 
-function reviewPrompt(task, cfg, tip) {
+type Say = (msg: string) => void;
+type Act = (fn: () => void) => void;
+
+export type ReviewOutcome = 'approved' | 'rework' | 'blocked' | 'failed';
+
+// What a finished reviewer's verdict means for the task. A timed-out reviewer or one without
+// a recognised verdict `failed` (left for a person); `changes_requested` is sent back for rework
+// until `maxRounds` rework rounds are used, then `blocked`.
+export function reviewOutcome(verdict: string, timedOut: boolean, round: number, maxRounds: number): ReviewOutcome {
+  if (timedOut) return 'failed';
+  if (verdict === 'approved') return 'approved';
+  if (verdict === 'changes_requested') return round >= maxRounds ? 'blocked' : 'rework';
+  return 'failed';
+}
+
+export function reviewPrompt(task: Task, cfg: Config, tip: string): string {
   const round = num(task.fm.rework_round) + 1;
   return [
     'You are a code reviewer for the software factory task pool.',
@@ -37,8 +54,8 @@ function reviewPrompt(task, cfg, tip) {
   ].join('\n');
 }
 
-function startReviewer(task, cfg) {
-  const { repo, branch, worktree } = task.fm;
+function startReviewer(task: Task, cfg: Config): void {
+  const { repo, branch, worktree } = task.fm as { repo: string; branch: string; worktree: string };
   if (!worktree || !fs.existsSync(worktree)) throw new Error(`worktree missing: ${worktree}`);
   const tip = git(repo, 'rev-parse', branch);
   setFields(task.file, { review_verdict: 'pending', updated: ts() });
@@ -52,7 +69,7 @@ function startReviewer(task, cfg) {
     addDirs: [ROOT, CONTROL, repo],
     logName: `${task.name}.review.log`,
     meta: { sha: tip },
-    onError: (e) => {
+    onError: (e: Error) => {
       setFields(task.file, { review_verdict: 'failed', reviewed_sha: tip, updated: ts() });
       appendLog(task.file, `reviewer failed to start: ${e.message}`);
     },
@@ -60,7 +77,7 @@ function startReviewer(task, cfg) {
 }
 
 // Reviewers that finished (or ran too long): act on their verdict.
-export function collectReviews(cfg, say, act) {
+export function collectReviews(cfg: Config, say: Say, act: Act): void {
   const byName = new Map(listTasks().map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
@@ -90,17 +107,18 @@ export function collectReviews(cfg, say, act) {
       continue;
     }
     const round = num(t.fm.rework_round);
-    if (!timedOut && verdict === 'approved') {
+    const outcome = reviewOutcome(verdict, timedOut, round, cfg.reviewer.max_rework_rounds);
+    if (outcome === 'approved') {
       say(`${name}: review approved`);
       act(() => {
         setFields(t.file, { reviewed_sha: rec.sha, updated: ts() });
         appendLog(t.file, `review approved (round ${round + 1}), waiting for your merge`);
         // the reviewer marks the PR approved, whoever merges it later
-        if (t.fm.pr && t.fm.repo) { const err = setApprovedLabel(t.fm.repo, t.fm.pr, cfg.merge.pr_label, true); appendLog(t.file, err ? `could not label PR ${t.fm.pr} ${cfg.merge.pr_label}: ${err}` : `PR ${t.fm.pr} labeled ${cfg.merge.pr_label}`); }
+        if (t.fm.pr && t.fm.repo) { const err = setApprovedLabel(String(t.fm.repo), String(t.fm.pr), cfg.merge.pr_label, true); appendLog(t.file, err ? `could not label PR ${t.fm.pr} ${cfg.merge.pr_label}: ${err}` : `PR ${t.fm.pr} labeled ${cfg.merge.pr_label}`); }
       });
-    } else if (!timedOut && verdict === 'changes_requested') {
-      if (t.fm.pr && t.fm.repo) act(() => { const err = setApprovedLabel(t.fm.repo, t.fm.pr, cfg.merge.pr_label, false); if (err) appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`); });
-      if (round >= cfg.reviewer.max_rework_rounds) {
+    } else if (outcome === 'blocked' || outcome === 'rework') {
+      if (t.fm.pr && t.fm.repo) act(() => { const err = setApprovedLabel(String(t.fm.repo), String(t.fm.pr), cfg.merge.pr_label, false); if (err) appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`); });
+      if (outcome === 'blocked') {
         say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
         act(() => { setFields(t.file, { status: 'blocked', reviewed_sha: rec.sha, updated: ts() }); appendLog(t.file, `review still requests changes after ${round} rework round(s); see ## Review, needs a human`); });
       } else {
@@ -122,15 +140,16 @@ export function collectReviews(cfg, say, act) {
 }
 
 // Start reviewers for `review` tasks whose branch tip has not been reviewed yet.
-export function startReviews(cfg, say, act, dry, budget) {
+export function startReviews(cfg: Config, say: Say, act: Act, dry: boolean, budget: { left: number }): void {
   if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
   const live = listRecords(KIND).filter((n) => { const r = readRecord(KIND, n); return r && isAlive(r.pid); }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
   for (const t of listTasks()) {
     if (t.fm.status !== 'review' || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
-    if (!gitOk(t.fm.repo, 'rev-parse', '--verify', `refs/heads/${t.fm.branch}`)) continue;
+    const repo = String(t.fm.repo); const branch = String(t.fm.branch);
+    if (!gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
     if (readRecord(KIND, t.name) || readRecord('resolvers', t.name)) continue;
-    const tip = git(t.fm.repo, 'rev-parse', t.fm.branch);
+    const tip = git(repo, 'rev-parse', branch);
     if (t.fm.reviewed_sha === tip) {
       if (t.fm.review_verdict === 'sent_back') {
         say(`${t.name}: rework made no new commits -> blocked`);
@@ -142,7 +161,7 @@ export function startReviews(cfg, say, act, dry, budget) {
     slots--; budget.left--;
     say(`${t.name}: ${dry ? 'would start' : 'starting'} reviewer`);
     act(() => {
-      try { startReviewer(t, cfg); } catch (e) {
+      try { startReviewer(t, cfg); } catch (e: any) {
         setFields(t.file, { review_verdict: 'failed', reviewed_sha: tip, updated: ts() });
         appendLog(t.file, `dispatcher could not start the reviewer: ${e.message}`);
         say(`${t.name}: could not start reviewer (${e.message})`);

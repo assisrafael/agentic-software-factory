@@ -12,7 +12,7 @@ import {
 import type { Config, Project, Scalar, Task } from '@software-factory/core';
 
 export type { Frontmatter, Project, Task } from '@software-factory/core';
-export interface AgentRecord { pid: number; [key: string]: unknown }
+export interface AgentRecord { pid: number; started: number; out?: string; log?: string; sha?: string; tip?: string; [key: string]: unknown }
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // The factory has three parts: this definition (rules, config, engine), a control folder

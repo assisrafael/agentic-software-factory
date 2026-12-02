@@ -177,7 +177,7 @@ Everything it reads comes from files that agents write, so it strips control cha
 
 ## Self-healing
 
-The dispatcher recovers from failures that are not the task's fault, without you resetting anything. It looks at how an agent run ended (`src/agents/run.mjs`, `classifyRun`):
+The dispatcher recovers from failures that are not the task's fault, without you resetting anything. It looks at how an agent run ended (`src/agents/run.ts`, `classifyRun`):
 
 | Ended on | What the dispatcher does |
 |---|---|

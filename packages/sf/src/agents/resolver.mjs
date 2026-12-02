@@ -10,7 +10,7 @@ import {
   ROOT, CONTROL, listTasks, appendLog, git, gitOk, isAlive, baseBranch,
   readRecord, removeRecord, listRecords, event, setApprovedLabel,
 } from '../lib.ts';
-import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.mjs';
+import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
 
 const KIND = 'resolvers';
 

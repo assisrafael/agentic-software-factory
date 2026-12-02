@@ -10,7 +10,7 @@ import {
   ROOT, CONTROL, ts, setFields, appendLog, isAlive, readRecord, removeRecord, listRecords,
   event, listTasks,
 } from '../lib.ts';
-import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.mjs';
+import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
 
 const KIND = 'scouts';
 const depsOf = (t) => (Array.isArray(t.fm.depends_on) ? t.fm.depends_on : t.fm.depends_on ? [t.fm.depends_on] : []);

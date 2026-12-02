@@ -261,7 +261,7 @@ var readRecord = (kind, name) => {
   }
 };
 
-// packages/sf/src/agents/run.mjs
+// packages/sf/src/agents/run.ts
 import fs4 from "node:fs";
 import path3 from "node:path";
 var LIMIT_FILE = path3.join(STATE, "limit");

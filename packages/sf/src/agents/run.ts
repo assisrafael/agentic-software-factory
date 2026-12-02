@@ -5,36 +5,56 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { STATE, LOGS, recordFile, removeRecord, event, ts } from '../lib.ts';
+import { STATE, LOGS, recordFile, removeRecord, event } from '../lib.ts';
+import type { AgentRecord, Task } from '../lib.ts';
+import type { Config } from '@software-factory/core';
+
+export type RunKind = 'limit' | 'transient' | 'crash' | 'error' | 'ok';
+export interface RunClass { kind: RunKind; message: string }
+export interface Usage {
+  turns: number | null; api_ms: number | null; is_error: boolean; subtype: string | null; models: string[];
+  in: number; out: number; cache_read: number; cache_create: number;
+}
+export interface SpawnOptions {
+  kind: string; name: string; cwd: string; prompt: string; cfg: Config;
+  model?: string | null; effort?: string | null; addDirs: string[]; logName: string;
+  meta?: Record<string, unknown>; onError: (e: Error) => void;
+}
+interface ClaudeResult {
+  result?: unknown; is_error?: boolean; terminal_reason?: string; num_turns?: number; duration_api_ms?: number; subtype?: string;
+  modelUsage?: Record<string, unknown>;
+  usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+}
+
 
 // Starts a detached headless `claude -p` process (prompt on stdin) and writes its
 // record to .dispatcher/<kind>/<name>.json. `meta` is stored in the record.
-export function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }) {
+export function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }: SpawnOptions): string {
   fs.mkdirSync(path.join(STATE, kind), { recursive: true });
   fs.mkdirSync(LOGS, { recursive: true });
   const logPath = path.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, '.out.json');
   const err = fs.openSync(logPath, 'a');
   const out = fs.openSync(outPath, 'w'); // `--output-format json`: one result object per run (tokens, turns)
-  const args = ['-p', '--output-format', 'json', '--permission-mode', cfg.workers.permission_mode];
+  const args: string[] = ['-p', '--output-format', 'json', '--permission-mode', cfg.workers.permission_mode];
   for (const d of addDirs) args.push('--add-dir', d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length) args.push('--allowedTools', cfg.workers.allowed_tools.join(','));
   if (model) args.push('--model', String(model));
   if (effort) args.push('--effort', String(effort));
   const child = spawn(cfg.workers.claude_command, args, { cwd, detached: true, stdio: ['pipe', out, err] });
-  child.on('error', (e) => { removeRecord(kind, name); onError(e); });
-  child.stdin.on('error', () => {});
-  child.stdin.end(prompt);
+  child.on('error', (e: Error) => { removeRecord(kind, name); onError(e); });
+  child.stdin?.on('error', () => {});
+  child.stdin?.end(prompt);
   child.unref();
   fs.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
   return logPath;
 }
 
 // Usage of a finished run, from its `--output-format json` result; null if unreadable.
-export function readUsage(outPath) {
+export function readUsage(outPath: string): Usage | null {
   try {
     const d = JSON.parse(fs.readFileSync(outPath, 'utf8'));
-    const o = Array.isArray(d) ? d[d.length - 1] : d;
+    const o: ClaudeResult = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
     return {
       turns: o.num_turns ?? null, api_ms: o.duration_api_ms ?? null, is_error: !!o.is_error, subtype: o.subtype ?? null,
@@ -45,7 +65,7 @@ export function readUsage(outPath) {
 }
 
 // Ends an agent run: records its usage as an event and removes its record.
-export function endRun(kind, name, rec, extra = {}) {
+export function endRun(kind: string, name: string, rec: AgentRecord & { out?: string; started: number }, extra: Record<string, unknown> = {}): void {
   // The run ended when its output file was last written, not when the dispatcher noticed (up to one poll later).
   let ended = Date.now();
   try { if (rec.out) ended = Math.min(ended, fs.statSync(rec.out).mtimeMs); } catch {}
@@ -57,7 +77,7 @@ export function endRun(kind, name, rec, extra = {}) {
 
 // A failed run's output is overwritten by the next run of the same task, so keep a copy beside it
 // (`<name>.out.<timestamp>.failed.json`) for post-mortems. An empty or missing output is not kept.
-export function keepFailedOutput(outPath) {
+export function keepFailedOutput(outPath: string): string | null {
   try {
     if (!fs.statSync(outPath).size) return null;
     const dest = outPath.replace(/\.json$/, '') + `.${new Date().toISOString().replace(/[:.]/g, '-')}.failed.json`;
@@ -81,8 +101,8 @@ const LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 //   crash      no readable result at all: the process died or the container restarted
 //   error      the agent ran and reported a real error (max turns, tool failure): not retried
 //   ok         the agent finished its run
-export function classifyRun(outPath) {
-  let o;
+export function classifyRun(outPath: string): RunClass {
+  let o: ClaudeResult;
   try {
     const raw = fs.readFileSync(outPath, 'utf8');
     if (!raw.trim()) return { kind: 'crash', message: 'no output' };
@@ -97,19 +117,19 @@ export function classifyRun(outPath) {
 }
 
 // The message of a run that ended on a usage limit, from its `--output-format json` result; else null.
-export function readLimit(outPath) {
+export function readLimit(outPath: string): string | null {
   const c = classifyRun(outPath);
   return c.kind === 'limit' ? c.message : null;
 }
 
 // A failure a retry can fix, with the retry budget of a task: `retries` counts in the task's frontmatter.
-export const retryable = (c) => c.kind === 'transient' || c.kind === 'crash';
-export const retriesLeft = (cfg, t, field = 'retries') => cfg.recovery.enabled && (Number(t.fm[field]) || 0) < cfg.recovery.max_retries;
+export const retryable = (c: RunClass): boolean => c.kind === 'transient' || c.kind === 'crash';
+export const retriesLeft = (cfg: Config, t: Task, field = 'retries'): boolean => cfg.recovery.enabled && (Number(t.fm[field]) || 0) < cfg.recovery.max_retries;
 // Minutes to wait before retry number `n` (1-based): backoff, 2x backoff, 3x backoff...
-export const backoffMs = (cfg, n) => cfg.recovery.backoff_minutes * 60e3 * Math.max(1, n);
+export const backoffMs = (cfg: Config, n: number): number => cfg.recovery.backoff_minutes * 60e3 * Math.max(1, n);
 
 // When the limit resets, from "resets 10:30pm (UTC)"; a half hour from now when it says nothing usable.
-export function resetAt(msg, now = Date.now()) {
+export function resetAt(msg: string, now = Date.now()): number {
   const m = /resets\s+(\d{1,2})(?::(\d\d))?\s*(am|pm)?\s*\(UTC\)/i.exec(msg);
   if (m) {
     let h = Number(m[1]) % 12; if (/pm/i.test(m[3] || '')) h += 12; else if (!m[3]) h = Number(m[1]);
@@ -120,14 +140,14 @@ export function resetAt(msg, now = Date.now()) {
   return now + 30 * 60e3;
 }
 
-export function holdForLimit(msg) {
+export function holdForLimit(msg: string): number {
   const until = resetAt(msg);
   try { fs.mkdirSync(STATE, { recursive: true }); fs.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() })); } catch { /* ignore */ }
   return until;
 }
 
 // The active hold ({ until, message }), or null; an expired one is removed.
-export function limitHold() {
+export function limitHold(): { until: number; message: string; at?: number } | null {
   try {
     const h = JSON.parse(fs.readFileSync(LIMIT_FILE, 'utf8'));
     if (Date.now() < h.until) return h;
@@ -136,7 +156,7 @@ export function limitHold() {
   return null;
 }
 
-export const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + ' UTC';
+export const hhmm = (ms: number): string => new Date(ms).toISOString().slice(11, 16) + ' UTC';
 
 // ---------------------------------------------------------------- circuit breaker
 // Retries fix a task's bad luck; they do not fix the environment. When `breaker_failures`
@@ -146,10 +166,11 @@ export const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + ' UTC';
 // When it closes again the next failure opens it at once (a probe), and a good run resets it.
 
 const BREAKER_FILE = path.join(STATE, 'breaker.json');
-const readBreaker = () => { try { return JSON.parse(fs.readFileSync(BREAKER_FILE, 'utf8')); } catch { return { failures: 0 }; } };
-const writeBreaker = (b) => { try { fs.mkdirSync(STATE, { recursive: true }); fs.writeFileSync(BREAKER_FILE, JSON.stringify(b)); } catch { /* ignore */ } };
+interface Breaker { failures?: number; until?: number; message?: string }
+const readBreaker = (): Breaker => { try { return JSON.parse(fs.readFileSync(BREAKER_FILE, 'utf8')); } catch { return { failures: 0 }; } };
+const writeBreaker = (b: Breaker): void => { try { fs.mkdirSync(STATE, { recursive: true }); fs.writeFileSync(BREAKER_FILE, JSON.stringify(b)); } catch { /* ignore */ } };
 
-export function breakerFailure(cfg, message) {
+export function breakerFailure(cfg: Config, message: unknown): void {
   if (!cfg.recovery.enabled) return;
   const b = readBreaker();
   b.failures = (b.failures || 0) + 1; b.message = String(message).slice(0, 160);
@@ -157,13 +178,13 @@ export function breakerFailure(cfg, message) {
   writeBreaker(b);
 }
 
-export function breakerSuccess() {
+export function breakerSuccess(): void {
   const b = readBreaker();
   if (b.failures || b.until) writeBreaker({ failures: 0 });
 }
 
 // The open breaker ({ until, message }), or null. An expired one half-opens: one more failure reopens it.
-export function breakerHold(cfg) {
+export function breakerHold(cfg: Config): Breaker | null {
   const b = readBreaker();
   if (!b.until) return null;
   if (Date.now() < b.until) return b;
@@ -172,7 +193,7 @@ export function breakerHold(cfg) {
 }
 
 // What holds new agents now: a usage limit, else an open breaker; null when nothing does.
-export function activeHold(cfg) {
+export function activeHold(cfg: Config): (Breaker & { why: string }) | null {
   const l = limitHold();
   if (l) return { ...l, why: 'usage limit' };
   const b = breakerHold(cfg);

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // software factory task dispatcher. Deterministic: no LLM involved in scheduling.
-// This file is the CLI: lock, loop, status, stop. One scheduling pass is in pass.mjs;
+// This file is the CLI: lock, loop, status, stop. One scheduling pass is in pass.ts;
 // the agents it starts (builder, reviewer, scout, resolver) are in agents/.
 //
-// Usage: node src/dispatch.mjs [run|once|dry-run|status|stop]
-//        node src/dispatch.mjs cancel <task>
-//        node src/dispatch.mjs resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
-//        node src/dispatch.mjs project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
+// Usage: node src/dispatch.ts [run|once|dry-run|status|stop]
+//        node src/dispatch.ts cancel <task>
+//        node src/dispatch.ts resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
+//        node src/dispatch.ts project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,9 +15,9 @@ import {
   ROOT, CONFIG_FILE, STATE, LOCK, BEAT, listProjects, loadConfig, migrateState, ts, listTasks, isAlive, readRecord, agentsReady,
 } from './lib.ts';
 import { pass } from './pass.ts';
-import { isPlanning } from './agents/planner.mjs';
+import { isPlanning } from './agents/planner.ts';
 import { sleepUntil } from './wake.mjs';
-import { readBuilder } from './agents/builder.mjs';
+import { readBuilder } from './agents/builder.ts';
 import * as proj from './projects.ts';
 import { resolveNow } from './merge.ts';
 

@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { startResolver } from './agents/resolver.mjs';
+import { startResolver } from './agents/resolver.ts';
 import type { Config } from '@software-factory/core';
 import type { Act, Budget, Say, Task } from './lib.ts';
 import { STATE, ts, listTasks, runnable, setFields, appendLog, git, gitOk, baseBranch, syncBaseFromRemote, isAlive, readRecord, finish, event, setApprovedLabel } from './lib.ts';

@@ -16,7 +16,7 @@ export type { Frontmatter, Project, Task } from '@software-factory/core';
 export type Say = (line: string) => void;
 export type Act = { (fn: () => void): void; dry?: boolean };
 export interface Budget { left: number }
-export interface AgentRecord { pid: number; [key: string]: unknown }
+export interface AgentRecord { pid: number; started: number; out?: string; log?: string; sha?: string; tip?: string; [key: string]: unknown }
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // The factory has three parts: this definition (rules, config, engine), a control folder

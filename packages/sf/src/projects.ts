@@ -1,4 +1,4 @@
-// Project and task commands of the dispatch.mjs CLI: project new|list|pause|resume|done|cancel and
+// Project and task commands of the dispatch CLI: project new|list|pause|resume|done|cancel and
 // cancel <task>. Rules:
 //   - a paused project starts no new agents; pausing stops its running ones (a stopped builder's
 //     worktree and branch are kept, so `resume` continues from them);
@@ -41,7 +41,7 @@ function stopAgents(t: Task, outcome: string): string[] {
       try { process.kill(-rec.pid, 'SIGTERM'); } catch { try { process.kill(rec.pid, 'SIGTERM'); } catch { /* gone */ } }
       stopped.push(kind.replace(/s$/, ''));
     }
-    endRun(kind, t.name, rec as Parameters<typeof endRun>[2], { outcome });
+    endRun(kind, t.name, rec, { outcome });
     const wt = t.fm.worktree as string | undefined;
     if (kind === 'resolvers' && wt && fs.existsSync(wt)) { try { git(wt, 'merge', '--abort'); } catch { /* none in progress */ } }
   }

@@ -5,31 +5,32 @@
 // and advisory: a wrong guess costs a hold or a conflict, never correctness.
 
 import fs from 'node:fs';
-import path from 'node:path';
 import {
   ROOT, CONTROL, ts, setFields, appendLog, isAlive, readRecord, removeRecord, listRecords,
   event, listTasks,
 } from '../lib.ts';
+import type { AgentRecord, Task } from '../lib.ts';
+import type { Config } from '@software-factory/core';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
 
+type Rec = AgentRecord & { out?: string; started: number; log?: string; before?: string[] };
 const KIND = 'scouts';
-const depsOf = (t) => (Array.isArray(t.fm.depends_on) ? t.fm.depends_on : t.fm.depends_on ? [t.fm.depends_on] : []);
-const hasTouches = (t) => (Array.isArray(t.fm.touches) ? t.fm.touches.length > 0 : !!t.fm.touches);
+const hasTouches = (t: Task): boolean => (Array.isArray(t.fm.touches) ? t.fm.touches.length > 0 : !!t.fm.touches);
 
 // An eligible task with a repo, no declared footprint, no branch yet, not scouted before.
-export const needsScout = (t, cfg) =>
+export const needsScout = (t: Task, cfg: Config): boolean =>
   cfg.scheduler.scout && cfg.scheduler.overlap !== 'off' && t.fm.status === 'todo' && !!t.fm.repo
   && !t.fm.branch && !hasTouches(t) && t.fm.scouted !== true;
 
-export const liveScouts = () => listRecords(KIND).filter((n) => { const r = readRecord(KIND, n); return r && isAlive(r.pid); }).length;
+export const liveScouts = (): number => listRecords(KIND).filter((n) => { const r = readRecord(KIND, n); return r && isAlive(r.pid); }).length;
 
 // True when a scout has finished and its answer is waiting to be collected.
-export const scoutsReady = () => listRecords(KIND).some((n) => { const r = readRecord(KIND, n); return r && !isAlive(r.pid); });
+export const scoutsReady = (): boolean => listRecords(KIND).some((n) => { const r = readRecord(KIND, n); return r && !isAlive(r.pid); });
 
-function scoutPrompt(task) {
+function scoutPrompt(task: Task): string {
   return [
     'You are a scout for the software factory task pool. Your only job is to predict which files a task will edit.',
-    `Read the task file ${task.file}. The repository is your working directory (${task.fm.repo}).`,
+    `Read the task file ${task.file}. The repository is your working directory (${String(task.fm.repo)}).`,
     'Look at the repository (list files, read the relevant ones) and work out which files the implementation will most likely create or modify, including its tests and styles.',
     '',
     'Rules:',
@@ -42,17 +43,17 @@ function scoutPrompt(task) {
   ].join('\n');
 }
 
-export function startScout(task, cfg) {
+export function startScout(task: Task, cfg: Config): void {
   appendLog(task.file, 'dispatcher started a scout to guess which files this task touches');
   event('scout_started', task.name, {});
   spawnClaude({
-    kind: KIND, name: task.name, cwd: task.fm.repo, cfg,
+    kind: KIND, name: task.name, cwd: String(task.fm.repo), cfg,
     model: cfg.scheduler.scout_model ?? cfg.reviewer.model ?? cfg.workers.model,
     effort: cfg.scheduler.scout_effort ?? 'low',
     prompt: scoutPrompt(task),
     addDirs: [ROOT, CONTROL],
     logName: `${task.name}.scout.log`,
-    onError: (e) => {
+    onError: (e: Error) => {
       setFields(task.file, { scouted: true, updated: ts() });
       appendLog(task.file, `scout failed to start: ${e.message}; scheduling without a footprint`);
     },
@@ -60,32 +61,32 @@ export function startScout(task, cfg) {
 }
 
 // Extract a clean list of repo-relative paths from the scout's answer.
-export function parseTouches(text) {
+export function parseTouches(text: unknown): string[] {
   const m = String(text ?? '').match(/\[[\s\S]*\]/);
   if (!m) return [];
-  let arr;
+  let arr: unknown;
   try { arr = JSON.parse(m[0]); } catch { return []; }
   if (!Array.isArray(arr)) return [];
   const clean = arr
-    .filter((s) => typeof s === 'string')
+    .filter((s): s is string => typeof s === 'string')
     .map((s) => s.trim().replace(/^\.\//, ''))
-    .filter((s) => s && !s.startsWith('/') && !s.includes('..') && !/[,\]\[#"']/.test(s));
+    .filter((s: string) => s && !s.startsWith('/') && !s.includes('..') && !/[,\]\[#"']/.test(s));
   return [...new Set(clean)].slice(0, 30);
 }
 
-function answerOf(outPath) {
+export function answerOf(outPath: string | undefined): unknown {
   try {
-    const d = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    const d = JSON.parse(fs.readFileSync(outPath as string, 'utf8'));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return o.result;
   } catch { return null; }
 }
 
 // Scouts that finished (or ran too long): record their answer on the task.
-export function collectScouts(cfg, say, act) {
+export function collectScouts(cfg: Config, say: (msg: string) => void, act: (fn: () => void) => void): void {
   const byName = new Map(listTasks().map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
-    const rec = readRecord(KIND, name);
+    const rec = readRecord(KIND, name) as Rec | null;
     const t = byName.get(name);
     if (!rec || !t) { act(() => removeRecord(KIND, name)); continue; }
     let timedOut = false;

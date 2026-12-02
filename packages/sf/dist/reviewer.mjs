@@ -1,4 +1,4 @@
-// packages/sf/src/agents/reviewer.mjs
+// packages/sf/src/agents/reviewer.ts
 import fs5 from "node:fs";
 import path4 from "node:path";
 
@@ -401,9 +401,15 @@ function breakerSuccess() {
   if (b.failures || b.until) writeBreaker({ failures: 0 });
 }
 
-// packages/sf/src/agents/reviewer.mjs
+// packages/sf/src/agents/reviewer.ts
 var KIND = "reviewers";
 var num = (v) => Number(v) || 0;
+function reviewOutcome(verdict, timedOut, round, maxRounds) {
+  if (timedOut) return "failed";
+  if (verdict === "approved") return "approved";
+  if (verdict === "changes_requested") return round >= maxRounds ? "blocked" : "rework";
+  return "failed";
+}
 function reviewPrompt(task, cfg, tip) {
   const round = num(task.fm.rework_round) + 1;
   return [
@@ -496,22 +502,23 @@ function collectReviews(cfg, say, act) {
       continue;
     }
     const round = num(t.fm.rework_round);
-    if (!timedOut && verdict === "approved") {
+    const outcome = reviewOutcome(verdict, timedOut, round, cfg.reviewer.max_rework_rounds);
+    if (outcome === "approved") {
       say(`${name}: review approved`);
       act(() => {
         setFields2(t.file, { reviewed_sha: rec.sha, updated: ts() });
         appendLog2(t.file, `review approved (round ${round + 1}), waiting for your merge`);
         if (t.fm.pr && t.fm.repo) {
-          const err = setApprovedLabel(t.fm.repo, t.fm.pr, cfg.merge.pr_label, true);
+          const err = setApprovedLabel(String(t.fm.repo), String(t.fm.pr), cfg.merge.pr_label, true);
           appendLog2(t.file, err ? `could not label PR ${t.fm.pr} ${cfg.merge.pr_label}: ${err}` : `PR ${t.fm.pr} labeled ${cfg.merge.pr_label}`);
         }
       });
-    } else if (!timedOut && verdict === "changes_requested") {
+    } else if (outcome === "blocked" || outcome === "rework") {
       if (t.fm.pr && t.fm.repo) act(() => {
-        const err = setApprovedLabel(t.fm.repo, t.fm.pr, cfg.merge.pr_label, false);
+        const err = setApprovedLabel(String(t.fm.repo), String(t.fm.pr), cfg.merge.pr_label, false);
         if (err) appendLog2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`);
       });
-      if (round >= cfg.reviewer.max_rework_rounds) {
+      if (outcome === "blocked") {
         say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
         act(() => {
           setFields2(t.file, { status: "blocked", reviewed_sha: rec.sha, updated: ts() });
@@ -543,9 +550,11 @@ function startReviews(cfg, say, act, dry, budget) {
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
   for (const t of listTasks2()) {
     if (t.fm.status !== "review" || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
-    if (!gitOk(t.fm.repo, "rev-parse", "--verify", `refs/heads/${t.fm.branch}`)) continue;
+    const repo = String(t.fm.repo);
+    const branch = String(t.fm.branch);
+    if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     if (readRecord(KIND, t.name) || readRecord("resolvers", t.name)) continue;
-    const tip = git(t.fm.repo, "rev-parse", t.fm.branch);
+    const tip = git(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha === tip) {
       if (t.fm.review_verdict === "sent_back") {
         say(`${t.name}: rework made no new commits -> blocked`);
@@ -576,5 +585,7 @@ function startReviews(cfg, say, act, dry, budget) {
 }
 export {
   collectReviews,
+  reviewOutcome,
+  reviewPrompt,
   startReviews
 };

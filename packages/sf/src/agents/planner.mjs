@@ -11,7 +11,7 @@ import {
   ROOT, CONTROL, ts, setFields, isAlive, readRecord, removeRecord, listRecords, event, listProjects,
   readTask,
 } from '../lib.ts';
-import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.mjs';
+import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
 
 const KIND = 'planners';
 const TASK_RE = (id) => new RegExp(`^${id}-\\d{4}-[a-z0-9]+(-[a-z0-9]+)*\\.md$`);

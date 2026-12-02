@@ -14,7 +14,7 @@ import { collectPlanners, planningWaiting, startPlanner } from './agents/planner
 import { mergeApproved } from './merge.mjs';
 import { inflightFootprints, footprint, blockedBy } from './overlap.mjs';
 import { writeMetricsFile } from './metrics.mjs';
-import { activeHold, breakerFailure, hhmm } from './agents/run.mjs';
+import { activeHold, breakerFailure, hhmm } from './agents/run.ts';
 
 export function pass(cfg, dry) {
   const report = [...(cfg.warnings || [])];

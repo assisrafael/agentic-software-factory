@@ -13,7 +13,7 @@ import {
   PROJECTS_DIR, PROJECT_STATUSES, PRIORITIES, AGENT_KINDS, listProjects, listTasks, findTask, setFields, appendLog, git, gitOk, ts,
   readRecord, isAlive,
 } from './lib.ts';
-import { endRun } from './agents/run.mjs';
+import { endRun } from './agents/run.ts';
 
 const FINISHED = ['done', 'cancelled'];
 const ID_RE = /^[A-Z]{2,6}$/;

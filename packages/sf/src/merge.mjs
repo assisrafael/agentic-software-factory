@@ -58,6 +58,49 @@ function resolveConflict(t, cfg, files, say, budget) {
   try { startResolver(t, cfg, files); } catch (e) { git(t.fm.worktree, 'merge', '--abort'); throw e; }
 }
 
+// `resolve <task>` (and /sf:task:resolve): bring the base branch into a task's branch now, whatever the merge mode.
+// A clean merge is pushed (when the task has a PR); a conflict is handed to a resolver, which the dispatcher
+// collects and pushes. Either way the new tip differs from `reviewed_sha`, so it is reviewed again.
+export function resolveNow(ref, cfg) {
+  const tasks = listTasks();
+  const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
+  if (!t) throw new Error(`no task "${ref}"`);
+  const { repo, branch, worktree, pr } = t.fm;
+  if (t.fm.status !== 'review') throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
+  if (!repo || !branch || !worktree || !fs.existsSync(worktree)) throw new Error(`${t.name} has no worktree to merge in`);
+  if (live('resolvers', t.name)) throw new Error(`${t.name} already has a resolver running`);
+  if (live('reviewers', t.name)) throw new Error(`${t.name} is being reviewed; wait for the review to finish`);
+  if (gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')) throw new Error(`${t.name} has a merge in progress in ${worktree}; finish or abort it first`);
+  if (git(worktree, 'status', '--porcelain', '--untracked-files=no')) throw new Error(`${worktree} has uncommitted changes; commit or discard them first`);
+  const base = baseBranch(repo, cfg);
+  try { git(worktree, 'fetch', 'origin', base); } catch { /* no remote: use the local base */ }
+  const target = gitOk(worktree, 'rev-parse', '--verify', `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
+  const before = git(worktree, 'rev-parse', 'HEAD');
+  try {
+    git(worktree, 'merge', '--no-edit', target);
+  } catch {
+    const files = names(git(worktree, 'diff', '--name-only', '--diff-filter=U'));
+    if (!files.length) { try { git(worktree, 'merge', '--abort'); } catch { /* nothing */ } throw new Error(`merging ${target} failed without conflicts; see git in ${worktree}`); }
+    const n = num(t.fm.conflict_round) + 1;
+    setFields(t.file, { conflict_round: n, updated: ts() });
+    appendLog(t.file, `resolve requested by hand: merging ${target} conflicted in ${files.join(', ')}; started a resolver (round ${n})`);
+    event('conflict', t.name, { round: n, files, manual: true });
+    try { startResolver(t, cfg, files); } catch (e) { try { git(worktree, 'merge', '--abort'); } catch { /* nothing */ } throw e; }
+    return `${t.name}: conflicts in ${files.join(', ')}; resolver started (log: .dispatcher/logs/${t.name}.resolve.log). The running dispatcher collects it, pushes the branch and queues a new review.`;
+  }
+  const after = git(worktree, 'rev-parse', 'HEAD');
+  if (after === before) return `${t.name}: already up to date with ${target}; nothing to resolve`;
+  appendLog(t.file, `resolve requested by hand: merged ${target} cleanly into the branch (${after.slice(0, 7)}); the new tip gets a new review`);
+  let pushed = 'not pushed (no PR)';
+  if (pr) {
+    git(worktree, 'push', 'origin', branch);
+    setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+    pushed = `pushed to PR ${pr}`;
+    appendLog(t.file, `pushed ${branch}; the ${cfg.merge.pr_label} label is off until the new tip is approved`);
+  }
+  return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
+}
+
 export function mergeApproved(cfg, say, act, budget) {
   if (cfg.dispatcher.paused) return;
   for (const t of listTasks()) {

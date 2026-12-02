@@ -1,7 +1,7 @@
 ---
 status: todo
 repo: /root/workspace
-depends_on: [SF-0008, SF-0009, SF-0010, SF-0035]
+depends_on: [SF-0008, SF-0009, SF-0010, SF-0035, SF-0041]
 touches: [packages/sf/src/projects.mjs, packages/sf/src/merge.mjs, packages/sf/src/pass.mjs, packages/sf/src/dispatch.mjs]
 ---
 

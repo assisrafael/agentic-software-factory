@@ -5,6 +5,7 @@
 //
 // Usage: node src/dispatch.mjs [run|once|dry-run|status|stop]
 //        node src/dispatch.mjs cancel <task>
+//        node src/dispatch.mjs resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
 //        node src/dispatch.mjs project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
 
 import fs from 'node:fs';
@@ -18,6 +19,7 @@ import { isPlanning } from './agents/planner.mjs';
 import { sleepUntil } from './wake.mjs';
 import { readBuilder } from './agents/builder.mjs';
 import * as proj from './projects.mjs';
+import { resolveNow } from './merge.mjs';
 
 // ---------------------------------------------------------------- lock + commands
 
@@ -90,6 +92,10 @@ async function main() {
       else throw new Error('usage: dispatch.mjs project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]');
       console.log(out);
     } catch (e) { console.error(e.message); process.exit(2); }
+    return;
+  }
+  if (cmd === 'resolve') {
+    try { console.log(resolveNow(process.argv[3], loadConfig())); } catch (e) { console.error(e.message); process.exit(2); }
     return;
   }
   if (cmd === 'stop') {

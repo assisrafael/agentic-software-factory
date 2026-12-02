@@ -281,12 +281,28 @@ var init_tasks = __esm({
   }
 });
 
+// packages/core/src/repos/resolve.ts
+var init_resolve = __esm({
+  "packages/core/src/repos/resolve.ts"() {
+    "use strict";
+  }
+});
+
+// packages/core/src/repos/index.ts
+var init_repos = __esm({
+  "packages/core/src/repos/index.ts"() {
+    "use strict";
+    init_resolve();
+  }
+});
+
 // packages/core/src/index.ts
 var init_src = __esm({
   "packages/core/src/index.ts"() {
     "use strict";
     init_config();
     init_tasks();
+    init_repos();
   }
 });
 

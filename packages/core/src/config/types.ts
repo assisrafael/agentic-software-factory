@@ -29,6 +29,7 @@ export interface Config {
     pr_label: string;
     pr_method: string;
   };
+  human: { check_timeout_seconds: number };
   planner: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number };
   resolver: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number };
   scheduler: {

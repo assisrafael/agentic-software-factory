@@ -1,5 +1,5 @@
-import fs from "node:fs";
-import path from "node:path";
+import fs from 'node:fs';
+import path from 'node:path';
 
 export interface ResolvedRepo {
   /** The reference as written. */
@@ -16,23 +16,27 @@ export interface ResolvedRepo {
   error?: string;
 }
 
-const GITHUB_URL = /^(?:https?:\/\/(?:www\.)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/*$/i;
+const GITHUB_URL =
+  /^(?:https?:\/\/(?:www\.)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/*$/i;
 
 /** Maps a `repo:` value to a local path without touching the disk. Returns null for an empty or invalid reference. */
-export function repoPathFor(ref: string, workspaceRoot: string): { path: string; kind: "name" | "url" | "path"; name?: string; url?: string } | null {
+export function repoPathFor(
+  ref: string,
+  workspaceRoot: string,
+): { path: string; kind: 'name' | 'url' | 'path'; name?: string; url?: string } | null {
   const value = ref.trim();
   if (!value) return null;
   const gh = GITHUB_URL.exec(value);
   if (gh) {
     const name = gh[2];
-    if (!name || name === "." || name === "..") return null;
-    return { path: path.join(workspaceRoot, ".repos", name), kind: "url", name, url: value };
+    if (!name || name === '.' || name === '..') return null;
+    return { path: path.join(workspaceRoot, '.repos', name), kind: 'url', name, url: value };
   }
-  if (path.isAbsolute(value)) return { path: path.resolve(value), kind: "path" };
+  if (path.isAbsolute(value)) return { path: path.resolve(value), kind: 'path' };
   if (/^[A-Za-z0-9._-]+\/*$/.test(value)) {
-    const name = value.replace(/\/+$/, "");
-    if (name === "." || name === "..") return null;
-    return { path: path.join(workspaceRoot, ".repos", name), kind: "name", name };
+    const name = value.replace(/\/+$/, '');
+    if (name === '.' || name === '..') return null;
+    return { path: path.join(workspaceRoot, '.repos', name), kind: 'name', name };
   }
   return null;
 }
@@ -47,7 +51,7 @@ export function resolveRepo(ref: string, workspaceRoot: string): ResolvedRepo {
   if (!mapped) {
     return {
       ref,
-      path: "",
+      path: '',
       exists: false,
       isGit: false,
       ok: false,
@@ -55,12 +59,12 @@ export function resolveRepo(ref: string, workspaceRoot: string): ResolvedRepo {
     };
   }
   const exists = isDir(mapped.path);
-  const isGit = exists && fs.existsSync(path.join(mapped.path, ".git"));
+  const isGit = exists && fs.existsSync(path.join(mapped.path, '.git'));
   const base = { ref, path: mapped.path, exists, isGit };
   if (exists && isGit) return { ...base, ok: true };
   let error: string;
   if (!exists) {
-    if (mapped.kind === "path") error = `repo path ${mapped.path} does not exist: fix the path in repo:`;
+    if (mapped.kind === 'path') error = `repo path ${mapped.path} does not exist: fix the path in repo:`;
     else {
       const clone = mapped.url ? `git clone ${mapped.url} ${mapped.path}` : `git clone <url> ${mapped.path}`;
       error = `repo "${mapped.name}" is not cloned at ${mapped.path}: clone it (${clone}) or fix the name in repo:`;

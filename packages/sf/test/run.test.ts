@@ -11,7 +11,24 @@ process.env.FACTORY_CONTROL = control;
 const lib = await import('../src/lib.ts');
 const run = await import('../src/agents/run.ts');
 const { STATE, EVENTS } = lib;
-const { classifyRun, readLimit, retryable, retriesLeft, backoffMs, resetAt, holdForLimit, limitHold, breakerFailure, breakerSuccess, breakerHold, activeHold, readUsage, endRun, keepFailedOutput, hhmm } = run;
+const {
+  classifyRun,
+  readLimit,
+  retryable,
+  retriesLeft,
+  backoffMs,
+  resetAt,
+  holdForLimit,
+  limitHold,
+  breakerFailure,
+  breakerSuccess,
+  breakerHold,
+  activeHold,
+  readUsage,
+  endRun,
+  keepFailedOutput,
+  hhmm,
+} = run;
 
 const cfg = () => structuredClone(DEFAULTS);
 fs.mkdirSync(STATE, { recursive: true });
@@ -34,7 +51,14 @@ test('classifyRun: usage limit', () => {
 });
 
 test('classifyRun: transient API errors', () => {
-  for (const msg of ['API Error: Overloaded', 'request timed out', 'HTTP 503', 'ECONNRESET socket hang up', 'Internal server error', 'please try again']) {
+  for (const msg of [
+    'API Error: Overloaded',
+    'request timed out',
+    'HTTP 503',
+    'ECONNRESET socket hang up',
+    'Internal server error',
+    'please try again',
+  ]) {
     assert.equal(classifyRun(out({ is_error: true, result: msg })).kind, 'transient', msg);
   }
   assert.equal(classifyRun(out({ is_error: true, result: '', terminal_reason: 'api_error' })).kind, 'transient');
@@ -59,7 +83,13 @@ test('classifyRun: real error is not retryable; ok; array output; control chars 
 });
 
 test('retryable: transient and crash only', () => {
-  for (const [kind, want] of [['transient', true], ['crash', true], ['limit', false], ['error', false], ['ok', false]] as const) {
+  for (const [kind, want] of [
+    ['transient', true],
+    ['crash', true],
+    ['limit', false],
+    ['error', false],
+    ['ok', false],
+  ] as const) {
     assert.equal(retryable({ kind, message: '' }), want, kind);
   }
 });
@@ -114,7 +144,8 @@ test('circuit breaker: opens after N failures, half-opens, resets on success; li
   fs.rmSync(file, { force: true });
   fs.rmSync(path.join(STATE, 'limit'), { force: true });
   const c = cfg();
-  breakerFailure(c, 'a'); breakerFailure(c, 'b');
+  breakerFailure(c, 'a');
+  breakerFailure(c, 'b');
   assert.equal(breakerHold(c), null);
   breakerFailure(c, 'c');
   const h = breakerHold(c);
@@ -148,9 +179,27 @@ test('nothing holds by default', () => {
 });
 
 test('readUsage extracts tokens, turns and models; null when unreadable', () => {
-  const u = readUsage(out({ num_turns: 4, duration_api_ms: 10, is_error: false, subtype: 'success', modelUsage: { 'claude-x': {} },
-    usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 } }));
-  assert.deepEqual(u, { turns: 4, api_ms: 10, is_error: false, subtype: 'success', models: ['claude-x'], in: 1, out: 2, cache_read: 3, cache_create: 4 });
+  const u = readUsage(
+    out({
+      num_turns: 4,
+      duration_api_ms: 10,
+      is_error: false,
+      subtype: 'success',
+      modelUsage: { 'claude-x': {} },
+      usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 },
+    }),
+  );
+  assert.deepEqual(u, {
+    turns: 4,
+    api_ms: 10,
+    is_error: false,
+    subtype: 'success',
+    models: ['claude-x'],
+    in: 1,
+    out: 2,
+    cache_read: 3,
+    cache_create: 4,
+  });
   assert.equal(readUsage(path.join(dir, 'nope.json')), null);
 });
 
@@ -161,7 +210,12 @@ test('endRun: a failed run keeps its output and records the event; a good run re
   endRun('builders', 'T-1', { pid: 1, started: Date.now() - 1000, out: bad });
   assert.ok(fs.readdirSync(dir).some((f) => f.endsWith('.failed.json')));
   assert.equal(lib.readRecord('builders', 'T-1'), null);
-  const last = fs.readFileSync(EVENTS, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).pop();
+  const last = fs
+    .readFileSync(EVENTS, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l))
+    .pop();
   assert.equal(last.type, 'builder_finished');
   assert.equal(last.task, 'T-1');
 

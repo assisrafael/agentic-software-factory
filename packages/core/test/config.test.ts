@@ -1,77 +1,77 @@
-import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import test from "node:test";
-import { DEFAULTS, loadConfig, parseScalar, splitList, stripComment } from "../src/config/index.ts";
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { DEFAULTS, loadConfig, parseScalar, splitList, stripComment } from '../src/config/index.ts';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "core-config-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'core-config-'));
 const write = (text: string): string => {
   const f = path.join(tmp, `c${Math.random()}.yml`);
   fs.writeFileSync(f, text);
   return f;
 };
 
-test("parseScalar: types", () => {
-  assert.equal(parseScalar("true"), true);
-  assert.equal(parseScalar("false"), false);
-  assert.equal(parseScalar("null"), null);
-  assert.equal(parseScalar("~"), null);
-  assert.equal(parseScalar(""), null);
-  assert.equal(parseScalar("12"), 12);
-  assert.equal(parseScalar("-1.5"), -1.5);
-  assert.equal(parseScalar("task/"), "task/");
-  assert.equal(parseScalar('"a # b"'), "a # b");
-  assert.equal(parseScalar("'7'"), "7");
+test('parseScalar: types', () => {
+  assert.equal(parseScalar('true'), true);
+  assert.equal(parseScalar('false'), false);
+  assert.equal(parseScalar('null'), null);
+  assert.equal(parseScalar('~'), null);
+  assert.equal(parseScalar(''), null);
+  assert.equal(parseScalar('12'), 12);
+  assert.equal(parseScalar('-1.5'), -1.5);
+  assert.equal(parseScalar('task/'), 'task/');
+  assert.equal(parseScalar('"a # b"'), 'a # b');
+  assert.equal(parseScalar("'7'"), '7');
 });
 
-test("parseScalar and splitList: lists", () => {
-  assert.deepEqual(parseScalar("[a, b, 3]"), ["a", "b", 3]);
-  assert.deepEqual(parseScalar("[]"), []);
-  assert.deepEqual(parseScalar('["a, b", c]'), ["a, b", "c"]);
-  assert.deepEqual(splitList("x, 'y,z'"), ["x", " 'y,z'"]);
+test('parseScalar and splitList: lists', () => {
+  assert.deepEqual(parseScalar('[a, b, 3]'), ['a', 'b', 3]);
+  assert.deepEqual(parseScalar('[]'), []);
+  assert.deepEqual(parseScalar('["a, b", c]'), ['a, b', 'c']);
+  assert.deepEqual(splitList("x, 'y,z'"), ['x', " 'y,z'"]);
 });
 
-test("stripComment: only unquoted, whitespace-preceded #", () => {
-  assert.equal(stripComment("a: 1 # note"), "a: 1 ");
-  assert.equal(stripComment("# all"), "");
+test('stripComment: only unquoted, whitespace-preceded #', () => {
+  assert.equal(stripComment('a: 1 # note'), 'a: 1 ');
+  assert.equal(stripComment('# all'), '');
   assert.equal(stripComment('a: "x # y"'), 'a: "x # y"');
-  assert.equal(stripComment("a: b#c"), "a: b#c");
+  assert.equal(stripComment('a: b#c'), 'a: b#c');
 });
 
-test("loadConfig: missing file gives defaults", () => {
-  const cfg = loadConfig(path.join(tmp, "nope.yml"));
+test('loadConfig: missing file gives defaults', () => {
+  const cfg = loadConfig(path.join(tmp, 'nope.yml'));
   assert.deepEqual(cfg, DEFAULTS);
   assert.notEqual(cfg.git, DEFAULTS.git);
 });
 
-test("loadConfig: nested sections override defaults, comments ignored", () => {
+test('loadConfig: nested sections override defaults, comments ignored', () => {
   const cfg = loadConfig(
-    write("# top\ndispatcher:\n  max_parallel_workers: 7 # many\n  paused: true\ngit:\n  base_branch: main\n"),
+    write('# top\ndispatcher:\n  max_parallel_workers: 7 # many\n  paused: true\ngit:\n  base_branch: main\n'),
   );
   assert.equal(cfg.dispatcher.max_parallel_workers, 7);
   assert.equal(cfg.dispatcher.paused, true);
   assert.equal(cfg.dispatcher.poll_interval_minutes, DEFAULTS.dispatcher.poll_interval_minutes);
-  assert.equal(cfg.git.base_branch, "main");
+  assert.equal(cfg.git.base_branch, 'main');
   assert.deepEqual(cfg.warnings, []);
 });
 
-test("loadConfig: list value and unknown section", () => {
-  const cfg = loadConfig(write("workers:\n  allowed_tools: [Bash, Edit]\nextra:\n  k: v\n"));
-  assert.deepEqual(cfg.workers.allowed_tools, ["Bash", "Edit"]);
-  assert.deepEqual((cfg as unknown as Record<string, unknown>)["extra"], { k: "v" });
+test('loadConfig: list value and unknown section', () => {
+  const cfg = loadConfig(write('workers:\n  allowed_tools: [Bash, Edit]\nextra:\n  k: v\n'));
+  assert.deepEqual(cfg.workers.allowed_tools, ['Bash', 'Edit']);
+  assert.deepEqual((cfg as unknown as Record<string, unknown>)['extra'], { k: 'v' });
 });
 
-test("loadConfig: invalid effort warns and resets to null", () => {
-  const cfg = loadConfig(write("workers:\n  effort: turbo\nreviewer:\n  effort: low\n"));
+test('loadConfig: invalid effort warns and resets to null', () => {
+  const cfg = loadConfig(write('workers:\n  effort: turbo\nreviewer:\n  effort: low\n'));
   assert.equal(cfg.workers.effort, null);
-  assert.equal(cfg.reviewer.effort, "low");
+  assert.equal(cfg.reviewer.effort, 'low');
   assert.equal(cfg.warnings?.length, 1);
-  assert.match(cfg.warnings?.[0] ?? "", /workers\.effort is "turbo"/);
+  assert.match(cfg.warnings?.[0] ?? '', /workers\.effort is "turbo"/);
 });
 
 test("loadConfig: every key of config.example.yml parses to a value of the default's type", () => {
-  const example = path.resolve(import.meta.dirname, "../../sf/config.example.yml");
+  const example = path.resolve(import.meta.dirname, '../../sf/config.example.yml');
   const cfg = loadConfig(example) as unknown as Record<string, Record<string, unknown>>;
   const defaults = DEFAULTS as unknown as Record<string, Record<string, unknown>>;
   let keys = 0;
@@ -84,14 +84,14 @@ test("loadConfig: every key of config.example.yml parses to a value of the defau
   }
   assert.ok(keys > 30);
   // the example file documents each key as `key: value`, so each one appears in it
-  const text = fs.readFileSync(example, "utf8");
+  const text = fs.readFileSync(example, 'utf8');
   for (const [sec, vals] of Object.entries(defaults))
-    for (const key of Object.keys(vals)) assert.match(text, new RegExp(`^\\s+${key}:`, "m"), `${sec}.${key}`);
-  assert.deepEqual(cfg["warnings" as string], [] as unknown as Record<string, unknown>);
+    for (const key of Object.keys(vals)) assert.match(text, new RegExp(`^\\s+${key}:`, 'm'), `${sec}.${key}`);
+  assert.deepEqual(cfg['warnings' as string], [] as unknown as Record<string, unknown>);
 });
 
-test("DEFAULTS.dispatcher.poll_interval_minutes matches the documented default in config.example.yml", () => {
-  const example = path.resolve(import.meta.dirname, "../../sf/config.example.yml");
+test('DEFAULTS.dispatcher.poll_interval_minutes matches the documented default in config.example.yml', () => {
+  const example = path.resolve(import.meta.dirname, '../../sf/config.example.yml');
   assert.equal(loadConfig(example).dispatcher.poll_interval_minutes, DEFAULTS.dispatcher.poll_interval_minutes);
   assert.equal(DEFAULTS.dispatcher.poll_interval_minutes, 1);
 });

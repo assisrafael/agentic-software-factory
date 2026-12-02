@@ -77,7 +77,8 @@ function event(type, task, data = {}) {
 function setFields2(file, fields) {
   if (fields.status && path.basename(file) !== "project.md") {
     const before = (fs2.readFileSync(file, "utf8").match(/^status:\s*(.*)$/m) || [])[1];
-    if (fields.status !== before) event("status", path.basename(file, ".md"), { from: before ?? null, to: fields.status });
+    if (fields.status !== before)
+      event("status", path.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
   setFields(file, fields);
 }
@@ -135,7 +136,19 @@ import { EventEmitter } from "node:events";
 var agentExits = new EventEmitter();
 
 // packages/sf/src/agents/run.ts
-function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }) {
+function spawnClaude({
+  kind,
+  name,
+  cwd,
+  prompt,
+  cfg,
+  model,
+  effort,
+  addDirs,
+  logName,
+  meta = {},
+  onError
+}) {
   fs3.mkdirSync(path2.join(STATE, kind), { recursive: true });
   fs3.mkdirSync(LOGS, { recursive: true });
   const logPath = path2.join(LOGS, logName);
@@ -144,7 +157,8 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
   const out = fs3.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   for (const d of addDirs) args.push("--add-dir", d);
-  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length) args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
+  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
+    args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
   if (model) args.push("--model", String(model));
   if (effort) args.push("--effort", String(effort));
   const child = spawn(cfg.workers.claude_command, args, { cwd, detached: true, stdio: ["pipe", out, err] });
@@ -157,7 +171,10 @@ function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, log
   });
   child.stdin?.end(prompt);
   child.unref();
-  fs3.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
+  fs3.writeFileSync(
+    recordFile(kind, name),
+    JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta })
+  );
   return logPath;
 }
 function readUsage(outPath) {
@@ -188,7 +205,11 @@ function endRun(kind, name, rec, extra = {}) {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
   else if (rec.out) keepFailedOutput(rec.out);
-  event(`${kind.replace(/s$/, "")}_finished`, name, { wall_ms: Math.max(0, Math.round(ended - rec.started)), ...rec.out ? { usage: readUsage(rec.out) } : {}, ...extra });
+  event(`${kind.replace(/s$/, "")}_finished`, name, {
+    wall_ms: Math.max(0, Math.round(ended - rec.started)),
+    ...rec.out ? { usage: readUsage(rec.out) } : {},
+    ...extra
+  });
   removeRecord(kind, name);
 }
 function keepFailedOutput(outPath) {
@@ -217,7 +238,8 @@ function classifyRun(outPath) {
   const msg = String(o.result ?? "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 200);
   if (!o.is_error) return { kind: "ok", message: msg };
   if (LIMIT_RE.test(msg)) return { kind: "limit", message: msg };
-  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg)) return { kind: "transient", message: msg || String(o.terminal_reason) };
+  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg))
+    return { kind: "transient", message: msg || String(o.terminal_reason) };
   return { kind: "error", message: msg };
 }
 function readLimit(outPath) {
@@ -298,7 +320,10 @@ function workerPrompt(task, cfg, wt) {
       "When done, set the task frontmatter `status: review` and `updated`."
     );
     if (task.resuming) {
-      lines.push("", "This task was paused and is resuming: the branch and worktree already hold your earlier work. Run `git log` and `git status` first, then continue from there instead of starting over.");
+      lines.push(
+        "",
+        "This task was paused and is resuming: the branch and worktree already hold your earlier work. Run `git log` and `git status` first, then continue from there instead of starting over."
+      );
     }
     if (Number(task.fm.rework_round) > 0) {
       lines.push(
@@ -312,7 +337,9 @@ function workerPrompt(task, cfg, wt) {
       }
     }
   } else {
-    lines.push('This task has no repo. Write the output into the "## Result" section of the task file, then set the frontmatter `status: done` and `updated`.');
+    lines.push(
+      'This task has no repo. Write the output into the "## Result" section of the task file, then set the frontmatter `status: done` and `updated`.'
+    );
   }
   lines.push(
     "",
@@ -332,12 +359,18 @@ function builderExitDecision(cls, cfg, t) {
 function startBuilder(task, cfg) {
   const name = task.name;
   const resuming = !!task.fm.resume;
-  const fields = { status: "doing", started: ts(), updated: ts(), ...resuming ? { resume: "" } : {} };
+  const fields = {
+    status: "doing",
+    started: ts(),
+    updated: ts(),
+    ...resuming ? { resume: "" } : {}
+  };
   let cwd = ROOT;
   let wt = null;
   const repo = task.fm.repo;
   if (repo) {
-    if (!fs4.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir")) throw new Error(`repo is not a git repository: ${repo}`);
+    if (!fs4.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
+      throw new Error(`repo is not a git repository: ${repo}`);
     const base = baseBranch(repo, cfg);
     const plan = worktreePlan(repo, cfg, name);
     const branch = plan.branch;
@@ -377,10 +410,11 @@ function collectBuilders(tasks, cfg, say, act) {
   for (const t of tasks) {
     if (t.fm.status !== "doing") {
       const w0 = readBuilder(t.name);
-      if (w0 && !isAlive(w0.pid)) act(() => {
-        endRun("builders", t.name, w0, { outcome: t.fm.status });
-        if (Number(t.fm.retries) > 0 && t.fm.status === "review") setFields2(t.file, { retries: 0 });
-      });
+      if (w0 && !isAlive(w0.pid))
+        act(() => {
+          endRun("builders", t.name, w0, { outcome: t.fm.status });
+          if (Number(t.fm.retries) > 0 && t.fm.status === "review") setFields2(t.file, { retries: 0 });
+        });
       continue;
     }
     const w = readBuilder(t.name);
@@ -406,7 +440,10 @@ function collectBuilders(tasks, cfg, say, act) {
         act(() => {
           const until = holdForLimit(limit);
           setFields2(t.file, { status: "todo", updated: ts() });
-          appendLog2(t.file, `builder hit the usage limit (${limit}); back to todo, new agents wait until ${hhmm(until)}`);
+          appendLog2(
+            t.file,
+            `builder hit the usage limit (${limit}); back to todo, new agents wait until ${hhmm(until)}`
+          );
           endRun("builders", t.name, w, { outcome: "limit" });
         });
         continue;
@@ -418,16 +455,24 @@ function collectBuilders(tasks, cfg, say, act) {
         act(() => {
           breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
           setFields2(t.file, { status: "todo", retries: n, retry_after: Date.now() + backoffMs(cfg, n), updated: ts() });
-          appendLog2(t.file, `builder ended on a ${cls.kind} failure (${cls.message}); back to todo, retry ${n} of ${cfg.recovery.max_retries}`);
+          appendLog2(
+            t.file,
+            `builder ended on a ${cls.kind} failure (${cls.message}); back to todo, retry ${n} of ${cfg.recovery.max_retries}`
+          );
           endRun("builders", t.name, w, { outcome: cls.kind });
         });
         continue;
       }
-      say(`${t.name}: builder exited without finishing -> blocked (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`);
+      say(
+        `${t.name}: builder exited without finishing -> blocked (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`
+      );
       act(() => {
         breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || "no message"}`);
         setFields2(t.file, { status: "blocked", updated: ts() });
-        appendLog2(t.file, `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`);
+        appendLog2(
+          t.file,
+          `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`
+        );
         endRun("builders", t.name, w, { outcome: "no_result" });
       });
     } else {
@@ -477,7 +522,10 @@ function recoverFailures(tasks, cfg, say, act) {
         say(`${t.name}: blocked by a ${why} -> todo, retry ${n} of ${cfg.recovery.max_retries}`);
         act(() => {
           setFields2(t.file, { status: "todo", retries: n, retry_after: Date.now() + backoffMs(cfg, n), updated: ts() });
-          appendLog2(t.file, `blocked by a ${why}; back to todo automatically, retry ${n} of ${cfg.recovery.max_retries}`);
+          appendLog2(
+            t.file,
+            `blocked by a ${why}; back to todo automatically, retry ${n} of ${cfg.recovery.max_retries}`
+          );
         });
       }
     } else if (t.fm.status === "review" && t.fm.review_verdict === "failed") {
@@ -485,10 +533,16 @@ function recoverFailures(tasks, cfg, say, act) {
       const out = path3.join(LOGS, `${t.name}.review.out.json`);
       const cls = fs4.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const r = (Number(t.fm.review_retries) || 0) + 1;
-      if (!(cls.kind === "limit" || retryable(cls) && retriesLeft(cfg, t, "review_retries")) || !untouched(t, ranAt(out))) continue;
+      if (!(cls.kind === "limit" || retryable(cls) && retriesLeft(cfg, t, "review_retries")) || !untouched(t, ranAt(out)))
+        continue;
       say(`${t.name}: review failed on a ${cls.kind} failure -> reviewed again`);
       act(() => {
-        setFields2(t.file, { review_verdict: "", reviewed_sha: "", ...cls.kind === "limit" ? {} : { review_retries: r }, updated: ts() });
+        setFields2(t.file, {
+          review_verdict: "",
+          reviewed_sha: "",
+          ...cls.kind === "limit" ? {} : { review_retries: r },
+          updated: ts()
+        });
         appendLog2(t.file, `review failed on a ${cls.kind} failure (${cls.message}); reviewed again automatically`);
       });
     }

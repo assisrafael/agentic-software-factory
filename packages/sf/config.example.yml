@@ -10,7 +10,7 @@ dispatcher:
 
 git:
   branch_prefix: task/          # branch name = <prefix><task-filename>
-  worktree_dir: ../.worktrees   # relative to the target repo; one subfolder per task
+  worktree_dir: .worktrees      # relative to the workspace root, shared by every repo; one subfolder per task
   open_pr: true                 # false = no push and no PR, the branch stays local for review
   draft_pr: false               # true = open PRs as drafts
   base_branch: null             # null = use each repo's default branch

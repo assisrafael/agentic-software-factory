@@ -18,6 +18,7 @@ import {
   isAlive,
   readRecord,
   repoOf,
+  WORKSPACE,
 } from '../lib.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
@@ -96,9 +97,10 @@ export function workerPrompt(task: TaskWithResume, cfg: Config, wt: string | nul
   return lines.join('\n');
 }
 
-// Where a task's branch and worktree live: `<branch_prefix><name>` and `<repo>/<worktree_dir>/<name>`.
-export function worktreePlan(repo: string, cfg: Config, name: string): { branch: string; wt: string } {
-  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path.resolve(repo, cfg.git.worktree_dir, name) };
+// Where a task's branch and worktree live: `<branch_prefix><name>` and `<workspace>/<worktree_dir>/<name>`:
+// one shared folder for every repo (task names are unique), not one per repo.
+export function worktreePlan(workspace: string, cfg: Config, name: string): { branch: string; wt: string } {
+  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path.resolve(workspace, cfg.git.worktree_dir, name) };
 }
 
 // What to do with a builder that ended while its task is still `doing` (and not on the usage limit):
@@ -123,7 +125,7 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
     if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--git-dir'))
       throw new Error(`repo is not a git repository: ${repo}`);
     const base = baseBranch(repo, cfg);
-    const plan = worktreePlan(repo, cfg, name);
+    const plan = worktreePlan(WORKSPACE, cfg, name);
     const branch = plan.branch;
     wt = plan.wt;
     const branchExists = gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`);

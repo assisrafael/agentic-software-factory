@@ -19,12 +19,12 @@ const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...
 
 test('worktreePlan: branch prefix and worktree dir from config', () => {
   const c = cfg();
-  const p = worktreePlan('/repo', c, 'SF-0001-x');
+  const p = worktreePlan('/ws', c, 'SF-0001-x');
   assert.equal(p.branch, `${c.git.branch_prefix}SF-0001-x`);
-  assert.equal(p.wt, path.resolve('/repo', c.git.worktree_dir, 'SF-0001-x'));
+  assert.equal(p.wt, '/ws/.worktrees/SF-0001-x');
   c.git.branch_prefix = 'feat/';
   c.git.worktree_dir = '/abs/wt';
-  assert.deepEqual(worktreePlan('/repo', c, 'a'), { branch: 'feat/a', wt: '/abs/wt/a' });
+  assert.deepEqual(worktreePlan('/ws', c, 'a'), { branch: 'feat/a', wt: '/abs/wt/a' });
 });
 
 test('builderExitDecision: retry only transient/crash failures with retries left', () => {

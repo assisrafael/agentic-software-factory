@@ -233,7 +233,7 @@ They share the `builders:` settings in `config.yml` (command, permission mode, d
 Each builder handles exactly one task.
 
 **Tasks with `repo:`**
-1. The dispatcher has already created the git worktree (`<repo>/<git.worktree_dir>/<task-filename>`) on branch `<git.branch_prefix><task-filename>` and recorded `branch`, `worktree` and `base_sha` in the frontmatter. The builder runs inside that worktree. It never touches the repo's main checkout or default branch.
+1. The dispatcher has already created the git worktree (`<workspace>/<git.worktree_dir>/<task-filename>`, default `<workspace>/.worktrees/<task>`, shared by every repo including the monorepo) on branch `<git.branch_prefix><task-filename>` and recorded `branch`, `worktree` and `base_sha` in the frontmatter. The builder runs inside that worktree. It never touches the repo's main checkout or default branch.
 2. Implement the task. Run the repo's existing tests and checks where they exist (`workers.run_tests`).
 3. Commit on the task branch. If `git.open_pr` is true, push and open a pull request (title = task title, body links the task file and summarizes assumptions) and record `pr`; if false, do not push, and leave the branch in the local repo.
 4. Append to Log and Result, and set `status: review`.

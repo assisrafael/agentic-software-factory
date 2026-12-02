@@ -46,7 +46,10 @@ function planningFor(name, now) {
 }
 
 // The state of a task as one line (without the token stats, which the renderer adds when wide).
-function describe(t, now, mtime) {
+// The merge mode that applies to a task: its own `merge:`, else its project's, else `merge.mode` in config.yml (as merge.mjs decides).
+const mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
+
+function describe(t, now, mtime, cfg) {
   const fm = t.fm; const a = age((now - mtime) / 1000);
   const started = (kind) => { const r = readRecord(kind, t.name); return r && r.started ? Math.floor((now - r.started) / 1000) : null; };
   switch (fm.status) {
@@ -58,7 +61,7 @@ function describe(t, now, mtime) {
     case 'review':
       switch (fm.review_verdict) {
         case 'pending': { const run = started('reviewers'); return run != null ? `reviewing ${age(run)}` : 'reviewing'; }
-        case 'approved': return fm.merge === 'manual' ? `approved · held for you · ${a}` : `approved · merging · ${a}`;
+        case 'approved': return mergeMode(t, cfg) !== 'auto' ? `approved · held for you · ${a}` : `approved · merging · ${a}`;
         case 'sent_back': case 'changes_requested': return `rework queued · ${a}`;
         case 'failed': return `review failed · ${a}`;
         default: return `awaiting review · ${a}`;
@@ -92,7 +95,7 @@ export function buildView(now = Date.now()) {
     let mtime = 0; try { mtime = fs.statSync(t.file).mtimeMs; } catch { /* gone */ }
     const m = by.get(t.name);
     const last = logOf(t);
-    let info = describe(t, now, mtime);
+    let info = describe(t, now, mtime, cfg);
     if (st === 'blocked') info = `! ${last}`;
     else if (st === 'cancelled') info = 'cancelled';
     else if (st === 'todo' && t.project && t.project.status === 'paused') info = 'project paused';
@@ -101,7 +104,7 @@ export function buildView(now = Date.now()) {
     else if (info == null) info = st;
     return {
       name: clean(t.name), project: t.project ? clean(t.project.id) : '', status: st, rank: st === 'todo' && unmet ? 5 : RANK[st] ?? 9,
-      verdict: clean(t.fm.review_verdict ?? ''), merge: clean(t.fm.merge ?? ''), unmet, last,
+      verdict: clean(t.fm.review_verdict ?? ''), merge: clean(mergeMode(t, cfg)), unmet, last,
       info: clean(info), stats: m && m.turns > 0 ? `${m.turns}t ${kf(m.in)}/${kf(m.out)}` : '',
       workSeconds: m ? m.work / 1000 : 0,
     };
@@ -114,7 +117,7 @@ export function buildView(now = Date.now()) {
   for (const r of rows) {
     if (r.status === 'blocked') attention.push(`${r.name} blocked: ${r.last}`);
     if (r.status !== 'review') continue;
-    if (r.verdict === 'approved' && r.merge === 'manual') attention.push(`${r.name} approved, held for you: merge it by hand`);
+    if (r.verdict === 'approved' && r.merge !== 'auto') attention.push(`${r.name} approved, held for you: merge it by hand`);
     else if (r.verdict === 'failed') attention.push(`${r.name}: review failed, read its ## Review and Log`);
     else if (r.verdict === 'approved') {
       const mine = readText(LOG).split('\n').filter((l) => l.includes(`${r.name}:`)).slice(-4).map(clean);

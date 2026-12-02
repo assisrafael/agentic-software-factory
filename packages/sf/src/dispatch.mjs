@@ -11,11 +11,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  ROOT, CONFIG_FILE, STATE, LOCK, BEAT, listProjects, loadConfig, migrateState, ts, listTasks, isAlive, readRecord,
+  ROOT, CONFIG_FILE, STATE, LOCK, BEAT, listProjects, loadConfig, migrateState, ts, listTasks, isAlive, readRecord, agentsReady,
 } from './lib.mjs';
 import { pass } from './pass.mjs';
-import { scoutsReady } from './agents/scout.mjs';
-import { plannersReady, isPlanning } from './agents/planner.mjs';
+import { isPlanning } from './agents/planner.mjs';
+import { sleepUntil } from './wake.mjs';
 import { readBuilder } from './agents/builder.mjs';
 import * as proj from './projects.mjs';
 
@@ -55,7 +55,6 @@ function acquireLock() {
 // (it cannot see our pid there). Refreshed every 15s while sleeping.
 const beat = () => { try { fs.writeFileSync(BEAT, String(Math.floor(Date.now() / 1000))); } catch { /* ignore */ } };
 const log = (s) => console.log(`[${ts()}] ${s}`);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cfgStamp = () => { try { return fs.statSync(CONFIG_FILE).mtimeMs; } catch { return 0; } };
 const stillOpen = () => listProjects().some(isPlanning) || listTasks().some((t) => ['todo', 'doing', 'review'].includes(t.fm.status));
 
@@ -122,7 +121,8 @@ async function main() {
     if (!stillOpen()) { log('no todo, doing or review tasks left; exiting'); break; }
     const stamp = cfgStamp();   // a config change (pause, resume, limits) is applied right away
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 60e3;
-    while (Date.now() < end) { beat(); if (scoutsReady() || plannersReady() || fs.existsSync(STOP) || cfgStamp() !== stamp) break; await sleep(Math.min(15e3, Math.max(0, end - Date.now()))); }
+    // wakes early when any agent (builder, reviewer, scout, resolver, planner) has finished
+    await sleepUntil(end, { beat, shouldWake: () => agentsReady() || fs.existsSync(STOP) || cfgStamp() !== stamp });
   }
 }
 

@@ -241,6 +241,20 @@ export function appendLog(file, msg) {
 export function git(repo, ...args) {
   return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
+// Put the "approved" label on a task's pull request, or take it off (`on` false). Used by the reviewer when it
+// approves (or sends the task back) and, as a safety net, by the merge. Returns '' or the error text; it never throws.
+export function setApprovedLabel(repo, pr, label, on = true) {
+  if (!label || !pr) return '';
+  const gh = (...a) => execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  try {
+    if (on) {
+      try { gh('label', 'create', label, '--color', '0E8A16', '--description', 'Approved by the factory reviewer'); } catch { /* exists already */ }
+      gh('pr', 'edit', String(pr), '--add-label', label);
+    } else gh('pr', 'edit', String(pr), '--remove-label', label);
+    return '';
+  } catch (e) { return String(e.stderr || e.message).split('\n')[0]; }
+}
+
 export const gitOk = (repo, ...args) => { try { git(repo, ...args); return true; } catch { return false; } };
 
 // After a PR landed on the remote, bring the local base branch up to date so new worktrees start
@@ -316,3 +330,8 @@ export function migrateState() {
   const old = path.join(STATE, 'workers'); const now = path.join(STATE, 'builders');
   try { if (fs.existsSync(old) && !fs.existsSync(now)) fs.renameSync(old, now); } catch { /* ignore */ }
 }
+
+// True when any recorded agent (of any kind) has a dead process: its stage is over and the next
+// one can start, so the dispatcher's sleep ends early instead of waiting for the next poll.
+// Records are removed once collected, so this is false again after the pass that handled them.
+export const agentsReady = () => AGENT_KINDS.some((k) => listRecords(k).some((n) => { const r = readRecord(k, n); return r && !isAlive(r.pid); }));

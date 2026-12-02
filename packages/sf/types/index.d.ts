@@ -6,6 +6,8 @@ export type ViewRow = {
   status: string
   rank: number
   verdict: string
+  /** '' | 'conflicts' | 'resolving': an approved task whose PR GitHub reports as conflicting */
+  conflict: string
   merge: string
   unmet: string
   last: string

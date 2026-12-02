@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { startResolver } from './agents/resolver.mjs';
-import { ts, listTasks, runnable, setFields, appendLog, git, gitOk, baseBranch, syncBaseFromRemote, isAlive, readRecord, finish, event, setApprovedLabel } from './lib.ts';
+import { STATE, ts, listTasks, runnable, setFields, appendLog, git, gitOk, baseBranch, syncBaseFromRemote, isAlive, readRecord, finish, event, setApprovedLabel } from './lib.ts';
 
 const num = (v) => Number(v) || 0;
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -108,6 +108,21 @@ function prMergeable(repo, pr) {
   } catch (e) { return { error: String(e.stderr || e.message).trim().split('\n')[0] }; }
 }
 
+// What the conflict pass last saw on GitHub for each approved task's PR, so the sidebar can show it without asking GitHub
+// itself: { "<task>": { state, sha, at } } in .dispatcher/pr-state.json (state = MERGEABLE, CONFLICTING or UNKNOWN).
+export const PR_STATE_FILE = `${STATE}/pr-state.json`;
+function recordPrState(task, state, sha) {
+  try {
+    let all = {};
+    try { all = JSON.parse(fs.readFileSync(PR_STATE_FILE, 'utf8')); } catch { /* none yet */ }
+    if (all[task]?.state === state && all[task]?.sha === sha && Date.now() - all[task].at < 30000) return;
+    all[task] = { state, sha, at: Date.now() };
+    fs.mkdirSync(STATE, { recursive: true });
+    fs.writeFileSync(`${PR_STATE_FILE}.tmp`, JSON.stringify(all));
+    fs.renameSync(`${PR_STATE_FILE}.tmp`, PR_STATE_FILE);
+  } catch { /* the sidebar just shows nothing */ }
+}
+
 // Conflict pass, for every merge mode: an approved task whose PR GitHub reports as CONFLICTING gets the base merged
 // into its branch (a resolver finishes a conflicting merge, collectResolvers pushes it), and a clean merge is pushed here.
 // Only tasks approved at their current tip are touched. Returns the names of the tasks it acted on.
@@ -124,6 +139,7 @@ export function resolvePrConflicts(cfg, say, act, budget) {
     if (!worktree || !fs.existsSync(worktree)) continue;
     const state = prMergeable(repo, pr);
     if (typeof state === 'object') { say(`${t.name}: could not ask GitHub about PR ${pr}: ${state.error}`); continue; }
+    recordPrState(t.name, state, t.fm.reviewed_sha);
     if (state !== 'CONFLICTING') continue;
     handled.add(t.name);
     if (gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD') || git(worktree, 'status', '--porcelain', '--untracked-files=no')) {

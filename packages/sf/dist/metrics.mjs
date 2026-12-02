@@ -2,12 +2,11 @@
 
 // packages/sf/src/metrics.ts
 import fs3 from "node:fs";
-import path4 from "node:path";
+import path5 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/sf/src/lib.ts
-import fs2 from "node:fs";
-import path2 from "node:path";
+import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // packages/core/src/config/parse.ts
@@ -125,29 +124,62 @@ function listTasks(ctx2) {
   return tasks;
 }
 
+// packages/core/src/locations/index.ts
+import fs2 from "node:fs";
+import path2 from "node:path";
+var isFactoryFolder = (d) => fs2.existsSync(path2.join(d, "config.yml")) && fs2.existsSync(path2.join(d, "projects"));
+function locatePluginRoot(o) {
+  const env = o.env ?? process.env;
+  return env.CLAUDE_PLUGIN_ROOT ? path2.resolve(env.CLAUDE_PLUGIN_ROOT) : path2.resolve(o.bundleDir, "..");
+}
+function locateFactory(o) {
+  const env = o.env ?? process.env;
+  const cwd = o.cwd ?? process.cwd();
+  const root = locatePluginRoot(o);
+  if (env.FACTORY_CONTROL) return path2.resolve(env.FACTORY_CONTROL);
+  if (isFactoryFolder(cwd)) return cwd;
+  const sibling = path2.join(root, "..", "factory-control");
+  if (fs2.existsSync(sibling)) return path2.resolve(sibling);
+  const sample = path2.join(root, "..", "..", "examples", "factory");
+  if (fs2.existsSync(sample)) return path2.resolve(sample);
+  return root;
+}
+function locateWorkspace(factory, env = process.env) {
+  if (env.FACTORY_WORKSPACE) return path2.resolve(env.FACTORY_WORKSPACE);
+  for (let d = path2.resolve(factory); ; d = path2.dirname(d)) {
+    if (fs2.existsSync(path2.join(d, ".repos"))) return d;
+    if (path2.dirname(d) === d) return null;
+  }
+}
+function locate(o) {
+  const factory = locateFactory(o);
+  return { pluginRoot: locatePluginRoot(o), factory, workspaceRoot: locateWorkspace(factory, o.env) };
+}
+
 // packages/sf/src/lib.ts
-var ROOT = path2.resolve(path2.dirname(fileURLToPath(import.meta.url)), "..");
-var CONTROL = process.env.FACTORY_CONTROL ? path2.resolve(process.env.FACTORY_CONTROL) : fs2.existsSync(path2.join(process.cwd(), "config.yml")) && fs2.existsSync(path2.join(process.cwd(), "projects")) ? process.cwd() : fs2.existsSync(path2.join(ROOT, "..", "factory-control")) ? path2.resolve(ROOT, "..", "factory-control") : fs2.existsSync(path2.join(ROOT, "..", "..", "examples", "factory")) ? path2.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
-var WORKSPACE = process.env.FACTORY_WORKSPACE ? path2.resolve(process.env.FACTORY_WORKSPACE) : CONTROL === path2.resolve(ROOT, "..", "..", "examples", "factory") ? path2.resolve(ROOT, "..", "..") : path2.dirname(CONTROL);
-var TASKS_DIR = path2.join(CONTROL, "tasks");
-var PROJECTS_DIR = path2.join(CONTROL, "projects");
-var CONFIG_FILE = path2.join(CONTROL, "config.yml");
-var STATE = path2.join(CONTROL, ".dispatcher");
-var BUILDERS = path2.join(STATE, "builders");
-var LOGS = path2.join(STATE, "logs");
-var LOCK = path2.join(STATE, "lock");
-var BEAT = path2.join(STATE, "heartbeat");
-var EVENTS = path2.join(STATE, "events.jsonl");
-var ELIGIBLE = path2.join(STATE, "eligible.json");
-var METRICS_MD = path2.join(STATE, "metrics.md");
+var LOC = locate({ bundleDir: path3.dirname(fileURLToPath(import.meta.url)) });
+var ROOT = LOC.pluginRoot;
+var WORKSPACE = LOC.workspaceRoot ?? path3.dirname(LOC.factory);
+var CONTROL = LOC.factory;
+var TASKS_DIR = path3.join(CONTROL, "tasks");
+var PROJECTS_DIR = path3.join(CONTROL, "projects");
+var CONFIG_FILE = path3.join(CONTROL, "config.yml");
+var STATE = path3.join(CONTROL, ".dispatcher");
+var BUILDERS = path3.join(STATE, "builders");
+var LOGS = path3.join(STATE, "logs");
+var LOCK = path3.join(STATE, "lock");
+var BEAT = path3.join(STATE, "heartbeat");
+var EVENTS = path3.join(STATE, "events.jsonl");
+var ELIGIBLE = path3.join(STATE, "eligible.json");
+var METRICS_MD = path3.join(STATE, "metrics.md");
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
 var listTasks2 = () => listTasks(ctx);
 
 // packages/sf/src/human.ts
-import path3 from "node:path";
+import path4 from "node:path";
 var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
-var CHECKS = path3.join(STATE, "human-checks.json");
+var CHECKS = path4.join(STATE, "human-checks.json");
 
 // packages/sf/src/metrics.ts
 var readEvents = () => {
@@ -314,7 +346,7 @@ function writeMetricsFile() {
     fs3.mkdirSync(STATE, { recursive: true });
     const data = compute();
     fs3.writeFileSync(METRICS_MD, render(data));
-    fs3.writeFileSync(path4.join(STATE, "metrics.tsv"), renderTsv(data));
+    fs3.writeFileSync(path5.join(STATE, "metrics.tsv"), renderTsv(data));
   } catch {
   }
 }

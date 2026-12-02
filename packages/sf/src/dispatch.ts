@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // software factory task dispatcher. Deterministic: no LLM involved in scheduling.
-// This file is the CLI: lock, loop, status, stop. One scheduling pass is in pass.mjs;
+// This file is the CLI: lock, loop, status, stop. One scheduling pass is in pass.ts;
 // the agents it starts (builder, reviewer, scout, resolver) are in agents/.
 //
-// Usage: node src/dispatch.mjs [run|once|dry-run|status|stop]
-//        node src/dispatch.mjs cancel <task>
-//        node src/dispatch.mjs resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
-//        node src/dispatch.mjs project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
+// Usage: node src/dispatch.ts [run|once|dry-run|status|stop]
+//        node src/dispatch.ts cancel <task>
+//        node src/dispatch.ts resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
+//        node src/dispatch.ts project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,12 +14,12 @@ import path from 'node:path';
 import {
   ROOT, CONFIG_FILE, STATE, LOCK, BEAT, listProjects, loadConfig, migrateState, ts, listTasks, isAlive, readRecord, agentsReady,
 } from './lib.ts';
-import { pass } from './pass.mjs';
+import { pass } from './pass.ts';
 import { isPlanning } from './agents/planner.ts';
-import { sleepUntil } from './wake.mjs';
+import { sleepUntil } from './wake.ts';
 import { readBuilder } from './agents/builder.ts';
-import * as proj from './projects.mjs';
-import { resolveNow } from './merge.mjs';
+import * as proj from './projects.ts';
+import { resolveNow } from './merge.ts';
 
 // ---------------------------------------------------------------- lock + commands
 
@@ -28,19 +28,23 @@ import { resolveNow } from './merge.mjs';
 // pid decides, from anywhere else a fresh heartbeat does.
 const STOP = path.join(STATE, 'stop');
 const BEAT_FRESH_S = 90;
-function lockHolder() {
-  let l; try { l = JSON.parse(fs.readFileSync(LOCK, 'utf8')); } catch { return null; }
+interface LockInfo { pid: number; started: number; host: string }
+const errCode = (e: unknown): string | undefined => (e as { code?: string } | null)?.code;
+const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+function lockHolder(): LockInfo | null {
+  let l: LockInfo; try { l = JSON.parse(fs.readFileSync(LOCK, 'utf8')); } catch { return null; }
   if (l.host === os.hostname()) return isAlive(l.pid) ? l : null;
   let hb = NaN; try { hb = Number(fs.readFileSync(BEAT, 'utf8')); } catch { /* none */ }
   return !Number.isNaN(hb) && Date.now() / 1000 - hb < BEAT_FRESH_S ? l : null;
 }
-function acquireLock() {
+function acquireLock(): void {
   fs.mkdirSync(STATE, { recursive: true });
   const mine = JSON.stringify({ pid: process.pid, started: Date.now(), host: os.hostname() });
   for (let tries = 0; ; tries++) {
     try { fs.writeFileSync(LOCK, mine, { flag: 'wx' }); break; }   // atomic: only one process creates it
     catch (e) {
-      if (e.code !== 'EEXIST' || tries > 2) throw e;
+      if (errCode(e) !== 'EEXIST' || tries > 2) throw e;
       const h = lockHolder();
       if (h) { console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`); process.exit(1); }
       fs.rmSync(LOCK, { force: true });   // stale lock of a dead dispatcher
@@ -56,11 +60,11 @@ function acquireLock() {
 // Epoch seconds, so watch.mjs can tell a live dispatcher from outside the container
 // (it cannot see our pid there). Refreshed every 15s while sleeping.
 const beat = () => { try { fs.writeFileSync(BEAT, String(Math.floor(Date.now() / 1000))); } catch { /* ignore */ } };
-const log = (s) => console.log(`[${ts()}] ${s}`);
+const log = (s: string): void => console.log(`[${ts()}] ${s}`);
 const cfgStamp = () => { try { return fs.statSync(CONFIG_FILE).mtimeMs; } catch { return 0; } };
-const stillOpen = () => listProjects().some(isPlanning) || listTasks().some((t) => ['todo', 'doing', 'review'].includes(t.fm.status));
+const stillOpen = () => listProjects().some(isPlanning) || listTasks().some((t) => ['todo', 'doing', 'review'].includes(String(t.fm.status)));
 
-async function main() {
+async function main(): Promise<void> {
   const cmd = process.argv[2] || 'run';
   if (cmd === 'status') {
     const h = lockHolder();
@@ -79,7 +83,7 @@ async function main() {
   if (cmd === 'cancel' || cmd === 'project') {
     const [a, b, c, d] = process.argv.slice(3);
     try {
-      let out;
+      let out: string;
       if (cmd === 'cancel') out = proj.cancelTask(a);
       else if (!a || a === 'list') out = proj.listProjectsText();
       else if (a === 'new') out = proj.newProject(b, c, d);
@@ -91,11 +95,11 @@ async function main() {
       else if (a === 'approve') out = proj.approveProject(b);
       else throw new Error('usage: dispatch.mjs project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]');
       console.log(out);
-    } catch (e) { console.error(e.message); process.exit(2); }
+    } catch (e) { console.error(errMessage(e)); process.exit(2); }
     return;
   }
   if (cmd === 'resolve') {
-    try { console.log(resolveNow(process.argv[3], loadConfig())); } catch (e) { console.error(e.message); process.exit(2); }
+    try { console.log(resolveNow(process.argv[3], loadConfig())); } catch (e) { console.error(errMessage(e)); process.exit(2); }
     return;
   }
   if (cmd === 'stop') {
@@ -119,8 +123,8 @@ async function main() {
   for (;;) {
     beat();
     const cfg = loadConfig();
-    let r = [];
-    try { r = pass(cfg, false); } catch (e) { log(`pass failed: ${e.stack || e.message}`); }
+    let r: string[] = [];
+    try { r = pass(cfg, false); } catch (e) { log(`pass failed: ${(e instanceof Error && e.stack) || errMessage(e)}`); }
     for (const l of r) log(l);
     if (cmd === 'once') break;
     if (fs.existsSync(STOP)) { fs.rmSync(STOP, { force: true }); log('stop requested; exiting'); break; }

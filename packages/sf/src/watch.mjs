@@ -11,7 +11,7 @@
 //         p pause/resume the dispatcher, x stop it (press twice), s start it
 //   p, x and s write config.yml / .dispatcher/ and start a process: run it where the box may do that.
 
-import { errorHeadline, logError } from './errorlog.mjs';
+import { errorHeadline, logError } from './errorlog.ts';
 
 // The view is loaded dynamically so that a failure to load the engine (a missing package, a syntax error)
 // is logged and explained instead of dying with a bare stack.

@@ -12,6 +12,10 @@ import {
 import type { Config, Project, Scalar, Task } from '@software-factory/core';
 
 export type { Frontmatter, Project, Task } from '@software-factory/core';
+// Callbacks and counters a scheduling pass hands to the agent stages.
+export type Say = (line: string) => void;
+export type Act = { (fn: () => void): void; dry?: boolean };
+export interface Budget { left: number }
 export interface AgentRecord { pid: number; started: number; out?: string; log?: string; sha?: string; tip?: string; [key: string]: unknown }
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

@@ -596,7 +596,9 @@ function startDispatcher() {
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
   fs6.mkdirSync(STATE, { recursive: true });
   const out = fs6.openSync(LOG, "a");
-  const child = spawn(process.execPath, [path5.join(path5.dirname(fileURLToPath3(import.meta.url)), "dispatch.mjs"), "run"], { cwd: ROOT, detached: true, stdio: ["ignore", out, out] });
+  const here = path5.dirname(fileURLToPath3(import.meta.url));
+  const dispatcher = [path5.join(here, "dispatch.mjs"), path5.join(here, "dispatch.ts")].find((f) => fs6.existsSync(f)) ?? path5.join(here, "dispatch.mjs");
+  const child = spawn(process.execPath, [dispatcher, "run"], { cwd: ROOT, detached: true, stdio: ["ignore", out, out] });
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }
@@ -634,7 +636,7 @@ var init_view = __esm({
   }
 });
 
-// packages/sf/src/errorlog.mjs
+// packages/sf/src/errorlog.ts
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

@@ -46,7 +46,7 @@ function planningFor(name, now) {
 }
 
 // The state of a task as one line (without the token stats, which the renderer adds when wide).
-// The merge mode that applies to a task: its own `merge:`, else its project's, else `merge.mode` in config.yml (as merge.mjs decides).
+// The merge mode that applies to a task: its own `merge:`, else its project's, else `merge.mode` in config.yml (as merge.ts decides).
 const mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
 
 function describe(t, now, mtime, cfg) {
@@ -187,7 +187,10 @@ export function startDispatcher() {
   if (v.running || lockAge < 30000) return 'dispatcher is already running (or just started)';
   fs.mkdirSync(STATE, { recursive: true });
   const out = fs.openSync(LOG, 'a');
-  const child = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'dispatch.mjs'), 'run'], { cwd: ROOT, detached: true, stdio: ['ignore', out, out] });
+  // bundled (dist/) it sits next to this file as dispatch.mjs; from src/ it is dispatch.ts
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const dispatcher = [path.join(here, 'dispatch.mjs'), path.join(here, 'dispatch.ts')].find((f) => fs.existsSync(f)) ?? path.join(here, 'dispatch.mjs');
+  const child = spawn(process.execPath, [dispatcher, 'run'], { cwd: ROOT, detached: true, stdio: ['ignore', out, out] });
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }

@@ -509,7 +509,9 @@ function startDispatcher() {
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
   fs5.mkdirSync(STATE, { recursive: true });
   const out = fs5.openSync(LOG, "a");
-  const child = spawn(process.execPath, [path4.join(path4.dirname(fileURLToPath2(import.meta.url)), "dispatch.mjs"), "run"], { cwd: ROOT, detached: true, stdio: ["ignore", out, out] });
+  const here = path4.dirname(fileURLToPath2(import.meta.url));
+  const dispatcher = [path4.join(here, "dispatch.mjs"), path4.join(here, "dispatch.ts")].find((f) => fs5.existsSync(f)) ?? path4.join(here, "dispatch.mjs");
+  const child = spawn(process.execPath, [dispatcher, "run"], { cwd: ROOT, detached: true, stdio: ["ignore", out, out] });
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }

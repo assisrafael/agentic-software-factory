@@ -1,0 +1,93 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const control = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-proj-'));
+process.env.FACTORY_CONTROL = control;
+const proj = await import('../src/projects.ts');
+
+const projectFile = (name: string) => path.join(control, 'projects', name, 'project.md');
+const write = (name: string, id: string, status: string, body = '') => {
+  fs.mkdirSync(path.join(control, 'projects', name, 'tasks'), { recursive: true });
+  fs.writeFileSync(projectFile(name), `---\nid: ${id}\nstatus: ${status}\npriority: medium\n---\n\n# ${name}\n\n${body}`);
+};
+const task = (name: string, id: string, n: number, status: string) =>
+  fs.writeFileSync(path.join(control, 'projects', name, 'tasks', `${id}-000${n}-t.md`), `---\nstatus: ${status}\n---\n\n# t\n`);
+const statusOf = (name: string) => (fs.readFileSync(projectFile(name), 'utf8').match(/^status: (.*)$/m) || [])[1];
+
+test('newProject creates an active project and validates its arguments', () => {
+  assert.match(proj.newProject('alpha', 'ALP'), /^project alpha \(ALP\) created/);
+  assert.equal(statusOf('alpha'), 'active');
+  assert.match(proj.newProject('beta', 'BET', 'high', true), /^draft project beta/);
+  assert.equal(statusOf('beta'), 'draft');
+  assert.throws(() => proj.newProject('Bad Name', 'BAD'), /kebab-case/);
+  assert.throws(() => proj.newProject('gamma', 'x'), /capital letters/);
+  assert.throws(() => proj.newProject('gamma', 'GAM', 'urgent'), /priority is one of/);
+  assert.throws(() => proj.newProject('gamma', 'ALP'), /exists already/);
+});
+
+test('pause and resume only apply to the right status', () => {
+  write('pr', 'PR', 'active');
+  assert.equal(proj.pauseProject('PR'), 'pr paused');
+  assert.equal(statusOf('pr'), 'paused');
+  assert.match(fs.readFileSync(projectFile('pr'), 'utf8'), /## History\n- .* status: paused/);
+  assert.throws(() => proj.pauseProject('pr'), /only an active project can be paused/);
+  assert.equal(proj.resumeProject('pr'), 'pr resumed');
+  assert.equal(statusOf('pr'), 'active');
+  assert.throws(() => proj.resumeProject('pr'), /only a paused project can be resumed/);
+  assert.throws(() => proj.pauseProject('nope'), /no project "nope"/);
+});
+
+test('approve is refused with open questions or no real goal, and moves a draft to planning', () => {
+  write('ap1', 'AP', 'draft', '## Goal\nShip it.\n\n## Open questions\n- [ ] which db?\n');
+  assert.throws(() => proj.approveProject('AP'), /unchecked open questions/);
+  write('ap1', 'AP', 'draft', '## Goal\nWhat should be true when this project is done.\n');
+  assert.throws(() => proj.approveProject('AP'), /no real "## Goal"/);
+  write('ap1', 'AP', 'draft', '## Goal\nShip it.\n\n## Open questions\n- [x] which db?\n');
+  assert.match(proj.approveProject('AP'), /^ap1 approved/);
+  assert.equal(statusOf('ap1'), 'planning');
+  assert.throws(() => proj.approveProject('AP'), /already approved/);
+  write('ap2', 'AQ', 'active', '## Goal\nShip it.\n');
+  assert.throws(() => proj.approveProject('AQ'), /only a draft project/);
+});
+
+test('done and cancel are refused while a task is unfinished', () => {
+  write('dc', 'DC', 'active');
+  task('dc', 'DC', 1, 'done');
+  task('dc', 'DC', 2, 'review');
+  assert.throws(() => proj.doneProject('DC'), /cannot be done: 1 unfinished task\(s\): DC-0002-t \[review\]/);
+  assert.throws(() => proj.cancelProject('DC'), /cannot be cancelled: 1 unfinished/);
+  assert.equal(statusOf('dc'), 'active');
+  task('dc', 'DC', 2, 'cancelled');
+  assert.equal(proj.doneProject('DC'), 'dc done');
+  assert.equal(statusOf('dc'), 'done');
+  assert.throws(() => proj.cancelProject('DC'), /already done/);
+});
+
+test('a planning project cannot be closed; an empty one can be cancelled', () => {
+  write('pl', 'PL', 'planning');
+  assert.throws(() => proj.cancelProject('PL'), /being planned/);
+  write('em', 'EM', 'active');
+  assert.equal(proj.cancelProject('EM'), 'em cancelled');
+});
+
+test('cancelTask marks the task cancelled and refuses a finished one', () => {
+  write('ct', 'CT', 'active');
+  task('ct', 'CT', 1, 'todo');
+  assert.equal(proj.cancelTask('CT-0001-t'), 'CT-0001-t cancelled');
+  assert.match(fs.readFileSync(path.join(control, 'projects/ct/tasks/CT-0001-t.md'), 'utf8'), /^status: cancelled$/m);
+  assert.throws(() => proj.cancelTask('CT-0001-t'), /already cancelled/);
+  assert.throws(() => proj.cancelTask('missing'), /no task "missing"/);
+});
+
+test('listProjectsText counts tasks and reports problems', () => {
+  write('ls', 'LS', 'active');
+  task('ls', 'LS', 1, 'done');
+  task('ls', 'LS', 2, 'todo');
+  fs.writeFileSync(path.join(control, 'projects/ls/tasks/WRONG-0001-x.md'), '---\nstatus: todo\n---\n# x\n');
+  const out = proj.listProjectsText();
+  assert.match(out, /LS\s+ls\s+active\s+medium\s+3 tasks: 1 done, 0 in progress, 2 todo/);
+  assert.match(out, /! WRONG-0001-x: a task of ls must be named LS-NNNN-<slug>/);
+});

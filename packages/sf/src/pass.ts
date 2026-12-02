@@ -3,6 +3,8 @@
 
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import type { Config } from '@software-factory/core';
+import type { Act, Say } from './lib.ts';
 import {
   agentBudget, ts, listTasks, setFields, appendLog, git, gitOk, baseBranch, syncBaseFromRemote, runnable, priorityOf, depRefs, resolveDep, readRecord, finish, event, markEligible,
 } from './lib.ts';
@@ -11,15 +13,17 @@ import { collectReviews, startReviews } from './agents/reviewer.ts';
 import { collectResolvers } from './agents/resolver.ts';
 import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.ts';
 import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
-import { mergeApproved } from './merge.mjs';
+import { mergeApproved } from './merge.ts';
 import { inflightFootprints, footprint, blockedBy } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
 import { activeHold, breakerFailure, hhmm } from './agents/run.ts';
 
-export function pass(cfg, dry) {
-  const report = [...(cfg.warnings || [])];
-  const say = (s) => report.push(s);
-  const act = (fn) => { if (!dry) fn(); };
+const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+export function pass(cfg: Config, dry: boolean): string[] {
+  const report: string[] = [...(cfg.warnings || [])];
+  const say: Say = (s) => { report.push(s); };
+  const act: Act = (fn) => { if (!dry) fn(); };
   act.dry = dry;
   let tasks = listTasks();
 
@@ -37,7 +41,7 @@ export function pass(cfg, dry) {
       if (state === 'MERGED') {
         say(`${t.name}: PR merged -> done`);
         act(() => {
-          const err = t.fm.repo ? syncBaseFromRemote(t.fm.repo, cfg) : null;
+          const err = t.fm.repo ? syncBaseFromRemote(String(t.fm.repo), cfg) : null;
           if (err) appendLog(t.file, `PR merged, but the local base branch could not be updated: ${err}`);
           finish(t, cfg, 'PR merged');
         });
@@ -45,7 +49,7 @@ export function pass(cfg, dry) {
       else if (state === 'CLOSED') { say(`${t.name}: PR closed unmerged -> blocked`); act(() => { setFields(t.file, { status: 'blocked', updated: ts() }); appendLog(t.file, 'PR closed without merging'); }); }
       continue;
     }
-    const repo = t.fm.repo; const branch = t.fm.branch;
+    const repo = t.fm.repo as string | undefined; const branch = t.fm.branch as string | undefined;
     if (!repo || !branch || !fs.existsSync(repo)) continue;
     const base = baseBranch(repo, cfg);
     if (!gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) {
@@ -78,7 +82,7 @@ export function pass(cfg, dry) {
   // A usage limit or an open circuit breaker holds every new agent, like `paused`.
   const hold = activeHold(cfg);
   if (hold) {
-    say(`${hold.why}: no new agents until ${hhmm(hold.until)} (${hold.message})`);
+    say(`${hold.why}: no new agents until ${hhmm(hold.until as number)} (${hold.message})`);
     cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
   }
 
@@ -95,7 +99,7 @@ export function pass(cfg, dry) {
     if (budget.left <= 0) { say(`${p.name}: approved, no free agent slot for the planner`); continue; }
     budget.left--;
     say(`${p.name}: ${dry ? 'would start' : 'starting'} planner`);
-    act(() => { try { startPlanner(p, cfg); } catch (e) { say(`${p.name}: could not start the planner: ${e.message}`); } });
+    act(() => { try { startPlanner(p, cfg); } catch (e) { say(`${p.name}: could not start the planner: ${errMessage(e)}`); } });
   }
 
   // 3. reviewers for tasks in review whose branch has not been reviewed yet
@@ -103,7 +107,7 @@ export function pass(cfg, dry) {
 
   // 4. scouts and builders for eligible tasks
   tasks = listTasks();
-  const waiting = [];
+  const waiting: string[] = [];
   const inflight = inflightFootprints(tasks, cfg);
   let scoutSlots = Math.max(0, cfg.scheduler.max_parallel_scouts - liveScouts());
 
@@ -132,10 +136,10 @@ export function pass(cfg, dry) {
     if (t.fm.status !== 'todo') continue;
     const missing = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== 'done');
     if (missing.length) { waiting.push(`${t.name} (waiting for ${missing.join(', ')})`); continue; }
-    if (!runnable(t)) { say(`${t.name}: ready, but project ${t.project.name} is ${t.project.status}`); continue; }
+    if (!runnable(t)) { say(`${t.name}: ready, but project ${t.project?.name} is ${t.project?.status}`); continue; }
     if (Number(t.fm.retry_after) > Date.now()) { say(`${t.name}: retry ${t.fm.retries} waits until ${new Date(Number(t.fm.retry_after)).toISOString().slice(11, 16)} UTC`); continue; }
     act(() => markEligible(t.name));
-    if (cfg.dispatcher.paused) { say(`${t.name}: eligible, but ${hold ? '${hold.why} holds new agents' : 'dispatcher is paused'}`); continue; }
+    if (cfg.dispatcher.paused) { say(`${t.name}: eligible, but ${hold ? `${hold.why} holds new agents` : 'dispatcher is paused'}`); continue; }
     if (needsScout(t, cfg)) {
       if (readRecord('scouts', t.name)) { say(`${t.name}: eligible, scout is guessing its files`); continue; }
       if (scoutSlots <= 0 || budget.left <= 0) { say(`${t.name}: eligible, waiting for a ${scoutSlots <= 0 ? 'scout' : 'free agent'} slot`); continue; }
@@ -144,7 +148,7 @@ export function pass(cfg, dry) {
       act(() => {
         try { startScout(t, cfg); } catch (e) {
           setFields(t.file, { scouted: true, updated: ts() });
-          appendLog(t.file, `dispatcher could not start the scout: ${e.message}`);
+          appendLog(t.file, `dispatcher could not start the scout: ${errMessage(e)}`);
         }
       });
       continue;
@@ -153,15 +157,15 @@ export function pass(cfg, dry) {
     if (held) { say(`${t.name}: held, overlaps ${held.by} (${held.on})`); continue; }
     if (budget.left <= 0) { say(`${t.name}: eligible, no free agent slot`); continue; }
     budget.left--;
-    if (t.fm.repo) inflight.push({ name: t.name, repo: t.fm.repo, files: footprint(t, cfg) });
+    if (t.fm.repo) inflight.push({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) });
     say(`${t.name}: ${dry ? 'would start' : 'starting'} builder`);
     act(() => event('builder_started', t.name, { round: Number(t.fm.rework_round) || 0, reason: t.fm.rework_reason ?? null }));
     act(() => {
       try { startBuilder(t, cfg); } catch (e) {
-        breakerFailure(cfg, `could not start ${t.name}: ${e.message}`);
+        breakerFailure(cfg, `could not start ${t.name}: ${errMessage(e)}`);
         setFields(t.file, { status: 'blocked', updated: ts() });
-        appendLog(t.file, `dispatcher could not start the task: ${e.message}`);
-        say(`${t.name}: could not start -> blocked (${e.message})`);
+        appendLog(t.file, `dispatcher could not start the task: ${errMessage(e)}`);
+        say(`${t.name}: could not start -> blocked (${errMessage(e)})`);
       }
     });
   }

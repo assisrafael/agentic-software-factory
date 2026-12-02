@@ -9,5 +9,5 @@ Run from the factory folder (the one with `config.yml` and `projects/`), else se
 
 Input: a project id, given as `$ARGUMENTS`. Only run this when the user typed the command or explicitly asked to cancel that project.
 
-1. Run `node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.mjs project cancel <id>`. If it refuses because tasks are unfinished, list them and tell the user to cancel each with `/sf:task:cancel <task>` first; do not cancel them yourself.
+1. Run `node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.ts project cancel <id>`. If it refuses because tasks are unfinished, list them and tell the user to cancel each with `/sf:task:cancel <task>` first; do not cancel them yourself.
 2. Reply in one line: `<name> cancelled`.

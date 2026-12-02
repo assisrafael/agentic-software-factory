@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EVENTS, METRICS_MD, STATE, listTasks } from './lib.mjs';
+import { EVENTS, METRICS_MD, STATE, listTasks } from './lib.ts';
 
 const readEvents = () => {
   try { return fs.readFileSync(EVENTS, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }

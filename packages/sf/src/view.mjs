@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ROOT, CONFIG_FILE, STATE, BEAT, listProjects, PRIORITIES, listTasks, depRefs, resolveDep, readRecord, isAlive, loadConfig } from './lib.mjs';
+import { ROOT, CONFIG_FILE, STATE, BEAT, listProjects, PRIORITIES, listTasks, depRefs, resolveDep, readRecord, isAlive, loadConfig } from './lib.ts';
 import { activeHold, hhmm } from './agents/run.mjs';
 
 const STOP = path.join(STATE, 'stop');

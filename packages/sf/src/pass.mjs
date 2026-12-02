@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import {
   agentBudget, ts, listTasks, setFields, appendLog, git, gitOk, baseBranch, syncBaseFromRemote, runnable, priorityOf, depRefs, resolveDep, readRecord, finish, event, markEligible,
-} from './lib.mjs';
+} from './lib.ts';
 import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.mjs';
 import { collectReviews, startReviews } from './agents/reviewer.mjs';
 import { collectResolvers } from './agents/resolver.mjs';

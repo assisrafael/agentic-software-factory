@@ -8,7 +8,7 @@ A pool of tasks written in markdown and implemented by background agents. This f
 
 - `projects/<name>/` holds a project: `project.md` and `tasks/`, one `.md` file per task (see "Projects" below). `tasks/` directly in the control folder holds **ad hoc tasks**, too small for a project. No task may live anywhere else.
 - `README.md` (this file) holds the conventions and the factory folder's `config.yml` holds the settings (copy `config.example.yml` there to start; without it the defaults apply). Agents must follow both.
-- `src/` holds the dispatcher: `dispatch.mjs` (CLI, lock, loop), `pass.mjs` (one scheduling pass), `merge.mjs`, `overlap.mjs`, `metrics.mjs`, `lib.mjs` (config, task files, git, events) and `agents/` (`builder`, `reviewer`, `scout`, `resolver`, `planner`, and `run.mjs`, the shared `claude -p` runner). `.dispatcher/` holds its runtime state and agent logs.
+- `src/` holds the dispatcher: `dispatch.mjs` (CLI, lock, loop), `pass.mjs` (one scheduling pass), `merge.mjs`, `overlap.mjs`, `metrics.mjs`, `lib.ts` (config, task files, git, events) and `agents/` (`builder`, `reviewer`, `scout`, `resolver`, `planner`, and `run.mjs`, the shared `claude -p` runner). `.dispatcher/` holds its runtime state and agent logs.
 - The sidebar mod (`hooks/register.tsx`, command `dispatcher-status`) ships inside the `sf` plugin, since it is useless without it. It only loads where the machine's policy allows plugin hooks; in claude-box it does not (`allowManagedHooksOnly`), so use `src/watch.mjs` there. The mod's data and actions come from the same `src/view.mjs` the dashboard uses, so both show the same thing.
 - Every `.md` file in a project's `tasks/` folder, or in the top-level `tasks/`, is a task.
 

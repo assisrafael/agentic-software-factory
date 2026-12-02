@@ -2,7 +2,7 @@
 import fs3 from "node:fs";
 import path3 from "node:path";
 
-// packages/sf/src/lib.mjs
+// packages/sf/src/lib.ts
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";

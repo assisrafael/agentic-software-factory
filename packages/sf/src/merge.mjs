@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { startResolver } from './agents/resolver.mjs';
-import { ts, listTasks, runnable, setFields, appendLog, git, gitOk, baseBranch, syncBaseFromRemote, isAlive, readRecord, finish, event, setApprovedLabel } from './lib.mjs';
+import { ts, listTasks, runnable, setFields, appendLog, git, gitOk, baseBranch, syncBaseFromRemote, isAlive, readRecord, finish, event, setApprovedLabel } from './lib.ts';
 
 const num = (v) => Number(v) || 0;
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);

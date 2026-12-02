@@ -10,7 +10,7 @@ import path from 'node:path';
 import {
   ROOT, CONTROL, ts, setFields, isAlive, readRecord, removeRecord, listRecords, event, listProjects,
   readTask,
-} from '../lib.mjs';
+} from '../lib.ts';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.mjs';
 
 const KIND = 'planners';

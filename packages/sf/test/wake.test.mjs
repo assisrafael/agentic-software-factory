@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 process.env.FACTORY_CONTROL = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-wake-'));
-const { STATE, agentsReady, recordFile } = await import('../src/lib.mjs');
+const { STATE, agentsReady, recordFile } = await import('../src/lib.ts');
 const { sleepUntil } = await import('../src/wake.mjs');
 
 const putRecord = (kind, name, pid) => {

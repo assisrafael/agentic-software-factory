@@ -5,7 +5,7 @@
 // actually changed so far. A held task starts once the task it overlaps has landed.
 
 import fs from 'node:fs';
-import { git, gitOk, baseBranch } from './lib.mjs';
+import { git, gitOk, baseBranch } from './lib.ts';
 
 const asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, '')).filter(Boolean);
 

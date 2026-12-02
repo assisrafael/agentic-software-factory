@@ -6,6 +6,12 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadConfig as coreLoadConfig, stripComment, parseScalar } from '@software-factory/core';
+import type { Config, Scalar } from '@software-factory/core';
+
+export type Frontmatter = Record<string, Scalar | Scalar[] | undefined>;
+export interface Project { name: string; dir: string; file: string; fm: Frontmatter; id: string; status: string; priority: string; title: string }
+export interface Task { name: string; file: string; fm: Frontmatter; title: string; project: Project | null }
+export interface AgentRecord { pid: number; [key: string]: unknown }
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // The factory has three parts: this definition (rules, config, engine), a control folder
@@ -39,7 +45,7 @@ export const loadConfig = () => coreLoadConfig(CONFIG_FILE);
 
 // One JSON object per line in .dispatcher/events.jsonl: { t, at, type, task, ...data }.
 // src/metrics.mjs turns it into the report.
-export function event(type, task, data = {}) {
+export function event(type: string, task: string | null, data: Record<string, unknown> = {}): void {
   try {
     fs.mkdirSync(STATE, { recursive: true });
     const t = Date.now();
@@ -48,8 +54,8 @@ export function event(type, task, data = {}) {
 }
 
 // True the first time a task is seen as eligible to start (and records the event).
-export function markEligible(name) {
-  let seen = {};
+export function markEligible(name: string): boolean {
+  let seen: Record<string, number> = {};
   try { seen = JSON.parse(fs.readFileSync(ELIGIBLE, 'utf8')); } catch { /* first time */ }
   if (seen[name]) return false;
   seen[name] = Date.now();
@@ -61,29 +67,29 @@ export function markEligible(name) {
 // ---------------------------------------------------------------- task files
 
 export const ts = () => {
-  const d = new Date(); const p = (n) => String(n).padStart(2, '0');
+  const d = new Date(); const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
 
 export const PRIORITIES = ['low', 'medium', 'high', 'critical'];   // ascending: critical is picked first
 export const PROJECT_STATUSES = ['draft', 'planning', 'active', 'paused', 'done', 'cancelled'];
 
-function parseFrontmatter(text) {
+export function parseFrontmatter(text: string): Frontmatter {
   const m = text.match(/^---\n([\s\S]*?)\n---/);
-  const fm = {};
+  const fm: Frontmatter = {};
   if (m) {
-    for (const l of m[1].split('\n')) {
+    for (const l of (m[1] as string).split('\n')) {
       const kv = stripComment(l).match(/^([A-Za-z0-9_]+):\s*(.*)$/);
-      if (kv) fm[kv[1]] = parseScalar(kv[2]);
+      if (kv) fm[kv[1] as string] = parseScalar(kv[2] as string);
     }
   }
   return fm;
 }
 
 // Projects: projects/<name>/project.md with `id` (2-6 capital letters), `status`, `priority`.
-export function listProjects() {
+export function listProjects(): Project[] {
   if (!fs.existsSync(PROJECTS_DIR)) return [];
-  const out = [];
+  const out: Project[] = [];
   for (const d of fs.readdirSync(PROJECTS_DIR).sort()) {
     const dir = path.join(PROJECTS_DIR, d); const file = path.join(dir, 'project.md');
     if (!fs.existsSync(file)) continue;
@@ -99,8 +105,8 @@ export function listProjects() {
 }
 
 // Every task: those of each project (t.project = the project), then the ad hoc ones (t.project = null).
-export function listTasks() {
-  const tasks = [];
+export function listTasks(): Task[] {
+  const tasks: Task[] = [];
   for (const p of listProjects()) {
     const dir = path.join(p.dir, 'tasks');
     if (!fs.existsSync(dir)) continue;
@@ -110,7 +116,7 @@ export function listTasks() {
   return tasks;
 }
 
-export function readTask(full, project = null) {
+export function readTask(full: string, project: Project | null = null): Task {
   const text = fs.readFileSync(full, 'utf8');
   const file = path.basename(full);
   const title = (text.match(/^# (.+)$/m) || [])[1] || file;
@@ -118,24 +124,24 @@ export function readTask(full, project = null) {
 }
 
 // New agents (builders, scouts, reviewers, resolvers, merges) start only for tasks of an active project, or ad hoc ones.
-export const runnable = (t) => !t.project || t.project.status === 'active';
+export const runnable = (t: Task) => !t.project || t.project.status === 'active';
 // The priority a task is scheduled with: its project's, or its own `priority:` when ad hoc (default medium).
-export const priorityOf = (t) => {
+export const priorityOf = (t: Task): number => {
   const i = PRIORITIES.indexOf(t.project ? t.project.priority : String(t.fm.priority ?? 'medium'));
   return i === -1 ? PRIORITIES.indexOf('medium') : i;
 };
 // depends_on entries name a task by its full name or by its id alone (TODO-0001).
-export const depRefs = (t) => (Array.isArray(t.fm.depends_on) ? t.fm.depends_on : t.fm.depends_on ? [t.fm.depends_on] : []).map(String);
-export const resolveDep = (tasks, ref) => tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`)) ?? null;
-export const findTask = (ref) => resolveDep(listTasks(), String(ref).replace(/\.md$/, ''));
+export const depRefs = (t: Task): string[] => (Array.isArray(t.fm.depends_on) ? t.fm.depends_on : t.fm.depends_on ? [t.fm.depends_on] : []).map(String);
+export const resolveDep = (tasks: Task[], ref: string): Task | null => tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`)) ?? null;
+export const findTask = (ref: string | number): Task | null => resolveDep(listTasks(), String(ref).replace(/\.md$/, ''));
 
-export const fmtValue = (v) => (Array.isArray(v) ? `[${v.join(', ')}]` : String(v));
+export const fmtValue = (v: unknown): string => (Array.isArray(v) ? `[${v.join(', ')}]` : String(v));
 
-export function setFields(file, fields) {
+export function setFields(file: string, fields: Record<string, unknown>): void {
   let text = fs.readFileSync(file, 'utf8');
   const m = text.match(/^---\n([\s\S]*?)\n---/);
   if (!m) throw new Error(`no frontmatter in ${file}`);
-  let block = m[1];
+  let block = (m[1] as string);
   const before = (block.match(/^status:\s*(.*)$/m) || [])[1];
   if (fields.status && fields.status !== before && path.basename(file) !== 'project.md') event('status', path.basename(file, '.md'), { from: before ?? null, to: fields.status });
   for (const [k, v] of Object.entries(fields)) {
@@ -147,7 +153,7 @@ export function setFields(file, fields) {
   fs.writeFileSync(file, text);
 }
 
-export function appendLog(file, msg) {
+export function appendLog(file: string, msg: string): void {
   const text = fs.readFileSync(file, 'utf8');
   const line = `- ${ts()} ${msg}`;
   const idx = text.indexOf('\n## Log');
@@ -160,48 +166,51 @@ export function appendLog(file, msg) {
 
 // ---------------------------------------------------------------- git
 
-export function git(repo, ...args) {
+const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const errStderr = (e: unknown): string => String((e as { stderr?: unknown } | null)?.stderr ?? '');
+
+export function git(repo: string, ...args: string[]): string {
   return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 // Put the "approved" label on a task's pull request, or take it off (`on` false). Used by the reviewer when it
 // approves (or sends the task back) and, as a safety net, by the merge. Returns '' or the error text; it never throws.
-export function setApprovedLabel(repo, pr, label, on = true) {
+export function setApprovedLabel(repo: string, pr: string | number | null | undefined, label: string, on = true): string {
   if (!label || !pr) return '';
-  const gh = (...a) => execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const gh = (...a: string[]) => execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   try {
     if (on) {
       try { gh('label', 'create', label, '--color', '0E8A16', '--description', 'Approved by the factory reviewer'); } catch { /* exists already */ }
       gh('pr', 'edit', String(pr), '--add-label', label);
     } else gh('pr', 'edit', String(pr), '--remove-label', label);
     return '';
-  } catch (e) { return String(e.stderr || e.message).split('\n')[0]; }
+  } catch (e) { return String(errStderr(e) || errMessage(e)).split('\n')[0] as string; }
 }
 
-export const gitOk = (repo, ...args) => { try { git(repo, ...args); return true; } catch { return false; } };
+export const gitOk = (repo: string, ...args: string[]): boolean => { try { git(repo, ...args); return true; } catch { return false; } };
 
 // After a PR landed on the remote, bring the local base branch up to date so new worktrees start
 // from it. Fast-forward only; returns an error message, or null when it worked.
-export function syncBaseFromRemote(repo, cfg) {
+export function syncBaseFromRemote(repo: string, cfg: Config): string | null {
   try {
     const base = baseBranch(repo, cfg);
     git(repo, 'fetch', 'origin', base);
     if (git(repo, 'rev-parse', '--abbrev-ref', 'HEAD') !== base) return `${repo} is not on ${base}`;
     git(repo, 'merge', '--ff-only', `origin/${base}`);
     return null;
-  } catch (e) { return String(e.message).split('\n')[0]; }
+  } catch (e) { return String(errMessage(e)).split('\n')[0] as string; }
 }
 
-export function baseBranch(repo, cfg) {
+export function baseBranch(repo: string, cfg: Config): string {
   if (cfg.git.base_branch) return cfg.git.base_branch;
   try { return git(repo, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').replace(/^origin\//, ''); } catch { /* no remote */ }
   for (const b of ['main', 'master']) if (gitOk(repo, 'rev-parse', '--verify', `refs/heads/${b}`)) return b;
   return git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
 }
 
-export function finish(t, cfg, why) {
-  let stats = {};
+export function finish(t: Task, cfg: Config, why: string): void {
+  let stats: Record<string, number> = {};
   try {
-    const { repo, branch, base_sha: from } = t.fm;
+    const { repo, branch, base_sha: from } = t.fm as Record<string, string | undefined>;
     if (repo && branch && from) {
       const num = git(repo, 'diff', '--numstat', from, branch).split('\n').filter(Boolean).map((l) => l.split('\t'));
       stats = {
@@ -215,10 +224,10 @@ export function finish(t, cfg, why) {
   event('done', t.name, { why, ...stats });
   setFields(t.file, { status: 'done', updated: ts() });
   appendLog(t.file, `done: ${why}`);
-  const wt = t.fm.worktree; const repo = t.fm.repo;
+  const wt = t.fm.worktree as string | undefined; const repo = t.fm.repo as string | undefined;
   if (repo && wt && fs.existsSync(wt)) {
     try { git(repo, 'worktree', 'remove', wt); appendLog(t.file, `removed worktree ${wt}`); }
-    catch (e) { appendLog(t.file, `could not remove worktree ${wt}: ${String(e.message).split('\n')[0]}`); }
+    catch (e) { appendLog(t.file, `could not remove worktree ${wt}: ${String(errMessage(e)).split('\n')[0]}`); }
   }
 }
 
@@ -226,17 +235,17 @@ export function finish(t, cfg, why) {
 
 // A finished child whose parent is gone becomes a zombie when PID 1 does not reap
 // it (as in claude-box), and kill(pid, 0) still succeeds for a zombie. Check /proc.
-export const isAlive = (pid) => {
+export const isAlive = (pid: number): boolean => {
   try { process.kill(pid, 0); } catch { return false; }
   try {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
     return stat[stat.lastIndexOf(')') + 2] !== 'Z';
   } catch { return true; }
 };
-export const recordFile = (kind, name) => path.join(STATE, kind, `${name}.json`);
-export const readRecord = (kind, name) => { try { return JSON.parse(fs.readFileSync(recordFile(kind, name), 'utf8')); } catch { return null; } };
-export const removeRecord = (kind, name) => fs.rmSync(recordFile(kind, name), { force: true });
-export const listRecords = (kind) => {
+export const recordFile = (kind: string, name: string): string => path.join(STATE, kind, `${name}.json`);
+export const readRecord = (kind: string, name: string): AgentRecord | null => { try { return JSON.parse(fs.readFileSync(recordFile(kind, name), 'utf8')); } catch { return null; } };
+export const removeRecord = (kind: string, name: string): void => fs.rmSync(recordFile(kind, name), { force: true });
+export const listRecords = (kind: string): string[] => {
   try { return fs.readdirSync(path.join(STATE, kind)).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, '')); } catch { return []; }
 };
 
@@ -244,11 +253,11 @@ export const listRecords = (kind) => {
 // so the machine is not exhausted. Priority when slots are scarce: resolvers, reviewers,
 // scouts, then builders (finish started work before starting new work).
 export const AGENT_KINDS = ['builders', 'reviewers', 'scouts', 'resolvers', 'planners'];
-export const liveAgents = () => AGENT_KINDS.reduce((n, k) => n + listRecords(k).filter((name) => { const r = readRecord(k, name); return r && isAlive(r.pid); }).length, 0);
-export const agentBudget = (cfg) => ({ left: Math.max(0, cfg.dispatcher.max_parallel_workers - liveAgents()) });
+export const liveAgents = (): number => AGENT_KINDS.reduce((n, k) => n + listRecords(k).filter((name) => { const r = readRecord(k, name); return r && isAlive(r.pid); }).length, 0);
+export const agentBudget = (cfg: Config): { left: number } => ({ left: Math.max(0, cfg.dispatcher.max_parallel_workers - liveAgents()) });
 
 // State dir rename: .dispatcher/workers/ became .dispatcher/builders/.
-export function migrateState() {
+export function migrateState(): void {
   const old = path.join(STATE, 'workers'); const now = path.join(STATE, 'builders');
   try { if (fs.existsSync(old) && !fs.existsSync(now)) fs.renameSync(old, now); } catch { /* ignore */ }
 }
@@ -256,4 +265,4 @@ export function migrateState() {
 // True when any recorded agent (of any kind) has a dead process: its stage is over and the next
 // one can start, so the dispatcher's sleep ends early instead of waiting for the next poll.
 // Records are removed once collected, so this is false again after the pass that handled them.
-export const agentsReady = () => AGENT_KINDS.some((k) => listRecords(k).some((n) => { const r = readRecord(k, n); return r && !isAlive(r.pid); }));
+export const agentsReady = (): boolean => AGENT_KINDS.some((k) => listRecords(k).some((n) => { const r = readRecord(k, n); return r && !isAlive(r.pid); }));

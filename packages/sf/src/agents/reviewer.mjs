@@ -6,7 +6,7 @@ import path from 'node:path';
 import {
   ROOT, CONTROL, CONFIG_FILE, ts, listTasks, runnable, setFields, appendLog, git, gitOk, isAlive,
   readRecord, removeRecord, listRecords, event, setApprovedLabel,
-} from '../lib.mjs';
+} from '../lib.ts';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm, classifyRun, retryable, retriesLeft, breakerFailure } from './run.mjs';
 
 const KIND = 'reviewers';

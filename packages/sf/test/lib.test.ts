@@ -127,3 +127,18 @@ test('baseBranch follows origin/HEAD', () => {
   execFileSync('git', ['clone', '-q', origin, clone]);
   assert.equal(baseBranch(clone, cfg()), 'release');
 });
+
+test('repoOf resolves a name under .repos/, keeps an absolute path, and repoProblem names the fix', () => {
+  const ws = tmp('sf-ws-');
+  fs.mkdirSync(path.join(ws, '.repos', 'app', '.git'), { recursive: true });
+  const task = (repo?: string) => ({ name: 'T-1', file: '/x', fm: repo ? { repo } : {} }) as never;
+  assert.equal(lib.repoOf(task('app'), ws), path.join(ws, '.repos', 'app'));
+  assert.equal(lib.repoOf(task('/abs/repo'), ws), '/abs/repo');
+  assert.equal(lib.repoOf(task(), ws), undefined);
+  assert.equal(lib.repoProblem(task('app'), ws), null);
+  assert.equal(lib.repoProblem(task(), ws), null);
+  const msg = lib.repoProblem(task('nonexistent'), ws) as string;
+  assert.match(msg, /repo nonexistent/);
+  assert.ok(msg.includes(path.join(ws, '.repos', 'nonexistent')));
+  assert.match(msg, /clone/);
+});

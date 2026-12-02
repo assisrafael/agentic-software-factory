@@ -17,6 +17,7 @@ import {
   readRecord,
   isAlive,
   git,
+  repoOf,
 } from './lib.ts';
 
 const num = (v: unknown): number => Number(v) || 0;
@@ -217,7 +218,7 @@ export function resultNotes(text: string): { path: string; line: string; fixed: 
 function closeThreads(say: Say, act: Act): void {
   for (const t of listTasks()) {
     const ids = threadsOf(t);
-    const repo = t.fm.repo as string | undefined;
+    const repo = repoOf(t);
     const pr = t.fm.pr as string | undefined;
     if (
       !ids.length ||
@@ -322,7 +323,7 @@ function closeThreads(say: Say, act: Act): void {
 export function collectFeedback(cfg: Config, say: Say, act: Act): Set<string> {
   const handled = new Set<string>();
   for (const t of listTasks()) {
-    const repo = t.fm.repo as string | undefined;
+    const repo = repoOf(t);
     const pr = t.fm.pr as string | undefined;
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !pr || !fs.existsSync(repo)) continue;
     if (live(t)) continue;

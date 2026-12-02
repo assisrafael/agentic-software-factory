@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   ROOT,
+  WORKSPACE,
   CONTROL,
   ts,
   setFields,
@@ -22,6 +23,7 @@ import {
 } from '../lib.ts';
 import type { AgentRecord, Project } from '../lib.ts';
 import type { Config } from '@software-factory/core';
+import { resolveRepo } from '@software-factory/core';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
 
 type Rec = AgentRecord & { out?: string; started: number; log?: string; before?: string[] };
@@ -99,11 +101,15 @@ export function plannerPrompt(p: Project, existing: string[]): string {
 }
 
 // Directories the planner may read besides the repos: those the plan lists, as absolute paths that exist.
-export const plannerRepos = (p: Project, exists: (f: string) => boolean = fs.existsSync): string[] =>
+export const plannerRepos = (
+  p: Project,
+  exists: (f: string) => boolean = fs.existsSync,
+  workspace: string = WORKSPACE,
+): string[] =>
   ([] as unknown[])
     .concat(p.fm.repos ?? [])
-    .map(String)
-    .filter((r) => r.startsWith('/') && exists(r));
+    .map((r) => resolveRepo(String(r), workspace).path)
+    .filter((r) => r && exists(r));
 
 export const plannerAddDirs = (p: Project, exists?: (f: string) => boolean): string[] => [
   ROOT,

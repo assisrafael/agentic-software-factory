@@ -310,7 +310,7 @@ var init_src = __esm({
 import fs4 from "node:fs";
 import path3 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-var ROOT, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts;
+var ROOT, CONTROL, WORKSPACE, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts;
 var init_lib = __esm({
   "packages/sf/src/lib.ts"() {
     "use strict";
@@ -319,6 +319,7 @@ var init_lib = __esm({
     init_src();
     ROOT = path3.resolve(path3.dirname(fileURLToPath2(import.meta.url)), "..");
     CONTROL = process.env.FACTORY_CONTROL ? path3.resolve(process.env.FACTORY_CONTROL) : fs4.existsSync(path3.join(process.cwd(), "config.yml")) && fs4.existsSync(path3.join(process.cwd(), "projects")) ? process.cwd() : fs4.existsSync(path3.join(ROOT, "..", "factory-control")) ? path3.resolve(ROOT, "..", "factory-control") : fs4.existsSync(path3.join(ROOT, "..", "..", "examples", "factory")) ? path3.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
+    WORKSPACE = process.env.FACTORY_WORKSPACE ? path3.resolve(process.env.FACTORY_WORKSPACE) : CONTROL === path3.resolve(ROOT, "..", "..", "examples", "factory") ? path3.resolve(ROOT, "..", "..") : path3.dirname(CONTROL);
     TASKS_DIR = path3.join(CONTROL, "tasks");
     PROJECTS_DIR = path3.join(CONTROL, "projects");
     CONFIG_FILE = path3.join(CONTROL, "config.yml");

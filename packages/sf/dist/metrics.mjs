@@ -128,6 +128,7 @@ function listTasks(ctx2) {
 // packages/sf/src/lib.ts
 var ROOT = path2.resolve(path2.dirname(fileURLToPath(import.meta.url)), "..");
 var CONTROL = process.env.FACTORY_CONTROL ? path2.resolve(process.env.FACTORY_CONTROL) : fs2.existsSync(path2.join(process.cwd(), "config.yml")) && fs2.existsSync(path2.join(process.cwd(), "projects")) ? process.cwd() : fs2.existsSync(path2.join(ROOT, "..", "factory-control")) ? path2.resolve(ROOT, "..", "factory-control") : fs2.existsSync(path2.join(ROOT, "..", "..", "examples", "factory")) ? path2.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
+var WORKSPACE = process.env.FACTORY_WORKSPACE ? path2.resolve(process.env.FACTORY_WORKSPACE) : CONTROL === path2.resolve(ROOT, "..", "..", "examples", "factory") ? path2.resolve(ROOT, "..", "..") : path2.dirname(CONTROL);
 var TASKS_DIR = path2.join(CONTROL, "tasks");
 var PROJECTS_DIR = path2.join(CONTROL, "projects");
 var CONFIG_FILE = path2.join(CONTROL, "config.yml");

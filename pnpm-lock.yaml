@@ -195,7 +195,13 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
-  packages/sf: {}
+  packages/core: {}
+
+  packages/sf:
+    dependencies:
+      '@software-factory/core':
+        specifier: workspace:*
+        version: link:../core
 
 packages:
 

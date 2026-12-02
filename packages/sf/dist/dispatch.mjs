@@ -25,7 +25,7 @@ var ELIGIBLE = path.join(STATE, "eligible.json");
 var METRICS_MD = path.join(STATE, "metrics.md");
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 var DEFAULTS = {
-  dispatcher: { poll_interval_minutes: 5, max_parallel_workers: 3, stale_doing_hours: 2, paused: false },
+  dispatcher: { poll_interval_minutes: 1, max_parallel_workers: 3, stale_doing_hours: 2, paused: false },
   git: { branch_prefix: "task/", worktree_dir: "../.worktrees", open_pr: true, draft_pr: false, base_branch: null },
   recovery: { enabled: true, max_retries: 3, backoff_minutes: 10, breaker_failures: 3, breaker_minutes: 30 },
   merge: { mode: "auto", rereview: "overlap", max_attempts: 3, max_conflict_rounds: 5, pr_label: "approved", pr_method: "squash" },

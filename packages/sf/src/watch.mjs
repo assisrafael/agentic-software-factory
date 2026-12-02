@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Live dashboard for the software factory task pool, for a terminal sidebar. The data and the
-// actions come from src/view.mjs, which the Claude Code mod uses too.
+// actions come from dist/view.mjs, which the Claude Code mod uses too.
 //
-//   node src/watch.mjs [seconds] [--ascii] [--no-color] [--line]
+//   node dist/watch.mjs [seconds] [--ascii] [--no-color] [--line]
 //     seconds     refresh interval, default 3
 //     --ascii     plain ASCII icons and bar (also WATCH_ASCII=1)
 //     --no-color  no colors or styles (also NO_COLOR=1); the bar then uses distinct fill characters

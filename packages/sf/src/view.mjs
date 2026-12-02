@@ -1,8 +1,8 @@
 // The dashboard's data and actions, shared by the terminal dashboard (watch.mjs) and the
 // Claude Code mod (mods/dispatcher-status), so both show the same thing.
 //
-//   node src/view.mjs json     the view as JSON
-//   node src/view.mjs pause | resume | start | stop      -> { "message": "..." }
+//   node dist/view.mjs json     the view as JSON
+//   node dist/view.mjs pause | resume | start | stop      -> { "message": "..." }
 //
 // Everything read from files is untrusted (agents write into them): control characters
 // are stripped before anything leaves this module.

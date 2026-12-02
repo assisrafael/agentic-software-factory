@@ -100,3 +100,30 @@ test('only an active project with every task done is flagged as complete', () =>
   const done = buildView(Date.now()).attention.filter((a: string) => a.includes('complete:'));
   assert.deepEqual(done, ['fin complete: close it with /sf:project:done FIN']);
 });
+
+test('a ready human task is yours: stage, attention line first, check result; waiting and agent tasks are not', () => {
+  write(
+    'projects/demo/tasks/DEMO-0010-pages.md',
+    '---\nstatus: todo\nassignee: human\ncheck: test -f pages.txt\n---\n\n# Enable GitHub Pages\n',
+  );
+  write(
+    'projects/demo/tasks/DEMO-0011-wait.md',
+    '---\nstatus: todo\nassignee: human\ndepends_on: [DEMO-0009]\n---\n\n# Waiting step\n',
+  );
+  write('.dispatcher/human-check-results.json', JSON.stringify({ 'DEMO-0010-pages': 'no pages yet' }));
+  const v = buildView(Date.now());
+  const by = Object.fromEntries(v.rows.map((r) => [r.name, r]));
+  assert.equal(by['DEMO-0010-pages']?.stage, 'you');
+  assert.equal(by['DEMO-0010-pages']?.assignee, 'human');
+  assert.equal(by['DEMO-0011-wait']?.stage, 'todo');
+  assert.equal(by['DEMO-0002-second']?.stage, 'todo');
+  assert.equal(by['DEMO-0002-second']?.assignee, 'agent');
+  assert.equal(v.rows[0]?.name, 'DEMO-0010-pages');
+  assert.equal(
+    v.attention[0],
+    'DEMO-0010 needs you: Enable GitHub Pages · /sf:task:done DEMO-0010 · check failing: no pages yet',
+  );
+  assert.equal(v.attention.filter((a) => a.includes('needs you')).length, 1);
+  write('projects/demo/tasks/DEMO-0010-pages.md', '---\nstatus: done\nassignee: human\n---\n\n# Enable GitHub Pages\n');
+  assert.equal(buildView(Date.now()).attention.filter((a) => a.includes('needs you')).length, 0);
+});

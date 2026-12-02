@@ -63,13 +63,14 @@ const COLOR: Record<string, ((s: string) => string) | undefined> = {
   blocked: RED,
   done: GRN,
   todo: GRY,
+  you: paint(35),
 };
 const col = (s: string): ((t: string) => string) => COLOR[s] ?? GRY;
 const pick = (m: Record<string, string>, s: string): string | undefined => m[s];
 const icon = (s: string): string =>
   ascii
-    ? (pick({ doing: '*', review: '~', blocked: 'x', done: '+' }, s) ?? '.')
-    : (pick({ doing: '●', review: '◐', blocked: '✗', done: '✓' }, s) ?? '○');
+    ? (pick({ doing: '*', review: '~', blocked: 'x', done: '+', you: '>' }, s) ?? '.')
+    : (pick({ doing: '●', review: '◐', blocked: '✗', done: '✓', you: '☞' }, s) ?? '○');
 // Bar fill per stage: colors tell them apart; without color the shapes do.
 const barChar = (s: string): string =>
   ascii
@@ -160,7 +161,7 @@ function draw() {
         ? `${r.info}${r.info ? ' · ' : ''}${r.stats}`
         : r.info;
     const nm = fit(r.name, namew);
-    let l = `${col(r.status)(`${icon(r.status)} ${r.status.padEnd(7)}`)} ${nm}`;
+    let l = `${col(r.stage)(`${icon(r.stage)} ${r.stage.padEnd(7)}`)} ${nm}`;
     if (infow >= 8 && info)
       l += `${' '.repeat(Math.max(0, namew - nm.length))} ${(r.status === 'blocked' ? RED : D)(fit(info, infow))}`;
     out.push(l);

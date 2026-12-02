@@ -45,7 +45,7 @@ const empty: DispatcherView = {
 };
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-8' });
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-9' });
 
 const COLOR: Record<string, string> = {
   doing: 'cyan',
@@ -53,9 +53,18 @@ const COLOR: Record<string, string> = {
   blocked: 'red',
   done: 'green',
   todo: 'gray',
+  you: 'magenta',
   cancelled: 'gray',
 };
-const ICON: Record<string, string> = { doing: '●', review: '◐', blocked: '✗', done: '✓', todo: '○', cancelled: '–' };
+const ICON: Record<string, string> = {
+  doing: '●',
+  review: '◐',
+  blocked: '✗',
+  done: '✓',
+  todo: '○',
+  you: '☞',
+  cancelled: '–',
+};
 
 const LIMIT_LABEL: Record<string, string> = { five_hour: '5h', seven_day: '7d', spend_limit: '$' };
 const until = (iso: string, now: number) => {
@@ -401,8 +410,8 @@ export const register: Register = (on) => {
           const info = fit(wide ? `${r.info}${r.info ? ' · ' : ''}${r.stats}` : r.info, infow);
           return (
             <Text>
-              <Text color={COLOR[r.status] ?? 'gray'}>
-                {ICON[r.status] ?? '○'} {r.status.padEnd(7)}
+              <Text color={COLOR[r.stage] ?? 'gray'}>
+                {ICON[r.stage] ?? '○'} {r.stage.padEnd(7)}
               </Text>{' '}
               {fit(r.name, namew).padEnd(namew)}{' '}
               <Text color={r.status === 'blocked' ? 'red' : undefined} dimColor={r.status !== 'blocked'}>

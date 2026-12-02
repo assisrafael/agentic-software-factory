@@ -1931,6 +1931,7 @@ import path8 from "node:path";
 import { spawnSync } from "node:child_process";
 var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
 var CHECKS = path8.join(STATE, "human-checks.json");
+var CHECK_RESULTS = path8.join(STATE, "human-check-results.json");
 var MIN_INTERVAL_MS = 6e4;
 var checkEnv = () => {
   const env = {};
@@ -1964,6 +1965,11 @@ function collectHumanChecks(cfg, say, act) {
     last = JSON.parse(fs14.readFileSync(CHECKS, "utf8"));
   } catch {
   }
+  let results = {};
+  try {
+    results = JSON.parse(fs14.readFileSync(CHECK_RESULTS, "utf8"));
+  } catch {
+  }
   const failed = [];
   for (const t of tasks) {
     if (t.fm.status !== "todo" || !isHuman(t) || !t.fm.check) continue;
@@ -1975,6 +1981,8 @@ function collectHumanChecks(cfg, say, act) {
     }
     last[t.name] = Date.now();
     const r = runCheck(String(t.fm.check), cfg.human.check_timeout_seconds);
+    if (r.ok) delete results[t.name];
+    else results[t.name] = r.line;
     if (r.ok) {
       say(`${t.name}: check passed -> done`);
       event("done", t.name, { why: "check passed" });
@@ -1986,6 +1994,7 @@ function collectHumanChecks(cfg, say, act) {
     try {
       fs14.mkdirSync(STATE, { recursive: true });
       fs14.writeFileSync(CHECKS, JSON.stringify(last));
+      fs14.writeFileSync(CHECK_RESULTS, JSON.stringify(results));
     } catch {
     }
   }

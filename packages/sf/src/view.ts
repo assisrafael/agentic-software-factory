@@ -34,6 +34,7 @@ import type { Task, Project } from './lib.ts';
 import type { Config, Priority } from '@software-factory/core';
 import { overlapMode } from './overlap.ts';
 import { activeHold, hhmm } from './agents/run.ts';
+import { isHuman, CHECK_RESULTS } from './human.ts';
 
 const STOP = path.join(STATE, 'stop');
 const LOG = path.join(STATE, 'dispatcher.log');
@@ -77,6 +78,10 @@ interface Row {
   name: string;
   project: string;
   status: string;
+  /** what the table's stage column shows: `you` for a ready human task, else the status */
+  stage: string;
+  /** 'human' | 'agent' */
+  assignee: string;
   rank: number;
   conflict: string;
   verdict: string;
@@ -183,6 +188,13 @@ export function buildView(now = Date.now()) {
     return clean(last.replace(/^- [0-9-]+ [0-9:]+ /, ''));
   };
 
+  let checkResults: Record<string, string> = {};
+  try {
+    checkResults = JSON.parse(readText(CHECK_RESULTS));
+  } catch {
+    /* none yet */
+  }
+  const humanLines: string[] = [];
   const RANK: Record<string, number> = { doing: 1, review: 2, blocked: 3, todo: 4, done: 6, cancelled: 7 };
   const rows: Row[] = tasks
     .map((t): Row => {
@@ -230,11 +242,25 @@ export function buildView(now = Date.now()) {
           info = conflict === 'resolving' ? '⚠ conflicts · resolver running' : '⚠ conflicts with the base';
         }
       }
+      // A human task whose dependencies are met is the person's turn: its own stage, and a line in the attention list.
+      const yours = st === 'todo' && !unmet && isHuman(t);
+      if (yours) {
+        const id = (/^[A-Za-z]+-\d+/.exec(t.name) || [t.name])[0];
+        const failing = t.fm.check && t.name in checkResults ? checkResults[t.name] : undefined;
+        humanLines.push(
+          clean(
+            `${id} needs you: ${t.title || t.name} · /sf:task:done ${id}${failing != null ? ` · check failing${failing ? `: ${failing}` : ''}` : ''}`,
+          ),
+        );
+        info = t.project && t.project.status === 'paused' ? 'project paused' : 'your turn';
+      }
       return {
         name: clean(t.name),
         project: t.project ? clean(t.project.id) : '',
         status: st,
-        rank: st === 'todo' && unmet ? 5 : (RANK[st] ?? 9),
+        stage: yours ? 'you' : st,
+        assignee: isHuman(t) ? 'human' : 'agent',
+        rank: yours ? 0 : st === 'todo' && unmet ? 5 : (RANK[st] ?? 9),
         conflict,
         verdict: clean(t.fm.review_verdict ?? ''),
         merge: clean(mergeMode(t, cfg)),
@@ -255,7 +281,7 @@ export function buildView(now = Date.now()) {
     .map(clean);
 
   // Needs you / notes.
-  const attention = [];
+  const attention: string[] = [...humanLines];
   const notes = [];
   for (const r of rows) {
     if (r.status === 'blocked') attention.push(`${r.name} blocked: ${r.last}`);

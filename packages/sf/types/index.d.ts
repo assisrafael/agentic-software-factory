@@ -4,6 +4,10 @@ export type ViewRow = {
   name: string
   project: string // project id, '' = ad hoc
   status: string
+  /** the stage column: 'you' for a ready human task, else the status */
+  stage: string
+  /** 'human' | 'agent' */
+  assignee: string
   rank: number
   verdict: string
   /** '' | 'conflicts' | 'resolving': an approved task whose PR GitHub reports as conflicting */

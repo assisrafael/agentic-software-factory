@@ -1,6 +1,6 @@
 # Software factory
 
-> **Layout.** This package (`packages/sf/`) is the factory's *definition*: the rules (this README, `CLAUDE.md`), `config.example.yml` (the documented template of the settings), and the dispatcher and its agents (`src/`). It is a Claude Code plugin (`sf`): the skills are in `skills/` and the sidebar mod in `hooks/` and `types/`. The tasks, the settings (`config.yml`) and the dispatcher's runtime state live in a *factory folder*, here the sample factory `examples/factory/` (`tasks/`, `projects/`, `config.yml`, `.dispatcher/`). The product repos the tasks build are cloned in `.repos/`, and builders' worktrees go to `.worktrees/`, both at the workspace root and gitignored. The dispatcher finds the factory folder as `$FACTORY_CONTROL`, else a sibling `factory-control/`, else `examples/factory/` of the monorepo, else this folder. Commands in this README are run from `packages/sf/` (or prefix the path with `packages/sf/` from the root). Wherever this README says `tasks/` or `.dispatcher/`, read `examples/factory/tasks/` and `examples/factory/.dispatcher/`.
+> **Layout.** This package (`packages/sf/`) is the factory's *definition*: the rules (this README, `CLAUDE.md`), `config.example.yml` (the documented template of the settings), and the dispatcher and its agents (`src/`). It is a Claude Code plugin (`sf`): the commands are in `commands/` and the sidebar mod in `hooks/` and `types/`. The tasks, the settings (`config.yml`) and the dispatcher's runtime state live in a *factory folder*, here the sample factory `examples/factory/` (`tasks/`, `projects/`, `config.yml`, `.dispatcher/`). The product repos the tasks build are cloned in `.repos/`, and builders' worktrees go to `.worktrees/`, both at the workspace root and gitignored. The dispatcher finds the factory folder as `$FACTORY_CONTROL`, else a sibling `factory-control/`, else `examples/factory/` of the monorepo, else this folder. Commands in this README are run from `packages/sf/` (or prefix the path with `packages/sf/` from the root). Wherever this README says `tasks/` or `.dispatcher/`, read `examples/factory/tasks/` and `examples/factory/.dispatcher/`.
 
 A pool of tasks written in markdown and implemented by background agents. This folder is self-contained: every rule lives here, and nothing depends on external agent memory or plugins.
 
@@ -72,7 +72,7 @@ Commands (`node src/dispatch.mjs ...`):
 | Command | Effect |
 |---|---|
 | `project new <name> <ID> [priority]` | Create an `active` project |
-| `project draft <name> <ID> [priority]` | Create a `draft` project (what `/sf:plan-project` does); the dispatcher ignores it |
+| `project draft <name> <ID> [priority]` | Create a `draft` project (what `/sf:project:plan` does); the dispatcher ignores it |
 | `project approve <id>` | Approve a draft (or a `change: draft`): refused with unchecked open questions; the dispatcher then runs a planner that writes the task files |
 | `project list` | Projects, their task counts, and problems found in ids and names |
 | `project pause <id>` | Stop its running agents (a stopped builder's worktree and branch are kept) and start no new ones; its `doing` tasks go back to `todo` |
@@ -83,19 +83,19 @@ Commands (`node src/dispatch.mjs ...`):
 
 ### Planning a project
 
-`/sf:plan-project <concept or project id>` (`skills/plan-project/`) turns a concept into a plan: it reads the target repo, the existing projects and these rules, expands the concept, interviews you in rounds of 3 to 4 questions, and writes the answers as `status: draft` in `project.md` (sections `## Goal`, `## Non-goals`, `## Milestones`, `## Repos and stack`, `## Decisions`, `## Open questions`; frontmatter `repos: [...]`). No task files exist yet. Review and edit `project.md`, then:
+`/sf:project:plan <concept or project id>` (`commands/project/plan.md`) turns a concept into a plan: it reads the target repo, the existing projects and these rules, expands the concept, interviews you in rounds of 3 to 4 questions, and writes the answers as `status: draft` in `project.md` (sections `## Goal`, `## Non-goals`, `## Milestones`, `## Repos and stack`, `## Decisions`, `## Open questions`; frontmatter `repos: [...]`). No task files exist yet. Review and edit `project.md`, then:
 
 1. `project approve <id>` sets `status: planning` (refused while `## Open questions` has an unchecked `- [ ]`).
 2. The dispatcher starts a **planner** (`src/agents/planner.mjs`, `planner:` in `config.yml`), a `claude -p` that reads the plan and the target repos and writes one task file per task into `projects/<name>/tasks/`, all `status: todo`.
 3. When it ends the project is `paused` with its tasks `todo`, and `## History` says so. Inspect the tasks (edit or `cancel <task>`), then `project resume <id>`. A planner that fails, times out or writes nothing usable sends the project back to `draft`.
 
-To refine an existing project, run `/sf:plan-project <id>`: the interview covers only the change and appends a `## Change <date>: <title>` section, setting `change: draft` in the frontmatter. `project approve <id>` then plans only that change, continues the task numbering, never edits existing tasks, and leaves the project `paused` (running agents are not stopped).
+To refine an existing project, run `/sf:project:plan <id>`: the interview covers only the change and appends a `## Change <date>: <title>` section, setting `change: draft` in the frontmatter. `project approve <id>` then plans only that change, continues the task numbering, never edits existing tasks, and leaves the project `paused` (running agents are not stopped).
 
-`/sf:add-task <description>` (`skills/add-task/`) adds a single task, to a project or ad hoc: an adaptive interview (only what is unclear), then it shows the finished task and writes it as `todo` after you confirm.
+`/sf:task:add <description>` (`commands/task/add.md`) adds a single task, to a project or ad hoc: an adaptive interview (only what is unclear), then it shows the finished task and writes it as `todo` after you confirm.
 
 ## The dispatcher
 
-The dispatcher is a plain Node script, `src/dispatch.mjs` (no dependencies, no LLM in the scheduling). Start it with `/sf:start-dispatcher`, or directly:
+The dispatcher is a plain Node script, `src/dispatch.mjs` (no dependencies, no LLM in the scheduling). Start it with `/sf:dispatcher:start`, or directly:
 
 ```
 node src/dispatch.mjs run       # loop until nothing is todo/doing/review

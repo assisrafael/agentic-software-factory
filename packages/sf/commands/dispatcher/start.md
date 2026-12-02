@@ -1,6 +1,5 @@
 ---
-name: start-dispatcher
-description: Start the software factory task dispatcher in the background and return immediately. Use when the user types /sf:start-dispatcher.
+description: Start the software factory task dispatcher in the background and return immediately.
 ---
 
 # Start the task dispatcher

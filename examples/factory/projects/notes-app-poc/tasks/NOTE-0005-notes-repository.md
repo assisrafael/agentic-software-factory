@@ -1,16 +1,17 @@
 ---
-status: review
+status: done
 repo: /root/workspace/.repos/notes-app
 depends_on: [NOTE-0004]
 touches: [src/lib/storage/notes.ts, src/lib/storage/notes.test.ts, src/lib/storage/types.ts, src/lib/storage/db.ts]
 scouted: true
-updated: 2026-12-02 02:33
+updated: 2026-12-02 02:38
 pr: https://github.com/assisrafael/notes-app/pull/8
 started: 2026-12-02 02:03
 branch: task/NOTE-0005-notes-repository
 worktree: /root/workspace/.worktrees/NOTE-0005-notes-repository
 base_sha: f9d018dc739dacc9661cc5ee3973020d54831823
 review_verdict: approved
+reviewed_sha: b9e8165d757855310caa2f0d6baf85bd20e6f443
 ---
 
 # Notes repository (CRUD)
@@ -43,3 +44,7 @@ Acceptance criteria: all met. `notes.ts` provides create, get, update (partial p
 - nit: `src/lib/storage/notes.ts` (`updateNote`): the `+1` guard keeps `updatedAt` strictly increasing but is not covered by a test (the tests use fake timers with distinct times). A same-millisecond update test would pin it down.
 - nit: `src/lib/storage/notes.ts` (`NewNote` and `NotePatch`): the two types are identical. One shared alias would be simpler, though separate names are readable.
 - nit: `src/lib/storage/notes.ts` (`listNotesByFolder`): it queries `NOTES_BY_FOLDER` and sorts in memory, although `NOTES_BY_FOLDER_UPDATED` exists. This is fine at the current scale.
+- 2026-12-02 02:38 review approved (round 1), waiting for your merge
+- 2026-12-02 02:38 PR https://github.com/assisrafael/notes-app/pull/8 labeled approved and merged into main on GitHub
+- 2026-12-02 02:38 done: PR merged by the dispatcher
+- 2026-12-02 02:39 removed worktree /root/workspace/.worktrees/NOTE-0005-notes-repository

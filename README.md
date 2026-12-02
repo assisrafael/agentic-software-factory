@@ -17,18 +17,23 @@ The plugin gives you:
 
 | | |
 |---|---|
-| `/sf:plan-project <concept or id>` | Expand a concept into a draft project plan, after a short interview. |
-| `/sf:add-task <description>` | Add one task to a project or as an ad hoc task. |
-| `/sf:start-dispatcher` | Start the dispatcher in the background. |
+| `/sf:project:plan <concept or id>` | Expand a concept into a draft project plan, after a short interview. |
+| `/sf:task:add <description>` | Add one task to a project or as an ad hoc task. |
+| `/sf:project:approve <id>` | Approve a draft project: the planner writes its tasks, then the project waits paused for your review. |
+| `/sf:project:resume <id>`, `/sf:project:pause <id>` | Let a project's tasks start, or hold them. |
+| `/sf:dispatcher:start` | Start the dispatcher in the background. |
+| `/sf:dispatcher:pause`, `/sf:dispatcher:resume` | Hold or release new agents; running ones finish. |
+| `/sf:dispatcher:stop` | Stop the dispatcher; running agents keep going. |
+| `/sf:status` | Dispatcher, projects and tasks at a glance. |
 | `dispatcher-status` sidebar | Dispatcher, projects, tasks and plan usage. Needs a setup where plugin hooks are allowed. |
 
-Run the skills from inside a *factory folder* (a folder with `config.yml` and `projects/`), or set `$FACTORY_CONTROL`.
+Run the commands from inside a *factory folder* (a folder with `config.yml` and `projects/`), or set `$FACTORY_CONTROL`.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `packages/sf/` | The plugin: rules (`README.md`, `CLAUDE.md`), `config.example.yml`, the engine in `src/` (dispatcher and its scout, builder, reviewer, resolver and planner agents), `skills/`, and the sidebar mod in `hooks/` and `types/`. |
+| `packages/sf/` | The plugin: rules (`README.md`, `CLAUDE.md`), `config.example.yml`, the engine in `src/` (dispatcher and its scout, builder, reviewer, resolver and planner agents), `commands/`, and the sidebar mod in `hooks/` and `types/`. |
 | `examples/factory/` | The sample factory: `config.yml`, `projects/`, `tasks/`, and `.dispatcher/` (runtime state, gitignored). Includes the `software-factory` project that builds this repo. |
 | `.repos/` | Repos the factory builds, gitignored. |
 | `.worktrees/` | One git worktree per task in progress, gitignored. |

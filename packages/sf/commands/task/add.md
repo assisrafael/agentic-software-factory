@@ -1,11 +1,10 @@
 ---
-name: add-task
-description: Add one new task (code, research or writing) to a software factory project or as an ad hoc task, after a short adaptive interview. Use when the user types /sf:add-task <description>.
+description: Add one new task (code, research or writing) to a software factory project or as an ad hoc task, after a short adaptive interview. Use when the user types /sf:task:add <description>.
 ---
 
 # Add a task
 
-Input: a short description of the task. Output: one task file, status `todo`, in a project's `tasks/` folder or in the ad hoc `tasks/` folder of the control folder (`examples/factory/`, relative to `/root/workspace`). For a whole new body of work use `/sf:plan-project` instead. Do not use the `asf` plugin and do not write memories.
+Input (`$ARGUMENTS`): a short description of the task. Output: one task file, status `todo`, in a project's `tasks/` folder or in the ad hoc `tasks/` folder of the control folder (`examples/factory/`, relative to `/root/workspace`). For a whole new body of work use `/sf:project:plan` instead. Do not use the `asf` plugin and do not write memories.
 
 ## 1. Gather context (read-only)
 
@@ -38,6 +37,7 @@ repo: /absolute/path        # omit for research or writing tasks
 depends_on: [TODO-0003]     # task names or ids; [] if none
 touches: [src/x.ts, test/]  # optional: only when it shares files with other tasks
 priority: medium            # ad hoc tasks only
+argument-hint: <description>
 ---
 
 # Short title

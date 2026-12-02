@@ -1,11 +1,11 @@
 ---
-name: plan-project
-description: Turn a concept into a draft project plan for the software factory by expanding it and interviewing the user, or refine an existing project. Use when the user types /sf:plan-project <concept or project id>.
+description: Turn a concept into a draft project plan for the software factory by expanding it and interviewing the user, or refine an existing project.
+argument-hint: <concept or project id>
 ---
 
 # Plan a project
 
-Input: a concept (free text) or the id/name of an existing project. Output: a **draft** `project.md` in the control folder (`examples/factory/projects/<name>/`, relative to `/root/workspace`). You write no task files and never approve: the human reviews and runs `node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.mjs project approve <id>`, after which the dispatcher's planner writes the tasks. Do not use the `asf` plugin and do not write memories.
+Input (`$ARGUMENTS`): a concept (free text) or the id/name of an existing project. Output: a **draft** `project.md` in the control folder (`examples/factory/projects/<name>/`, relative to `/root/workspace`). You write no task files and never approve: the human reviews and runs `node ${CLAUDE_PLUGIN_ROOT}/src/dispatch.mjs project approve <id>`, after which the dispatcher's planner writes the tasks. Do not use the `asf` plugin and do not write memories.
 
 ## 1. Gather context (read-only, before asking anything)
 

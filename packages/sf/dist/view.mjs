@@ -378,6 +378,11 @@ function buildView(now = Date.now()) {
   const paused = cfg.dispatcher.paused === true;
   const { by, total } = metricsByTask();
   const tasks = listTasks2();
+  let prStates = {};
+  try {
+    prStates = JSON.parse(readText(path4.join(STATE, "pr-state.json")));
+  } catch {
+  }
   const status = new Map(tasks.map((t) => [t.name, t.fm.status]));
   const logOf = (t) => {
     let sec = "";
@@ -406,11 +411,21 @@ function buildView(now = Date.now()) {
     else if (st === "todo") info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `rework ${t.fm.rework_round} queued` : "ready";
     else if (st === "done") info = m && m.work > 0 ? `took ${age(m.work / 1e3)}` : "";
     else if (info == null) info = st;
+    let conflict = "";
+    if (st === "review" && t.fm.review_verdict === "approved") {
+      const seen = prStates[t.name];
+      if (seen && seen.state === "CONFLICTING" && seen.sha === t.fm.reviewed_sha && now - seen.at < 6e5) {
+        const rec = readRecord("resolvers", t.name);
+        conflict = rec && isAlive(rec.pid) ? "resolving" : "conflicts";
+        info = conflict === "resolving" ? "\u26A0 conflicts \xB7 resolver running" : "\u26A0 conflicts with the base";
+      }
+    }
     return {
       name: clean(t.name),
       project: t.project ? clean(t.project.id) : "",
       status: st,
       rank: st === "todo" && unmet ? 5 : RANK[st] ?? 9,
+      conflict,
       verdict: clean(t.fm.review_verdict ?? ""),
       merge: clean(mergeMode(t, cfg)),
       unmet,
@@ -494,7 +509,9 @@ function startDispatcher() {
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
   fs5.mkdirSync(STATE, { recursive: true });
   const out = fs5.openSync(LOG, "a");
-  const child = spawn(process.execPath, [path4.join(path4.dirname(fileURLToPath2(import.meta.url)), "dispatch.mjs"), "run"], { cwd: ROOT, detached: true, stdio: ["ignore", out, out] });
+  const here = path4.dirname(fileURLToPath2(import.meta.url));
+  const dispatcher = [path4.join(here, "dispatch.mjs"), path4.join(here, "dispatch.ts")].find((f) => fs5.existsSync(f)) ?? path4.join(here, "dispatch.mjs");
+  const child = spawn(process.execPath, [dispatcher, "run"], { cwd: ROOT, detached: true, stdio: ["ignore", out, out] });
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }

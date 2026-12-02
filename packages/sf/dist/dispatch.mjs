@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// packages/sf/src/dispatch.mjs
+// packages/sf/src/dispatch.ts
 import fs16 from "node:fs";
 import os from "node:os";
 import path10 from "node:path";
@@ -446,7 +446,7 @@ var agentsReady = () => AGENT_KINDS.some((k) => listRecords(k).some((n) => {
   return r && !isAlive(r.pid);
 }));
 
-// packages/sf/src/pass.mjs
+// packages/sf/src/pass.ts
 import fs14 from "node:fs";
 import { execFileSync as execFileSync3 } from "node:child_process";
 
@@ -1357,9 +1357,11 @@ function planningWaiting() {
   return listProjects2().filter((p) => isPlanning(p) && !readRecord(KIND4, p.name));
 }
 
-// packages/sf/src/merge.mjs
+// packages/sf/src/merge.ts
 import fs11 from "node:fs";
 import { execFileSync as execFileSync2 } from "node:child_process";
+var errMessage2 = (e) => e instanceof Error ? e.message : String(e);
+var errStderr2 = (e) => String(e?.stderr ?? "");
 var num2 = (v) => Number(v) || 0;
 var sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 var names = (out) => out.split("\n").filter(Boolean);
@@ -1380,17 +1382,18 @@ function landPr(t, cfg, repo, branch, base) {
   finish(t, cfg, `PR merged by the dispatcher`);
 }
 function resolveConflict(t, cfg, files, say, budget) {
+  const worktree = t.fm.worktree;
   const n = num2(t.fm.conflict_round);
   const list = files.join(", ") || "(see git)";
   if (n >= cfg.merge.max_conflict_rounds) {
-    git(t.fm.worktree, "merge", "--abort");
+    git(worktree, "merge", "--abort");
     say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
     setFields2(t.file, { status: "blocked", updated: ts() });
     appendLog2(t.file, `merging the base branch conflicted in ${list}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`);
     return;
   }
   if (budget.left <= 0) {
-    git(t.fm.worktree, "merge", "--abort");
+    git(worktree, "merge", "--abort");
     say(`${t.name}: merge conflict in ${list}, waiting for a free agent slot`);
     return;
   }
@@ -1402,7 +1405,7 @@ function resolveConflict(t, cfg, files, say, budget) {
   try {
     startResolver(t, cfg, files);
   } catch (e) {
-    git(t.fm.worktree, "merge", "--abort");
+    git(worktree, "merge", "--abort");
     throw e;
   }
 }
@@ -1466,7 +1469,24 @@ function prMergeable(repo, pr) {
   try {
     return execFileSync2("gh", ["pr", "view", String(pr), "--json", "mergeable", "--jq", ".mergeable"], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   } catch (e) {
-    return { error: String(e.stderr || e.message).trim().split("\n")[0] };
+    return { error: String(errStderr2(e) || errMessage2(e)).trim().split("\n")[0] ?? "" };
+  }
+}
+var PR_STATE_FILE = `${STATE}/pr-state.json`;
+function recordPrState(task, state, sha) {
+  try {
+    let all = {};
+    try {
+      all = JSON.parse(fs11.readFileSync(PR_STATE_FILE, "utf8"));
+    } catch {
+    }
+    const prev = all[task];
+    if (prev && prev.state === state && prev.sha === sha && Date.now() - prev.at < 3e4) return;
+    all[task] = { state, sha, at: Date.now() };
+    fs11.mkdirSync(STATE, { recursive: true });
+    fs11.writeFileSync(`${PR_STATE_FILE}.tmp`, JSON.stringify(all));
+    fs11.renameSync(`${PR_STATE_FILE}.tmp`, PR_STATE_FILE);
+  } catch {
   }
 }
 function resolvePrConflicts(cfg, say, act, budget) {
@@ -1485,6 +1505,7 @@ function resolvePrConflicts(cfg, say, act, budget) {
       say(`${t.name}: could not ask GitHub about PR ${pr}: ${state.error}`);
       continue;
     }
+    recordPrState(t.name, state, t.fm.reviewed_sha);
     if (state !== "CONFLICTING") continue;
     handled.add(t.name);
     if (gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD") || git(worktree, "status", "--porcelain", "--untracked-files=no")) {
@@ -1535,8 +1556,8 @@ function resolvePrConflicts(cfg, say, act, budget) {
         say(`${t.name}: PR ${pr} conflicts fixed by a clean merge, pushed -> needs a new review`);
       }
     } catch (e) {
-      say(`${t.name}: conflict pass failed: ${String(e.message).split("\n")[0]}`);
-      appendLog2(t.file, `conflict pass failed: ${String(e.message).split("\n")[0]}`);
+      say(`${t.name}: conflict pass failed: ${String(errMessage2(e)).split("\n")[0]}`);
+      appendLog2(t.file, `conflict pass failed: ${String(errMessage2(e)).split("\n")[0]}`);
     }
   }
   return handled;
@@ -1622,7 +1643,7 @@ function mergeApproved(cfg, say, act, budget) {
       } catch (e) {
         const n = num2(t.fm.merge_attempts) + 1;
         setFields2(t.file, { merge_attempts: n, updated: ts() });
-        appendLog2(t.file, `${t.fm.pr ? "merging the PR" : `fast-forward of ${base}`} failed (${String(e.message).split("\n")[0]}; attempt ${n} of ${cfg.merge.max_attempts}); will sync again`);
+        appendLog2(t.file, `${t.fm.pr ? "merging the PR" : `fast-forward of ${base}`} failed (${String(errMessage2(e)).split("\n")[0]}; attempt ${n} of ${cfg.merge.max_attempts}); will sync again`);
         say(`${t.name}: fast-forward failed (attempt ${n})`);
         continue;
       }
@@ -1630,8 +1651,8 @@ function mergeApproved(cfg, say, act, budget) {
       say(`${t.name}: merged into ${base} -> done`);
       finish(t, cfg, `${branch} merged into ${base} by the dispatcher`);
     } catch (e) {
-      say(`${t.name}: merge step failed: ${String(e.message).split("\n")[0]}`);
-      appendLog2(t.file, `merge step failed: ${String(e.message).split("\n")[0]}`);
+      say(`${t.name}: merge step failed: ${String(errMessage2(e)).split("\n")[0]}`);
+      appendLog2(t.file, `merge step failed: ${String(errMessage2(e)).split("\n")[0]}`);
     }
   }
 }
@@ -1853,10 +1874,13 @@ if (process.argv[1] === fileURLToPath2(import.meta.url)) {
   else process.stdout.write(render(data));
 }
 
-// packages/sf/src/pass.mjs
+// packages/sf/src/pass.ts
+var errMessage3 = (e) => e instanceof Error ? e.message : String(e);
 function pass(cfg, dry) {
   const report = [...cfg.warnings || []];
-  const say = (s) => report.push(s);
+  const say = (s) => {
+    report.push(s);
+  };
   const act = (fn) => {
     if (!dry) fn();
   };
@@ -1876,7 +1900,7 @@ function pass(cfg, dry) {
       if (state === "MERGED") {
         say(`${t.name}: PR merged -> done`);
         act(() => {
-          const err = t.fm.repo ? syncBaseFromRemote(t.fm.repo, cfg) : null;
+          const err = t.fm.repo ? syncBaseFromRemote(String(t.fm.repo), cfg) : null;
           if (err) appendLog2(t.file, `PR merged, but the local base branch could not be updated: ${err}`);
           finish(t, cfg, "PR merged");
         });
@@ -1939,7 +1963,7 @@ function pass(cfg, dry) {
       try {
         startPlanner(p, cfg);
       } catch (e) {
-        say(`${p.name}: could not start the planner: ${e.message}`);
+        say(`${p.name}: could not start the planner: ${errMessage3(e)}`);
       }
     });
   }
@@ -1979,7 +2003,7 @@ function pass(cfg, dry) {
       continue;
     }
     if (!runnable(t)) {
-      say(`${t.name}: ready, but project ${t.project.name} is ${t.project.status}`);
+      say(`${t.name}: ready, but project ${t.project?.name} is ${t.project?.status}`);
       continue;
     }
     if (Number(t.fm.retry_after) > Date.now()) {
@@ -1988,7 +2012,7 @@ function pass(cfg, dry) {
     }
     act(() => markEligible(t.name));
     if (cfg.dispatcher.paused) {
-      say(`${t.name}: eligible, but ${hold ? "${hold.why} holds new agents" : "dispatcher is paused"}`);
+      say(`${t.name}: eligible, but ${hold ? `${hold.why} holds new agents` : "dispatcher is paused"}`);
       continue;
     }
     if (needsScout(t, cfg)) {
@@ -2008,7 +2032,7 @@ function pass(cfg, dry) {
           startScout(t, cfg);
         } catch (e) {
           setFields2(t.file, { scouted: true, updated: ts() });
-          appendLog2(t.file, `dispatcher could not start the scout: ${e.message}`);
+          appendLog2(t.file, `dispatcher could not start the scout: ${errMessage3(e)}`);
         }
       });
       continue;
@@ -2023,17 +2047,17 @@ function pass(cfg, dry) {
       continue;
     }
     budget.left--;
-    if (t.fm.repo) inflight.push({ name: t.name, repo: t.fm.repo, files: footprint(t, cfg) });
+    if (t.fm.repo) inflight.push({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) });
     say(`${t.name}: ${dry ? "would start" : "starting"} builder`);
     act(() => event("builder_started", t.name, { round: Number(t.fm.rework_round) || 0, reason: t.fm.rework_reason ?? null }));
     act(() => {
       try {
         startBuilder(t, cfg);
       } catch (e) {
-        breakerFailure(cfg, `could not start ${t.name}: ${e.message}`);
+        breakerFailure(cfg, `could not start ${t.name}: ${errMessage3(e)}`);
         setFields2(t.file, { status: "blocked", updated: ts() });
-        appendLog2(t.file, `dispatcher could not start the task: ${e.message}`);
-        say(`${t.name}: could not start -> blocked (${e.message})`);
+        appendLog2(t.file, `dispatcher could not start the task: ${errMessage3(e)}`);
+        say(`${t.name}: could not start -> blocked (${errMessage3(e)})`);
       }
     });
   }
@@ -2052,12 +2076,14 @@ async function sleepUntil(end, { beat: beat2, shouldWake, stepMs = 15e3 }) {
   return false;
 }
 
-// packages/sf/src/projects.mjs
+// packages/sf/src/projects.ts
 import fs15 from "node:fs";
 import path9 from "node:path";
 import { execFileSync as execFileSync4 } from "node:child_process";
 var FINISHED = ["done", "cancelled"];
 var ID_RE = /^[A-Z]{2,6}$/;
+var errMessage4 = (e) => e instanceof Error ? e.message : String(e);
+var errStderr3 = (e) => String(e?.stderr ?? "");
 function findProject(ref) {
   const r = String(ref ?? "").toLowerCase();
   const p = listProjects2().find((x) => x.id.toLowerCase() === r || x.name.toLowerCase() === r);
@@ -2082,9 +2108,10 @@ function stopAgents(t, outcome) {
       stopped.push(kind.replace(/s$/, ""));
     }
     endRun(kind, t.name, rec, { outcome });
-    if (kind === "resolvers" && t.fm.worktree && fs15.existsSync(t.fm.worktree)) {
+    const wt = t.fm.worktree;
+    if (kind === "resolvers" && wt && fs15.existsSync(wt)) {
       try {
-        git(t.fm.worktree, "merge", "--abort");
+        git(wt, "merge", "--abort");
       } catch {
       }
     }
@@ -2096,7 +2123,7 @@ var liveAgentsOf = (t) => AGENT_KINDS.filter((k) => {
   return r && isAlive(r.pid);
 }).map((k) => k.replace(/s$/, ""));
 function cancelTask(ref) {
-  const t = findTask2(ref);
+  const t = findTask2(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
   if (FINISHED.includes(String(t.fm.status))) throw new Error(`${t.name} is already ${t.fm.status}`);
   const notes = [];
@@ -2108,7 +2135,7 @@ function cancelTask(ref) {
       execFileSync4("gh", ["pr", "close", String(pr), "--delete-branch", "--comment", "Task cancelled in the factory."], { cwd: repo || void 0, stdio: "pipe" });
       notes.push("closed the PR");
     } catch (e) {
-      notes.push(`could not close the PR (${String(e.stderr || e.message).split("\n")[0]})`);
+      notes.push(`could not close the PR (${String(errStderr3(e) || errMessage4(e)).split("\n")[0]})`);
     }
   }
   if (repo && worktree && fs15.existsSync(worktree)) {
@@ -2116,7 +2143,7 @@ function cancelTask(ref) {
       git(repo, "worktree", "remove", "--force", worktree);
       notes.push("removed the worktree");
     } catch (e) {
-      notes.push(`could not remove the worktree (${String(e.message).split("\n")[0]})`);
+      notes.push(`could not remove the worktree (${String(errMessage4(e)).split("\n")[0]})`);
     }
   }
   if (repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
@@ -2124,7 +2151,7 @@ function cancelTask(ref) {
       git(repo, "branch", "-D", branch);
       notes.push("deleted the branch");
     } catch (e) {
-      notes.push(`could not delete the branch (${String(e.message).split("\n")[0]})`);
+      notes.push(`could not delete the branch (${String(errMessage4(e)).split("\n")[0]})`);
     }
   }
   setFields2(t.file, { status: "cancelled", updated: ts() });
@@ -2245,9 +2272,11 @@ function listProjectsText() {
   return [...lines.length ? lines : ["no projects"], ...projectProblems().map((x) => `! ${x}`)].join("\n");
 }
 
-// packages/sf/src/dispatch.mjs
+// packages/sf/src/dispatch.ts
 var STOP = path10.join(STATE, "stop");
 var BEAT_FRESH_S = 90;
+var errCode = (e) => e?.code;
+var errMessage5 = (e) => e instanceof Error ? e.message : String(e);
 function lockHolder() {
   let l;
   try {
@@ -2271,7 +2300,7 @@ function acquireLock() {
       fs16.writeFileSync(LOCK, mine, { flag: "wx" });
       break;
     } catch (e) {
-      if (e.code !== "EEXIST" || tries > 2) throw e;
+      if (errCode(e) !== "EEXIST" || tries > 2) throw e;
       const h = lockHolder();
       if (h) {
         console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`);
@@ -2309,7 +2338,7 @@ var cfgStamp = () => {
     return 0;
   }
 };
-var stillOpen = () => listProjects2().some(isPlanning) || listTasks2().some((t) => ["todo", "doing", "review"].includes(t.fm.status));
+var stillOpen = () => listProjects2().some(isPlanning) || listTasks2().some((t) => ["todo", "doing", "review"].includes(String(t.fm.status)));
 async function main() {
   const cmd = process.argv[2] || "run";
   if (cmd === "status") {
@@ -2342,7 +2371,7 @@ async function main() {
       else throw new Error("usage: dispatch.mjs project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]");
       console.log(out);
     } catch (e) {
-      console.error(e.message);
+      console.error(errMessage5(e));
       process.exit(2);
     }
     return;
@@ -2351,7 +2380,7 @@ async function main() {
     try {
       console.log(resolveNow(process.argv[3], loadConfig2()));
     } catch (e) {
-      console.error(e.message);
+      console.error(errMessage5(e));
       process.exit(2);
     }
     return;
@@ -2387,7 +2416,7 @@ async function main() {
     try {
       r = pass(cfg, false);
     } catch (e) {
-      log(`pass failed: ${e.stack || e.message}`);
+      log(`pass failed: ${e instanceof Error && e.stack || errMessage5(e)}`);
     }
     for (const l of r) log(l);
     if (cmd === "once") break;

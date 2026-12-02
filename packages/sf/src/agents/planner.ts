@@ -8,7 +8,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ROOT, CONTROL, ts, setFields, isAlive, readRecord, removeRecord, listRecords, event, listProjects,
+  ROOT,
+  CONTROL,
+  ts,
+  setFields,
+  isAlive,
+  readRecord,
+  removeRecord,
+  listRecords,
+  event,
+  listProjects,
   readTask,
 } from '../lib.ts';
 import type { AgentRecord, Project } from '../lib.ts';
@@ -22,13 +31,32 @@ const TASK_RE = (id: string): RegExp => new RegExp(`^${id}-\\d{4}-[a-z0-9]+(-[a-
 // A project waiting for its tasks to be written.
 export const isPlanning = (p: Project): boolean => p.status === 'planning' || String(p.fm.change) === 'planning';
 const tasksDir = (p: Project): string => path.join(p.dir, 'tasks');
-const taskFiles = (p: Project): string[] => (fs.existsSync(tasksDir(p)) ? fs.readdirSync(tasksDir(p)).filter((f) => f.endsWith('.md')).sort() : []);
+const taskFiles = (p: Project): string[] =>
+  fs.existsSync(tasksDir(p))
+    ? fs
+        .readdirSync(tasksDir(p))
+        .filter((f) => f.endsWith('.md'))
+        .sort()
+    : [];
 
-export const livePlanners = (): number => listRecords(KIND).filter((n) => { const r = readRecord(KIND, n); return r && isAlive(r.pid); }).length;
-export const plannersReady = (): boolean => listRecords(KIND).some((n) => { const r = readRecord(KIND, n); return r && !isAlive(r.pid); });
+export const livePlanners = (): number =>
+  listRecords(KIND).filter((n) => {
+    const r = readRecord(KIND, n);
+    return r && isAlive(r.pid);
+  }).length;
+export const plannersReady = (): boolean =>
+  listRecords(KIND).some((n) => {
+    const r = readRecord(KIND, n);
+    return r && !isAlive(r.pid);
+  });
 
 // Files that usually collide between tasks; the planner must declare `touches` for any task editing one.
-export const SHARED_FILES = ['package.json', 'the lockfile (pnpm-lock.yaml, package-lock.json, yarn.lock)', 'shared type or index files (types.ts, index.ts, barrel files)', 'the app shell (main entry, router, root layout)'];
+export const SHARED_FILES = [
+  'package.json',
+  'the lockfile (pnpm-lock.yaml, package-lock.json, yarn.lock)',
+  'shared type or index files (types.ts, index.ts, barrel files)',
+  'the app shell (main entry, router, root layout)',
+];
 const SHARED_FILES_RULE = `every task that edits one of these files MUST list it in \`touches\`: ${SHARED_FILES.join('; ')}. Without \`touches\` the dispatcher cannot tell that tasks collide and they merge-conflict.`;
 
 function history(p: Project, line: string): void {
@@ -71,9 +99,16 @@ export function plannerPrompt(p: Project, existing: string[]): string {
 
 // Directories the planner may read besides the repos: those the plan lists, as absolute paths that exist.
 export const plannerRepos = (p: Project, exists: (f: string) => boolean = fs.existsSync): string[] =>
-  ([] as unknown[]).concat(p.fm.repos ?? []).map(String).filter((r) => r.startsWith('/') && exists(r));
+  ([] as unknown[])
+    .concat(p.fm.repos ?? [])
+    .map(String)
+    .filter((r) => r.startsWith('/') && exists(r));
 
-export const plannerAddDirs = (p: Project, exists?: (f: string) => boolean): string[] => [ROOT, CONTROL, ...plannerRepos(p, exists)];
+export const plannerAddDirs = (p: Project, exists?: (f: string) => boolean): string[] => [
+  ROOT,
+  CONTROL,
+  ...plannerRepos(p, exists),
+];
 
 // Task files the planner wrote that are not valid: wrong name, or a status other than `todo`.
 export const badTaskFiles = (p: Project, fresh: string[], statusOf: (f: string) => string): string[] =>
@@ -85,10 +120,16 @@ export function startPlanner(p: Project, cfg: Config): void {
   history(p, 'planner started');
   event('planner_started', p.name, {});
   spawnClaude({
-    kind: KIND, name: p.name, cwd: p.dir, cfg,
+    kind: KIND,
+    name: p.name,
+    cwd: p.dir,
+    cfg,
     model: cfg.planner.model ?? cfg.workers.model,
     effort: cfg.planner.effort ?? cfg.workers.effort,
-    prompt: plannerPrompt(p, before.map((f) => f.replace(/\.md$/, ''))),
+    prompt: plannerPrompt(
+      p,
+      before.map((f) => f.replace(/\.md$/, '')),
+    ),
     addDirs: plannerAddDirs(p),
     logName: `${p.name}.planner.log`,
     meta: { before },
@@ -109,24 +150,41 @@ export function collectPlanners(cfg: Config, say: (msg: string) => void, act: (f
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name) as Rec | null;
     const p = byName.get(name);
-    if (!rec || !p) { act(() => removeRecord(KIND, name)); continue; }
+    if (!rec || !p) {
+      act(() => removeRecord(KIND, name));
+      continue;
+    }
     let timedOut = false;
     if (isAlive(rec.pid)) {
       if (Date.now() - rec.started <= cfg.planner.max_minutes * 60e3) continue;
       timedOut = true;
-      act(() => { try { process.kill(-rec.pid, 'SIGTERM'); } catch { /* gone */ } });
+      act(() => {
+        try {
+          process.kill(-rec.pid, 'SIGTERM');
+        } catch {
+          /* gone */
+        }
+      });
     }
     const limit = !timedOut && rec.out ? readLimit(rec.out) : null;
     if (limit) {
       say(`${name}: planner hit the usage limit; planned again after the reset`);
-      act(() => { const until = holdForLimit(limit); endRun(KIND, name, rec, { limit: true }); history(p, `planner hit the usage limit (${limit}); it starts again at ${hhmm(until)}`); });
+      act(() => {
+        const until = holdForLimit(limit);
+        endRun(KIND, name, rec, { limit: true });
+        history(p, `planner hit the usage limit (${limit}); it starts again at ${hhmm(until)}`);
+      });
       continue;
     }
     const fresh = taskFiles(p).filter((f) => !(rec.before || []).includes(f));
     const bad = badTaskFiles(p, fresh, (f) => String(readTask(path.join(tasksDir(p), f), p).fm.status));
     act(() => endRun(KIND, name, rec, { timed_out: timedOut, tasks: fresh.length }));
     if (timedOut || !fresh.length || bad.length) {
-      const why = timedOut ? 'timed out' : !fresh.length ? 'wrote no task files' : `bad task file(s): ${bad.join(', ')}`;
+      const why = timedOut
+        ? 'timed out'
+        : !fresh.length
+          ? 'wrote no task files'
+          : `bad task file(s): ${bad.join(', ')}`;
       say(`${name}: planning failed (${why}) -> back to draft`);
       act(() => revert(p, `${why} (log: ${rec.log})`));
       continue;
@@ -134,7 +192,10 @@ export function collectPlanners(cfg: Config, say: (msg: string) => void, act: (f
     say(`${name}: planner wrote ${fresh.length} task(s) -> paused for your review`);
     act(() => {
       setFields(p.file, p.fm.change ? { status: 'paused', change: '' } : { status: 'paused' });
-      history(p, `planner wrote ${fresh.length} task(s) (${fresh[0]!.replace(/\.md$/, '')} .. ${fresh[fresh.length - 1]!.replace(/\.md$/, '')}); project paused: inspect the tasks, then \`project resume ${p.id}\``);
+      history(
+        p,
+        `planner wrote ${fresh.length} task(s) (${fresh[0]!.replace(/\.md$/, '')} .. ${fresh[fresh.length - 1]!.replace(/\.md$/, '')}); project paused: inspect the tasks, then \`project resume ${p.id}\``,
+      );
     });
   }
 }

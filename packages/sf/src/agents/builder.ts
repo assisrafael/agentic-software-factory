@@ -20,6 +20,7 @@ import {
   repoOf,
   WORKSPACE,
 } from '../lib.ts';
+import { rulesLines } from './rules.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import {
@@ -46,7 +47,8 @@ export function workerPrompt(task: TaskWithResume, cfg: Config, wt: string | nul
   const repo = repoOf(task);
   const lines: string[] = [
     'You are a builder for the software factory task pool.',
-    `Read ${path.join(ROOT, 'README.md')} (the rules) and ${CONFIG_FILE} (the settings) first.`,
+    ...rulesLines(),
+    `Read ${CONFIG_FILE} (the settings) first.`,
     `Your task file is ${task.file}. Implement it according to its Goal, Details and acceptance criteria. Edit the task file only at that exact path. When the repo you work in is the monorepo that also holds the factory folder, the worktree contains a copy of the task file: never edit or commit that copy, because the dispatcher reads only the path above (a status or PR written into the copy is lost and pollutes the pull request).`,
     '',
   ];

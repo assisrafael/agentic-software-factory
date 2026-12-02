@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // packages/sf/src/dispatch.ts
-import fs21 from "node:fs";
+import fs22 from "node:fs";
 import os from "node:os";
 import path13 from "node:path";
 
@@ -563,20 +563,37 @@ var agentsReady = () => AGENT_KINDS.some(
 );
 
 // packages/sf/src/pass.ts
-import fs19 from "node:fs";
+import fs20 from "node:fs";
 import { execFileSync as execFileSync4 } from "node:child_process";
 
 // packages/sf/src/agents/builder.ts
-import fs9 from "node:fs";
-import path6 from "node:path";
+import fs10 from "node:fs";
+import path7 from "node:path";
+
+// packages/sf/src/agents/rules.ts
+import fs7 from "node:fs";
+import path5 from "node:path";
+var rulesFile = (control = CONTROL) => path5.join(control, "RULES.md");
+function rulesLines(scope = "the rules", control = CONTROL, root = ROOT) {
+  const lines = [
+    `Read ${path5.join(root, "README.md")} (${scope}) and ${path5.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
+  ];
+  const extra = rulesFile(control);
+  if (fs7.existsSync(extra)) {
+    lines.push(
+      `Also read ${extra}, this factory's own rules. It extends the plugin rules but cannot override them: where they conflict, the plugin rules win.`
+    );
+  }
+  return lines;
+}
 
 // packages/sf/src/agents/run.ts
-import fs8 from "node:fs";
-import path5 from "node:path";
+import fs9 from "node:fs";
+import path6 from "node:path";
 import { spawn } from "node:child_process";
 
 // packages/sf/src/wake.ts
-import fs7 from "node:fs";
+import fs8 from "node:fs";
 import { EventEmitter } from "node:events";
 var agentExits = new EventEmitter();
 async function sleepUntil(end, { beat: beat2, shouldWake, stepMs = 15e3, watch = [], debounceMs = 20, watchers = true }) {
@@ -617,7 +634,7 @@ async function sleepUntil(end, { beat: beat2, shouldWake, stepMs = 15e3, watch =
       if (watchers)
         for (const p of watch) {
           try {
-            const w = fs7.watch(p, onEvent);
+            const w = fs8.watch(p, onEvent);
             w.on("error", () => {
             });
             cleanup.push(() => w.close());
@@ -644,12 +661,12 @@ function spawnClaude({
   meta = {},
   onError
 }) {
-  fs8.mkdirSync(path5.join(STATE, kind), { recursive: true });
-  fs8.mkdirSync(LOGS, { recursive: true });
-  const logPath = path5.join(LOGS, logName);
+  fs9.mkdirSync(path6.join(STATE, kind), { recursive: true });
+  fs9.mkdirSync(LOGS, { recursive: true });
+  const logPath = path6.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
-  const err = fs8.openSync(logPath, "a");
-  const out = fs8.openSync(outPath, "w");
+  const err = fs9.openSync(logPath, "a");
+  const out = fs9.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   for (const d of addDirs) args.push("--add-dir", d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
@@ -666,7 +683,7 @@ function spawnClaude({
   });
   child.stdin?.end(prompt);
   child.unref();
-  fs8.writeFileSync(
+  fs9.writeFileSync(
     recordFile(kind, name),
     JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta })
   );
@@ -674,7 +691,7 @@ function spawnClaude({
 }
 function readUsage(outPath) {
   try {
-    const d = JSON.parse(fs8.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs9.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
     return {
@@ -695,7 +712,7 @@ function readUsage(outPath) {
 function endRun(kind, name, rec, extra = {}) {
   let ended = Date.now();
   try {
-    if (rec.out) ended = Math.min(ended, fs8.statSync(rec.out).mtimeMs);
+    if (rec.out) ended = Math.min(ended, fs9.statSync(rec.out).mtimeMs);
   } catch {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
@@ -709,21 +726,21 @@ function endRun(kind, name, rec, extra = {}) {
 }
 function keepFailedOutput(outPath) {
   try {
-    if (!fs8.statSync(outPath).size) return null;
+    if (!fs9.statSync(outPath).size) return null;
     const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
-    fs8.copyFileSync(outPath, dest);
+    fs9.copyFileSync(outPath, dest);
     return dest;
   } catch {
     return null;
   }
 }
-var LIMIT_FILE = path5.join(STATE, "limit");
+var LIMIT_FILE = path6.join(STATE, "limit");
 var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
 var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
   let o;
   try {
-    const raw = fs8.readFileSync(outPath, "utf8");
+    const raw = fs9.readFileSync(outPath, "utf8");
     if (!raw.trim()) return { kind: "crash", message: "no output" };
     const d = JSON.parse(raw);
     o = Array.isArray(d) ? d[d.length - 1] : d;
@@ -760,34 +777,34 @@ function resetAt(msg, now = Date.now()) {
 function holdForLimit(msg) {
   const until = resetAt(msg);
   try {
-    fs8.mkdirSync(STATE, { recursive: true });
-    fs8.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
+    fs9.mkdirSync(STATE, { recursive: true });
+    fs9.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
   } catch {
   }
   return until;
 }
 function limitHold() {
   try {
-    const h = JSON.parse(fs8.readFileSync(LIMIT_FILE, "utf8"));
+    const h = JSON.parse(fs9.readFileSync(LIMIT_FILE, "utf8"));
     if (Date.now() < h.until) return h;
-    fs8.rmSync(LIMIT_FILE, { force: true });
+    fs9.rmSync(LIMIT_FILE, { force: true });
   } catch {
   }
   return null;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path5.join(STATE, "breaker.json");
+var BREAKER_FILE = path6.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
-    return JSON.parse(fs8.readFileSync(BREAKER_FILE, "utf8"));
+    return JSON.parse(fs9.readFileSync(BREAKER_FILE, "utf8"));
   } catch {
     return { failures: 0 };
   }
 };
 var writeBreaker = (b) => {
   try {
-    fs8.mkdirSync(STATE, { recursive: true });
-    fs8.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+    fs9.mkdirSync(STATE, { recursive: true });
+    fs9.writeFileSync(BREAKER_FILE, JSON.stringify(b));
   } catch {
   }
 };
@@ -823,7 +840,8 @@ function workerPrompt(task, cfg, wt) {
   const repo = repoOf(task);
   const lines = [
     "You are a builder for the software factory task pool.",
-    `Read ${path6.join(ROOT, "README.md")} (the rules) and ${CONFIG_FILE} (the settings) first.`,
+    ...rulesLines(),
+    `Read ${CONFIG_FILE} (the settings) first.`,
     `Your task file is ${task.file}. Implement it according to its Goal, Details and acceptance criteria. Edit the task file only at that exact path. When the repo you work in is the monorepo that also holds the factory folder, the worktree contains a copy of the task file: never edit or commit that copy, because the dispatcher reads only the path above (a status or PR written into the copy is lost and pollutes the pull request).`,
     ""
   ];
@@ -868,7 +886,7 @@ function workerPrompt(task, cfg, wt) {
   return lines.join("\n");
 }
 function worktreePlan(workspace, cfg, name) {
-  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path6.resolve(workspace, cfg.git.worktree_dir, name) };
+  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path7.resolve(workspace, cfg.git.worktree_dir, name) };
 }
 function builderExitDecision(cls, cfg, t) {
   return retryable(cls) && retriesLeft(cfg, t) ? "retry" : "blocked";
@@ -886,15 +904,15 @@ function startBuilder(task, cfg) {
   let wt = null;
   const repo = repoOf(task);
   if (repo) {
-    if (!fs9.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
+    if (!fs10.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
       throw new Error(`repo is not a git repository: ${repo}`);
     const base = baseBranch(repo, cfg);
     const plan = worktreePlan(WORKSPACE, cfg, name);
     const branch = plan.branch;
     wt = plan.wt;
     const branchExists = gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`);
-    if (!fs9.existsSync(wt)) {
-      fs9.mkdirSync(path6.dirname(wt), { recursive: true });
+    if (!fs10.existsSync(wt)) {
+      fs10.mkdirSync(path7.dirname(wt), { recursive: true });
       if (branchExists) git(repo, "worktree", "add", wt, branch);
       else git(repo, "worktree", "add", "-b", branch, wt, base);
     }
@@ -1009,7 +1027,7 @@ function recoverFailures(tasks, cfg, say, act) {
   if (!cfg.recovery.enabled) return;
   const ranAt = (file) => {
     try {
-      return fs9.statSync(file).mtimeMs;
+      return fs10.statSync(file).mtimeMs;
     } catch {
       return 0;
     }
@@ -1017,15 +1035,15 @@ function recoverFailures(tasks, cfg, say, act) {
   const stamp = (t) => Date.parse(String(t.fm.updated ?? "").replace(" ", "T"));
   const untouched = (t, endedMs) => Number.isNaN(stamp(t)) || stamp(t) <= endedMs + 2 * 6e4;
   const lastLog = (t) => {
-    const l = fs9.readFileSync(t.file, "utf8").split("\n").filter((x) => x.startsWith("- "));
+    const l = fs10.readFileSync(t.file, "utf8").split("\n").filter((x) => x.startsWith("- "));
     return l[l.length - 1] ?? "";
   };
   for (const t of tasks) {
     const n = (Number(t.fm.retries) || 0) + 1;
     if (t.fm.status === "blocked") {
       if (readBuilder(t.name)) continue;
-      const out = path6.join(LOGS, `${t.name}.out.json`);
-      const cls = fs9.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
+      const out = path7.join(LOGS, `${t.name}.out.json`);
+      const cls = fs10.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const startFailure = /dispatcher could not start the task|builder failed to start/.test(lastLog(t));
       if (cls.kind === "limit" && untouched(t, ranAt(out))) {
         say(`${t.name}: was blocked by the usage limit -> todo`);
@@ -1047,8 +1065,8 @@ function recoverFailures(tasks, cfg, say, act) {
       }
     } else if (t.fm.status === "review" && t.fm.review_verdict === "failed") {
       if (readRecord("reviewers", t.name)) continue;
-      const out = path6.join(LOGS, `${t.name}.review.out.json`);
-      const cls = fs9.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
+      const out = path7.join(LOGS, `${t.name}.review.out.json`);
+      const cls = fs10.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const r = (Number(t.fm.review_retries) || 0) + 1;
       if (!(cls.kind === "limit" || retryable(cls) && retriesLeft(cfg, t, "review_retries")) || !untouched(t, ranAt(out)))
         continue;
@@ -1067,8 +1085,7 @@ function recoverFailures(tasks, cfg, say, act) {
 }
 
 // packages/sf/src/agents/reviewer.ts
-import fs10 from "node:fs";
-import path7 from "node:path";
+import fs11 from "node:fs";
 var KIND = "reviewers";
 var num = (v) => Number(v) || 0;
 function reviewOutcome(verdict, timedOut, round, maxRounds) {
@@ -1081,7 +1098,8 @@ function reviewPrompt(task, cfg, tip) {
   const round = num(task.fm.rework_round) + 1;
   return [
     "You are a code reviewer for the software factory task pool.",
-    `Read ${path7.join(ROOT, "README.md")} (the rules) and ${CONFIG_FILE} (the settings) first.`,
+    ...rulesLines(),
+    `Read ${CONFIG_FILE} (the settings) first.`,
     `The task file is ${task.file}. The implementation is on branch ${task.fm.branch} (tip ${tip}), checked out in the git worktree ${task.fm.worktree}, which is your working directory. The branch started from ${task.fm.base_sha}; review everything in \`git diff ${task.fm.base_sha}..HEAD\`.`,
     `This is review round ${round}.`,
     "",
@@ -1101,7 +1119,7 @@ function reviewPrompt(task, cfg, tip) {
 }
 function startReviewer(task, cfg) {
   const { repo, branch, worktree } = task.fm;
-  if (!worktree || !fs10.existsSync(worktree)) throw new Error(`worktree missing: ${worktree}`);
+  if (!worktree || !fs11.existsSync(worktree)) throw new Error(`worktree missing: ${worktree}`);
   const tip = git(repo, "rev-parse", branch);
   setFields2(task.file, { review_verdict: "pending", updated: ts() });
   appendLog2(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
@@ -1277,7 +1295,7 @@ function startReviews(cfg, say, act, dry, budget) {
 }
 
 // packages/sf/src/agents/resolver.ts
-import fs11 from "node:fs";
+import fs12 from "node:fs";
 import path8 from "node:path";
 var KIND2 = "resolvers";
 function incoming(repo, base, branch) {
@@ -1293,7 +1311,7 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
   const { branch, worktree } = task.fm;
   return [
     "You are a merge conflict resolver for the software factory task pool. You do one thing: finish a merge that has conflicts, so that both sides keep their intent.",
-    `Read ${path8.join(ROOT, "README.md")} (the rules) first, only for orientation.`,
+    ...rulesLines("the rules, only for orientation"),
     "",
     "Situation:",
     `- Your working directory is the git worktree ${worktree} on branch ${branch} (its tip before the merge: ${tip}).`,
@@ -1372,7 +1390,7 @@ function collectResolvers(cfg, say, act) {
         appendLog2(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
     const { repo, branch, worktree } = t.fm;
-    const inProgress = worktree && fs11.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
+    const inProgress = worktree && fs12.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
     const newTip = repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
     const resolved = !timedOut && !inProgress && newTip !== rec.tip;
     act(() => {
@@ -1408,7 +1426,7 @@ function collectResolvers(cfg, say, act) {
 }
 
 // packages/sf/src/feedback.ts
-import fs12 from "node:fs";
+import fs13 from "node:fs";
 import { execFileSync as execFileSync2 } from "node:child_process";
 var num2 = (v) => Number(v) || 0;
 var errMessage2 = (e) => e instanceof Error ? e.message : String(e);
@@ -1463,10 +1481,10 @@ function feedbackEntry(fb, round, pr) {
   return lines.join("\n");
 }
 function appendReview(file, entry) {
-  const text = fs12.readFileSync(file, "utf8");
+  const text = fs13.readFileSync(file, "utf8");
   const idx = text.search(/^## Review[ \t]*$/m);
   if (idx === -1) {
-    fs12.writeFileSync(file, `${text.replace(/\s+$/, "")}
+    fs13.writeFileSync(file, `${text.replace(/\s+$/, "")}
 
 ## Review
 
@@ -1477,7 +1495,7 @@ ${entry}
   const rest = text.slice(idx + 1);
   const m = rest.search(/\n## /);
   const end = m === -1 ? text.length : idx + 1 + m;
-  fs12.writeFileSync(file, `${text.slice(0, end).replace(/\s+$/, "")}
+  fs13.writeFileSync(file, `${text.slice(0, end).replace(/\s+$/, "")}
 
 ${entry}
 ${text.slice(end)}`);
@@ -1573,7 +1591,7 @@ function closeThreads(say, act) {
     }
     act(() => {
       const n = prNumber(pr);
-      const notes = resultNotes(fs12.readFileSync(t.file, "utf8"));
+      const notes = resultNotes(fs13.readFileSync(t.file, "utf8"));
       let nodes = [];
       let paths = /* @__PURE__ */ new Map();
       try {
@@ -1647,7 +1665,7 @@ function collectFeedback(cfg, say, act) {
   for (const t of listTasks2()) {
     const repo = repoOf(t);
     const pr = t.fm.pr;
-    if (t.fm.status !== "review" || !runnable(t) || !repo || !pr || !fs12.existsSync(repo)) continue;
+    if (t.fm.status !== "review" || !runnable(t) || !repo || !pr || !fs13.existsSync(repo)) continue;
     if (live(t)) continue;
     let data;
     try {
@@ -1717,10 +1735,10 @@ function collectFeedback(cfg, say, act) {
 }
 
 // packages/sf/src/agents/scout.ts
-import fs14 from "node:fs";
+import fs15 from "node:fs";
 
 // packages/sf/src/overlap.ts
-import fs13 from "node:fs";
+import fs14 from "node:fs";
 var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
 var asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
 var stem = (p) => p.split("*")[0] ?? "";
@@ -1743,12 +1761,12 @@ function changedFiles(t, cfg) {
   const { branch, worktree } = t.fm;
   const repo = repoOf(t);
   const out = /* @__PURE__ */ new Set();
-  if (!repo || !branch || !fs13.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
+  if (!repo || !branch || !fs14.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
     return out;
   try {
     const mb = git(repo, "merge-base", baseBranch(repo, cfg), branch);
     for (const f of git(repo, "diff", "--name-only", mb, branch).split("\n")) if (f) out.add(f);
-    if (worktree && fs13.existsSync(worktree)) {
+    if (worktree && fs14.existsSync(worktree)) {
       for (const l of git(worktree, "status", "--porcelain").split("\n"))
         if (l.length > 3) out.add(l.slice(3).replace(/^.* -> /, ""));
     }
@@ -1832,7 +1850,7 @@ function parseTouches(text) {
 }
 function answerOf(outPath) {
   try {
-    const d = JSON.parse(fs14.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs15.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return o.result;
   } catch {
@@ -1891,13 +1909,13 @@ function collectScouts(cfg, say, act) {
 }
 
 // packages/sf/src/agents/planner.ts
-import fs15 from "node:fs";
+import fs16 from "node:fs";
 import path9 from "node:path";
 var KIND4 = "planners";
 var TASK_RE = (id) => new RegExp(`^${id}-\\d{4}-[a-z0-9]+(-[a-z0-9]+)*\\.md$`);
 var isPlanning = (p) => p.status === "planning" || String(p.fm.change) === "planning";
 var tasksDir2 = (p) => path9.join(p.dir, "tasks");
-var taskFiles = (p) => fs15.existsSync(tasksDir2(p)) ? fs15.readdirSync(tasksDir2(p)).filter((f) => f.endsWith(".md")).sort() : [];
+var taskFiles = (p) => fs16.existsSync(tasksDir2(p)) ? fs16.readdirSync(tasksDir2(p)).filter((f) => f.endsWith(".md")).sort() : [];
 var SHARED_FILES = [
   "package.json",
   "the lockfile (pnpm-lock.yaml, package-lock.json, yarn.lock)",
@@ -1906,16 +1924,16 @@ var SHARED_FILES = [
 ];
 var SHARED_FILES_RULE = `every task that edits one of these files MUST list it in \`touches\`: ${SHARED_FILES.join("; ")}. Without \`touches\` the dispatcher cannot tell that tasks collide and they merge-conflict.`;
 function history(p, line) {
-  let text = fs15.readFileSync(p.file, "utf8").replace(/\s*$/, "\n");
+  let text = fs16.readFileSync(p.file, "utf8").replace(/\s*$/, "\n");
   if (!text.includes("\n## History")) text += "\n## History\n";
-  fs15.writeFileSync(p.file, `${text}- ${ts()} ${line}
+  fs16.writeFileSync(p.file, `${text}- ${ts()} ${line}
 `);
 }
 function plannerPrompt(p, existing) {
   const dir = tasksDir2(p);
   return [
     "You are the planner of the software factory task pool. Your only job is to turn an approved project plan into task files.",
-    `Read ${path9.join(ROOT, "README.md")} first (task file format, statuses, depends_on, touches) and ${path9.join(ROOT, "CLAUDE.md")} if it exists.`,
+    ...rulesLines("the rules: task file format, statuses, depends_on, touches"),
     `Read the project plan ${p.file}. Everything under "## Goal", "## Non-goals", "## Milestones", "## Repos and stack" and "## Decisions" is approved by the human and is authoritative; "## Open questions" are not decided: do not plan around a guess, mention them in a task's Details only when they affect it.`,
     String(p.fm.change) === "planning" ? `This project already has tasks (${existing.length ? existing.join(", ") : "none"}). The plan has a section "## Change ..." marked as awaiting planning: write tasks only for that change, continuing the numbering, and never edit or delete an existing task file.` : `The project has no tasks yet: write the full set.`,
     `The target repositories are listed in the plan (and the frontmatter \`repos:\`). Read them (read-only) so the tasks fit the code that exists: structure, stack, conventions, tests.`,
@@ -1941,7 +1959,7 @@ function plannerPrompt(p, existing) {
     "- Do not use the asf plugin. Do not write memories."
   ].join("\n");
 }
-var plannerRepos = (p, exists = fs15.existsSync, workspace = WORKSPACE) => [].concat(p.fm.repos ?? []).map((r) => resolveRepo(String(r), workspace).path).filter((r) => r && exists(r));
+var plannerRepos = (p, exists = fs16.existsSync, workspace = WORKSPACE) => [].concat(p.fm.repos ?? []).map((r) => resolveRepo(String(r), workspace).path).filter((r) => r && exists(r));
 var plannerAddDirs = (p, exists) => [
   ROOT,
   CONTROL,
@@ -1949,7 +1967,7 @@ var plannerAddDirs = (p, exists) => [
 ];
 var badTaskFiles = (p, fresh, statusOf) => fresh.filter((f) => !TASK_RE(p.id).test(f) || statusOf(f) !== "todo");
 function startPlanner(p, cfg) {
-  fs15.mkdirSync(tasksDir2(p), { recursive: true });
+  fs16.mkdirSync(tasksDir2(p), { recursive: true });
   const before = taskFiles(p);
   history(p, "planner started");
   event("planner_started", p.name, {});
@@ -2029,7 +2047,7 @@ function planningWaiting() {
 }
 
 // packages/sf/src/human.ts
-import fs16 from "node:fs";
+import fs17 from "node:fs";
 import path10 from "node:path";
 import { spawnSync } from "node:child_process";
 var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
@@ -2065,12 +2083,12 @@ function collectHumanChecks(cfg, say, act) {
   const tasks = listTasks2();
   let last = {};
   try {
-    last = JSON.parse(fs16.readFileSync(CHECKS, "utf8"));
+    last = JSON.parse(fs17.readFileSync(CHECKS, "utf8"));
   } catch {
   }
   let results = {};
   try {
-    results = JSON.parse(fs16.readFileSync(CHECK_RESULTS, "utf8"));
+    results = JSON.parse(fs17.readFileSync(CHECK_RESULTS, "utf8"));
   } catch {
   }
   const failed = [];
@@ -2095,9 +2113,9 @@ function collectHumanChecks(cfg, say, act) {
   }
   if (!act.dry) {
     try {
-      fs16.mkdirSync(STATE, { recursive: true });
-      fs16.writeFileSync(CHECKS, JSON.stringify(last));
-      fs16.writeFileSync(CHECK_RESULTS, JSON.stringify(results));
+      fs17.mkdirSync(STATE, { recursive: true });
+      fs17.writeFileSync(CHECKS, JSON.stringify(last));
+      fs17.writeFileSync(CHECK_RESULTS, JSON.stringify(results));
     } catch {
     }
   }
@@ -2115,7 +2133,7 @@ function doneHumanTask(ref) {
 }
 
 // packages/sf/src/merge.ts
-import fs17 from "node:fs";
+import fs18 from "node:fs";
 import { execFileSync as execFileSync3 } from "node:child_process";
 var errMessage3 = (e) => e instanceof Error ? e.message : String(e);
 var errStderr2 = (e) => String(e?.stderr ?? "");
@@ -2179,7 +2197,7 @@ function resolveNow(ref, cfg) {
   const { branch, worktree, pr } = t.fm;
   const repo = repoOf(t);
   if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
-  if (!repo || !branch || !worktree || !fs17.existsSync(worktree))
+  if (!repo || !branch || !worktree || !fs18.existsSync(worktree))
     throw new Error(`${t.name} has no worktree to merge in`);
   if (live2("resolvers", t.name)) throw new Error(`${t.name} already has a resolver running`);
   if (live2("reviewers", t.name)) throw new Error(`${t.name} is being reviewed; wait for the review to finish`);
@@ -2256,15 +2274,15 @@ function recordPrState(task, state, sha) {
   try {
     let all = {};
     try {
-      all = JSON.parse(fs17.readFileSync(PR_STATE_FILE, "utf8"));
+      all = JSON.parse(fs18.readFileSync(PR_STATE_FILE, "utf8"));
     } catch {
     }
     const prev = all[task];
     if (prev && prev.state === state && prev.sha === sha && Date.now() - prev.at < 3e4) return;
     all[task] = { state, sha, at: Date.now() };
-    fs17.mkdirSync(STATE, { recursive: true });
-    fs17.writeFileSync(`${PR_STATE_FILE}.tmp`, JSON.stringify(all));
-    fs17.renameSync(`${PR_STATE_FILE}.tmp`, PR_STATE_FILE);
+    fs18.mkdirSync(STATE, { recursive: true });
+    fs18.writeFileSync(`${PR_STATE_FILE}.tmp`, JSON.stringify(all));
+    fs18.renameSync(`${PR_STATE_FILE}.tmp`, PR_STATE_FILE);
   } catch {
   }
 }
@@ -2276,10 +2294,10 @@ function resolvePrConflicts(cfg, say, act, budget) {
     const repo = repoOf(t);
     if (t.fm.status !== "review" || !runnable(t) || !repo || !branch || !pr) continue;
     if (t.fm.review_verdict !== "approved") continue;
-    if (!fs17.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    if (!fs18.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     if (t.fm.reviewed_sha !== git(repo, "rev-parse", branch)) continue;
     if (live2("reviewers", t.name) || live2("builders", t.name) || live2("resolvers", t.name)) continue;
-    if (!worktree || !fs17.existsSync(worktree)) continue;
+    if (!worktree || !fs18.existsSync(worktree)) continue;
     const state = prMergeable(repo, pr);
     if (typeof state === "object") {
       say(`${t.name}: could not ask GitHub about PR ${pr}: ${state.error}`);
@@ -2361,7 +2379,7 @@ function mergeApproved(cfg, say, act, budget) {
     if (t.fm.status !== "review" || !runnable(t) || !repo || !branch) continue;
     if (String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode) !== "auto") continue;
     if (t.fm.review_verdict !== "approved") continue;
-    if (!fs17.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    if (!fs18.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     let tip = git(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha !== tip) continue;
     if (live2("reviewers", t.name) || live2("builders", t.name) || live2("resolvers", t.name)) continue;
@@ -2391,7 +2409,7 @@ function mergeApproved(cfg, say, act, budget) {
       });
       continue;
     }
-    if (!worktree || !fs17.existsSync(worktree)) {
+    if (!worktree || !fs18.existsSync(worktree)) {
       say(`${t.name}: approved, but its worktree is missing; merge it by hand`);
       continue;
     }
@@ -2461,12 +2479,12 @@ function mergeApproved(cfg, say, act, budget) {
 }
 
 // packages/sf/src/metrics.ts
-import fs18 from "node:fs";
+import fs19 from "node:fs";
 import path11 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 var readEvents = () => {
   try {
-    return fs18.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    return fs19.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   } catch {
     return [];
   }
@@ -2625,10 +2643,10 @@ function renderTsv({ rows }) {
 }
 function writeMetricsFile() {
   try {
-    fs18.mkdirSync(STATE, { recursive: true });
+    fs19.mkdirSync(STATE, { recursive: true });
     const data = compute();
-    fs18.writeFileSync(METRICS_MD, render(data));
-    fs18.writeFileSync(path11.join(STATE, "metrics.tsv"), renderTsv(data));
+    fs19.writeFileSync(METRICS_MD, render(data));
+    fs19.writeFileSync(path11.join(STATE, "metrics.tsv"), renderTsv(data));
   } catch {
   }
 }
@@ -2695,7 +2713,7 @@ function pass(cfg, dry) {
     }
     const repo = repoOf(t);
     const branch = t.fm.branch;
-    if (!repo || !branch || !fs19.existsSync(repo)) continue;
+    if (!repo || !branch || !fs20.existsSync(repo)) continue;
     const base = baseBranch(repo, cfg);
     if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
       say(`${t.name}: branch ${branch} is gone -> blocked`);
@@ -2870,7 +2888,7 @@ function pass(cfg, dry) {
 }
 
 // packages/sf/src/projects.ts
-import fs20 from "node:fs";
+import fs21 from "node:fs";
 import path12 from "node:path";
 import { execFileSync as execFileSync5 } from "node:child_process";
 var FINISHED = ["done", "cancelled"];
@@ -2905,7 +2923,7 @@ function stopAgents(t, outcome) {
     }
     endRun(kind, t.name, rec, { outcome });
     const wt = t.fm.worktree;
-    if (kind === "resolvers" && wt && fs20.existsSync(wt)) {
+    if (kind === "resolvers" && wt && fs21.existsSync(wt)) {
       try {
         git(wt, "merge", "--abort");
       } catch {
@@ -2938,7 +2956,7 @@ function cancelTask(ref) {
       notes.push(`could not close the PR (${String(errStderr3(e) || errMessage5(e)).split("\n")[0]})`);
     }
   }
-  if (repo && worktree && fs20.existsSync(worktree)) {
+  if (repo && worktree && fs21.existsSync(worktree)) {
     try {
       git(repo, "worktree", "remove", "--force", worktree);
       notes.push("removed the worktree");
@@ -2960,9 +2978,9 @@ function cancelTask(ref) {
 }
 function setProjectStatus(p, status) {
   setFields2(p.file, { status });
-  let text = fs20.readFileSync(p.file, "utf8").replace(/\s*$/, "\n");
+  let text = fs21.readFileSync(p.file, "utf8").replace(/\s*$/, "\n");
   if (!text.includes("\n## History")) text += "\n## History\n";
-  fs20.writeFileSync(p.file, `${text}- ${ts()} status: ${status}
+  fs21.writeFileSync(p.file, `${text}- ${ts()} status: ${status}
 `);
 }
 function pauseProject(ref) {
@@ -3007,7 +3025,7 @@ finish or \`cancel <task>\` each of them first`
 }
 function approveProject(ref) {
   const p = findProject(ref);
-  const body = fs20.readFileSync(p.file, "utf8");
+  const body = fs21.readFileSync(p.file, "utf8");
   if (/^## Open questions[\s\S]*?^- \[ \]/m.test(body))
     throw new Error(`${p.name} still has unchecked open questions; settle them (or tick them off) in project.md first`);
   if (p.status === "draft") {
@@ -3017,7 +3035,7 @@ function approveProject(ref) {
   }
   if (String(p.fm.change) === "draft") {
     setFields2(p.file, { change: "planning" });
-    fs20.writeFileSync(p.file, `${fs20.readFileSync(p.file, "utf8").replace(/\s*$/, "\n")}- ${ts()} change approved
+    fs21.writeFileSync(p.file, `${fs21.readFileSync(p.file, "utf8").replace(/\s*$/, "\n")}- ${ts()} change approved
 `);
     return `${p.name}: change approved; the planner will add tasks and the project is paused afterwards (project resume ${p.id}).`;
   }
@@ -3036,8 +3054,8 @@ function newProject(name, id, priority = "medium", draft = false) {
   if (listProjects2().some((p) => p.id === id || p.name === name))
     throw new Error("a project with that name or id exists already");
   const dir = path12.join(PROJECTS_DIR, name);
-  fs20.mkdirSync(path12.join(dir, "tasks"), { recursive: true });
-  fs20.writeFileSync(
+  fs21.mkdirSync(path12.join(dir, "tasks"), { recursive: true });
+  fs21.writeFileSync(
     path12.join(dir, "project.md"),
     `---
 id: ${id}
@@ -3096,24 +3114,24 @@ var errMessage6 = (e) => e instanceof Error ? e.message : String(e);
 function lockHolder() {
   let l;
   try {
-    l = JSON.parse(fs21.readFileSync(LOCK, "utf8"));
+    l = JSON.parse(fs22.readFileSync(LOCK, "utf8"));
   } catch {
     return null;
   }
   if (l.host === os.hostname()) return isAlive(l.pid) ? l : null;
   let hb = NaN;
   try {
-    hb = Number(fs21.readFileSync(BEAT, "utf8"));
+    hb = Number(fs22.readFileSync(BEAT, "utf8"));
   } catch {
   }
   return !Number.isNaN(hb) && Date.now() / 1e3 - hb < BEAT_FRESH_S ? l : null;
 }
 function acquireLock() {
-  fs21.mkdirSync(STATE, { recursive: true });
+  fs22.mkdirSync(STATE, { recursive: true });
   const mine = JSON.stringify({ pid: process.pid, started: Date.now(), host: os.hostname() });
   for (let tries = 0; ; tries++) {
     try {
-      fs21.writeFileSync(LOCK, mine, { flag: "wx" });
+      fs22.writeFileSync(LOCK, mine, { flag: "wx" });
       break;
     } catch (e) {
       if (errCode(e) !== "EEXIST" || tries > 2) throw e;
@@ -3122,17 +3140,17 @@ function acquireLock() {
         console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`);
         process.exit(1);
       }
-      fs21.rmSync(LOCK, { force: true });
+      fs22.rmSync(LOCK, { force: true });
     }
   }
-  fs21.rmSync(STOP, { force: true });
+  fs22.rmSync(STOP, { force: true });
   beat();
   const release = () => {
     try {
-      const l = JSON.parse(fs21.readFileSync(LOCK, "utf8"));
+      const l = JSON.parse(fs22.readFileSync(LOCK, "utf8"));
       if (l.pid === process.pid) {
-        fs21.unlinkSync(LOCK);
-        fs21.rmSync(BEAT, { force: true });
+        fs22.unlinkSync(LOCK);
+        fs22.rmSync(BEAT, { force: true });
       }
     } catch {
     }
@@ -3142,14 +3160,14 @@ function acquireLock() {
 }
 var beat = () => {
   try {
-    fs21.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
+    fs22.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
   } catch {
   }
 };
 var log = (s) => console.log(`[${ts()}] ${s}`);
 var cfgStamp = () => {
   try {
-    return fs21.statSync(CONFIG_FILE).mtimeMs;
+    return fs22.statSync(CONFIG_FILE).mtimeMs;
   } catch {
     return 0;
   }
@@ -3224,8 +3242,8 @@ async function main() {
       console.log("dispatcher not running");
       return;
     }
-    fs21.mkdirSync(STATE, { recursive: true });
-    fs21.writeFileSync(STOP, String(Date.now()));
+    fs22.mkdirSync(STATE, { recursive: true });
+    fs22.writeFileSync(STOP, String(Date.now()));
     if (h.host === os.hostname()) process.kill(h.pid, "SIGTERM");
     console.log(
       `stop requested for the dispatcher (pid ${h.pid}${h.host === os.hostname() ? "" : `, in container ${h.host}`}); running agents keep going unless their container exits`
@@ -3255,8 +3273,8 @@ async function main() {
     }
     for (const l of r) log(l);
     if (cmd === "once") break;
-    if (fs21.existsSync(STOP)) {
-      fs21.rmSync(STOP, { force: true });
+    if (fs22.existsSync(STOP)) {
+      fs22.rmSync(STOP, { force: true });
       log("stop requested; exiting");
       break;
     }
@@ -3266,11 +3284,11 @@ async function main() {
     }
     const stamp = cfgStamp();
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 6e4;
-    fs21.mkdirSync(STATE, { recursive: true });
-    for (const k of AGENT_KINDS) fs21.mkdirSync(path13.join(STATE, k), { recursive: true });
+    fs22.mkdirSync(STATE, { recursive: true });
+    for (const k of AGENT_KINDS) fs22.mkdirSync(path13.join(STATE, k), { recursive: true });
     await sleepUntil(end, {
       beat,
-      shouldWake: () => agentsReady() || fs21.existsSync(STOP) || cfgStamp() !== stamp,
+      shouldWake: () => agentsReady() || fs22.existsSync(STOP) || cfgStamp() !== stamp,
       watch: [STATE, path13.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k) => path13.join(STATE, k))]
     });
   }

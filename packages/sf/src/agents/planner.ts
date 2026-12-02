@@ -24,6 +24,7 @@ import {
 import type { AgentRecord, Project } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import { resolveRepo } from '@software-factory/core';
+import { rulesLines } from './rules.ts';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
 
 type Rec = AgentRecord & { out?: string; started: number; log?: string; before?: string[] };
@@ -71,7 +72,7 @@ export function plannerPrompt(p: Project, existing: string[]): string {
   const dir = tasksDir(p);
   return [
     'You are the planner of the software factory task pool. Your only job is to turn an approved project plan into task files.',
-    `Read ${path.join(ROOT, 'README.md')} first (task file format, statuses, depends_on, touches) and ${path.join(ROOT, 'CLAUDE.md')} if it exists.`,
+    ...rulesLines('the rules: task file format, statuses, depends_on, touches'),
     `Read the project plan ${p.file}. Everything under "## Goal", "## Non-goals", "## Milestones", "## Repos and stack" and "## Decisions" is approved by the human and is authoritative; "## Open questions" are not decided: do not plan around a guess, mention them in a task's Details only when they affect it.`,
     String(p.fm.change) === 'planning'
       ? `This project already has tasks (${existing.length ? existing.join(', ') : 'none'}). The plan has a section "## Change ..." marked as awaiting planning: write tasks only for that change, continuing the numbering, and never edit or delete an existing task file.`

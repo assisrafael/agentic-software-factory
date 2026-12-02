@@ -1,12 +1,12 @@
 // packages/sf/src/view.mjs
-import fs5 from "node:fs";
-import path4 from "node:path";
+import fs6 from "node:fs";
+import path5 from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/sf/src/lib.ts
-import fs3 from "node:fs";
-import path2 from "node:path";
+import fs4 from "node:fs";
+import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // packages/core/src/config/defaults.ts
@@ -219,20 +219,54 @@ var depRefs = (t) => {
 };
 var resolveDep = (tasks, ref) => tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`)) ?? null;
 
+// packages/core/src/locations/index.ts
+import fs3 from "node:fs";
+import path2 from "node:path";
+var isFactoryFolder = (d) => fs3.existsSync(path2.join(d, "config.yml")) && fs3.existsSync(path2.join(d, "projects"));
+function locatePluginRoot(o) {
+  const env = o.env ?? process.env;
+  return env.CLAUDE_PLUGIN_ROOT ? path2.resolve(env.CLAUDE_PLUGIN_ROOT) : path2.resolve(o.bundleDir, "..");
+}
+function locateFactory(o) {
+  const env = o.env ?? process.env;
+  const cwd = o.cwd ?? process.cwd();
+  const root = locatePluginRoot(o);
+  if (env.FACTORY_CONTROL) return path2.resolve(env.FACTORY_CONTROL);
+  if (isFactoryFolder(cwd)) return cwd;
+  const sibling = path2.join(root, "..", "factory-control");
+  if (fs3.existsSync(sibling)) return path2.resolve(sibling);
+  const sample = path2.join(root, "..", "..", "examples", "factory");
+  if (fs3.existsSync(sample)) return path2.resolve(sample);
+  return root;
+}
+function locateWorkspace(factory, env = process.env) {
+  if (env.FACTORY_WORKSPACE) return path2.resolve(env.FACTORY_WORKSPACE);
+  for (let d = path2.resolve(factory); ; d = path2.dirname(d)) {
+    if (fs3.existsSync(path2.join(d, ".repos"))) return d;
+    if (path2.dirname(d) === d) return null;
+  }
+}
+function locate(o) {
+  const factory = locateFactory(o);
+  return { pluginRoot: locatePluginRoot(o), factory, workspaceRoot: locateWorkspace(factory, o.env) };
+}
+
 // packages/sf/src/lib.ts
-var ROOT = path2.resolve(path2.dirname(fileURLToPath(import.meta.url)), "..");
-var CONTROL = process.env.FACTORY_CONTROL ? path2.resolve(process.env.FACTORY_CONTROL) : fs3.existsSync(path2.join(process.cwd(), "config.yml")) && fs3.existsSync(path2.join(process.cwd(), "projects")) ? process.cwd() : fs3.existsSync(path2.join(ROOT, "..", "factory-control")) ? path2.resolve(ROOT, "..", "factory-control") : fs3.existsSync(path2.join(ROOT, "..", "..", "examples", "factory")) ? path2.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
-var TASKS_DIR = path2.join(CONTROL, "tasks");
-var PROJECTS_DIR = path2.join(CONTROL, "projects");
-var CONFIG_FILE = path2.join(CONTROL, "config.yml");
-var STATE = path2.join(CONTROL, ".dispatcher");
-var BUILDERS = path2.join(STATE, "builders");
-var LOGS = path2.join(STATE, "logs");
-var LOCK = path2.join(STATE, "lock");
-var BEAT = path2.join(STATE, "heartbeat");
-var EVENTS = path2.join(STATE, "events.jsonl");
-var ELIGIBLE = path2.join(STATE, "eligible.json");
-var METRICS_MD = path2.join(STATE, "metrics.md");
+var LOC = locate({ bundleDir: path3.dirname(fileURLToPath(import.meta.url)) });
+var ROOT = LOC.pluginRoot;
+var WORKSPACE = LOC.workspaceRoot;
+var CONTROL = LOC.factory;
+var TASKS_DIR = path3.join(CONTROL, "tasks");
+var PROJECTS_DIR = path3.join(CONTROL, "projects");
+var CONFIG_FILE = path3.join(CONTROL, "config.yml");
+var STATE = path3.join(CONTROL, ".dispatcher");
+var BUILDERS = path3.join(STATE, "builders");
+var LOGS = path3.join(STATE, "logs");
+var LOCK = path3.join(STATE, "lock");
+var BEAT = path3.join(STATE, "heartbeat");
+var EVENTS = path3.join(STATE, "events.jsonl");
+var ELIGIBLE = path3.join(STATE, "eligible.json");
+var METRICS_MD = path3.join(STATE, "metrics.md");
 var loadConfig2 = () => loadConfig(CONFIG_FILE);
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
@@ -244,23 +278,23 @@ var isAlive = (pid) => {
     return false;
   }
   try {
-    const stat = fs3.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const stat = fs4.readFileSync(`/proc/${pid}/stat`, "utf8");
     return stat[stat.lastIndexOf(")") + 2] !== "Z";
   } catch {
     return true;
   }
 };
-var recordFile = (kind, name) => path2.join(STATE, kind, `${name}.json`);
+var recordFile = (kind, name) => path3.join(STATE, kind, `${name}.json`);
 var readRecord = (kind, name) => {
   try {
-    return JSON.parse(fs3.readFileSync(recordFile(kind, name), "utf8"));
+    return JSON.parse(fs4.readFileSync(recordFile(kind, name), "utf8"));
   } catch {
     return null;
   }
 };
 var listRecords = (kind) => {
   try {
-    return fs3.readdirSync(path2.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+    return fs4.readdirSync(path3.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
   } catch {
     return [];
   }
@@ -275,37 +309,37 @@ var liveAgentCounts = () => Object.fromEntries(AGENT_KINDS.map((k) => [k, listRe
 var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
 
 // packages/sf/src/agents/run.ts
-import fs4 from "node:fs";
-import path3 from "node:path";
+import fs5 from "node:fs";
+import path4 from "node:path";
 
 // packages/sf/src/wake.ts
 import { EventEmitter } from "node:events";
 var agentExits = new EventEmitter();
 
 // packages/sf/src/agents/run.ts
-var LIMIT_FILE = path3.join(STATE, "limit");
+var LIMIT_FILE = path4.join(STATE, "limit");
 function limitHold() {
   try {
-    const h = JSON.parse(fs4.readFileSync(LIMIT_FILE, "utf8"));
+    const h = JSON.parse(fs5.readFileSync(LIMIT_FILE, "utf8"));
     if (Date.now() < h.until) return h;
-    fs4.rmSync(LIMIT_FILE, { force: true });
+    fs5.rmSync(LIMIT_FILE, { force: true });
   } catch {
   }
   return null;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path3.join(STATE, "breaker.json");
+var BREAKER_FILE = path4.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
-    return JSON.parse(fs4.readFileSync(BREAKER_FILE, "utf8"));
+    return JSON.parse(fs5.readFileSync(BREAKER_FILE, "utf8"));
   } catch {
     return { failures: 0 };
   }
 };
 var writeBreaker = (b) => {
   try {
-    fs4.mkdirSync(STATE, { recursive: true });
-    fs4.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+    fs5.mkdirSync(STATE, { recursive: true });
+    fs5.writeFileSync(BREAKER_FILE, JSON.stringify(b));
   } catch {
   }
 };
@@ -324,8 +358,8 @@ function activeHold(cfg) {
 }
 
 // packages/sf/src/view.mjs
-var STOP = path4.join(STATE, "stop");
-var LOG = path4.join(STATE, "dispatcher.log");
+var STOP = path5.join(STATE, "stop");
+var LOG = path5.join(STATE, "dispatcher.log");
 var clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
 var short = (n) => (/^\d+/.exec(n) || [n])[0];
 var KIND = { builders: "builder", reviewers: "reviewer", scouts: "scout", resolvers: "resolver", planners: "planner" };
@@ -339,7 +373,7 @@ var kf = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round
 var fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
 var readText = (f) => {
   try {
-    return fs5.readFileSync(f, "utf8");
+    return fs6.readFileSync(f, "utf8");
   } catch {
     return "";
   }
@@ -347,7 +381,7 @@ var readText = (f) => {
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
   const total = { work: 0, turns: 0, in: 0, out: 0 };
-  for (const l of readText(path4.join(STATE, "metrics.tsv")).split("\n")) {
+  for (const l of readText(path5.join(STATE, "metrics.tsv")).split("\n")) {
     const f = l.split("	");
     if (f.length < 7) continue;
     const m = { work: Number(f[2]) + Number(f[3]), turns: Number(f[4]), in: Number(f[5]), out: Number(f[6]) };
@@ -408,7 +442,7 @@ function buildView(now = Date.now()) {
   const tasks = listTasks2();
   let prStates = {};
   try {
-    prStates = JSON.parse(readText(path4.join(STATE, "pr-state.json")));
+    prStates = JSON.parse(readText(path5.join(STATE, "pr-state.json")));
   } catch {
   }
   const status = new Map(tasks.map((t) => [t.name, t.fm.status]));
@@ -427,7 +461,7 @@ function buildView(now = Date.now()) {
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
     let mtime = 0;
     try {
-      mtime = fs5.statSync(t.file).mtimeMs;
+      mtime = fs6.statSync(t.file).mtimeMs;
     } catch {
     }
     const m = by.get(t.name);
@@ -521,28 +555,28 @@ function setPaused(paused) {
   const src = readText(file);
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
   if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src)) return `could not find dispatcher.paused in ${CONFIG_FILE}`;
-  fs5.writeFileSync(file, out);
+  fs6.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
 function requestStop() {
   const v = buildView();
   if (!v.running) return "dispatcher is not running";
-  fs5.mkdirSync(STATE, { recursive: true });
-  fs5.writeFileSync(STOP, String(Date.now()));
+  fs6.mkdirSync(STATE, { recursive: true });
+  fs6.writeFileSync(STOP, String(Date.now()));
   return "stop requested (within 15 s); running agents keep going";
 }
 function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs5.statSync(path4.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs6.statSync(path5.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
-  fs5.mkdirSync(STATE, { recursive: true });
-  const out = fs5.openSync(LOG, "a");
-  const here = path4.dirname(fileURLToPath2(import.meta.url));
-  const dispatcher = [path4.join(here, "dispatch.mjs"), path4.join(here, "dispatch.ts")].find((f) => fs5.existsSync(f)) ?? path4.join(here, "dispatch.mjs");
+  fs6.mkdirSync(STATE, { recursive: true });
+  const out = fs6.openSync(LOG, "a");
+  const here = path5.dirname(fileURLToPath2(import.meta.url));
+  const dispatcher = [path5.join(here, "dispatch.mjs"), path5.join(here, "dispatch.ts")].find((f) => fs6.existsSync(f)) ?? path5.join(here, "dispatch.mjs");
   const child = spawn(process.execPath, [dispatcher, "run"], { cwd: ROOT, detached: true, stdio: ["ignore", out, out] });
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;

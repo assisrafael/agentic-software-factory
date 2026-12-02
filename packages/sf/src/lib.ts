@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   loadConfig as coreLoadConfig, listProjects as coreListProjects, listTasks as coreListTasks, findTask as coreFindTask,
-  setFields as coreSetFields, appendLog as coreAppendLog, ts,
+  setFields as coreSetFields, appendLog as coreAppendLog, ts, locate,
 } from '@software-factory/core';
 import type { Config, Project, Scalar, Task } from '@software-factory/core';
 
@@ -18,17 +18,14 @@ export type Act = { (fn: () => void): void; dry?: boolean };
 export interface Budget { left: number }
 export interface AgentRecord { pid: number; started: number; out?: string; log?: string; sha?: string; tip?: string; [key: string]: unknown }
 
-export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // The factory has three parts: this definition (rules, config, engine), a control folder
 // with the tasks and the dispatcher's runtime state, and the product repo the tasks
-// target. CONTROL is $FACTORY_CONTROL, else the current folder if it is a factory folder (config.yml + projects/), else a sibling `factory-control/`, else the monorepo's `examples/factory/`, else ROOT
-// (tasks/ and .dispatcher/ next to the engine, the old single-folder layout).
-export const CONTROL = process.env.FACTORY_CONTROL
-  ? path.resolve(process.env.FACTORY_CONTROL)
-  : fs.existsSync(path.join(process.cwd(), 'config.yml')) && fs.existsSync(path.join(process.cwd(), 'projects')) ? process.cwd()   // run from inside a factory folder (plugin install)
-  : fs.existsSync(path.join(ROOT, '..', 'factory-control')) ? path.resolve(ROOT, '..', 'factory-control')
-  : fs.existsSync(path.join(ROOT, '..', '..', 'examples', 'factory')) ? path.resolve(ROOT, '..', '..', 'examples', 'factory')   // the monorepo's sample factory
-  : ROOT;
+// target. Where they are is decided in @software-factory/core (locate): CONTROL is $FACTORY_CONTROL, else the
+// current folder if it is a factory folder, else a sibling `factory-control/`, else the monorepo's `examples/factory/`, else ROOT.
+const LOC = locate({ bundleDir: path.dirname(fileURLToPath(import.meta.url)) });
+export const ROOT = LOC.pluginRoot;
+export const WORKSPACE = LOC.workspaceRoot;
+export const CONTROL = LOC.factory;
 export const TASKS_DIR = path.join(CONTROL, 'tasks');          // ad hoc tasks, too small for a project
 export const PROJECTS_DIR = path.join(CONTROL, 'projects');    // projects/<name>/project.md + projects/<name>/tasks/
 export const CONFIG_FILE = path.join(CONTROL, 'config.yml');   // this factory's settings; config.example.yml in the definition is the template

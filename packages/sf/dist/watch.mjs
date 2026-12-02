@@ -115,12 +115,12 @@ var init_parse = __esm({
 });
 
 // packages/core/src/config/load.ts
-import fs2 from "node:fs";
+import fs from "node:fs";
 function loadConfig(configFile) {
   const cfg = structuredClone(DEFAULTS);
   let text = "";
   try {
-    text = fs2.readFileSync(configFile, "utf8");
+    text = fs.readFileSync(configFile, "utf8");
   } catch {
     return cfg;
   }
@@ -205,17 +205,17 @@ var init_types = __esm({
 });
 
 // packages/core/src/tasks/files.ts
-import fs3 from "node:fs";
-import path2 from "node:path";
+import fs2 from "node:fs";
+import path from "node:path";
 function listProjects(ctx2) {
   const root = projectsDir(ctx2);
-  if (!fs3.existsSync(root)) return [];
+  if (!fs2.existsSync(root)) return [];
   const out = [];
-  for (const d of fs3.readdirSync(root).sort()) {
-    const dir = path2.join(root, d);
-    const file = path2.join(dir, "project.md");
-    if (!fs3.existsSync(file)) continue;
-    const text = fs3.readFileSync(file, "utf8");
+  for (const d of fs2.readdirSync(root).sort()) {
+    const dir = path.join(root, d);
+    const file = path.join(dir, "project.md");
+    if (!fs2.existsSync(file)) continue;
+    const text = fs2.readFileSync(file, "utf8");
     const fm = parseFrontmatter(text);
     const priority = String(fm.priority);
     out.push({
@@ -232,8 +232,8 @@ function listProjects(ctx2) {
   return out;
 }
 function readTask(full, project = null) {
-  const text = fs3.readFileSync(full, "utf8");
-  const file = path2.basename(full);
+  const text = fs2.readFileSync(full, "utf8");
+  const file = path.basename(full);
   return {
     name: file.replace(/\.md$/, ""),
     file: full,
@@ -245,11 +245,11 @@ function readTask(full, project = null) {
 function listTasks(ctx2) {
   const tasks = [];
   for (const p of listProjects(ctx2)) {
-    const dir = path2.join(p.dir, "tasks");
-    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p));
+    const dir = path.join(p.dir, "tasks");
+    for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), p));
   }
   const adhoc = tasksDir(ctx2);
-  for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null));
+  for (const f of mdFiles(adhoc)) tasks.push(readTask(path.join(adhoc, f), null));
   return tasks;
 }
 var projectsDir, tasksDir, mdFiles, depRefs, resolveDep;
@@ -258,9 +258,9 @@ var init_files = __esm({
     "use strict";
     init_frontmatter();
     init_types();
-    projectsDir = (ctx2) => path2.join(ctx2.control, "projects");
-    tasksDir = (ctx2) => path2.join(ctx2.control, "tasks");
-    mdFiles = (dir) => fs3.existsSync(dir) ? fs3.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
+    projectsDir = (ctx2) => path.join(ctx2.control, "projects");
+    tasksDir = (ctx2) => path.join(ctx2.control, "tasks");
+    mdFiles = (dir) => fs2.existsSync(dir) ? fs2.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
     depRefs = (t) => {
       const d = t.fm.depends_on;
       return (Array.isArray(d) ? d : d ? [d] : []).map(String);
@@ -279,39 +279,80 @@ var init_tasks = __esm({
   }
 });
 
+// packages/core/src/locations/index.ts
+import fs3 from "node:fs";
+import path2 from "node:path";
+function locatePluginRoot(o) {
+  const env = o.env ?? process.env;
+  return env.CLAUDE_PLUGIN_ROOT ? path2.resolve(env.CLAUDE_PLUGIN_ROOT) : path2.resolve(o.bundleDir, "..");
+}
+function locateFactory(o) {
+  const env = o.env ?? process.env;
+  const cwd = o.cwd ?? process.cwd();
+  const root = locatePluginRoot(o);
+  if (env.FACTORY_CONTROL) return path2.resolve(env.FACTORY_CONTROL);
+  if (isFactoryFolder(cwd)) return cwd;
+  const sibling = path2.join(root, "..", "factory-control");
+  if (fs3.existsSync(sibling)) return path2.resolve(sibling);
+  const sample = path2.join(root, "..", "..", "examples", "factory");
+  if (fs3.existsSync(sample)) return path2.resolve(sample);
+  return root;
+}
+function locateWorkspace(factory, env = process.env) {
+  if (env.FACTORY_WORKSPACE) return path2.resolve(env.FACTORY_WORKSPACE);
+  for (let d = path2.resolve(factory); ; d = path2.dirname(d)) {
+    if (fs3.existsSync(path2.join(d, ".repos"))) return d;
+    if (path2.dirname(d) === d) return null;
+  }
+}
+function locate(o) {
+  const factory = locateFactory(o);
+  return { pluginRoot: locatePluginRoot(o), factory, workspaceRoot: locateWorkspace(factory, o.env) };
+}
+var isFactoryFolder;
+var init_locations = __esm({
+  "packages/core/src/locations/index.ts"() {
+    "use strict";
+    isFactoryFolder = (d) => fs3.existsSync(path2.join(d, "config.yml")) && fs3.existsSync(path2.join(d, "projects"));
+  }
+});
+
 // packages/core/src/index.ts
 var init_src = __esm({
   "packages/core/src/index.ts"() {
     "use strict";
     init_config();
     init_tasks();
+    init_locations();
   }
 });
 
 // packages/sf/src/lib.ts
-import fs4 from "node:fs";
-import path3 from "node:path";
+import fs5 from "node:fs";
+import path4 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-var ROOT, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts;
+var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts;
 var init_lib = __esm({
   "packages/sf/src/lib.ts"() {
     "use strict";
     init_src();
     init_src();
     init_src();
-    ROOT = path3.resolve(path3.dirname(fileURLToPath2(import.meta.url)), "..");
-    CONTROL = process.env.FACTORY_CONTROL ? path3.resolve(process.env.FACTORY_CONTROL) : fs4.existsSync(path3.join(process.cwd(), "config.yml")) && fs4.existsSync(path3.join(process.cwd(), "projects")) ? process.cwd() : fs4.existsSync(path3.join(ROOT, "..", "factory-control")) ? path3.resolve(ROOT, "..", "factory-control") : fs4.existsSync(path3.join(ROOT, "..", "..", "examples", "factory")) ? path3.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
-    TASKS_DIR = path3.join(CONTROL, "tasks");
-    PROJECTS_DIR = path3.join(CONTROL, "projects");
-    CONFIG_FILE = path3.join(CONTROL, "config.yml");
-    STATE = path3.join(CONTROL, ".dispatcher");
-    BUILDERS = path3.join(STATE, "builders");
-    LOGS = path3.join(STATE, "logs");
-    LOCK = path3.join(STATE, "lock");
-    BEAT = path3.join(STATE, "heartbeat");
-    EVENTS = path3.join(STATE, "events.jsonl");
-    ELIGIBLE = path3.join(STATE, "eligible.json");
-    METRICS_MD = path3.join(STATE, "metrics.md");
+    LOC = locate({ bundleDir: path4.dirname(fileURLToPath2(import.meta.url)) });
+    ROOT = LOC.pluginRoot;
+    WORKSPACE = LOC.workspaceRoot;
+    CONTROL = LOC.factory;
+    TASKS_DIR = path4.join(CONTROL, "tasks");
+    PROJECTS_DIR = path4.join(CONTROL, "projects");
+    CONFIG_FILE = path4.join(CONTROL, "config.yml");
+    STATE = path4.join(CONTROL, ".dispatcher");
+    BUILDERS = path4.join(STATE, "builders");
+    LOGS = path4.join(STATE, "logs");
+    LOCK = path4.join(STATE, "lock");
+    BEAT = path4.join(STATE, "heartbeat");
+    EVENTS = path4.join(STATE, "events.jsonl");
+    ELIGIBLE = path4.join(STATE, "eligible.json");
+    METRICS_MD = path4.join(STATE, "metrics.md");
     loadConfig2 = () => loadConfig(CONFIG_FILE);
     ctx = { control: CONTROL };
     listProjects2 = () => listProjects(ctx);
@@ -323,23 +364,23 @@ var init_lib = __esm({
         return false;
       }
       try {
-        const stat = fs4.readFileSync(`/proc/${pid}/stat`, "utf8");
+        const stat = fs5.readFileSync(`/proc/${pid}/stat`, "utf8");
         return stat[stat.lastIndexOf(")") + 2] !== "Z";
       } catch {
         return true;
       }
     };
-    recordFile = (kind, name) => path3.join(STATE, kind, `${name}.json`);
+    recordFile = (kind, name) => path4.join(STATE, kind, `${name}.json`);
     readRecord = (kind, name) => {
       try {
-        return JSON.parse(fs4.readFileSync(recordFile(kind, name), "utf8"));
+        return JSON.parse(fs5.readFileSync(recordFile(kind, name), "utf8"));
       } catch {
         return null;
       }
     };
     listRecords = (kind) => {
       try {
-        return fs4.readdirSync(path3.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+        return fs5.readdirSync(path4.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
       } catch {
         return [];
       }
@@ -373,13 +414,13 @@ var init_wake = __esm({
 });
 
 // packages/sf/src/agents/run.ts
-import fs5 from "node:fs";
-import path4 from "node:path";
+import fs6 from "node:fs";
+import path5 from "node:path";
 function limitHold() {
   try {
-    const h = JSON.parse(fs5.readFileSync(LIMIT_FILE, "utf8"));
+    const h = JSON.parse(fs6.readFileSync(LIMIT_FILE, "utf8"));
     if (Date.now() < h.until) return h;
-    fs5.rmSync(LIMIT_FILE, { force: true });
+    fs6.rmSync(LIMIT_FILE, { force: true });
   } catch {
   }
   return null;
@@ -403,20 +444,20 @@ var init_run = __esm({
     "use strict";
     init_lib();
     init_wake();
-    LIMIT_FILE = path4.join(STATE, "limit");
+    LIMIT_FILE = path5.join(STATE, "limit");
     hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-    BREAKER_FILE = path4.join(STATE, "breaker.json");
+    BREAKER_FILE = path5.join(STATE, "breaker.json");
     readBreaker = () => {
       try {
-        return JSON.parse(fs5.readFileSync(BREAKER_FILE, "utf8"));
+        return JSON.parse(fs6.readFileSync(BREAKER_FILE, "utf8"));
       } catch {
         return { failures: 0 };
       }
     };
     writeBreaker = (b) => {
       try {
-        fs5.mkdirSync(STATE, { recursive: true });
-        fs5.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+        fs6.mkdirSync(STATE, { recursive: true });
+        fs6.writeFileSync(BREAKER_FILE, JSON.stringify(b));
       } catch {
       }
     };
@@ -435,14 +476,14 @@ __export(view_exports, {
   setPaused: () => setPaused,
   startDispatcher: () => startDispatcher
 });
-import fs6 from "node:fs";
-import path5 from "node:path";
+import fs7 from "node:fs";
+import path6 from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
   const total = { work: 0, turns: 0, in: 0, out: 0 };
-  for (const l of readText(path5.join(STATE, "metrics.tsv")).split("\n")) {
+  for (const l of readText(path6.join(STATE, "metrics.tsv")).split("\n")) {
     const f = l.split("	");
     if (f.length < 7) continue;
     const m = { work: Number(f[2]) + Number(f[3]), turns: Number(f[4]), in: Number(f[5]), out: Number(f[6]) };
@@ -502,7 +543,7 @@ function buildView(now = Date.now()) {
   const tasks = listTasks2();
   let prStates = {};
   try {
-    prStates = JSON.parse(readText(path5.join(STATE, "pr-state.json")));
+    prStates = JSON.parse(readText(path6.join(STATE, "pr-state.json")));
   } catch {
   }
   const status = new Map(tasks.map((t) => [t.name, t.fm.status]));
@@ -521,7 +562,7 @@ function buildView(now = Date.now()) {
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
     let mtime = 0;
     try {
-      mtime = fs6.statSync(t.file).mtimeMs;
+      mtime = fs7.statSync(t.file).mtimeMs;
     } catch {
     }
     const m = by.get(t.name);
@@ -615,28 +656,28 @@ function setPaused(paused) {
   const src = readText(file);
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
   if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src)) return `could not find dispatcher.paused in ${CONFIG_FILE}`;
-  fs6.writeFileSync(file, out);
+  fs7.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
 function requestStop() {
   const v = buildView();
   if (!v.running) return "dispatcher is not running";
-  fs6.mkdirSync(STATE, { recursive: true });
-  fs6.writeFileSync(STOP, String(Date.now()));
+  fs7.mkdirSync(STATE, { recursive: true });
+  fs7.writeFileSync(STOP, String(Date.now()));
   return "stop requested (within 15 s); running agents keep going";
 }
 function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs6.statSync(path5.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs7.statSync(path6.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
-  fs6.mkdirSync(STATE, { recursive: true });
-  const out = fs6.openSync(LOG, "a");
-  const here = path5.dirname(fileURLToPath3(import.meta.url));
-  const dispatcher = [path5.join(here, "dispatch.mjs"), path5.join(here, "dispatch.ts")].find((f) => fs6.existsSync(f)) ?? path5.join(here, "dispatch.mjs");
+  fs7.mkdirSync(STATE, { recursive: true });
+  const out = fs7.openSync(LOG, "a");
+  const here = path6.dirname(fileURLToPath3(import.meta.url));
+  const dispatcher = [path6.join(here, "dispatch.mjs"), path6.join(here, "dispatch.ts")].find((f) => fs7.existsSync(f)) ?? path6.join(here, "dispatch.mjs");
   const child = spawn(process.execPath, [dispatcher, "run"], { cwd: ROOT, detached: true, stdio: ["ignore", out, out] });
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
@@ -648,8 +689,8 @@ var init_view = __esm({
     init_lib();
     init_overlap();
     init_run();
-    STOP = path5.join(STATE, "stop");
-    LOG = path5.join(STATE, "dispatcher.log");
+    STOP = path6.join(STATE, "stop");
+    LOG = path6.join(STATE, "dispatcher.log");
     clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
     short = (n) => (/^\d+/.exec(n) || [n])[0];
     KIND = { builders: "builder", reviewers: "reviewer", scouts: "scout", resolvers: "resolver", planners: "planner" };
@@ -663,7 +704,7 @@ var init_view = __esm({
     fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
     readText = (f) => {
       try {
-        return fs6.readFileSync(f, "utf8");
+        return fs7.readFileSync(f, "utf8");
       } catch {
         return "";
       }
@@ -683,17 +724,15 @@ var init_view = __esm({
 });
 
 // packages/sf/src/errorlog.ts
-import fs from "node:fs";
+init_src();
+import fs4 from "node:fs";
 import os from "node:os";
-import path from "node:path";
+import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 var MAX_BYTES = 200 * 1024;
 function controlDir() {
-  const has = (d) => fs.existsSync(path.join(d, "config.yml")) && fs.existsSync(path.join(d, "projects"));
-  if (process.env.FACTORY_CONTROL) return path.resolve(process.env.FACTORY_CONTROL);
-  if (has(process.cwd())) return process.cwd();
-  const sample = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "examples", "factory");
-  return has(sample) ? sample : os.tmpdir();
+  const dir = locateFactory({ bundleDir: path3.dirname(fileURLToPath(import.meta.url)) });
+  return fs4.existsSync(path3.join(dir, "config.yml")) || process.env.FACTORY_CONTROL ? dir : os.tmpdir();
 }
 function errorHeadline(err) {
   const text = String(err && err.stack ? `${err.name}: ${err.message}
@@ -704,15 +743,15 @@ ${err.stack}` : err ?? "");
 }
 function logError(name, err) {
   try {
-    const dir = path.join(controlDir(), ".dispatcher");
-    fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `${name}.log`);
+    const dir = path3.join(controlDir(), ".dispatcher");
+    fs4.mkdirSync(dir, { recursive: true });
+    const file = path3.join(dir, `${name}.log`);
     try {
-      if (fs.statSync(file).size > MAX_BYTES) fs.renameSync(file, `${file}.1`);
+      if (fs4.statSync(file).size > MAX_BYTES) fs4.renameSync(file, `${file}.1`);
     } catch {
     }
     const body = String(err && err.stack ? err.stack : err ?? "").replace(/\s+$/, "").slice(0, 2e4);
-    fs.appendFileSync(file, `[${(/* @__PURE__ */ new Date()).toISOString()}] ${errorHeadline(err)}
+    fs4.appendFileSync(file, `[${(/* @__PURE__ */ new Date()).toISOString()}] ${errorHeadline(err)}
 ${body}
 
 `);
@@ -721,7 +760,7 @@ ${body}
     return "";
   }
 }
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === path3.resolve(process.argv[1])) {
   const [name, ...rest] = process.argv.slice(2);
   if (!name || !/^[a-z][a-z0-9-]*$/.test(name) || !rest.length) {
     console.error("usage: errorlog.mjs <name> <text>");

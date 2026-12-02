@@ -1485,6 +1485,22 @@ function prMergeable(repo, pr) {
     return { error: String(e.stderr || e.message).trim().split("\n")[0] };
   }
 }
+var PR_STATE_FILE = `${STATE}/pr-state.json`;
+function recordPrState(task, state, sha) {
+  try {
+    let all = {};
+    try {
+      all = JSON.parse(fs11.readFileSync(PR_STATE_FILE, "utf8"));
+    } catch {
+    }
+    if (all[task]?.state === state && all[task]?.sha === sha && Date.now() - all[task].at < 3e4) return;
+    all[task] = { state, sha, at: Date.now() };
+    fs11.mkdirSync(STATE, { recursive: true });
+    fs11.writeFileSync(`${PR_STATE_FILE}.tmp`, JSON.stringify(all));
+    fs11.renameSync(`${PR_STATE_FILE}.tmp`, PR_STATE_FILE);
+  } catch {
+  }
+}
 function resolvePrConflicts(cfg, say, act, budget) {
   const handled = /* @__PURE__ */ new Set();
   if (cfg.dispatcher.paused) return handled;
@@ -1501,6 +1517,7 @@ function resolvePrConflicts(cfg, say, act, budget) {
       say(`${t.name}: could not ask GitHub about PR ${pr}: ${state.error}`);
       continue;
     }
+    recordPrState(t.name, state, t.fm.reviewed_sha);
     if (state !== "CONFLICTING") continue;
     handled.add(t.name);
     if (gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD") || git(worktree, "status", "--porcelain", "--untracked-files=no")) {
@@ -1652,10 +1669,10 @@ function mergeApproved(cfg, say, act, budget) {
   }
 }
 
-// packages/sf/src/overlap.mjs
+// packages/sf/src/overlap.ts
 import fs12 from "node:fs";
 var asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
-var stem = (p) => p.split("*")[0];
+var stem = (p) => p.split("*")[0] ?? "";
 var isGlob = (p) => p.includes("*");
 function entriesOverlap(a, b) {
   if (!isGlob(a) && !isGlob(b)) {
@@ -1690,7 +1707,7 @@ function footprint(t, cfg) {
 }
 var gated = (t) => !t.fm.branch;
 function inflightFootprints(tasks, cfg) {
-  return tasks.filter((t) => (t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo).map((t) => ({ name: t.name, repo: t.fm.repo, files: footprint(t, cfg) }));
+  return tasks.filter((t) => (t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo).map((t) => ({ name: t.name, repo: String(t.fm.repo), files: footprint(t, cfg) }));
 }
 function blockedBy(t, inflight, cfg) {
   if (cfg.scheduler.overlap === "off" || !t.fm.repo || !gated(t)) return null;
@@ -1704,7 +1721,7 @@ function blockedBy(t, inflight, cfg) {
   return null;
 }
 
-// packages/sf/src/metrics.mjs
+// packages/sf/src/metrics.ts
 import fs13 from "node:fs";
 import path8 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
@@ -1738,7 +1755,7 @@ function compute() {
     const all = (type) => ev.filter((e) => e.type === type);
     const builders = [...all("worker_finished"), ...all("builder_finished")];
     const reviewers = all("reviewer_finished");
-    const usage = (list) => list.map((e) => e.usage).filter(Boolean);
+    const usage = (list) => list.map((e) => e.usage).filter((u) => !!u);
     const tok = (list) => ({
       in: sum(usage(list).map((u) => u.in + u.cache_read + u.cache_create)),
       out: sum(usage(list).map((u) => u.out)),
@@ -1854,7 +1871,7 @@ function timeline(name, events) {
   const rows = events.filter((e) => e.task === name);
   if (!rows.length) return `no events for ${name}
 `;
-  const t0 = rows[0].t;
+  const t0 = rows[0]?.t ?? 0;
   return rows.map((e) => {
     const { t, at, type, task, usage, ...rest } = e;
     const u = usage ? ` ${(usage.models || []).join(",")} turns=${usage.turns} in=${kfmt(usage.in + usage.cache_read + usage.cache_create)} out=${kfmt(usage.out)}` : "";

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// packages/sf/src/metrics.mjs
+// packages/sf/src/metrics.ts
 import fs3 from "node:fs";
 import path3 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
@@ -142,7 +142,7 @@ var METRICS_MD = path2.join(STATE, "metrics.md");
 var ctx = { control: CONTROL };
 var listTasks2 = () => listTasks(ctx);
 
-// packages/sf/src/metrics.mjs
+// packages/sf/src/metrics.ts
 var readEvents = () => {
   try {
     return fs3.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
@@ -173,7 +173,7 @@ function compute() {
     const all = (type) => ev.filter((e) => e.type === type);
     const builders = [...all("worker_finished"), ...all("builder_finished")];
     const reviewers = all("reviewer_finished");
-    const usage = (list) => list.map((e) => e.usage).filter(Boolean);
+    const usage = (list) => list.map((e) => e.usage).filter((u) => !!u);
     const tok = (list) => ({
       in: sum(usage(list).map((u) => u.in + u.cache_read + u.cache_create)),
       out: sum(usage(list).map((u) => u.out)),
@@ -289,7 +289,7 @@ function timeline(name, events) {
   const rows = events.filter((e) => e.task === name);
   if (!rows.length) return `no events for ${name}
 `;
-  const t0 = rows[0].t;
+  const t0 = rows[0]?.t ?? 0;
   return rows.map((e) => {
     const { t, at, type, task, usage, ...rest } = e;
     const u = usage ? ` ${(usage.models || []).join(",")} turns=${usage.turns} in=${kfmt(usage.in + usage.cache_read + usage.cache_create)} out=${kfmt(usage.out)}` : "";

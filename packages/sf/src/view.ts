@@ -1,8 +1,8 @@
-// The dashboard's data and actions, shared by the terminal dashboard (watch.mjs) and the
+// The dashboard's data and actions, shared by the terminal dashboard (watch.ts) and the
 // Claude Code mod (mods/dispatcher-status), so both show the same thing.
 //
-//   node src/view.mjs json     the view as JSON
-//   node src/view.mjs pause | resume | start | stop      -> { "message": "..." }
+//   node src/view.ts json     the view as JSON
+//   node src/view.ts pause | resume | start | stop      -> { "message": "..." }
 //
 // Everything read from files is untrusted (agents write into them): control characters
 // are stripped before anything leaves this module.
@@ -26,39 +26,42 @@ import {
   loadConfig,
   liveAgentCounts,
 } from './lib.ts';
+import type { Task } from './lib.ts';
+import type { Config, Priority } from '@software-factory/core';
 import { overlapMode } from './overlap.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 
 const STOP = path.join(STATE, 'stop');
 const LOG = path.join(STATE, 'dispatcher.log');
-const clean = (s) => String(s ?? '').replace(/[\x00-\x1f\x7f]/g, '');
-const short = (n) => (/^\d+/.exec(n) || [n])[0];
+export const clean = (s: unknown): string => String(s ?? '').replace(/[\x00-\x1f\x7f]/g, '');
+const short = (n: string) => (/^\d+/.exec(n) || [n])[0];
 
 // 'agents 2/3 · 1 builder · 1 resolver': running agent processes of every kind against the slot limit.
-const KIND = {
+const KIND: Record<string, string> = {
   builders: 'builder',
   reviewers: 'reviewer',
   scouts: 'scout',
   resolvers: 'resolver',
   planners: 'planner',
 };
-export const agentsLine = (v) => {
-  const a = v.agents ?? { total: 0 };
+export const agentsLine = (v: { agents?: Record<string, number>; maxAgents: string }): string => {
+  const a: Record<string, number> = v.agents ?? { total: 0 };
   const parts = Object.entries(KIND)
-    .filter(([k]) => a[k] > 0)
-    .map(([k, w]) => `${a[k]} ${w}${a[k] > 1 ? 's' : ''}`);
+    .filter(([k]) => (a[k] ?? 0) > 0)
+    .map(([k, w]) => `${a[k]} ${w}${(a[k] ?? 0) > 1 ? 's' : ''}`);
   return [`agents ${a.total}/${v.maxAgents}`, ...parts].join(' · ');
 };
-export const age = (s) =>
+export const age = (s: number): string =>
   s < 60
     ? `${Math.floor(s)}s`
     : s < 3600
       ? `${Math.floor(s / 60)}m`
       : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
-export const kf = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`);
-export const fit = (t, w) => (t.length > w ? `${t.slice(0, Math.max(1, w - 1))}…` : t);
+export const kf = (n: number): string =>
+  n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`;
+export const fit = (t: string, w: number): string => (t.length > w ? `${t.slice(0, Math.max(1, w - 1))}…` : t);
 
-const readText = (f) => {
+const readText = (f: string): string => {
   try {
     return fs.readFileSync(f, 'utf8');
   } catch {
@@ -66,9 +69,31 @@ const readText = (f) => {
   }
 };
 
+interface Row {
+  name: string;
+  project: string;
+  status: string;
+  rank: number;
+  conflict: string;
+  verdict: string;
+  merge: string;
+  overlap: string;
+  unmet: string;
+  last: string;
+  info: string;
+  stats: string;
+  workSeconds: number;
+}
+interface Metric {
+  work: number;
+  turns: number;
+  in: number;
+  out: number;
+}
+
 function metricsByTask() {
-  // name, status, work_ms, review_ms, turns, tokens_in, tokens_out, ... (metrics.mjs renderTsv)
-  const by = new Map();
+  // name, status, work_ms, review_ms, turns, tokens_in, tokens_out, ... (metrics.ts renderTsv)
+  const by = new Map<string, Metric>();
   const total = { work: 0, turns: 0, in: 0, out: 0 };
   for (const l of readText(path.join(STATE, 'metrics.tsv')).split('\n')) {
     const f = l.split('\t');
@@ -84,19 +109,19 @@ function metricsByTask() {
 }
 
 // How long the project's planner has been running, e.g. '3m', or '' when none is.
-function planningFor(name, now) {
+function planningFor(name: string, now: number): string {
   const r = readRecord('planners', name);
   return r && r.started && isAlive(r.pid) ? age(Math.floor((now - r.started) / 1000)) : '';
 }
 
 // The state of a task as one line (without the token stats, which the renderer adds when wide).
 // The merge mode that applies to a task: its own `merge:`, else its project's, else `merge.mode` in config.yml (as merge.ts decides).
-const mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
+const mergeMode = (t: Task, cfg: Config): string => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
 
-function describe(t, now, mtime, cfg) {
+function describe(t: Task, now: number, mtime: number, cfg: Config): string | null {
   const fm = t.fm;
   const a = age((now - mtime) / 1000);
-  const started = (kind) => {
+  const started = (kind: string): number | null => {
     const r = readRecord(kind, t.name);
     return r && r.started ? Math.floor((now - r.started) / 1000) : null;
   };
@@ -137,14 +162,14 @@ export function buildView(now = Date.now()) {
   const agentCounts = liveAgentCounts();
 
   const tasks = listTasks();
-  let prStates = {};
+  let prStates: Record<string, { state?: string; sha?: string; at: number }> = {};
   try {
     prStates = JSON.parse(readText(path.join(STATE, 'pr-state.json')));
   } catch {
     /* none yet */
   }
   const status = new Map(tasks.map((t) => [t.name, t.fm.status]));
-  const logOf = (t) => {
+  const logOf = (t: Task): string => {
     let sec = '';
     let last = '';
     for (const line of readText(t.file).split('\n')) {
@@ -154,9 +179,9 @@ export function buildView(now = Date.now()) {
     return clean(last.replace(/^- [0-9-]+ [0-9:]+ /, ''));
   };
 
-  const RANK = { doing: 1, review: 2, blocked: 3, todo: 4, done: 6, cancelled: 7 };
-  const rows = tasks
-    .map((t) => {
+  const RANK: Record<string, number> = { doing: 1, review: 2, blocked: 3, todo: 4, done: 6, cancelled: 7 };
+  const rows: Row[] = tasks
+    .map((t): Row => {
       const st = String(t.fm.status ?? '');
       const unmet = depRefs(t)
         .filter((d) => resolveDep(tasks, d)?.fm.status !== 'done')
@@ -251,13 +276,13 @@ export function buildView(now = Date.now()) {
     (r) => r.status === 'doing' || r.status === 'review' || (r.status === 'todo' && !r.unmet),
   ).length;
   const hold = activeHold(cfg);
-  if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until)}`);
+  if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
   if (paused) attention.push('dispatcher is paused (dispatcher.paused in config.yml)');
   else if (!running && active > 0) attention.push('dispatcher is not running, work is waiting');
 
-  const n = (s) => rows.filter((r) => r.status === s).length;
-  const tally = (rs) => {
-    const c = (s) => rs.filter((r) => r.status === s).length;
+  const n = (s: string) => rows.filter((r) => r.status === s).length;
+  const tally = (rs: Row[]) => {
+    const c = (s: string) => rs.filter((r) => r.status === s).length;
     return {
       total: rs.length - c('cancelled'),
       doing: c('doing'),
@@ -273,15 +298,26 @@ export function buildView(now = Date.now()) {
       id: clean(p.id),
       name: clean(p.name),
       status: clean(p.status),
-      priority: p.priority,
+      priority: p.priority as Priority | '',
       planning: planningFor(p.name, now),
       counts: tally(rows.filter((r) => r.project === p.id)),
     }))
     // highest priority first (critical, high, medium, low), then by name; the ad hoc row is added last
-    .sort((a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name));
+    .sort(
+      (a, b) =>
+        PRIORITIES.indexOf(b.priority as Priority) - PRIORITIES.indexOf(a.priority as Priority) ||
+        a.name.localeCompare(b.name),
+    );
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length)
-    projects.push({ id: '', name: 'ad hoc', status: 'active', priority: '', planning: '', counts: tally(adhoc) });
+    projects.push({
+      id: '',
+      name: 'ad hoc',
+      status: 'active',
+      priority: '' as Priority | '',
+      planning: '',
+      counts: tally(adhoc),
+    });
   const reviewing = rows.filter((r) => r.status === 'review' && r.verdict === 'pending').length;
   return {
     at: now,
@@ -316,7 +352,7 @@ export function buildView(now = Date.now()) {
 
 // ---------------------------------------------------------------- actions (each returns a message)
 
-export function setPaused(paused) {
+export function setPaused(paused: boolean): string {
   const file = CONFIG_FILE;
   const src = readText(file);
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
@@ -326,7 +362,7 @@ export function setPaused(paused) {
   return paused ? 'paused: running agents finish, no new ones start' : 'resumed: new agents start on the next cycle';
 }
 
-export function requestStop() {
+export function requestStop(): string {
   const v = buildView();
   if (!v.running) return 'dispatcher is not running';
   fs.mkdirSync(STATE, { recursive: true });
@@ -334,7 +370,7 @@ export function requestStop() {
   return 'stop requested (within 15 s); running agents keep going';
 }
 
-export function startDispatcher() {
+export function startDispatcher(): string {
   const v = buildView();
   let lockAge = Infinity;
   try {
@@ -361,7 +397,7 @@ export function startDispatcher() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const cmd = process.argv[2] || 'json';
-  const act = {
+  const act: Record<string, () => string> = {
     pause: () => setPaused(true),
     resume: () => setPaused(false),
     stop: requestStop,
@@ -370,7 +406,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (cmd === 'json') console.log(JSON.stringify(buildView()));
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
-    console.error('usage: view.mjs [json|pause|resume|start|stop]');
+    console.error('usage: view [json|pause|resume|start|stop]');
     process.exit(2);
   }
 }

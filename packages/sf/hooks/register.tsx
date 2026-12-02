@@ -3,11 +3,11 @@ import type { EngineInterface, Register } from 'claude-code';
 
 import type { DispatcherView } from '../types';
 
-// A right sidebar that mirrors src/watch.mjs. All data and actions come from
-// packages/sf/src/view.mjs (run with node), the same module the terminal dashboard uses; this
+// A right sidebar that mirrors src/watch.ts. All data and actions come from
+// packages/sf/src/view.ts (run with node), the same module the terminal dashboard uses; this
 // file only draws. The session runs in the monorepo root or inside a factory folder (examples/factory).
 const PANE = 'dispatcher-status';
-const VIEWS = ['packages/sf/src/view.mjs', '../../packages/sf/src/view.mjs'] as const;
+const VIEWS = ['packages/sf/src/view.ts', '../../packages/sf/src/view.ts'] as const;
 let VIEW: string = VIEWS[0];
 // The first candidate that exists from the session's folder; VIEWS[0] when none does.
 async function findView($: EngineInterface) {
@@ -114,10 +114,9 @@ async function logFailure($: EngineInterface, err: string) {
   if (head === lastLogged) return;
   lastLogged = head;
   try {
-    await $.process.run(
-      ['node', VIEW.replace(/src\/view\.mjs$/, 'dist/errorlog.mjs'), 'sidebar', err.slice(0, 20000)],
-      { timeoutMs: 5000 },
-    );
+    await $.process.run(['node', VIEW.replace(/src\/view\.ts$/, 'dist/errorlog.mjs'), 'sidebar', err.slice(0, 20000)], {
+      timeoutMs: 5000,
+    });
   } catch {
     /* logging must never break the poll */
   }
@@ -166,7 +165,7 @@ async function poll($: EngineInterface) {
   await update($, view, () => next);
 }
 
-// Run a view.mjs action (pause, resume, start, stop) and show what it answered.
+// Run a view.ts action (pause, resume, start, stop) and show what it answered.
 async function act($: EngineInterface, action: string, confirm: DispatcherView['confirm'] = '') {
   const ran = await $.process.run(['node', VIEW, action], { timeoutMs: 10000 });
   let notice = ran.stderr.trim().slice(0, 120);

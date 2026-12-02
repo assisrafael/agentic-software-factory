@@ -1,4 +1,4 @@
-// packages/sf/src/view.mjs
+// packages/sf/src/view.ts
 import fs5 from "node:fs";
 import path4 from "node:path";
 import { spawn } from "node:child_process";
@@ -328,7 +328,7 @@ function activeHold(cfg) {
   return b ? { ...b, why: "circuit breaker open after repeated failures" } : null;
 }
 
-// packages/sf/src/view.mjs
+// packages/sf/src/view.ts
 var STOP = path4.join(STATE, "stop");
 var LOG = path4.join(STATE, "dispatcher.log");
 var clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
@@ -342,7 +342,7 @@ var KIND = {
 };
 var agentsLine = (v) => {
   const a = v.agents ?? { total: 0 };
-  const parts = Object.entries(KIND).filter(([k]) => a[k] > 0).map(([k, w]) => `${a[k]} ${w}${a[k] > 1 ? "s" : ""}`);
+  const parts = Object.entries(KIND).filter(([k]) => (a[k] ?? 0) > 0).map(([k, w]) => `${a[k]} ${w}${(a[k] ?? 0) > 1 ? "s" : ""}`);
   return [`agents ${a.total}/${v.maxAgents}`, ...parts].join(" \xB7 ");
 };
 var age = (s) => s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}m`;
@@ -501,7 +501,7 @@ function buildView(now = Date.now()) {
     (r) => r.status === "doing" || r.status === "review" || r.status === "todo" && !r.unmet
   ).length;
   const hold = activeHold(cfg);
-  if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until)}`);
+  if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
   if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
   else if (!running && active > 0) attention.push("dispatcher is not running, work is waiting");
   const n = (s) => rows.filter((r) => r.status === s).length;
@@ -524,10 +524,19 @@ function buildView(now = Date.now()) {
     priority: p.priority,
     planning: planningFor(p.name, now),
     counts: tally(rows.filter((r) => r.project === p.id))
-  })).sort((a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name));
+  })).sort(
+    (a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name)
+  );
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length)
-    projects.push({ id: "", name: "ad hoc", status: "active", priority: "", planning: "", counts: tally(adhoc) });
+    projects.push({
+      id: "",
+      name: "ad hoc",
+      status: "active",
+      priority: "",
+      planning: "",
+      counts: tally(adhoc)
+    });
   const reviewing = rows.filter((r) => r.status === "review" && r.verdict === "pending").length;
   return {
     at: now,
@@ -603,7 +612,7 @@ if (process.argv[1] === fileURLToPath2(import.meta.url)) {
   if (cmd === "json") console.log(JSON.stringify(buildView()));
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
-    console.error("usage: view.mjs [json|pause|resume|start|stop]");
+    console.error("usage: view [json|pause|resume|start|stop]");
     process.exit(2);
   }
 }
@@ -611,6 +620,7 @@ export {
   age,
   agentsLine,
   buildView,
+  clean,
   fit,
   kf,
   requestStop,

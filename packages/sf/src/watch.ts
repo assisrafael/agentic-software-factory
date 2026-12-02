@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Live dashboard for the software factory task pool, for a terminal sidebar. The data and the
-// actions come from src/view.mjs, which the Claude Code mod uses too.
+// actions come from src/view.ts, which the Claude Code mod uses too.
 //
-//   node src/watch.mjs [seconds] [--ascii] [--no-color] [--line]
+//   node src/watch.ts [seconds] [--ascii] [--no-color] [--line]
 //     seconds     refresh interval, default 3
 //     --ascii     plain ASCII icons and bar (also WATCH_ASCII=1)
 //     --no-color  no colors or styles (also NO_COLOR=1); the bar then uses distinct fill characters
@@ -12,12 +12,22 @@
 //   p, x and s write config.yml / .dispatcher/ and start a process: run it where the box may do that.
 
 import { errorHeadline, logError } from './errorlog.ts';
+import type * as View from './view.ts';
+
+type View = typeof View;
+type ViewData = ReturnType<View['buildView']>;
 
 // The view is loaded dynamically so that a failure to load the engine (a missing package, a syntax error)
 // is logged and explained instead of dying with a bare stack.
-let buildView, setPaused, requestStop, startDispatcher, age, fit, agentsLine;
+let buildView: View['buildView'],
+  setPaused: View['setPaused'],
+  requestStop: View['requestStop'],
+  startDispatcher: View['startDispatcher'],
+  age: View['age'],
+  fit: View['fit'],
+  agentsLine: View['agentsLine'];
 try {
-  ({ buildView, setPaused, requestStop, startDispatcher, age, fit, agentsLine } = await import('./view.mjs'));
+  ({ buildView, setPaused, requestStop, startDispatcher, age, fit, agentsLine } = await import('./view.ts'));
 } catch (e) {
   const file = logError('watch', e);
   console.error(`watch: cannot load the engine: ${errorHeadline(e)}${file ? `\nfull error in ${file}` : ''}`);
@@ -36,7 +46,10 @@ for (const a of args) {
   else if (/^\d+$/.test(a)) every = Number(a);
 }
 
-const paint = (code) => (s) => (noColor ? s : `\x1b[${code}m${s}\x1b[0m`);
+const paint =
+  (code: number) =>
+  (s: string): string =>
+    noColor ? s : `\x1b[${code}m${s}\x1b[0m`;
 const B = paint(1),
   D = paint(2),
   RED = paint(31),
@@ -44,17 +57,25 @@ const B = paint(1),
   YEL = paint(33),
   CYA = paint(36),
   GRY = paint(90);
-const COLOR = { doing: CYA, review: YEL, blocked: RED, done: GRN, todo: GRY };
-const icon = (s) =>
+const COLOR: Record<string, ((s: string) => string) | undefined> = {
+  doing: CYA,
+  review: YEL,
+  blocked: RED,
+  done: GRN,
+  todo: GRY,
+};
+const col = (s: string): ((t: string) => string) => COLOR[s] ?? GRY;
+const pick = (m: Record<string, string>, s: string): string | undefined => m[s];
+const icon = (s: string): string =>
   ascii
-    ? ({ doing: '*', review: '~', blocked: 'x', done: '+' }[s] ?? '.')
-    : ({ doing: '●', review: '◐', blocked: '✗', done: '✓' }[s] ?? '○');
+    ? (pick({ doing: '*', review: '~', blocked: 'x', done: '+' }, s) ?? '.')
+    : (pick({ doing: '●', review: '◐', blocked: '✗', done: '✓' }, s) ?? '○');
 // Bar fill per stage: colors tell them apart; without color the shapes do.
-const barChar = (s) =>
+const barChar = (s: string): string =>
   ascii
-    ? ({ done: '#', review: '=', doing: '>', blocked: 'x' }[s] ?? '.')
+    ? (pick({ done: '#', review: '=', doing: '>', blocked: 'x' }, s) ?? '.')
     : noColor
-      ? ({ done: '█', review: '▓', doing: '▒', blocked: '▞' }[s] ?? '░')
+      ? (pick({ done: '█', review: '▓', doing: '▒', blocked: '▞' }, s) ?? '░')
       : s === 'todo'
         ? '░'
         : '█';
@@ -63,7 +84,7 @@ let showDone = false;
 let msg = '';
 let confirm = '';
 
-function oneLine(v) {
+function oneLine(v: ViewData): string {
   const c = v.counts;
   let s = `factory ${v.paused ? 'paused' : v.running ? 'up' : 'DOWN'} ${c.done}/${c.total}`;
   if (c.doing) s += ` · ${c.doing} working`;
@@ -81,7 +102,8 @@ function draw() {
   const cols = process.stdout.columns || 44;
   const lines = process.stdout.rows || 24;
   const c = v.counts;
-  const out = [];
+  const cn = (k: string): number => (c as Record<string, number>)[k] ?? 0;
+  const out: string[] = [];
 
   const dotc = v.paused ? YEL : v.running ? GRN : RED;
   out.push(
@@ -90,19 +112,20 @@ function draw() {
   if (msg) out.push(YEL(fit(msg, cols)));
 
   const bw = Math.max(10, cols - 11);
-  const cell = (n) => (n > 0 ? Math.max(1, Math.floor((n * bw) / c.total)) : 0);
-  const seg = { done: cell(c.done), review: cell(c.review), doing: cell(c.doing), blocked: cell(c.blocked) };
+  const cell = (n: number) => (n > 0 ? Math.max(1, Math.floor((n * bw) / c.total)) : 0);
+  const seg = { done: cell(c.done), review: cell(c.review), doing: cell(c.doing), blocked: cell(c.blocked), todo: 0 };
   seg.todo = Math.max(0, bw - seg.done - seg.review - seg.doing - seg.blocked);
   out.push(
-    ['done', 'review', 'doing', 'blocked', 'todo'].map((s) => COLOR[s](barChar(s).repeat(seg[s]))).join('') +
-      ` ${c.done}/${c.total}`,
+    ['done', 'review', 'doing', 'blocked', 'todo']
+      .map((s) => col(s)(barChar(s).repeat((seg as Record<string, number>)[s] ?? 0)))
+      .join('') + ` ${c.done}/${c.total}`,
   );
   out.push(
     D(
       fit(
         ['doing', 'review', 'blocked', 'todo']
-          .filter((s) => c[s] > 0)
-          .map((s) => `${c[s]} ${s}`)
+          .filter((s) => cn(s) > 0)
+          .map((s) => `${cn(s)} ${s}`)
           .join(' · '),
         cols,
       ),
@@ -137,7 +160,7 @@ function draw() {
         ? `${r.info}${r.info ? ' · ' : ''}${r.stats}`
         : r.info;
     const nm = fit(r.name, namew);
-    let l = `${(COLOR[r.status] ?? GRY)(`${icon(r.status)} ${r.status.padEnd(7)}`)} ${nm}`;
+    let l = `${col(r.status)(`${icon(r.status)} ${r.status.padEnd(7)}`)} ${nm}`;
     if (infow >= 8 && info)
       l += `${' '.repeat(Math.max(0, namew - nm.length))} ${(r.status === 'blocked' ? RED : D)(fit(info, infow))}`;
     out.push(l);
@@ -159,7 +182,7 @@ function draw() {
   process.stdout.write(`\x1b[H\x1b[J${out.slice(0, lines - 1).join('\n')}`);
 }
 
-function key(k) {
+function key(k: string): void {
   if (k !== 'x' && k !== 'q') confirm = '';
   switch (k) {
     case 'q':
@@ -230,7 +253,7 @@ if (process.stdin.isTTY) {
   process.stdin.setRawMode(true);
   process.stdin.resume();
   process.stdin.setEncoding('utf8');
-  process.stdin.on('data', (k) => {
+  process.stdin.on('data', (k: string) => {
     msg = '';
     try {
       key(k);

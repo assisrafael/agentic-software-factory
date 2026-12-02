@@ -51,7 +51,7 @@ From a factory folder such as `examples/factory/`:
 node ../../packages/sf/src/dispatch.mjs dry-run   # what would start
 node ../../packages/sf/src/dispatch.mjs run       # loop until nothing is todo/doing/review
 node ../../packages/sf/src/dispatch.mjs status
-node ../../packages/sf/src/watch.mjs              # live dashboard (p pause, s start, x stop)
+node ../../packages/sf/src/watch.ts              # live dashboard (p pause, s start, x stop)
 ```
 
 The dispatcher finds the factory folder as `$FACTORY_CONTROL`, else the current folder if it has `config.yml` and `projects/`, else a sibling `factory-control/`, else `examples/factory/`.

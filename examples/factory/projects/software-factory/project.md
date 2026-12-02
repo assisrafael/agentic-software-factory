@@ -1,6 +1,6 @@
 ---
 id: SF
-status: planning
+status: active
 priority: high
 merge: manual               # the engine is not tested yet; switch to auto once the smoke test exists
 repos: [/root/workspace]
@@ -86,3 +86,6 @@ The monorepo root is the workspace folder itself (`/root/workspace`), with pnpm 
 - 2026-12-02 02:46 planner started
 - 2026-12-02 02:49 planner wrote 37 task(s) (SF-0001-sf-core-scaffold .. SF-0037-release-v0-1-0); project paused: inspect the tasks, then `project resume SF`
 - 2026-12-02 09:02 status: planning
+- 2026-12-02 09:13 planner started
+- 2026-12-02 09:15 planner wrote 34 task(s) (SF-0001-typescript-toolchain .. SF-0034-release-v0-1-0); project paused: inspect the tasks, then `project resume SF`
+- 2026-12-02 09:18 status: active

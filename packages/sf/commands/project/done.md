@@ -1,5 +1,5 @@
 ---
-description: Close a finished software factory project by id.
+description: ‹project id› — Close a finished software factory project by id.
 argument-hint: <project id>
 ---
 

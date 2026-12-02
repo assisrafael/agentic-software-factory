@@ -1,5 +1,5 @@
 ---
-description: Resume a software factory project by id.
+description: ‹project id› — Resume a software factory project by id.
 argument-hint: <project id>
 ---
 

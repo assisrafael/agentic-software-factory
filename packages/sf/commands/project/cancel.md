@@ -1,5 +1,5 @@
 ---
-description: Cancel a software factory project by id (its tasks must be finished or cancelled first).
+description: ‹project id› — Cancel a software factory project by id (its tasks must be finished or cancelled first).
 argument-hint: <project id>
 ---
 

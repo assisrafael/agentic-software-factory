@@ -1,5 +1,5 @@
 ---
-description: Pause a software factory project by id.
+description: ‹project id› — Pause a software factory project by id.
 argument-hint: <project id>
 ---
 

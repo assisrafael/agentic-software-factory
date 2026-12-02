@@ -1,5 +1,5 @@
 ---
-description: Turn a concept into a draft project plan for the software factory by expanding it and interviewing the user, or refine an existing project.
+description: ‹concept or project id› — Turn a concept into a draft project plan for the software factory by expanding it and interviewing the user, or refine an existing project.
 argument-hint: <concept or project id>
 ---
 

@@ -1,5 +1,5 @@
 ---
-description: Cancel one software factory task by name.
+description: ‹task name› — Cancel one software factory task by name.
 argument-hint: <task name>
 ---
 

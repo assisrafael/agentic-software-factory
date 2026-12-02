@@ -1,5 +1,5 @@
 ---
-description: Approve a draft software factory project so the planner writes its tasks.
+description: ‹project id› — Approve a draft software factory project so the planner writes its tasks.
 argument-hint: <project id>
 ---
 

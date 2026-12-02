@@ -19,6 +19,7 @@ The plugin gives you:
 |---|---|
 | `/sf:project:plan <concept or id>` | Expand a concept into a draft project plan, after a short interview. |
 | `/sf:task:add <description>` | Add one task to a project or as an ad hoc task. |
+| `/sf:project:new <name> <ID> [priority] [description]` | Create an empty, active project without a plan; the description becomes its Goal. |
 | `/sf:project:approve <id>` | Approve a draft project: the planner writes its tasks, then the project waits paused for your review. |
 | `/sf:project:resume <id>`, `/sf:project:pause <id>` | Let a project's tasks start, or hold them. |
 | `/sf:project:done <id>`, `/sf:project:cancel <id>` | Close a finished project, or cancel one (its tasks must be finished or cancelled first). |

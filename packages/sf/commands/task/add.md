@@ -1,5 +1,6 @@
 ---
-description: Add one new task (code, research or writing) to a software factory project or as an ad hoc task, after a short adaptive interview. Use when the user types /sf:task:add <description>.
+description: ‹description› — Add one new task (code, research or writing) to a software factory project or as an ad hoc task, after a short adaptive interview.
+argument-hint: <description>
 ---
 
 # Add a task
@@ -37,7 +38,6 @@ repo: /absolute/path        # omit for research or writing tasks
 depends_on: [TODO-0003]     # task names or ids; [] if none
 touches: [src/x.ts, test/]  # optional: only when it shares files with other tasks
 priority: medium            # ad hoc tasks only
-argument-hint: <description>
 ---
 
 # Short title

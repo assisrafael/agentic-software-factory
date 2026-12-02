@@ -12,28 +12,94 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EVENTS, METRICS_MD, STATE, listProjects, listTasks } from './lib.ts';
 
-interface Usage { in: number; cache_read: number; cache_create: number; out: number; turns: number; models?: string[] }
-export interface FactoryEvent { t: number; at: string; type: string; task: string; usage?: Usage; wall_ms?: number; to?: string; reason?: string; commits?: number; files?: number; added?: number; removed?: number; [key: string]: unknown }
-interface Tokens { in: number; out: number; turns: number }
+interface Usage {
+  in: number;
+  cache_read: number;
+  cache_create: number;
+  out: number;
+  turns: number;
+  models?: string[];
+}
+export interface FactoryEvent {
+  t: number;
+  at: string;
+  type: string;
+  task: string;
+  usage?: Usage;
+  wall_ms?: number;
+  to?: string;
+  reason?: string;
+  commits?: number;
+  files?: number;
+  added?: number;
+  removed?: number;
+  [key: string]: unknown;
+}
+interface Tokens {
+  in: number;
+  out: number;
+  turns: number;
+}
 export interface Row {
-  task: string; project: string; status: string;
-  work_ms: number; review_ms: number; queue_ms: number | null; lead_ms: number | null;
-  builder_runs: number; review_runs: number; rework: number; conflicts: number; blocked: number;
-  builder: Tokens; reviewer: Tokens;
-  commits: number | null; files: number | null; added: number | null; removed: number | null;
+  task: string;
+  project: string;
+  status: string;
+  work_ms: number;
+  review_ms: number;
+  queue_ms: number | null;
+  lead_ms: number | null;
+  builder_runs: number;
+  review_runs: number;
+  rework: number;
+  conflicts: number;
+  blocked: number;
+  builder: Tokens;
+  reviewer: Tokens;
+  commits: number | null;
+  files: number | null;
+  added: number | null;
+  removed: number | null;
   is_done: boolean;
 }
 export interface Summary {
-  tasks: number; done: number; in_progress: number; blocked: number; todo: number;
-  first_pass_rate: number | null; avg_lead_ms: number | null; avg_work_ms: number | null; avg_review_ms: number | null;
-  rework_rounds: number; conflicts: number; tokens_in: number; tokens_out: number; turns: number;
-  builder_tokens_in: number; builder_tokens_out: number; reviewer_tokens_in: number; reviewer_tokens_out: number;
-  lines_added: number; lines_removed: number; since: string | null;
+  tasks: number;
+  done: number;
+  in_progress: number;
+  blocked: number;
+  todo: number;
+  first_pass_rate: number | null;
+  avg_lead_ms: number | null;
+  avg_work_ms: number | null;
+  avg_review_ms: number | null;
+  rework_rounds: number;
+  conflicts: number;
+  tokens_in: number;
+  tokens_out: number;
+  turns: number;
+  builder_tokens_in: number;
+  builder_tokens_out: number;
+  reviewer_tokens_in: number;
+  reviewer_tokens_out: number;
+  lines_added: number;
+  lines_removed: number;
+  since: string | null;
 }
-export interface Metrics { rows: Row[]; summary: Summary; events: FactoryEvent[] }
+export interface Metrics {
+  rows: Row[];
+  summary: Summary;
+  events: FactoryEvent[];
+}
 
 const readEvents = (): FactoryEvent[] => {
-  try { return fs.readFileSync(EVENTS, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
+  try {
+    return fs
+      .readFileSync(EVENTS, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+  } catch {
+    return [];
+  }
 };
 
 const dur = (ms: number | null | undefined): string => {
@@ -44,7 +110,8 @@ const dur = (ms: number | null | undefined): string => {
   if (m < 60) return `${m}m${String(s % 60).padStart(2, '0')}s`;
   return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`;
 };
-const kfmt = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
+const kfmt = (n: number): string =>
+  n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 const sum = (a: (number | null | undefined)[]): number => a.reduce<number>((x, y) => x + (y || 0), 0);
 const avg = (a: number[]): number | null => (a.length ? sum(a) / a.length : null);
 
@@ -56,31 +123,44 @@ export function compute(): Metrics {
   // Status events for project.md files carry the project's name as subject; those are not tasks. A project
   // that is gone from disk is recognised by its name not having the `<ID>-<number>-<slug>` shape of a task.
   const projectNames = new Set(listProjects().map((p) => p.name));
-  const isProjectEvent = (name: string): boolean => !status.has(name) && (projectNames.has(name) || !/^[A-Za-z][A-Za-z0-9]*-\d+/.test(name));
+  const isProjectEvent = (name: string): boolean =>
+    !status.has(name) && (projectNames.has(name) || !/^[A-Za-z][A-Za-z0-9]*-\d+/.test(name));
   const names = [...new Set([...status.keys(), ...events.map((e) => e.task).filter((n) => !isProjectEvent(n))])].sort();
   const rows: Row[] = names.map((name) => {
     const ev = events.filter((e) => e.task === name);
     const first = (type: string) => ev.find((e) => e.type === type);
     const all = (type: string) => ev.filter((e) => e.type === type);
-    const builders = [...all('worker_finished'), ...all('builder_finished')]; const reviewers = all('reviewer_finished');
+    const builders = [...all('worker_finished'), ...all('builder_finished')];
+    const reviewers = all('reviewer_finished');
     const usage = (list: FactoryEvent[]): Usage[] => list.map((e) => e.usage).filter((u): u is Usage => !!u);
     const tok = (list: FactoryEvent[]): Tokens => ({
       in: sum(usage(list).map((u) => u.in + u.cache_read + u.cache_create)),
       out: sum(usage(list).map((u) => u.out)),
       turns: sum(usage(list).map((u) => u.turns)),
     });
-    const done = first('done'); const eligible = first('eligible'); const started = (first('builder_started') ?? first('worker_started'));
+    const done = first('done');
+    const eligible = first('eligible');
+    const started = first('builder_started') ?? first('worker_started');
     const sentBack = all('sent_back');
     return {
-      task: name, project: projectOf.get(name) ?? '-', status: status.get(name) ?? 'removed',
-      work_ms: sum(builders.map((e) => e.wall_ms)), review_ms: sum(reviewers.map((e) => e.wall_ms)),
+      task: name,
+      project: projectOf.get(name) ?? '-',
+      status: status.get(name) ?? 'removed',
+      work_ms: sum(builders.map((e) => e.wall_ms)),
+      review_ms: sum(reviewers.map((e) => e.wall_ms)),
       queue_ms: eligible && started ? started.t - eligible.t : null,
       lead_ms: eligible && done ? done.t - eligible.t : null,
-      builder_runs: builders.length, review_runs: reviewers.length,
-      rework: sentBack.filter((e) => e.reason !== 'conflict').length, conflicts: all('conflict').length + sentBack.filter((e) => e.reason === 'conflict').length,
+      builder_runs: builders.length,
+      review_runs: reviewers.length,
+      rework: sentBack.filter((e) => e.reason !== 'conflict').length,
+      conflicts: all('conflict').length + sentBack.filter((e) => e.reason === 'conflict').length,
       blocked: all('status').filter((e) => e.to === 'blocked').length,
-      builder: tok(builders), reviewer: tok(reviewers),
-      commits: done?.commits ?? null, files: done?.files ?? null, added: done?.added ?? null, removed: done?.removed ?? null,
+      builder: tok(builders),
+      reviewer: tok(reviewers),
+      commits: done?.commits ?? null,
+      files: done?.files ?? null,
+      added: done?.added ?? null,
+      removed: done?.removed ?? null,
       is_done: !!done,
     };
   });
@@ -96,12 +176,17 @@ export function compute(): Metrics {
     avg_lead_ms: avg(finished.map((r) => r.lead_ms).filter((x) => x != null)),
     avg_work_ms: avg(finished.map((r) => r.work_ms)),
     avg_review_ms: avg(finished.map((r) => r.review_ms)),
-    rework_rounds: total((r) => r.rework), conflicts: total((r) => r.conflicts),
-    tokens_in: total((r) => r.builder.in + r.reviewer.in), tokens_out: total((r) => r.builder.out + r.reviewer.out),
+    rework_rounds: total((r) => r.rework),
+    conflicts: total((r) => r.conflicts),
+    tokens_in: total((r) => r.builder.in + r.reviewer.in),
+    tokens_out: total((r) => r.builder.out + r.reviewer.out),
     turns: total((r) => r.builder.turns + r.reviewer.turns),
-    builder_tokens_in: total((r) => r.builder.in), builder_tokens_out: total((r) => r.builder.out),
-    reviewer_tokens_in: total((r) => r.reviewer.in), reviewer_tokens_out: total((r) => r.reviewer.out),
-    lines_added: total((r) => r.added), lines_removed: total((r) => r.removed),
+    builder_tokens_in: total((r) => r.builder.in),
+    builder_tokens_out: total((r) => r.builder.out),
+    reviewer_tokens_in: total((r) => r.reviewer.in),
+    reviewer_tokens_out: total((r) => r.reviewer.out),
+    lines_added: total((r) => r.added),
+    lines_removed: total((r) => r.removed),
     since: events[0]?.at ?? null,
   };
   return { rows, summary, events };
@@ -110,26 +195,47 @@ export function compute(): Metrics {
 export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>): string {
   const out: string[] = [];
   out.push(`# factory metrics`, '');
-  out.push(`${s.done}/${s.tasks} done · ${s.in_progress} in progress · ${s.todo} todo · ${s.blocked} blocked${s.since ? ` · since ${s.since.slice(0, 16).replace('T', ' ')}` : ''}`, '');
-  out.push('| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |');
+  out.push(
+    `${s.done}/${s.tasks} done · ${s.in_progress} in progress · ${s.todo} todo · ${s.blocked} blocked${s.since ? ` · since ${s.since.slice(0, 16).replace('T', ' ')}` : ''}`,
+    '',
+  );
+  out.push(
+    '| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |',
+  );
   out.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const r of rows) {
-    out.push(`| ${r.task} | ${r.project} | ${r.status} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? '-'} | ${r.files ?? '-'} | ${r.added == null ? '-' : `+${r.added}/-${r.removed}`} |`);
+    out.push(
+      `| ${r.task} | ${r.project} | ${r.status} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? '-'} | ${r.files ?? '-'} | ${r.added == null ? '-' : `+${r.added}/-${r.removed}`} |`,
+    );
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();
   if (projects.length > 1 || (projects[0] && projects[0] !== '-')) {
-    out.push('', '## By project', '', '| project | tasks | done | in progress | todo | blocked | cancelled | work | tokens in/out |', '|---|---|---|---|---|---|---|---|---|');
+    out.push(
+      '',
+      '## By project',
+      '',
+      '| project | tasks | done | in progress | todo | blocked | cancelled | work | tokens in/out |',
+      '|---|---|---|---|---|---|---|---|---|',
+    );
     for (const pr of projects) {
-      const rs = rows.filter((r) => r.project === pr); const n = (st: string): number => rs.filter((r) => r.status === st).length;
-      const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in)); const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out));
-      out.push(`| ${pr === '-' ? '(ad hoc)' : pr} | ${rs.length} | ${n('done')} | ${n('doing') + n('review')} | ${n('todo')} | ${n('blocked')} | ${n('cancelled')} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} |`);
+      const rs = rows.filter((r) => r.project === pr);
+      const n = (st: string): number => rs.filter((r) => r.status === st).length;
+      const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in));
+      const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out));
+      out.push(
+        `| ${pr === '-' ? '(ad hoc)' : pr} | ${rs.length} | ${n('done')} | ${n('doing') + n('review')} | ${n('todo')} | ${n('blocked')} | ${n('cancelled')} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} |`,
+      );
     }
   }
   out.push('', '## Summary', '');
-  out.push(`- First-pass approval (done tasks with no rework): ${s.first_pass_rate == null ? '-' : `${Math.round(s.first_pass_rate * 100)}%`}`);
+  out.push(
+    `- First-pass approval (done tasks with no rework): ${s.first_pass_rate == null ? '-' : `${Math.round(s.first_pass_rate * 100)}%`}`,
+  );
   out.push(`- Average lead time ${dur(s.avg_lead_ms)} · work ${dur(s.avg_work_ms)} · review ${dur(s.avg_review_ms)}`);
   out.push(`- Rework rounds ${s.rework_rounds}, merge conflicts ${s.conflicts}`);
-  out.push(`- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) · ${s.turns} turns`);
+  out.push(
+    `- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) · ${s.turns} turns`,
+  );
   out.push(`- Lines changed in done tasks: +${s.lines_added} / -${s.lines_removed}`);
   return out.join('\n') + '\n';
 }
@@ -137,10 +243,26 @@ export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>):
 // Plain TSV for the host-side dashboard (bash cannot parse the events file):
 // name, status, work_ms, review_ms, turns, tokens_in, tokens_out, builder_runs, review_runs, rework, conflicts, lead_ms
 export function renderTsv({ rows }: Pick<Metrics, 'rows'>): string {
-  return rows.map((r) => [
-    r.task, r.status, r.work_ms, r.review_ms, r.builder.turns + r.reviewer.turns,
-    r.builder.in + r.reviewer.in, r.builder.out + r.reviewer.out, r.builder_runs, r.review_runs, r.rework, r.conflicts, r.lead_ms ?? '',
-  ].join('\t')).join('\n') + '\n';
+  return (
+    rows
+      .map((r) =>
+        [
+          r.task,
+          r.status,
+          r.work_ms,
+          r.review_ms,
+          r.builder.turns + r.reviewer.turns,
+          r.builder.in + r.reviewer.in,
+          r.builder.out + r.reviewer.out,
+          r.builder_runs,
+          r.review_runs,
+          r.rework,
+          r.conflicts,
+          r.lead_ms ?? '',
+        ].join('\t'),
+      )
+      .join('\n') + '\n'
+  );
 }
 
 export function writeMetricsFile() {
@@ -149,18 +271,26 @@ export function writeMetricsFile() {
     const data = compute();
     fs.writeFileSync(METRICS_MD, render(data));
     fs.writeFileSync(path.join(STATE, 'metrics.tsv'), renderTsv(data));
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 }
 
 function timeline(name: string, events: FactoryEvent[]): string {
   const rows = events.filter((e) => e.task === name);
   if (!rows.length) return `no events for ${name}\n`;
   const t0 = rows[0]?.t ?? 0;
-  return rows.map((e) => {
-    const { t, at, type, task, usage, ...rest } = e;
-    const u = usage ? ` ${(usage.models || []).join(',')} turns=${usage.turns} in=${kfmt(usage.in + usage.cache_read + usage.cache_create)} out=${kfmt(usage.out)}` : '';
-    return `+${dur(t - t0).padEnd(7)} ${type.padEnd(18)} ${JSON.stringify(rest)}${u}`;
-  }).join('\n') + '\n';
+  return (
+    rows
+      .map((e) => {
+        const { t, at, type, task, usage, ...rest } = e;
+        const u = usage
+          ? ` ${(usage.models || []).join(',')} turns=${usage.turns} in=${kfmt(usage.in + usage.cache_read + usage.cache_create)} out=${kfmt(usage.out)}`
+          : '';
+        return `+${dur(t - t0).padEnd(7)} ${type.padEnd(18)} ${JSON.stringify(rest)}${u}`;
+      })
+      .join('\n') + '\n'
+  );
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

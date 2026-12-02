@@ -1,7 +1,7 @@
-import fs from "node:fs";
-import { DEFAULTS, EFFORTS } from "./defaults.ts";
-import { parseScalar, stripComment } from "./parse.ts";
-import type { Config } from "./types.ts";
+import fs from 'node:fs';
+import { DEFAULTS, EFFORTS } from './defaults.ts';
+import { parseScalar, stripComment } from './parse.ts';
+import type { Config } from './types.ts';
 
 /**
  * Reads the factory's config.yml (path supplied by the caller) over the defaults.
@@ -9,23 +9,23 @@ import type { Config } from "./types.ts";
  */
 export function loadConfig(configFile: string): Config {
   const cfg = structuredClone(DEFAULTS) as Config;
-  let text = "";
+  let text = '';
   try {
-    text = fs.readFileSync(configFile, "utf8");
+    text = fs.readFileSync(configFile, 'utf8');
   } catch {
     return cfg;
   }
   const sections = cfg as unknown as Record<string, Record<string, unknown>>;
   let section: string | null = null;
-  for (const raw of text.split("\n")) {
-    const line = stripComment(raw).replace(/\s+$/, "");
+  for (const raw of text.split('\n')) {
+    const line = stripComment(raw).replace(/\s+$/, '');
     if (!line.trim()) continue;
     const m = line.match(/^(\s*)([A-Za-z0-9_]+):\s*(.*)$/);
     if (!m) continue;
     const indent = m[1] as string;
     const key = m[2] as string;
     const value = m[3] as string;
-    if (indent.length === 0 && value === "") {
+    if (indent.length === 0 && value === '') {
       section = key;
       sections[section] ??= {};
       continue;
@@ -34,14 +34,14 @@ export function loadConfig(configFile: string): Config {
   }
   cfg.warnings = [];
   for (const [sec, key] of [
-    ["workers", "effort"],
-    ["reviewer", "effort"],
-    ["planner", "effort"],
+    ['workers', 'effort'],
+    ['reviewer', 'effort'],
+    ['planner', 'effort'],
   ] as const) {
     const target = cfg[sec] as { effort: string | null };
     const v = target[key];
     if (v != null && !(EFFORTS as readonly string[]).includes(String(v))) {
-      cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
+      cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(', ')}; ignoring it`);
       target[key] = null;
     }
   }

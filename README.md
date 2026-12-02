@@ -18,12 +18,13 @@ The plugin gives you:
 | | |
 |---|---|
 | `/sf:project:plan <concept or id>` | Expand a concept into a draft project plan, after a short interview. |
-| `/sf:task:add <description>` | Add one task to a project or as an ad hoc task. |
+| `/sf:task:add <description>` | Add one task to a project or as an ad hoc task; asks whether a human has to do something first and can add that as a human task. |
 | `/sf:project:new <name> <ID> [priority] [description]` | Create an empty, active project without a plan; the description becomes its Goal. |
 | `/sf:project:approve <id>` | Approve a draft project: the planner writes its tasks, then the project waits paused for your review. |
 | `/sf:project:resume <id>`, `/sf:project:pause <id>` | Let a project's tasks start, or hold them. |
 | `/sf:project:done <id>`, `/sf:project:cancel <id>` | Close a finished project, or cancel one (its tasks must be finished or cancelled first). |
 | `/sf:task:cancel <task>` | Cancel one task. |
+| `/sf:task:done <task>` | Close a human task (`assignee: human`) once you have done the step. |
 | `/sf:task:resolve <task>` | Bring the base branch into a task's branch and PR now; a resolver handles conflicts. Works with any merge mode. |
 | `/sf:dispatcher:start` | Start the dispatcher in the background. |
 | `/sf:dispatcher:pause`, `/sf:dispatcher:resume` | Hold or release new agents; running ones finish. |

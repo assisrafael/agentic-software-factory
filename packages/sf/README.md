@@ -48,7 +48,8 @@ Optional frontmatter fields (set by the dispatcher and agents; you may set `merg
 A step only a person can do (grant a token permission, enable Pages) is a task with `assignee: human` (default `agent`) and, optionally, `check: <shell command>`. The Details say what to do; `repo` is optional and ignored. The dispatcher never starts a scout, builder, reviewer or resolver for it, it takes no agent slot and never holds other tasks by its `touches`. It stays `todo` until closed, and its dependents wait for it like for any task (`project done` refuses while it is open).
 
 - **Check:** each pass, once its dependencies are `done`, the `check:` runs in the factory folder, at most once a minute per task, with a timeout (`human.check_timeout_seconds`, default 20) and a minimal environment (`PATH`, `HOME`, `LANG`, `LC_ALL`, `TZ`, `USER`, `TMPDIR`, `FACTORY_CONTROL`, no other variables, so no tokens). Exit 0 sets `status: done` and logs the first line of output; anything else, a timeout included, leaves it as it is and adds one quiet line to the pass report.
-- **By hand:** `node dist/dispatch.mjs task done <task>` sets `done` and logs `done by the human`. It refuses a task that is not a human task or is already finished.
+- **Attention list:** an open human task whose dependencies are done is waiting for you, so the sidebar and dashboard list it under NEEDS YOU with `/sf:task:done <task>` as the hint (and the `check:` result when it has one).
+- **By hand:** `/sf:task:done <task>` (`node dist/dispatch.mjs task done <task>`) sets `done` and logs `done by the human`. It refuses a task that is not a human task or is already finished.
 - **Metrics:** human tasks are listed (their lead time is the wait for a person) but left out of builder, reviewer and rework figures and the first-pass rate.
 
 ## Statuses
@@ -103,7 +104,7 @@ Commands (`node dist/dispatch.mjs ...`):
 
 To refine an existing project, run `/sf:project:plan <id>`: the interview covers only the change and appends a `## Change <date>: <title>` section, setting `change: draft` in the frontmatter. `project approve <id>` then plans only that change, continues the task numbering, never edits existing tasks, and leaves the project `paused` (running agents are not stopped).
 
-`/sf:task:add <description>` (`commands/task/add.md`) adds a single task, to a project or ad hoc: an adaptive interview (only what is unclear), then it shows the finished task and writes it as `todo` after you confirm.
+`/sf:task:add <description>` (`commands/task/add.md`) adds a single task, to a project or ad hoc: an adaptive interview (only what is unclear, including whether a human has to do something first, in which case it offers a human task the new task depends on), then it shows the finished task and writes it as `todo` after you confirm.
 
 ## The dispatcher
 

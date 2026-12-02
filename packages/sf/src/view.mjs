@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ROOT, CONFIG_FILE, STATE, BEAT, listProjects, listTasks, depRefs, resolveDep, readRecord, isAlive, loadConfig } from './lib.mjs';
+import { ROOT, CONFIG_FILE, STATE, BEAT, listProjects, PRIORITIES, listTasks, depRefs, resolveDep, readRecord, isAlive, loadConfig } from './lib.mjs';
 import { activeHold, hhmm } from './agents/run.mjs';
 
 const STOP = path.join(STATE, 'stop');
@@ -132,7 +132,9 @@ export function buildView(now = Date.now()) {
 
   const n = (s) => rows.filter((r) => r.status === s).length;
   const tally = (rs) => { const c = (s) => rs.filter((r) => r.status === s).length; return { total: rs.length - c('cancelled'), doing: c('doing'), review: c('review'), blocked: c('blocked'), todo: c('todo'), done: c('done'), cancelled: c('cancelled') }; };
-  const projects = listProjects().map((p) => ({ id: clean(p.id), name: clean(p.name), status: clean(p.status), priority: p.priority, planning: planningFor(p.name, now), counts: tally(rows.filter((r) => r.project === p.id)) }));
+  const projects = listProjects().map((p) => ({ id: clean(p.id), name: clean(p.name), status: clean(p.status), priority: p.priority, planning: planningFor(p.name, now), counts: tally(rows.filter((r) => r.project === p.id)) }))
+    // highest priority first (critical, high, medium, low), then by name; the ad hoc row is added last
+    .sort((a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name));
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length) projects.push({ id: '', name: 'ad hoc', status: 'active', priority: '', planning: '', counts: tally(adhoc) });
   const reviewing = rows.filter((r) => r.status === 'review' && r.verdict === 'pending').length;

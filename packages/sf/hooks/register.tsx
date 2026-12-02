@@ -39,6 +39,10 @@ const until = (iso: string, now: number) => {
 }
 const hot = (p: number) => (p >= 90 ? 'red' : p >= 70 ? 'yellow' : 'green')
 
+const PROJECT_ICON: Record<string, { icon: string; color: string }> = {
+  active: { icon: '▸', color: 'cyan' }, paused: { icon: '‖', color: 'yellow' }, draft: { icon: '✎', color: 'gray' },
+  planning: { icon: '⟳', color: 'cyan' }, done: { icon: '✓', color: 'green' }, cancelled: { icon: '✕', color: 'gray' },
+}
 const fit = (t: string, w: number) => (t.length > w ? `${t.slice(0, Math.max(1, w - 1))}…` : t)
 const age = (s: number) =>
   s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m`
@@ -115,7 +119,7 @@ export const register: Register = on => {
     const namew = Math.max(12, Math.min(longest, Math.floor((cols * 2) / 5) - 3))
     const infow = cols - 10 - namew - 1
     const projs = v.projects.filter(p => p.status === 'active' || p.status === 'paused' || p.status === 'draft' || p.status === 'planning' || p.counts.total > p.counts.done)
-    const room = Math.max(3, (e.viewport?.rows ?? 30) - 24 - Math.min(3, v.attention.length) - (projs.length ? projs.length + 2 : 0))
+    const room = Math.max(3, (e.viewport?.rows ?? 30) - 24 - Math.min(3, v.attention.length) - (projs.length ? projs.length + 5 : 0))
     const inProgress = visible.filter(r => r.status === 'doing' || r.status === 'review')
     const upcoming = visible.filter(r => r.status === 'blocked' || r.status === 'todo').slice(0, NEXT)
     const finished = visible.filter(r => r.status === 'done')
@@ -172,21 +176,49 @@ export const register: Register = on => {
 
         {projs.length > 0 && (
           <Box flexDirection="column">
-            <Text dimColor>PROJECTS</Text>
-            {projs.map(p => {
-              const pc = p.counts
-              const tag = p.status === 'active' || p.planning !== '' ? '' : ` ${p.status}`
-              const prio = p.priority && p.priority !== 'medium' ? ` ${p.priority}` : ''
-              const busy = pc.doing + pc.review ? ` · ${pc.doing + pc.review} active` : ''
-              const blk = pc.blocked ? ` · ${pc.blocked} blocked` : ''
-              const plan = p.planning !== '' ? ` · planning tasks · ${p.planning}` : ''
+            {(() => {
+              // A bordered table spanning the pane: status icon + ID | P (priority icon) | progress bar + done/total | STATE (activity;
+              // the status is the icon). The progress bar is dropped when STATE would get too narrow.
+              const idw = Math.max(2, ...projs.map(p => (p.id || p.name).length))
+              const dw = Math.max(4, ...projs.map(p => `${p.counts.done}/${p.counts.total}`.length))
+              const c1 = 2 + idw
+              const fixed = 5 + 8 + c1 + 1 // five vertical bars, the cells' padding, the ID and P cells
+              // the done/total label is drawn inside the bar, centered; below 4 spare cells the bar becomes a plain DONE column
+              let barw = Math.min(12, Math.max(0, cols - fixed - 18))
+              if (barw < dw + 2) barw = 0
+              const c3 = barw || dw
+              const c4 = Math.max(0, cols - fixed - c3)
+              const line = (l: string, m: string, r: string) => <Text dimColor>{l}{'─'.repeat(c1 + 2)}{m}{'─'.repeat(3)}{m}{'─'.repeat(c3 + 2)}{m}{'─'.repeat(c4 + 2)}{r}</Text>
+              const bar = <Text dimColor>│</Text>
               return (
-                <Text>
-                  <Text color={p.status === 'paused' ? 'yellow' : p.status === 'active' ? 'cyan' : 'gray'}>{p.status === 'paused' ? '‖' : '▸'} </Text>
-                  {fit(`${p.id || p.name}${tag}${prio} ${pc.done}/${pc.total}${busy}${blk}${plan}`, cols - 2)}
-                </Text>
+                <Box flexDirection="column">
+                  {line('┌', '┬', '┐')}
+                  <Text dimColor>{`│ ${'ID'.padEnd(c1)} │ P │ ${(barw >= 8 ? 'PROGRESS' : 'DONE').padStart(Math.floor((c3 + (barw >= 8 ? 8 : 4)) / 2)).padEnd(c3)} │ ${'STATE'.padEnd(c4)} │`}</Text>
+                  {line('├', '┼', '┤')}
+                  {projs.map(p => {
+                    const pc = p.counts
+                    const si = PROJECT_ICON[p.status] ?? { icon: '▸', color: 'gray' }
+                    // priority as an icon: critical ▲ red, high ▲ yellow, low ▽ dim, medium blank
+                    const prio = p.priority === 'critical' ? { icon: '▲', color: 'red' } : p.priority === 'high' ? { icon: '▲', color: 'yellow' } : p.priority === 'low' ? { icon: '▽', color: 'gray' } : { icon: ' ', color: 'gray' }
+                    const parts = [
+                      p.planning !== '' ? `planner · ${p.planning}` : p.status === 'planning' ? 'planner queued' : '',
+                      pc.doing + pc.review ? `${pc.doing + pc.review} active` : '',
+                      pc.blocked ? `${pc.blocked} blocked` : '',
+                    ].filter(Boolean)
+                    const filled = pc.total > 0 ? Math.round((pc.done / pc.total) * barw) : 0
+                    const label = `${pc.done}/${pc.total}`
+                    const lpad = Math.floor((barw - label.length) / 2)
+                    const cells = (' '.repeat(lpad) + label).padEnd(barw)
+                    return (
+                      <Text>
+                        {bar} <Text color={si.color}>{si.icon}</Text> {(p.id || p.name).padEnd(idw)} {bar} <Text color={prio.color}>{prio.icon}</Text> {bar} {barw > 0 ? <Text><Text backgroundColor="green" color="black">{cells.slice(0, filled)}</Text><Text backgroundColor="gray" color="white">{cells.slice(filled)}</Text></Text> : label.padStart(dw)} {bar} <Text dimColor>{fit(parts.join(' · '), c4).padEnd(c4)}</Text> {bar}
+                      </Text>
+                    )
+                  })}
+                  {line('└', '┴', '┘')}
+                </Box>
               )
-            })}
+            })()}
             <Text> </Text>
           </Box>
         )}

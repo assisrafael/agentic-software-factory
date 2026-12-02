@@ -1,16 +1,17 @@
 ---
-status: review
+status: done
 repo: /root/workspace/.repos/notes-app
 depends_on: [NOTE-0005]
 touches: [src/lib/storage/tags.ts, src/lib/storage/tags.test.ts, src/lib/storage/notes.ts, src/lib/storage/types.ts, src/lib/storage/notes.test.ts, README.md]
 scouted: true
-updated: 2026-12-02 02:55
+updated: 2026-12-02 03:00
 started: 2026-12-02 02:50
 branch: task/NOTE-0007-tags-repository
 worktree: /root/workspace/.repos/.worktrees/NOTE-0007-tags-repository
 base_sha: 3d1509b28566fd241d61104ca851f043e9a2cd69
 pr: https://github.com/assisrafael/notes-app/pull/13
 review_verdict: approved
+reviewed_sha: 90da2a524c7a3bcd186925c69a9c9830293bd640
 ---
 
 # Tag helpers over notes
@@ -43,3 +44,7 @@ Acceptance criteria are met. The tests cover normalization, add/remove, duplicat
 
 - nit: `src/lib/storage/tags.ts:36` and `:46` — `removeTag` does not skip the write when only the stored tags were un-normalized. It also writes when the tag is present, which is correct. `addTag` normalizes the existing tags on a write, which is fine, but `removeTag` and `listNotesByTag` call `normalizeTag` on every stored tag again. A small helper such as `hasTag(note, normalized)` would remove the repetition.
 - nit: `src/lib/storage/tags.ts:64` — `listNotesByTag` relies on `listNotes()` already sorting newest first. This is true today, but the doc comment is the only record of it; the test covers it.
+- 2026-12-02 03:00 review approved (round 1), waiting for your merge
+- 2026-12-02 03:00 PR https://github.com/assisrafael/notes-app/pull/13 labeled approved and merged into main on GitHub
+- 2026-12-02 03:00 done: PR merged by the dispatcher
+- 2026-12-02 03:00 removed worktree /root/workspace/.repos/.worktrees/NOTE-0007-tags-repository

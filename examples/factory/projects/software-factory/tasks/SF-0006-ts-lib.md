@@ -1,8 +1,13 @@
 ---
-status: todo
+status: doing
 repo: /root/workspace
 depends_on: [SF-0005]
 touches: [packages/sf/src/lib.mjs, packages/sf/src/lib.ts]
+started: 2026-12-02 10:42
+updated: 2026-12-02 10:42
+branch: task/SF-0006-ts-lib
+worktree: /root/.worktrees/SF-0006-ts-lib
+base_sha: 3488844917b264066040b9d74566d5007e68aaea
 ---
 
 # Convert lib.mjs to TypeScript
@@ -16,3 +21,7 @@ Rename and type `lib.mjs` to `lib.ts` and fix the importers' specifiers. Keep ex
 ## Acceptance criteria
 - `pnpm typecheck` strict passes for `lib.ts`; `pnpm test` and `pnpm build` pass; `dist/` committed.
 - `dry-run` of the built dispatcher is unchanged.
+
+## Log
+
+- 2026-12-02 10:42 dispatcher started builder in /root/.worktrees/SF-0006-ts-lib

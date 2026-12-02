@@ -529,6 +529,10 @@ function buildView(now = Date.now()) {
   })).sort(
     (a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name)
   );
+  for (const p of projects) {
+    if (p.status === "active" && p.counts.total > 0 && p.counts.done === p.counts.total)
+      attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
+  }
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length)
     projects.push({

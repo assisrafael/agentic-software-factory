@@ -3,7 +3,7 @@
 # If a key is missing, the default shown here applies.
 
 dispatcher:
-  poll_interval_minutes: 5      # how often the dispatcher scans the task files
+  poll_interval_minutes: 1      # longest the dispatcher sleeps between passes (min 1); it also wakes at once when an agent finishes, so this only bounds how late it notices changes made outside it (a hand edit, a new task file, a merge by hand)
   max_parallel_workers: 3       # max agents running at once, of any kind (builders, reviewers, scouts, resolvers), so the machine is not exhausted; resolvers and reviewers get slots before scouts and builders
   stale_doing_hours: 2          # `doing` with no update and no live builder goes back to `todo`
   paused: false                 # true = dispatcher keeps running but starts no new agents

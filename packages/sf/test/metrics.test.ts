@@ -36,6 +36,8 @@ const events = [
   ev(18, 'conflict', 'P-0002-reworked'),
   ev(40, 'done', 'P-0002-reworked', { commits: 1, files: 1, added: 5, removed: 1 }),
   ev(41, 'status', 'P-0003-open', { to: 'blocked' }),
+  ev(42, 'status', 'p', { from: 'active', to: 'done' }),            // project.md event
+  ev(43, 'status', 'gone-project', { from: 'draft', to: 'active' }),  // project no longer on disk
 ];
 fs.writeFileSync(path.join(control, '.dispatcher', 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n');
 
@@ -86,4 +88,10 @@ test('render and renderTsv', () => {
   const tsv = renderTsv(data).trim().split('\n');
   assert.equal(tsv.length, 3);
   assert.deepEqual(tsv[0]!.split('\t').slice(0, 2), ['P-0001-clean', 'done']);
+});
+
+test('project status events are not listed as tasks', () => {
+  const { rows } = compute();
+  assert.deepEqual(rows.map((r) => r.task), ['P-0001-clean', 'P-0002-reworked', 'P-0003-open']);
+  assert.ok(!render(compute()).includes('removed'));
 });

@@ -316,3 +316,8 @@ export function migrateState() {
   const old = path.join(STATE, 'workers'); const now = path.join(STATE, 'builders');
   try { if (fs.existsSync(old) && !fs.existsSync(now)) fs.renameSync(old, now); } catch { /* ignore */ }
 }
+
+// True when any recorded agent (of any kind) has a dead process: its stage is over and the next
+// one can start, so the dispatcher's sleep ends early instead of waiting for the next poll.
+// Records are removed once collected, so this is false again after the pass that handled them.
+export const agentsReady = () => AGENT_KINDS.some((k) => listRecords(k).some((n) => { const r = readRecord(k, n); return r && !isAlive(r.pid); }));

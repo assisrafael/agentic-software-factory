@@ -1,8 +1,13 @@
 ---
-status: todo
+status: blocked
 repo: /root/workspace/.repos/notes-app
 depends_on: [NAPD-0001]
 touches: [.github/workflows/deploy.yml]
+started: 2026-12-02 09:27
+updated: 2026-12-02 09:40
+branch: task/NAPD-0003-pages-deploy-workflow
+worktree: /root/workspace/.repos/.worktrees/NAPD-0003-pages-deploy-workflow
+base_sha: e215ee1da12e638a866bca0796a42aedf549b772
 ---
 
 # GitHub Actions workflow that gates and deploys to Pages
@@ -23,3 +28,10 @@ Every push to `main` runs typecheck, lint and tests, builds for `/notes-app/`, a
 - The deploy job cannot run unless typecheck, lint, tests and build succeeded.
 - The base path is set only in the workflow's build step, not in `package.json` scripts or defaults.
 - `npm run lint` and `npm run format:check` still pass with the new file.
+
+## Log
+
+- 2026-12-02 09:27 dispatcher started builder in /root/workspace/.repos/.worktrees/NAPD-0003-pages-deploy-workflow
+- 2026-12-02 09:38 assumption: Node 22 LTS with npm cache; actions checkout@v4, setup-node@v4, configure-pages@v5, upload-pages-artifact@v3, deploy-pages@v4
+- 2026-12-02 09:39 workflow committed on branch (checks pass: lint, format:check, typecheck, tests; YAML parses; actionlint unavailable)
+- 2026-12-02 09:40 blocked: push rejected, the GitHub token lacks the `workflow` scope needed to create/update `.github/workflows/*`. Needs a token with `workflow` scope (or a human pushing the branch), then open the PR and set status review.

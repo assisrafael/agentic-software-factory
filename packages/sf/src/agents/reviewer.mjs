@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   ROOT, CONTROL, CONFIG_FILE, ts, listTasks, runnable, setFields, appendLog, git, gitOk, isAlive,
-  readRecord, removeRecord, listRecords, event,
+  readRecord, removeRecord, listRecords, event, setApprovedLabel,
 } from '../lib.mjs';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm, classifyRun, retryable, retriesLeft, breakerFailure } from './run.mjs';
 
@@ -92,8 +92,14 @@ export function collectReviews(cfg, say, act) {
     const round = num(t.fm.rework_round);
     if (!timedOut && verdict === 'approved') {
       say(`${name}: review approved`);
-      act(() => { setFields(t.file, { reviewed_sha: rec.sha, updated: ts() }); appendLog(t.file, `review approved (round ${round + 1}), waiting for your merge`); });
+      act(() => {
+        setFields(t.file, { reviewed_sha: rec.sha, updated: ts() });
+        appendLog(t.file, `review approved (round ${round + 1}), waiting for your merge`);
+        // the reviewer marks the PR approved, whoever merges it later
+        if (t.fm.pr && t.fm.repo) { const err = setApprovedLabel(t.fm.repo, t.fm.pr, cfg.merge.pr_label, true); appendLog(t.file, err ? `could not label PR ${t.fm.pr} ${cfg.merge.pr_label}: ${err}` : `PR ${t.fm.pr} labeled ${cfg.merge.pr_label}`); }
+      });
     } else if (!timedOut && verdict === 'changes_requested') {
+      if (t.fm.pr && t.fm.repo) act(() => { const err = setApprovedLabel(t.fm.repo, t.fm.pr, cfg.merge.pr_label, false); if (err) appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`); });
       if (round >= cfg.reviewer.max_rework_rounds) {
         say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
         act(() => { setFields(t.file, { status: 'blocked', reviewed_sha: rec.sha, updated: ts() }); appendLog(t.file, `review still requests changes after ${round} rework round(s); see ## Review, needs a human`); });

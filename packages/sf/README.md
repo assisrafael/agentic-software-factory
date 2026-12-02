@@ -121,7 +121,7 @@ State lives in `.dispatcher/` (lock file, one record per builder, builder logs i
 
 ## The reviewer
 
-The dispatcher also runs the review stage (`src/agents/reviewer.mjs`), controlled by the `reviewer:` section of `config.yml`. A task in `review` whose branch tip differs from `reviewed_sha` gets a **read-only reviewer** (a headless `claude -p` started in the task's worktree), up to `reviewer.max_parallel_reviewers` at a time. It checks the branch against:
+The dispatcher also runs the review stage (`src/agents/reviewer.mjs`), controlled by the `reviewer:` section of `config.yml`. A task in `review` whose branch tip differs from `reviewed_sha` gets a **read-only reviewer** (a headless `claude -p` started in the task's worktree), up to `reviewer.max_parallel_reviewers` at a time. It checks the branch against: When a task has a pull request, the reviewer's approval puts the `merge.pr_label` label (default `approved`) on the PR, and sending the task back for rework takes it off, so the label always marks an approved tip whoever merges it (`manual` mode included).
 
 1. the task's Goal, Details and acceptance criteria,
 2. the repo's tests, typecheck and lint (`reviewer.run_checks`),

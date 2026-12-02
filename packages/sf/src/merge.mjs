@@ -10,26 +10,25 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { startResolver } from './agents/resolver.mjs';
-import { ts, listTasks, runnable, setFields, appendLog, git, gitOk, baseBranch, syncBaseFromRemote, isAlive, readRecord, finish, event } from './lib.mjs';
+import { ts, listTasks, runnable, setFields, appendLog, git, gitOk, baseBranch, syncBaseFromRemote, isAlive, readRecord, finish, event, setApprovedLabel } from './lib.mjs';
 
 const num = (v) => Number(v) || 0;
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const names = (out) => out.split('\n').filter(Boolean);
 const live = (kind, name) => { const r = readRecord(kind, name); return !!r && isAlive(r.pid); };
 
-// Land a task that has a pull request: push the reviewed tip, label the PR (the label is the
-// "approved" mark the repository can require), merge it on GitHub, then bring the local base up to date.
+// Land a task that has a pull request: push the reviewed tip, make sure the PR carries the approved label (the reviewer
+// puts it there; a repository can require it), merge it on GitHub, then bring the local base up to date.
 function landPr(t, cfg, repo, branch, base) {
   const gh = (...a) => execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   const label = cfg.merge.pr_label;
   git(repo, 'push', 'origin', branch);
-  if (label) {
-    try { gh('label', 'create', label, '--color', '0E8A16', '--description', 'Approved by the factory reviewer'); } catch { /* exists already */ }
-    gh('pr', 'edit', String(t.fm.pr), '--add-label', label);
-  }
+  // the reviewer already labeled the PR when it approved; this is a safety net if that failed
+  const labelErr = setApprovedLabel(repo, t.fm.pr, label, true);
+  if (labelErr) throw new Error(`could not label PR ${t.fm.pr} ${label}: ${labelErr}`);
   gh('pr', 'merge', String(t.fm.pr), `--${cfg.merge.pr_method}`);
   const err = syncBaseFromRemote(repo, cfg);
-  const before = `PR ${t.fm.pr} labeled ${label || '(no label)'} and merged into ${base} on GitHub`;
+  const before = `PR ${t.fm.pr} (${label || 'no label'}) merged into ${base} on GitHub`;
   appendLog(t.file, err ? `${before}; the local ${base} could not be updated: ${err}` : before);
   finish(t, cfg, `PR merged by the dispatcher`);
 }
@@ -119,7 +118,7 @@ export function mergeApproved(cfg, say, act, budget) {
       }
       const before = git(repo, 'rev-parse', base);
       try {
-        if (t.fm.pr) { landPr(t, cfg, repo, branch, base); say(`${t.name}: PR labeled and merged -> done`); continue; }
+        if (t.fm.pr) { landPr(t, cfg, repo, branch, base); say(`${t.name}: PR merged -> done`); continue; }
         git(repo, 'merge', '--ff-only', branch);
       } catch (e) {
         const n = num(t.fm.merge_attempts) + 1;

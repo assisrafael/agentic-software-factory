@@ -241,6 +241,20 @@ export function appendLog(file, msg) {
 export function git(repo, ...args) {
   return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
+// Put the "approved" label on a task's pull request, or take it off (`on` false). Used by the reviewer when it
+// approves (or sends the task back) and, as a safety net, by the merge. Returns '' or the error text; it never throws.
+export function setApprovedLabel(repo, pr, label, on = true) {
+  if (!label || !pr) return '';
+  const gh = (...a) => execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  try {
+    if (on) {
+      try { gh('label', 'create', label, '--color', '0E8A16', '--description', 'Approved by the factory reviewer'); } catch { /* exists already */ }
+      gh('pr', 'edit', String(pr), '--add-label', label);
+    } else gh('pr', 'edit', String(pr), '--remove-label', label);
+    return '';
+  } catch (e) { return String(e.stderr || e.message).split('\n')[0]; }
+}
+
 export const gitOk = (repo, ...args) => { try { git(repo, ...args); return true; } catch { return false; } };
 
 // After a PR landed on the remote, bring the local base branch up to date so new worktrees start

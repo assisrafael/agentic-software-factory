@@ -9,6 +9,8 @@ export type ViewRow = {
   /** '' | 'conflicts' | 'resolving': an approved task whose PR GitHub reports as conflicting */
   conflict: string
   merge: string
+  /** effective overlap mode: 'serialize' | 'off' */
+  overlap: string
   unmet: string
   last: string
   info: string // the task's state as one line

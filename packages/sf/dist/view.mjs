@@ -259,6 +259,9 @@ var readRecord = (kind, name) => {
   }
 };
 
+// packages/sf/src/overlap.ts
+var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
+
 // packages/sf/src/agents/run.ts
 import fs4 from "node:fs";
 import path3 from "node:path";
@@ -411,6 +414,8 @@ function buildView(now = Date.now()) {
     else if (st === "todo") info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `rework ${t.fm.rework_round} queued` : "ready";
     else if (st === "done") info = m && m.work > 0 ? `took ${age(m.work / 1e3)}` : "";
     else if (info == null) info = st;
+    const overlap = overlapMode(t, cfg);
+    if (overlap === "off" && (t.fm.overlap != null || t.project?.fm.overlap != null) && st !== "done" && st !== "cancelled") info = info ? `${info} \xB7 overlap off` : "overlap off";
     let conflict = "";
     if (st === "review" && t.fm.review_verdict === "approved") {
       const seen = prStates[t.name];
@@ -428,6 +433,7 @@ function buildView(now = Date.now()) {
       conflict,
       verdict: clean(t.fm.review_verdict ?? ""),
       merge: clean(mergeMode(t, cfg)),
+      overlap,
       unmet,
       last,
       info: clean(info),

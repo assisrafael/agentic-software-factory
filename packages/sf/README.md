@@ -1,6 +1,6 @@
 # Software factory
 
-> **Layout.** This package (`packages/sf/`) is the factory's *definition*: the rules (this README, `CLAUDE.md`), `config.example.yml` (the documented template of the settings), and the dispatcher and its agents (`src/`). It is a Claude Code plugin (`sf`): the commands are in `commands/` and the sidebar mod in `hooks/` and `types/`. The tasks, the settings (`config.yml`) and the dispatcher's runtime state live in a *factory folder*, here the sample factory `examples/factory/` (`tasks/`, `projects/`, `config.yml`, `.dispatcher/`). The product repos the tasks build are cloned in `.repos/`, and builders' worktrees go to `.worktrees/`, both at the workspace root and gitignored. The dispatcher finds the factory folder as `$FACTORY_CONTROL`, else a sibling `factory-control/`, else `examples/factory/` of the monorepo, else this folder. Commands in this README are run from `packages/sf/` (or prefix the path with `packages/sf/` from the root). Wherever this README says `tasks/` or `.dispatcher/`, read `examples/factory/tasks/` and `examples/factory/.dispatcher/`.
+> **Layout.** This package (`packages/sf/`) is the factory's *definition*: the rules (this README, `CLAUDE.md`), `config.example.yml` (the documented template of the settings), and the dispatcher and its agents (`src/`, run from `dist/`). It is a Claude Code plugin (`sf`): the commands are in `commands/` and the sidebar mod in `hooks/` and `types/`. The tasks, the settings (`config.yml`) and the dispatcher's runtime state live in a *factory folder*, here the sample factory `examples/factory/` (`tasks/`, `projects/`, `config.yml`, `.dispatcher/`). The product repos the tasks build are cloned in `.repos/`, and builders' worktrees go to `.worktrees/`, both at the workspace root and gitignored. The dispatcher finds the factory folder as `$FACTORY_CONTROL`, else a sibling `factory-control/`, else `examples/factory/` of the monorepo, else this folder. Commands in this README are run from `packages/sf/` (or prefix the path with `packages/sf/` from the root). Wherever this README says `tasks/` or `.dispatcher/`, read `examples/factory/tasks/` and `examples/factory/.dispatcher/`.
 
 A pool of tasks written in markdown and implemented by background agents. This folder is self-contained: every rule lives here, and nothing depends on external agent memory or plugins.
 
@@ -8,8 +8,9 @@ A pool of tasks written in markdown and implemented by background agents. This f
 
 - `projects/<name>/` holds a project: `project.md` and `tasks/`, one `.md` file per task (see "Projects" below). `tasks/` directly in the control folder holds **ad hoc tasks**, too small for a project. No task may live anywhere else.
 - `README.md` (this file) holds the conventions and the factory folder's `config.yml` holds the settings (copy `config.example.yml` there to start; without it the defaults apply). Agents must follow both.
-- `src/` holds the dispatcher: `dispatch.ts` (CLI, lock, loop), `pass.ts` (one scheduling pass), `merge.ts`, `projects.ts`, `overlap.ts`, `metrics.ts`, `lib.ts` (config, task files, git, events) and `agents/` (`builder`, `reviewer`, `scout`, `resolver`, `planner`, and `run.ts`, the shared `claude -p` runner). `.dispatcher/` holds its runtime state and agent logs.
-- The sidebar mod (`hooks/register.tsx`, command `dispatcher-status`) ships inside the `sf` plugin, since it is useless without it. It only loads where the machine's policy allows plugin hooks; in claude-box it does not (`allowManagedHooksOnly`), so use `src/watch.mjs` there. The mod's data and actions come from the same `src/view.mjs` the dashboard uses, so both show the same thing.
+- `dist/` holds what runs (one bundled entry point per command, built by `build.mjs`) and **is committed**, so commands, the sidebar mod and the dispatcher always run `dist/*.mjs`, never the sources. `src/` holds the TypeScript source; rebuild after changing it. In `src/`: `dispatch.ts` (CLI, lock, loop), `pass.ts` (one scheduling pass), `merge.ts`, `projects.ts`, `overlap.ts`, `metrics.ts`, `lib.ts` (config, task files, git, events) and `agents/` (`builder`, `reviewer`, `scout`, `resolver`, `planner`, and `run.ts`, the shared `claude -p` runner). `.dispatcher/` holds its runtime state and agent logs.
+- The sidebar mod (`hooks/register.tsx`, command `dispatcher-status`) ships inside the `sf` plugin, since it is useless without it. It only loads where the machine's policy allows plugin hooks; in claude-box it does not (`allowManagedHooksOnly`), so use `dist/watch.mjs` there. The mod's data and actions come from the same `dist/view.mjs` the dashboard uses, so both show the same thing.
+- Code style is enforced by oxlint and oxfmt (`.oxlintrc.json` and `.oxfmtrc.json` at the repo root, covering `packages/*/src`, `packages/*/test`, `packages/sf/hooks` and `build.mjs`). From the repo root: `pnpm lint` checks for likely bugs, `pnpm format:check` lists files whose formatting differs (it fails with a diff showing what to change), and `pnpm format` rewrites them. Run all three checks plus `pnpm typecheck`, `pnpm test` and `pnpm build:check` before a PR.
 - Every `.md` file in a project's `tasks/` folder, or in the top-level `tasks/`, is a task.
 
 ## Task file format
@@ -21,6 +22,8 @@ repo: /path/to/repo     # optional: omit for research/writing tasks
 depends_on: []          # task filenames (without .md) that must be done first
 touches: []             # optional: files, dirs/ or globs the task will edit; overlapping tasks run one at a time
 overlap: serialize      # optional: serialize | off, overrides scheduler.overlap for this task (see "The dispatcher", step 4)
+assignee: agent         # optional: agent (default) | human, see "Human tasks"
+check: ./probe.sh       # optional, human tasks only: a shell command, exit 0 completes the task
 ---
 
 # Short title
@@ -39,6 +42,14 @@ Context, constraints, acceptance criteria.
 ```
 
 Optional frontmatter fields (set by the dispatcher and agents; you may set `merge: manual` or `merge: auto` to override `merge.mode` for one task; the same field in `project.md` does it for a project; `overlap: serialize|off` works the same way for the overlap rules): `branch`, `pr`, `worktree`, `base_sha`, `started`, `updated`, and for reviews `review_verdict` (`pending`, `approved`, `changes_requested`, `sent_back`, `failed`), `reviewed_sha` (the branch tip that was last reviewed) and `rework_round` (review rework), `conflict_round` (merge conflicts), `rework_reason`, `feedback_at` and `merge_attempts`.
+
+## Human tasks
+
+A step only a person can do (grant a token permission, enable Pages) is a task with `assignee: human` (default `agent`) and, optionally, `check: <shell command>`. The Details say what to do; `repo` is optional and ignored. The dispatcher never starts a scout, builder, reviewer or resolver for it, it takes no agent slot and never holds other tasks by its `touches`. It stays `todo` until closed, and its dependents wait for it like for any task (`project done` refuses while it is open).
+
+- **Check:** each pass, once its dependencies are `done`, the `check:` runs in the factory folder, at most once a minute per task, with a timeout (`human.check_timeout_seconds`, default 20) and a minimal environment (`PATH`, `HOME`, `LANG`, `LC_ALL`, `TZ`, `USER`, `TMPDIR`, `FACTORY_CONTROL`, no other variables, so no tokens). Exit 0 sets `status: done` and logs the first line of output; anything else, a timeout included, leaves it as it is and adds one quiet line to the pass report.
+- **By hand:** `node dist/dispatch.mjs task done <task>` sets `done` and logs `done by the human`. It refuses a task that is not a human task or is already finished.
+- **Metrics:** human tasks are listed (their lead time is the wait for a person) but left out of builder, reviewer and rework figures and the first-pass rate.
 
 ## Statuses
 
@@ -68,7 +79,7 @@ projects/todo-app-poc/            # folder = the project's name, lowercase kebab
 - **priority:** `low | medium | high | critical`. Higher is picked first; equal priority goes to the oldest task. An ad hoc task may set its own `priority:` (default `medium`).
 - **depends_on** takes a task's full name or its id alone (`TODO-0001`), also across projects. A task whose dependency is `cancelled` becomes `blocked` (`blocked_dep:` names it) and returns to `todo` by itself once its `depends_on` no longer names that task.
 
-Commands (`node src/dispatch.ts ...`):
+Commands (`node dist/dispatch.mjs ...`):
 
 | Command | Effect |
 |---|---|
@@ -96,17 +107,17 @@ To refine an existing project, run `/sf:project:plan <id>`: the interview covers
 
 ## The dispatcher
 
-The dispatcher is a plain Node script, `src/dispatch.ts` (no dependencies, no LLM in the scheduling). Start it with `/sf:dispatcher:start`, or directly:
+The dispatcher is a plain Node script, `dist/dispatch.mjs` (built from `src/dispatch.ts`; no dependencies, no LLM in the scheduling). Start it with `/sf:dispatcher:start`, or directly:
 
 ```
-node src/dispatch.ts run       # loop until nothing is todo/doing/review
-node src/dispatch.ts once      # a single pass
-node src/dispatch.ts dry-run   # report what a pass would do, change nothing
-node src/dispatch.ts status    # dispatcher and task overview
-node src/dispatch.ts resolve <task>   # merge the base into a task's branch now; a resolver handles conflicts
-node src/dispatch.ts stop      # stop the dispatcher (running builders keep going)
+node dist/dispatch.mjs run       # loop until nothing is todo/doing/review
+node dist/dispatch.mjs once      # a single pass
+node dist/dispatch.mjs dry-run   # report what a pass would do, change nothing
+node dist/dispatch.mjs status    # dispatcher and task overview
+node dist/dispatch.mjs resolve <task>   # merge the base into a task's branch now; a resolver handles conflicts
+node dist/dispatch.mjs stop      # stop the dispatcher (running builders keep going)
 node dist/metrics.mjs            # metrics report (see "Metrics")
-node src/watch.mjs [seconds]      # live dashboard for a terminal sidebar (see "Dashboard")
+node dist/watch.mjs [seconds]      # live dashboard for a terminal sidebar (see "Dashboard")
 ```
 
 Each pass re-reads `config.yml` and then:
@@ -117,7 +128,7 @@ Each pass re-reads `config.yml` and then:
 4. **Eligibility:** a task is eligible if `status: todo` and every `depends_on` task is `done`. Eligible tasks start in filename order, while agent slots are free. `dispatcher.max_parallel_workers` limits all running agents of every kind (builders, reviewers, scouts, resolvers) so the machine is not exhausted; when slots are scarce, resolvers and reviewers go first, then scouts, then builders. With `scheduler.overlap: serialize` (the default), a task is also **held** while it would edit files an in-flight task (`doing` or `review`, not yet merged) is editing, because that is what causes merge conflicts. A task's footprint is its optional `touches` frontmatter (file paths, directories ending in `/`, or globs such as `src/**/*.tsx`) plus the files its branch and worktree have changed so far. Declare `touches` on tasks that share files. For an eligible task that declares none, a **scout** (`src/agents/scout.ts`, `scheduler.scout: true`) runs first: a short read-only `claude -p` in the repo that answers with a JSON array of the files it expects the task to edit. The dispatcher writes it to `touches` and sets `scouted: true` (it never re-scouts, so edit `touches` by hand to correct a guess). A scout that fails or times out (`scheduler.scout_minutes`) leaves the task without a footprint, so it is never held. A scout adds about a minute before the task starts. The log says `held, overlaps <task> (<file>)`. **Overriding it:** `overlap: off` in a task's frontmatter or in `project.md` switches serialization off for that task or project (the task's value wins over its project's, the project's over `scheduler.overlap`; any value other than `off` serializes). An `off` task is never held because of another task's files, its own footprint never holds another task, and it gets no scout; dependencies and agent slots still apply, and a `serialize` task keeps today's behaviour toward every other `serialize` task. Use it for a repo-wide change such as a formatting pass, which would otherwise wait for everything or block everything. The price: its PR can conflict with the others, and the conflict pass (see "Merging") resolves that. The sidebar and `status` show `overlap off` next to such a task. With `dispatcher.paused: true` nothing starts.
 5. **Start:** for a task with `repo:` the dispatcher creates the worktree and branch, sets `status: doing`, then starts a headless `claude -p` builder in the worktree. Then it sleeps up to `dispatcher.poll_interval_minutes` (default 1, minimum 1). The sleep is event-driven (`src/wake.ts`): it ends in milliseconds on the stop file, a `config.yml` edit, a change in an agent record folder (`fs.watch`, debounced) or the exit of an agent the dispatcher started itself. A 15-second safety-net step stays: it writes the heartbeat and checks the pids of orphaned agents (started by a previous dispatcher) and, where `fs.watch` does not deliver events (bind mounts, another container's stop request), still notices everything within 15 seconds. The poll interval only bounds how late it notices changes made outside the dispatcher: a human edit, a new task file, a merge by hand.
 
-**From the host, without Claude Code:** the dispatcher is a plain Node script, so it can run straight in a box: `./claude-box bg ~/ai-workspace/software-factory-poc/factory-definition node src/dispatch.ts run` (claude-box README, "Usage"). Give that folder's profile enough VM size for the agents it starts (`memory: 8G`, `cpus: 4`, since every agent is a Claude Code process). `status` and `stop` work from any session: pids are per container, so a dispatcher in another container is found by its heartbeat (`.dispatcher/heartbeat`, fresh within 90 s), and `stop` writes `.dispatcher/stop`, which the loop honors within 15 s. Agents run inside the dispatcher's container: if that container exits they die with it, and their tasks return to `todo` after `dispatcher.stale_doing_hours`.
+**From the host, without Claude Code:** the dispatcher is a plain Node script, so it can run straight in a box: `./claude-box bg ~/ai-workspace/software-factory-poc/factory-definition node dist/dispatch.mjs run` (claude-box README, "Usage"). Give that folder's profile enough VM size for the agents it starts (`memory: 8G`, `cpus: 4`, since every agent is a Claude Code process). `status` and `stop` work from any session: pids are per container, so a dispatcher in another container is found by its heartbeat (`.dispatcher/heartbeat`, fresh within 90 s), and `stop` writes `.dispatcher/stop`, which the loop honors within 15 s. Agents run inside the dispatcher's container: if that container exits they die with it, and their tasks return to `todo` after `dispatcher.stale_doing_hours`.
 
 State lives in `.dispatcher/` (lock file, one record per builder, builder logs in `.dispatcher/logs/<task>.log`). The lock prevents two dispatchers from running at once: it is created atomically, so of several simultaneous starts exactly one wins and the rest exit with `dispatcher already running`. A lock left by a dead dispatcher is taken over.
 
@@ -173,7 +184,7 @@ Per task: lead time (eligible to done), queue wait, builder and reviewer time, r
 
 ## Dashboard
 
-`node src/watch.mjs [seconds] [--ascii] [--no-color] [--line]` is a live dashboard for a terminal split, and it can control the dispatcher. It is plain Node, and the data and actions live in `src/view.mjs` (`node src/view.mjs json|pause|resume|start|stop`), which the Claude Code mod uses too. It reads files: the task files, `.dispatcher/` and `config.yml`. Keys: `q` quit, `r` refresh, `d` show or hide finished tasks, `a` toggle ASCII, `p` pause or resume the dispatcher (sets `dispatcher.paused` in `config.yml`; running agents finish, no new ones start, and the dispatcher applies a config change right away), `x` stop it (press twice; writes `.dispatcher/stop`), `s` start it. `s` starts the dispatcher inside the container the dashboard runs in, so quitting the dashboard stops it too (it asks for a second `q`); to keep it running, start it with `claude-box bg` instead. It shows:
+`node dist/watch.mjs [seconds] [--ascii] [--no-color] [--line]` is a live dashboard for a terminal split, and it can control the dispatcher. It is plain Node, and the data and actions live in `view` (TypeScript source, built to `dist/view.mjs`; `node dist/view.mjs json|pause|resume|start|stop`, plus the read-only `task <name or id prefix>` and `project <id or name>`, which print one task file or `project.md` as JSON for the sidebar overlay), which the Claude Code mod uses too. It reads files: the task files, `.dispatcher/` and `config.yml`. Keys: `q` quit, `r` refresh, `d` show or hide finished tasks, `a` toggle ASCII, `p` pause or resume the dispatcher (sets `dispatcher.paused` in `config.yml`; running agents finish, no new ones start, and the dispatcher applies a config change right away), `x` stop it (press twice; writes `.dispatcher/stop`), `s` start it. `s` starts the dispatcher inside the container the dashboard runs in, so quitting the dashboard stops it too (it asks for a second `q`); to keep it running, start it with `claude-box bg` instead. It shows:
 
 - the dispatcher state (running, paused or stopped, heartbeat age), the builders and reviewers running, and the agent limit (`max agents`);
 - a progress bar of the pool and the counts;
@@ -184,7 +195,7 @@ Per task: lead time (eligible to done), queue wait, builder and reviewer time, r
 
 `--ascii` (or `WATCH_ASCII=1`) uses plain ASCII icons and bar. `--no-color` (or `NO_COLOR=1`) drops all colors and styles and gives each stage its own bar character. `--line` prints one line and exits, for a tmux status bar: `set -g status-right '#(node /path/to/watch.mjs --line)'` gives `software factory up 2/15 · 1 working · 2 review · ! 3 need you`.
 
-Everything it reads comes from files that agents write, so it strips control characters before printing. `p`, `x` and `s` write files and start a process, so run it inside the box (`./claude-box ~/ai-workspace/software-factory-poc/factory-definition node src/watch.mjs`), where that is harmless. Do not run a copy from `~/ai-workspace` on the host without reading it first: the box can edit this file. See the claude-box README on why the host should not execute code from `~/ai-workspace`; copy a reviewed version outside it instead.
+Everything it reads comes from files that agents write, so it strips control characters before printing. `p`, `x` and `s` write files and start a process, so run it inside the box (`./claude-box ~/ai-workspace/software-factory-poc/factory-definition node dist/watch.mjs`), where that is harmless. Do not run a copy from `~/ai-workspace` on the host without reading it first: the box can edit this file. See the claude-box README on why the host should not execute code from `~/ai-workspace`; copy a reviewed version outside it instead.
 
 ## Self-healing
 

@@ -18,10 +18,22 @@ task('P-0001-clean', 'done');
 task('P-0002-reworked', 'done');
 task('P-0003-open', 'doing');
 
-const u = (i: number, o: number, turns: number) => ({ in: i, cache_read: 10, cache_create: 5, out: o, turns, models: ['m'] });
+const u = (i: number, o: number, turns: number) => ({
+  in: i,
+  cache_read: 10,
+  cache_create: 5,
+  out: o,
+  turns,
+  models: ['m'],
+});
 const T = Date.parse('2026-01-01T00:00:00Z');
-const ev = (min: number, type: string, task: string, data: object = {}) =>
-  ({ t: T + min * 60000, at: new Date(T + min * 60000).toISOString(), type, task, ...data });
+const ev = (min: number, type: string, task: string, data: object = {}) => ({
+  t: T + min * 60000,
+  at: new Date(T + min * 60000).toISOString(),
+  type,
+  task,
+  ...data,
+});
 const events = [
   ev(0, 'eligible', 'P-0001-clean'),
   ev(1, 'builder_started', 'P-0001-clean'),
@@ -30,16 +42,19 @@ const events = [
   ev(20, 'done', 'P-0001-clean', { commits: 2, files: 3, added: 30, removed: 4 }),
   ev(0, 'eligible', 'P-0002-reworked'),
   ev(5, 'builder_started', 'P-0002-reworked'),
-  ev(15, 'worker_finished', 'P-0002-reworked', { wall_ms: 300000, usage: u(100, 10, 3) }),   // legacy event name
+  ev(15, 'worker_finished', 'P-0002-reworked', { wall_ms: 300000, usage: u(100, 10, 3) }), // legacy event name
   ev(16, 'sent_back', 'P-0002-reworked', { reason: 'review' }),
   ev(17, 'sent_back', 'P-0002-reworked', { reason: 'conflict' }),
   ev(18, 'conflict', 'P-0002-reworked'),
   ev(40, 'done', 'P-0002-reworked', { commits: 1, files: 1, added: 5, removed: 1 }),
   ev(41, 'status', 'P-0003-open', { to: 'blocked' }),
-  ev(42, 'status', 'p', { from: 'active', to: 'done' }),            // project.md event
-  ev(43, 'status', 'gone-project', { from: 'draft', to: 'active' }),  // project no longer on disk
+  ev(42, 'status', 'p', { from: 'active', to: 'done' }), // project.md event
+  ev(43, 'status', 'gone-project', { from: 'draft', to: 'active' }), // project no longer on disk
 ];
-fs.writeFileSync(path.join(control, '.dispatcher', 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n');
+fs.writeFileSync(
+  path.join(control, '.dispatcher', 'events.jsonl'),
+  events.map((e) => JSON.stringify(e)).join('\n') + '\n',
+);
 
 const { compute, render, renderTsv } = await import('../src/metrics.ts');
 
@@ -55,8 +70,8 @@ test('compute aggregates lead time, rework, conflicts and tokens per task', () =
   assert.deepEqual(a.builder, { in: 115, out: 50, turns: 7 });
   assert.deepEqual([a.commits, a.files, a.added, a.removed], [2, 3, 30, 4]);
   const b = by['P-0002-reworked']!;
-  assert.equal(b.rework, 1);                 // sent_back for a conflict is not review rework
-  assert.equal(b.conflicts, 2);              // conflict event + sent_back(conflict)
+  assert.equal(b.rework, 1); // sent_back for a conflict is not review rework
+  assert.equal(b.conflicts, 2); // conflict event + sent_back(conflict)
   assert.equal(b.builder_runs, 1);
   assert.equal(b.lead_ms, 40 * 60000);
   const c = by['P-0003-open']!;
@@ -92,6 +107,9 @@ test('render and renderTsv', () => {
 
 test('project status events are not listed as tasks', () => {
   const { rows } = compute();
-  assert.deepEqual(rows.map((r) => r.task), ['P-0001-clean', 'P-0002-reworked', 'P-0003-open']);
+  assert.deepEqual(
+    rows.map((r) => r.task),
+    ['P-0001-clean', 'P-0002-reworked', 'P-0003-open'],
+  );
   assert.ok(!render(compute()).includes('removed'));
 });

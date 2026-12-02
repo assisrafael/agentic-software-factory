@@ -31,6 +31,7 @@ Convert both; use core for task, project and config access. The type check is no
 - 2026-12-02 11:34 dispatcher started builder in /root/.worktrees/SF-0012-ts-view-watch
 - 2026-12-02 11:35 builder hit the usage limit (You've hit your 5-hour limit · resets 3:10pm (UTC)); back to todo, new agents wait until 15:11 UTC
 - 2026-12-02 15:11 dispatcher started builder in /root/.worktrees/SF-0012-ts-view-watch
+- 2026-12-02 merge resolver: resolved packages/sf/src/view.ts and watch.ts by keeping the TS typed versions and adding main's agentsLine/liveAgentCounts (typed); rebuilt dist; typecheck and tests pass
 - 2026-12-02 15:40 builder: view/watch converted to TS, tests added (fixture buildView, clean), typecheck/test/build pass; PR opened. Assumption: docs now reference .ts sources.
 - 2026-12-02 15:11 dispatcher started reviewer for 089f257
 - 2026-12-02 15:12 review approved (round 1), waiting for your merge
@@ -42,6 +43,7 @@ Convert both; use core for task, project and config access. The type check is no
 - 2026-12-02 15:13 dispatcher started reviewer for f504fd7
 - 2026-12-02 15:13 review approved (round 1), waiting for your merge
 - 2026-12-02 15:14 PR https://github.com/assisrafael/agentic-software-factory/pull/21 labeled approved
+- 2026-12-02 merge resolver: merged main (d9722e2, 6846092); only conflict was this task file's Log, kept both sides' lines
 
 ## Review
 

@@ -23,7 +23,8 @@ fs.writeFileSync(
 echo "$@" >> ${ghLog}
 case "$1 $2" in
   "pr view") echo "$FAKE_VIEW";;
-  "api user") echo factory-account;;
+  "api graphql") echo "$FAKE_GQL";;
+  "repo view") echo o/r;;
   "api repos/{owner}/{repo}/pulls/7/comments") echo "$FAKE_INLINE";;
   "api repos/{owner}/{repo}/pulls/7/reviews") echo "$FAKE_REVIEWS";;
 esac
@@ -33,7 +34,7 @@ exit 0
 );
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
-const { collectFeedback, selectFeedback, resetFeedbackCache } = await import('../src/feedback.ts');
+const { collectFeedback, selectFeedback } = await import('../src/feedback.ts');
 const { listTasks } = await import('../src/lib.ts');
 const { workerPrompt } = await import('../src/agents/builder.ts');
 
@@ -51,7 +52,6 @@ const cfg = (limit = 2) => {
 };
 const reset = (fm = '') => {
   fs.rmSync(ghLog, { force: true });
-  resetFeedbackCache();
   fs.writeFileSync(
     file,
     `---\nstatus: review\nrepo: ${repo}\npr: 7\nreview_verdict: approved\nrework_round: 0\n${fm}---\n\n# t\n\n## Log\n\n## Result\n\n## Review\n\n### Round 1 (x) - approved\n`,
@@ -123,12 +123,11 @@ test('COMMENTED review with inline comments counts, with author, file and line',
   assert.match(text(), /> use a Map here/);
 });
 
-test('empty COMMENTED, approvals, bots, the factory account and old comments are ignored', () => {
+test('empty COMMENTED, approvals, bots and old comments are ignored', () => {
   for (const reviews of [
     [rev('COMMENTED', '')],
     [rev('APPROVED', 'LGTM thanks')],
     [rev('CHANGES_REQUESTED', 'x', { author: { login: 'dependabot[bot]', is_bot: true } })],
-    [rev('CHANGES_REQUESTED', 'x', { author: { login: 'factory-account' } })],
     [rev('CHANGES_REQUESTED', 'old', { submittedAt: OLD })],
   ]) {
     reset();
@@ -137,6 +136,14 @@ test('empty COMMENTED, approvals, bots, the factory account and old comments are
     assert.equal(task().fm.status, 'review');
     assert.equal(task().fm.rework_round, 0);
   }
+});
+
+test('a review from the same account the factory pushes with counts (single-user setups)', () => {
+  reset();
+  set([rev('COMMENTED', 'use oxlint', { author: { login: 'factory-account' } })]);
+  run();
+  assert.equal(task().fm.status, 'todo');
+  assert.equal(task().fm.rework_round, 1);
 });
 
 test('feedback_at overrides the PR creation time; the second pass does not repeat', () => {
@@ -175,4 +182,99 @@ test('at the rework limit the task is blocked', () => {
 test('selectFeedback is pure', () => {
   assert.equal(selectFeedback([], [], CREATED), null);
   assert.equal(selectFeedback([rev('DISMISSED', 'x')], [], CREATED), null);
+});
+
+// ---- replies and resolving threads
+import { execFileSync } from 'node:child_process';
+const git = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' }).trim();
+const calls = () => fs.readFileSync(ghLog, 'utf8').split('\n').filter(Boolean);
+const inline = (
+  id: number,
+  path_: string,
+  line: number,
+  body = 'use a Map here',
+  over: Record<string, unknown> = {},
+) => ({ id, user: human, body, path: path_, line, created_at: NEW, pull_request_review_id: 101, ...over });
+
+test('taking feedback in replies on each thread with the marker and remembers the threads', () => {
+  reset();
+  set([rev('COMMENTED', '')], [inline(555, 'src/a.ts', 12)]);
+  run();
+  const c = calls();
+  assert.ok(
+    c.some((l) =>
+      /api -X POST repos\/\{owner\}\/\{repo\}\/pulls\/7\/comments\/555\/replies -f body=Taken in: rework round 1 is queued/.test(
+        l,
+      ),
+    ),
+  );
+  assert.ok(c.some((l) => l.includes('sf-factory')));
+  assert.deepEqual((task().fm.feedback_threads as unknown[]).map(String), ['555']);
+});
+
+test("the factory's own replies are never read as feedback, even from the same account", () => {
+  reset();
+  set(
+    [rev('COMMENTED', 'Taken in <!-- sf-factory -->')],
+    [inline(556, 'src/a.ts', 12, 'Addressed in abc1234 <!-- sf-factory -->')],
+  );
+  run();
+  assert.equal(task().fm.status, 'review');
+  assert.equal(task().fm.rework_round, 0);
+});
+
+test('an approved reworked tip: fixed threads are answered and resolved, others answered and left open', () => {
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.email=a@b', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x');
+  git('branch', '-f', 'b');
+  const tip = git('rev-parse', 'b');
+  reset(`branch: b\nreviewed_sha: ${tip}\nfeedback_threads: [555, 556, 557]\n`);
+  fs.writeFileSync(
+    file,
+    text().replace('## Result\n', '## Result\n\n- src/a.ts:12 fixed: now a Map\n- src/b.ts:3 not done: out of scope\n'),
+  );
+  process.env.FAKE_VIEW = JSON.stringify({ createdAt: CREATED });
+  process.env.FAKE_REVIEWS = JSON.stringify([[]]);
+  process.env.FAKE_INLINE = JSON.stringify([
+    [inline(555, 'src/a.ts', 12), inline(556, 'src/b.ts', 3), inline(557, 'src/c.ts', 9)],
+  ]);
+  const node = (id: string, n: number) => ({ id, isResolved: false, comments: { nodes: [{ databaseId: n }] } });
+  process.env.FAKE_GQL = JSON.stringify({
+    data: {
+      repository: { pullRequest: { reviewThreads: { nodes: [node('T1', 555), node('T2', 556), node('T3', 557)] } } },
+    },
+  });
+  run();
+  const c = calls();
+  assert.ok(c.some((l) => l.includes('comments/555/replies') && l.includes('Addressed in') && l.includes('now a Map')));
+  assert.ok(
+    c.some((l) => l.includes('comments/556/replies') && l.includes('Not changed') && l.includes('out of scope')),
+  );
+  assert.ok(c.some((l) => l.includes('comments/557/replies') && l.includes('left no note')));
+  const resolves = c.filter((l) => l.includes('resolveReviewThread'));
+  assert.equal(resolves.length, 1);
+  assert.ok(resolves[0]!.includes('t=T1'));
+  assert.deepEqual(task().fm.feedback_threads, []);
+  assert.match(text(), /answered 3 review thread\(s\) on PR 7, resolved 1/);
+  run();
+  assert.equal(calls().filter((l) => l.includes('resolveReviewThread')).length, 1); // done once
+});
+
+test('a reply that fails is logged and does not block', () => {
+  reset();
+  set([rev('COMMENTED', '')], [inline(558, 'src/a.ts', 1)]);
+  const real = process.env.PATH;
+  fs.writeFileSync(
+    path.join(bin, 'gh'),
+    fs
+      .readFileSync(path.join(bin, 'gh'), 'utf8')
+      .replace('case "$1 $2" in', 'case "$1 $2" in\n  "api -X") echo boom >&2; exit 1;;'),
+  );
+  try {
+    run();
+  } finally {
+    process.env.PATH = real;
+  }
+  assert.equal(task().fm.status, 'todo');
+  assert.match(text(), /could not reply on PR 7/);
 });

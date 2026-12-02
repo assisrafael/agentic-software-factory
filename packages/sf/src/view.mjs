@@ -3,6 +3,8 @@
 //
 //   node src/view.mjs json     the view as JSON
 //   node src/view.mjs pause | resume | start | stop      -> { "message": "..." }
+//   node src/view.mjs task <name | id prefix>             one task file, read-only -> DetailView or { "error" }
+//   node src/view.mjs project <id | name>                 one project.md, the same shape
 //
 // Everything read from files is untrusted (agents write into them): control characters
 // are stripped before anything leaves this module.
@@ -11,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ROOT, CONFIG_FILE, STATE, BEAT, listProjects, PRIORITIES, listTasks, depRefs, resolveDep, readRecord, isAlive, loadConfig, liveAgentCounts } from './lib.ts';
+import { ROOT, CONFIG_FILE, STATE, BEAT, listProjects, parseFrontmatter, fmtValue, PRIORITIES, listTasks, depRefs, resolveDep, readRecord, isAlive, loadConfig, liveAgentCounts } from './lib.ts';
 import { overlapMode } from './overlap.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 
@@ -174,6 +176,47 @@ export function buildView(now = Date.now()) {
   };
 }
 
+// ---------------------------------------------------------------- details (read-only)
+
+const MAX_BODY = 200 * 1024;
+// Like clean(), but a body keeps its line breaks and tabs.
+const cleanBody = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').replace(/\r\n?/g, '\n');
+
+function detail(kind, name, title, project, file) {
+  let text; let mtime = 0;
+  try { text = fs.readFileSync(file, 'utf8'); mtime = fs.statSync(file).mtimeMs; } catch { return { error: `cannot read ${kind} "${name}"` }; }
+  const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  const frontmatter = {};
+  for (const [k, v] of Object.entries(m ? parseFrontmatter(`---\n${m[1]}\n---\n`) : {})) frontmatter[clean(k)] = clean(fmtValue(v));
+  let body = cleanBody(m ? text.slice(m[0].length) : text);
+  if (Buffer.byteLength(body) > MAX_BODY) body = `${Buffer.from(body).subarray(0, MAX_BODY).toString('utf8').replace(/\uFFFD$/, '')}\n\n[… cut: the file is larger than ${MAX_BODY / 1024} KB]`;
+  return { kind, name: clean(name), title: clean(title), project: clean(project), frontmatter, body, updated: Math.floor(mtime) };
+}
+
+const plainName = (q) => typeof q === 'string' && q.length > 0 && q.length <= 200 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(q) && !q.includes('..');
+
+// One task by full name or unique prefix (an id such as SF-0042), only among the tasks listTasks knows.
+export function taskDetail(query) {
+  if (!plainName(query)) return { error: `not a task name: "${clean(query)}"` };
+  const tasks = listTasks();
+  const q = query.toLowerCase();
+  let hits = tasks.filter((t) => t.name.toLowerCase() === q);
+  if (!hits.length) hits = tasks.filter((t) => t.name.toLowerCase().startsWith(q));
+  if (!hits.length) return { error: `no task "${query}"` };
+  if (hits.length > 1) return { error: `"${query}" is ambiguous: ${hits.map((t) => t.name).join(', ')}` };
+  const t = hits[0];
+  return detail('task', t.name, t.title, t.project ? t.project.id : '', t.file);
+}
+
+// One project.md by id or folder name.
+export function projectDetail(query) {
+  if (!plainName(query)) return { error: `not a project id or name: "${clean(query)}"` };
+  const q = query.toLowerCase();
+  const p = listProjects().find((x) => x.id.toLowerCase() === q) ?? listProjects().find((x) => x.name.toLowerCase() === q);
+  if (!p) return { error: `no project "${query}"` };
+  return detail('project', p.name, p.title, p.id, p.file);
+}
+
 // ---------------------------------------------------------------- actions (each returns a message)
 
 export function setPaused(paused) {
@@ -211,6 +254,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const cmd = process.argv[2] || 'json';
   const act = { pause: () => setPaused(true), resume: () => setPaused(false), stop: requestStop, start: startDispatcher };
   if (cmd === 'json') console.log(JSON.stringify(buildView()));
+  else if (cmd === 'task') console.log(JSON.stringify(taskDetail(process.argv[3])));
+  else if (cmd === 'project') console.log(JSON.stringify(projectDetail(process.argv[3])));
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
-  else { console.error('usage: view.mjs [json|pause|resume|start|stop]'); process.exit(2); }
+  else { console.error('usage: view.mjs [json|pause|resume|start|stop|task <name>|project <id or name>]'); process.exit(2); }
 }

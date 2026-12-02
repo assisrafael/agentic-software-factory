@@ -186,12 +186,13 @@ function parseFrontmatter(text) {
   }
   return fm;
 }
-var FM;
+var FM, fmtValue;
 var init_frontmatter = __esm({
   "packages/core/src/tasks/frontmatter.ts"() {
     "use strict";
     init_parse();
     FM = /^---\n([\s\S]*?)\n---/;
+    fmtValue = (v) => Array.isArray(v) ? `[${v.join(", ")}]` : String(v);
   }
 });
 
@@ -431,9 +432,11 @@ __export(view_exports, {
   buildView: () => buildView,
   fit: () => fit,
   kf: () => kf,
+  projectDetail: () => projectDetail,
   requestStop: () => requestStop,
   setPaused: () => setPaused,
-  startDispatcher: () => startDispatcher
+  startDispatcher: () => startDispatcher,
+  taskDetail: () => taskDetail
 });
 import fs6 from "node:fs";
 import path5 from "node:path";
@@ -610,6 +613,45 @@ function buildView(now = Date.now()) {
     totals: total.turns > 0 ? `total ${total.turns}t \xB7 ${kf(total.in)} in / ${kf(total.out)} out \xB7 ${Math.floor(total.work / 6e4)}m work` : ""
   };
 }
+function detail(kind, name, title, project, file) {
+  let text;
+  let mtime = 0;
+  try {
+    text = fs6.readFileSync(file, "utf8");
+    mtime = fs6.statSync(file).mtimeMs;
+  } catch {
+    return { error: `cannot read ${kind} "${name}"` };
+  }
+  const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  const frontmatter = {};
+  for (const [k, v] of Object.entries(m ? parseFrontmatter(`---
+${m[1]}
+---
+`) : {})) frontmatter[clean(k)] = clean(fmtValue(v));
+  let body = cleanBody(m ? text.slice(m[0].length) : text);
+  if (Buffer.byteLength(body) > MAX_BODY) body = `${Buffer.from(body).subarray(0, MAX_BODY).toString("utf8").replace(/\uFFFD$/, "")}
+
+[\u2026 cut: the file is larger than ${MAX_BODY / 1024} KB]`;
+  return { kind, name: clean(name), title: clean(title), project: clean(project), frontmatter, body, updated: Math.floor(mtime) };
+}
+function taskDetail(query) {
+  if (!plainName(query)) return { error: `not a task name: "${clean(query)}"` };
+  const tasks = listTasks2();
+  const q = query.toLowerCase();
+  let hits = tasks.filter((t2) => t2.name.toLowerCase() === q);
+  if (!hits.length) hits = tasks.filter((t2) => t2.name.toLowerCase().startsWith(q));
+  if (!hits.length) return { error: `no task "${query}"` };
+  if (hits.length > 1) return { error: `"${query}" is ambiguous: ${hits.map((t2) => t2.name).join(", ")}` };
+  const t = hits[0];
+  return detail("task", t.name, t.title, t.project ? t.project.id : "", t.file);
+}
+function projectDetail(query) {
+  if (!plainName(query)) return { error: `not a project id or name: "${clean(query)}"` };
+  const q = query.toLowerCase();
+  const p = listProjects2().find((x) => x.id.toLowerCase() === q) ?? listProjects2().find((x) => x.name.toLowerCase() === q);
+  if (!p) return { error: `no project "${query}"` };
+  return detail("project", p.name, p.title, p.id, p.file);
+}
 function setPaused(paused) {
   const file = CONFIG_FILE;
   const src = readText(file);
@@ -641,7 +683,7 @@ function startDispatcher() {
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }
-var STOP, LOG, clean, short, KIND, agentsLine, age, kf, fit, readText, mergeMode;
+var STOP, LOG, clean, short, KIND, agentsLine, age, kf, fit, readText, mergeMode, MAX_BODY, cleanBody, plainName;
 var init_view = __esm({
   "packages/sf/src/view.mjs"() {
     "use strict";
@@ -669,13 +711,18 @@ var init_view = __esm({
       }
     };
     mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
+    MAX_BODY = 200 * 1024;
+    cleanBody = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").replace(/\r\n?/g, "\n");
+    plainName = (q) => typeof q === "string" && q.length > 0 && q.length <= 200 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(q) && !q.includes("..");
     if (process.argv[1] === fileURLToPath3(import.meta.url)) {
       const cmd = process.argv[2] || "json";
       const act = { pause: () => setPaused(true), resume: () => setPaused(false), stop: requestStop, start: startDispatcher };
       if (cmd === "json") console.log(JSON.stringify(buildView()));
+      else if (cmd === "task") console.log(JSON.stringify(taskDetail(process.argv[3])));
+      else if (cmd === "project") console.log(JSON.stringify(projectDetail(process.argv[3])));
       else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
       else {
-        console.error("usage: view.mjs [json|pause|resume|start|stop]");
+        console.error("usage: view.mjs [json|pause|resume|start|stop|task <name>|project <id or name>]");
         process.exit(2);
       }
     }

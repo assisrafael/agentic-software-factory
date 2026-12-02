@@ -1,0 +1,146 @@
+// Reviewer stage of the dispatcher: starts read-only reviewers for tasks in
+// `review`, and acts on their verdicts (approve, or send the task back for rework).
+
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ROOT, CONTROL, CONFIG_FILE, ts, listTasks, runnable, setFields, appendLog, git, gitOk, isAlive,
+  readRecord, removeRecord, listRecords, event,
+} from '../lib.mjs';
+import { spawnClaude, endRun, readLimit, holdForLimit, hhmm, classifyRun, retryable, retriesLeft, breakerFailure } from './run.mjs';
+
+const KIND = 'reviewers';
+const num = (v) => Number(v) || 0;
+
+function reviewPrompt(task, cfg, tip) {
+  const round = num(task.fm.rework_round) + 1;
+  return [
+    'You are a code reviewer for the software factory task pool.',
+    `Read ${path.join(ROOT, 'README.md')} (the rules) and ${CONFIG_FILE} (the settings) first.`,
+    `The task file is ${task.file}. The implementation is on branch ${task.fm.branch} (tip ${tip}), checked out in the git worktree ${task.fm.worktree}, which is your working directory. The branch started from ${task.fm.base_sha}; review everything in \`git diff ${task.fm.base_sha}..HEAD\`.`,
+    `This is review round ${round}.`,
+    '',
+    'Review against all of these:',
+    '1. Acceptance criteria: does the change meet the Goal, Details and acceptance criteria written in the task file?',
+    cfg.reviewer.run_checks
+      ? '2. Checks: run the repository\'s tests, typecheck and lint (whatever exists, see package.json scripts and the README) and report failures.'
+      : '2. Checks: do not run the repository\'s tests; judge from reading.',
+    '3. Code quality: bugs, error handling at real boundaries, simplicity, consistency with the surrounding code, leftover debug code or dead code.',
+    '4. Scope: changes unrelated to the task, or edits to areas that belong to other tasks.',
+    '',
+    'Rules:',
+    '- Read-only. Do not modify tracked files, do not commit, stash, reset, checkout or merge, and do not create or remove worktrees or branches. Running checks is fine; remove any untracked files your checks created that are not gitignored, so `git status` is as you found it.',
+    `- In the task file you may edit only: the \`## Review\` section (create it at the end of the file if missing) and the frontmatter fields \`review_verdict\` and \`updated\`. Do not touch \`status\`, and do not edit other task files.`,
+    `- Append one entry to \`## Review\`: a heading \`### Round ${round} (${ts()}) - <verdict>\`, then findings as a list. Give each finding a severity (must-fix or nit), the file and line, what is wrong and why. Quote the failing command output for failed checks.`,
+    '- Set `review_verdict: changes_requested` only if there is at least one must-fix: an unmet acceptance criterion, a failing test or check, a real bug, or out-of-scope changes. Otherwise set `review_verdict: approved` (nits are listed but do not block).',
+    '- Do not use the asf plugin. Do not write memories.',
+  ].join('\n');
+}
+
+function startReviewer(task, cfg) {
+  const { repo, branch, worktree } = task.fm;
+  if (!worktree || !fs.existsSync(worktree)) throw new Error(`worktree missing: ${worktree}`);
+  const tip = git(repo, 'rev-parse', branch);
+  setFields(task.file, { review_verdict: 'pending', updated: ts() });
+  appendLog(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
+  event('review_started', task.name, { round: num(task.fm.rework_round) + 1, sha: tip });
+  spawnClaude({
+    kind: KIND, name: task.name, cwd: worktree, cfg,
+    model: cfg.reviewer.model ?? cfg.workers.model,
+    effort: cfg.reviewer.effort ?? cfg.workers.effort,
+    prompt: reviewPrompt(task, cfg, tip),
+    addDirs: [ROOT, CONTROL, repo],
+    logName: `${task.name}.review.log`,
+    meta: { sha: tip },
+    onError: (e) => {
+      setFields(task.file, { review_verdict: 'failed', reviewed_sha: tip, updated: ts() });
+      appendLog(task.file, `reviewer failed to start: ${e.message}`);
+    },
+  });
+}
+
+// Reviewers that finished (or ran too long): act on their verdict.
+export function collectReviews(cfg, say, act) {
+  const byName = new Map(listTasks().map((t) => [t.name, t]));
+  for (const name of listRecords(KIND)) {
+    const rec = readRecord(KIND, name);
+    const t = byName.get(name);
+    if (!rec || !t) { act(() => removeRecord(KIND, name)); continue; }
+    let timedOut = false;
+    if (isAlive(rec.pid)) {
+      if (Date.now() - rec.started <= cfg.reviewer.max_review_minutes * 60e3) continue;
+      timedOut = true;
+      act(() => { try { process.kill(-rec.pid, 'SIGTERM'); } catch { /* gone */ } });
+    }
+    act(() => endRun(KIND, name, rec, { verdict: String(t.fm.review_verdict ?? ''), timed_out: timedOut }));
+    if (t.fm.status !== 'review') continue; // merged or changed meanwhile: nothing to do
+    const verdict = String(t.fm.review_verdict ?? '');
+    const noVerdict = verdict === '' || verdict === 'pending';   // a reviewer sets `pending` when it starts
+    const limit = !timedOut && noVerdict && rec.out ? readLimit(rec.out) : null;
+    if (limit) {
+      say(`${name}: reviewer hit the usage limit; reviewed again after the reset`);
+      act(() => { const until = holdForLimit(limit); setFields(t.file, { review_verdict: '', updated: ts() }); appendLog(t.file, `reviewer hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`); });
+      continue;
+    }
+    const cls = !timedOut && noVerdict && rec.out ? classifyRun(rec.out) : null;
+    if (cls && retryable(cls) && retriesLeft(cfg, t, 'review_retries')) {
+      const r = (Number(t.fm.review_retries) || 0) + 1;
+      say(`${name}: reviewer ended on a ${cls.kind} failure; reviewed again (retry ${r} of ${cfg.recovery.max_retries})`);
+      act(() => { breakerFailure(cfg, `${cls.kind}: ${cls.message}`); setFields(t.file, { review_retries: r, review_verdict: '', updated: ts() }); appendLog(t.file, `reviewer ended on a ${cls.kind} failure (${cls.message}); reviewed again, retry ${r} of ${cfg.recovery.max_retries}`); });
+      continue;
+    }
+    const round = num(t.fm.rework_round);
+    if (!timedOut && verdict === 'approved') {
+      say(`${name}: review approved`);
+      act(() => { setFields(t.file, { reviewed_sha: rec.sha, updated: ts() }); appendLog(t.file, `review approved (round ${round + 1}), waiting for your merge`); });
+    } else if (!timedOut && verdict === 'changes_requested') {
+      if (round >= cfg.reviewer.max_rework_rounds) {
+        say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
+        act(() => { setFields(t.file, { status: 'blocked', reviewed_sha: rec.sha, updated: ts() }); appendLog(t.file, `review still requests changes after ${round} rework round(s); see ## Review, needs a human`); });
+      } else {
+        say(`${name}: review requested changes -> todo (rework round ${round + 1})`);
+        act(() => {
+          event('sent_back', name, { reason: 'review', round: round + 1 });
+          setFields(t.file, { status: 'todo', review_verdict: 'sent_back', reviewed_sha: rec.sha, rework_round: round + 1, rework_reason: 'review', updated: ts() });
+          appendLog(t.file, `review requested changes, sent back for rework round ${round + 1} of ${cfg.reviewer.max_rework_rounds}`);
+        });
+      }
+    } else {
+      say(`${name}: reviewer ${timedOut ? 'timed out' : 'ended without a verdict'}; leaving in review`);
+      act(() => {
+        setFields(t.file, { review_verdict: 'failed', reviewed_sha: rec.sha, updated: ts() });
+        appendLog(t.file, `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : 'ended without a verdict'} (log: ${rec.log}); not retrying, you decide`);
+      });
+    }
+  }
+}
+
+// Start reviewers for `review` tasks whose branch tip has not been reviewed yet.
+export function startReviews(cfg, say, act, dry, budget) {
+  if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
+  const live = listRecords(KIND).filter((n) => { const r = readRecord(KIND, n); return r && isAlive(r.pid); }).length;
+  let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
+  for (const t of listTasks()) {
+    if (t.fm.status !== 'review' || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
+    if (!gitOk(t.fm.repo, 'rev-parse', '--verify', `refs/heads/${t.fm.branch}`)) continue;
+    if (readRecord(KIND, t.name) || readRecord('resolvers', t.name)) continue;
+    const tip = git(t.fm.repo, 'rev-parse', t.fm.branch);
+    if (t.fm.reviewed_sha === tip) {
+      if (t.fm.review_verdict === 'sent_back') {
+        say(`${t.name}: rework made no new commits -> blocked`);
+        act(() => { setFields(t.file, { status: 'blocked', updated: ts() }); appendLog(t.file, 'rework finished without new commits; see ## Review'); });
+      }
+      continue;
+    }
+    if (slots <= 0 || budget.left <= 0) { say(`${t.name}: needs review, no free ${slots <= 0 ? 'reviewer' : 'agent'} slot`); continue; }
+    slots--; budget.left--;
+    say(`${t.name}: ${dry ? 'would start' : 'starting'} reviewer`);
+    act(() => {
+      try { startReviewer(t, cfg); } catch (e) {
+        setFields(t.file, { review_verdict: 'failed', reviewed_sha: tip, updated: ts() });
+        appendLog(t.file, `dispatcher could not start the reviewer: ${e.message}`);
+        say(`${t.name}: could not start reviewer (${e.message})`);
+      }
+    });
+  }
+}

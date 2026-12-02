@@ -1,0 +1,72 @@
+// Overlap-aware scheduling: don't start a task that would edit files an in-flight
+// task (doing or review, not yet merged) is also editing; that is what causes merge
+// conflicts. A task's footprint is its declared `touches` (frontmatter: paths,
+// directories ending in /, or globs with * and **) plus what its branch and worktree
+// actually changed so far. A held task starts once the task it overlaps has landed.
+
+import fs from 'node:fs';
+import { git, gitOk, baseBranch } from './lib.mjs';
+
+const asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, '')).filter(Boolean);
+
+// The part of a pattern before its first wildcard, with a directory marker.
+const stem = (p) => p.split('*')[0];
+const isGlob = (p) => p.includes('*');
+
+// Do two footprint entries (a file, a directory or a glob) possibly touch the same file?
+export function entriesOverlap(a, b) {
+  if (!isGlob(a) && !isGlob(b)) {
+    const x = a.replace(/\/$/, ''); const y = b.replace(/\/$/, '');
+    return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+  }
+  const x = stem(a); const y = stem(b);   // conservative: compare the fixed prefixes
+  return x.startsWith(y) || y.startsWith(x);
+}
+
+export const firstOverlap = (as, bs) => {
+  for (const a of as) for (const b of bs) if (entriesOverlap(a, b)) return a === b ? a : `${a} ~ ${b}`;
+  return null;
+};
+
+// Files the task's branch and worktree have changed so far.
+function changedFiles(t, cfg) {
+  const { repo, branch, worktree } = t.fm;
+  const out = new Set();
+  if (!repo || !branch || !fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) return out;
+  try {
+    const mb = git(repo, 'merge-base', baseBranch(repo, cfg), branch);
+    for (const f of git(repo, 'diff', '--name-only', mb, branch).split('\n')) if (f) out.add(f);
+    if (worktree && fs.existsSync(worktree)) {
+      for (const l of git(worktree, 'status', '--porcelain').split('\n')) if (l.length > 3) out.add(l.slice(3).replace(/^.* -> /, ''));
+    }
+  } catch { /* unreadable branch: declared touches only */ }
+  return out;
+}
+
+export function footprint(t, cfg) {
+  return [...new Set([...asList(t.fm.touches), ...changedFiles(t, cfg)])];
+}
+
+// A task is gated when it is about to start fresh work. Rework after a review
+// continues work that is already in flight, so it is not.
+export const gated = (t) => !t.fm.branch;
+
+// In-flight footprints: tasks that hold a branch which has not landed yet.
+export function inflightFootprints(tasks, cfg) {
+  return tasks
+    .filter((t) => (t.fm.status === 'doing' || t.fm.status === 'review') && t.fm.repo)
+    .map((t) => ({ name: t.name, repo: t.fm.repo, files: footprint(t, cfg) }));
+}
+
+// → { by, on } when `t` overlaps an in-flight task in the same repo, else null.
+export function blockedBy(t, inflight, cfg) {
+  if (cfg.scheduler.overlap === 'off' || !t.fm.repo || !gated(t)) return null;
+  const mine = footprint(t, cfg);
+  if (!mine.length) return null;
+  for (const o of inflight) {
+    if (o.repo !== t.fm.repo || o.name === t.name) continue;
+    const on = firstOverlap(mine, o.files);
+    if (on) return { by: o.name, on };
+  }
+  return null;
+}

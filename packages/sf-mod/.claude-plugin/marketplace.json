@@ -1,0 +1,7 @@
+{
+  "name": "factory-mods",
+  "owner": { "name": "software-factory" },
+  "plugins": [
+    { "name": "dispatcher-status", "source": "./dispatcher-status", "description": "A sidebar pane showing the software factory task dispatcher and its tasks" }
+  ]
+}

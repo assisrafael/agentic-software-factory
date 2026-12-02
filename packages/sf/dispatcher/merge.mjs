@@ -1,0 +1,137 @@
+// Merge stage of the dispatcher: lands approved branches on the base branch.
+// For a task in `review` that a reviewer approved at its current tip:
+//   1. merge the base branch into the task branch (in its worktree);
+//   2. on conflict, keep the merge in progress and start a resolver (resolve.mjs);
+//      its result is a new tip, which gets reviewed again;
+//   3. if the sync touched files changed on both sides, keep the task in review so
+//      the reviewer looks at the new tip; otherwise carry the approval over;
+//   4. fast-forward the base branch to the task branch and mark the task done.
+
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { startResolver } from './agents/resolver.mjs';
+import { ts, listTasks, runnable, setFields, appendLog, git, gitOk, baseBranch, syncBaseFromRemote, isAlive, readRecord, finish, event } from './lib.mjs';
+
+const num = (v) => Number(v) || 0;
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const names = (out) => out.split('\n').filter(Boolean);
+const live = (kind, name) => { const r = readRecord(kind, name); return !!r && isAlive(r.pid); };
+
+// Land a task that has a pull request: push the reviewed tip, label the PR (the label is the
+// "approved" mark the repository can require), merge it on GitHub, then bring the local base up to date.
+function landPr(t, cfg, repo, branch, base) {
+  const gh = (...a) => execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const label = cfg.merge.pr_label;
+  git(repo, 'push', 'origin', branch);
+  if (label) {
+    try { gh('label', 'create', label, '--color', '0E8A16', '--description', 'Approved by the factory reviewer'); } catch { /* exists already */ }
+    gh('pr', 'edit', String(t.fm.pr), '--add-label', label);
+  }
+  gh('pr', 'merge', String(t.fm.pr), `--${cfg.merge.pr_method}`);
+  const err = syncBaseFromRemote(repo, cfg);
+  const before = `PR ${t.fm.pr} labeled ${label || '(no label)'} and merged into ${base} on GitHub`;
+  appendLog(t.file, err ? `${before}; the local ${base} could not be updated: ${err}` : before);
+  finish(t, cfg, `PR merged by the dispatcher`);
+}
+
+// The merge of the base into the task branch conflicted: keep it in progress in the
+// worktree and hand it to a resolver, up to merge.max_conflict_rounds times.
+function resolveConflict(t, cfg, files, say, budget) {
+  const n = num(t.fm.conflict_round);
+  const list = files.join(', ') || '(see git)';
+  if (n >= cfg.merge.max_conflict_rounds) {
+    git(t.fm.worktree, 'merge', '--abort');
+    say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
+    setFields(t.file, { status: 'blocked', updated: ts() });
+    appendLog(t.file, `merging the base branch conflicted in ${list}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`);
+    return;
+  }
+  if (budget.left <= 0) {
+    git(t.fm.worktree, 'merge', '--abort');
+    say(`${t.name}: merge conflict in ${list}, waiting for a free agent slot`);
+    return;
+  }
+  budget.left--;
+  say(`${t.name}: merge conflict in ${list} -> resolver (round ${n + 1})`);
+  event('conflict', t.name, { round: n + 1, files });
+  setFields(t.file, { conflict_round: n + 1, updated: ts() });
+  appendLog(t.file, `merging the base branch conflicted in ${list}; started a resolver (round ${n + 1} of ${cfg.merge.max_conflict_rounds})`);
+  try { startResolver(t, cfg, files); } catch (e) { git(t.fm.worktree, 'merge', '--abort'); throw e; }
+}
+
+export function mergeApproved(cfg, say, act, budget) {
+  if (cfg.merge.mode !== 'auto' || cfg.dispatcher.paused) return;
+  for (const t of listTasks()) {
+    const { repo, branch, worktree } = t.fm;
+    if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch || t.fm.merge === 'manual') continue;
+    if (t.fm.review_verdict !== 'approved') continue;
+    if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
+    let tip = git(repo, 'rev-parse', branch);
+    if (t.fm.reviewed_sha !== tip) continue; // not reviewed at this tip
+    if (live('reviewers', t.name) || live('builders', t.name) || live('resolvers', t.name)) continue;
+
+    const base = baseBranch(repo, cfg);
+    const current = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
+    if (current !== base) { say(`${t.name}: approved, waiting to merge: ${repo} is on ${current}, not ${base}`); continue; }
+    // A dirty-looking checkout has cleared itself before (right after our own merge): look again a few times.
+    let dirty = git(repo, 'status', '--porcelain');
+    for (let i = 0; dirty && i < 3 && !act.dry; i++) { sleepSync(2000); dirty = git(repo, 'status', '--porcelain'); }
+    if (dirty) {
+      const files = dirty.split('\n').slice(0, 3).map((l) => l.trim()).join(', ');
+      say(`${t.name}: approved, waiting to merge: ${repo} has uncommitted changes (${files}${dirty.split('\n').length > 3 ? ', ...' : ''})`);
+      continue;
+    }
+    if (num(t.fm.merge_attempts) >= cfg.merge.max_attempts) {
+      say(`${t.name}: merge failed ${t.fm.merge_attempts} times -> blocked`);
+      act(() => { setFields(t.file, { status: 'blocked', updated: ts() }); appendLog(t.file, `could not fast-forward ${base} after ${t.fm.merge_attempts} attempts; needs a human`); });
+      continue;
+    }
+    if (!worktree || !fs.existsSync(worktree)) { say(`${t.name}: approved, but its worktree is missing; merge it by hand`); continue; }
+
+    const needsSync = !gitOk(repo, 'merge-base', '--is-ancestor', base, branch);
+    if (needsSync && git(worktree, 'status', '--porcelain')) { say(`${t.name}: approved, but its worktree has uncommitted changes`); continue; }
+    say(`${t.name}: approved -> ${needsSync ? 'syncing with ' + base + ' and ' : ''}merging into ${base}`);
+    if (act.dry) continue;
+
+    try {
+      if (needsSync) {
+        const mb = git(repo, 'merge-base', base, branch);
+        const onBranch = new Set(names(git(repo, 'diff', '--name-only', mb, branch)));
+        const overlap = names(git(repo, 'diff', '--name-only', mb, base)).filter((f) => onBranch.has(f));
+        try {
+          git(worktree, 'merge', '--no-edit', base);
+        } catch {
+          resolveConflict(t, cfg, names(git(worktree, 'diff', '--name-only', '--diff-filter=U')), say, budget);
+          continue;
+        }
+        tip = git(repo, 'rev-parse', branch);
+        const carry = cfg.merge.rereview === 'never' || (cfg.merge.rereview === 'overlap' && overlap.length === 0);
+        event('synced', t.name, { overlap: overlap.length, carried: carry });
+        if (!carry) {
+          say(`${t.name}: synced with ${base}; ${overlap.length ? overlap.join(', ') + ' changed on both sides' : 'policy says always'} -> needs a new review`);
+          appendLog(t.file, `synced with ${base}; ${overlap.length ? `${overlap.join(', ')} changed on both sides` : 're-review is required by merge.rereview'}, so the new tip gets a new review`);
+          continue;
+        }
+        setFields(t.file, { reviewed_sha: tip, updated: ts() });
+        appendLog(t.file, `synced with ${base} cleanly; no file changed on both sides, so the approval carries over`);
+      }
+      const before = git(repo, 'rev-parse', base);
+      try {
+        if (t.fm.pr) { landPr(t, cfg, repo, branch, base); say(`${t.name}: PR labeled and merged -> done`); continue; }
+        git(repo, 'merge', '--ff-only', branch);
+      } catch (e) {
+        const n = num(t.fm.merge_attempts) + 1;
+        setFields(t.file, { merge_attempts: n, updated: ts() });
+        appendLog(t.file, `${t.fm.pr ? 'merging the PR' : `fast-forward of ${base}`} failed (${String(e.message).split('\n')[0]}; attempt ${n} of ${cfg.merge.max_attempts}); will sync again`);
+        say(`${t.name}: fast-forward failed (attempt ${n})`);
+        continue;
+      }
+      appendLog(t.file, `merged ${branch} into ${base} (${base} was ${before.slice(0, 7)}, now ${git(repo, 'rev-parse', base).slice(0, 7)})`);
+      say(`${t.name}: merged into ${base} -> done`);
+      finish(t, cfg, `${branch} merged into ${base} by the dispatcher`);
+    } catch (e) {
+      say(`${t.name}: merge step failed: ${String(e.message).split('\n')[0]}`);
+      appendLog(t.file, `merge step failed: ${String(e.message).split('\n')[0]}`);
+    }
+  }
+}

@@ -1,0 +1,112 @@
+// Conflict resolver stage: when merging the base branch into an approved task branch
+// conflicts, the dispatcher leaves that merge in progress in the task's worktree and
+// starts a resolver, a focused `claude -p` whose only job is to finish the merge
+// without losing either side's intent. The task stays in `review`; the resolved tip
+// differs from `reviewed_sha`, so it is reviewed again before it lands.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ROOT, CONTROL, listTasks, appendLog, git, gitOk, isAlive, baseBranch,
+  readRecord, removeRecord, listRecords, event,
+} from '../lib.mjs';
+import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.mjs';
+
+const KIND = 'resolvers';
+
+// What landed on the base branch since the task branched, as a short list for the prompt.
+function incoming(repo, base, branch) {
+  try {
+    const mb = git(repo, 'merge-base', base, branch);
+    const log = git(repo, 'log', '--format=%h %an: %s', '--max-count=40', `${mb}..${base}`);
+    return { mb, log: log || '(none)' };
+  } catch { return { mb: '?', log: '(unavailable)' }; }
+}
+
+function resolverPrompt(task, cfg, base, files, tip, inc) {
+  const { branch, worktree } = task.fm;
+  return [
+    'You are a merge conflict resolver for the software factory task pool. You do one thing: finish a merge that has conflicts, so that both sides keep their intent.',
+    `Read ${path.join(ROOT, 'README.md')} (the rules) first, only for orientation.`,
+    '',
+    'Situation:',
+    `- Your working directory is the git worktree ${worktree} on branch ${branch} (its tip before the merge: ${tip}).`,
+    `- The dispatcher already ran \`git merge ${base}\` there. It stopped with conflicts and the merge is in progress (MERGE_HEAD is set). Do not start the merge again.`,
+    `- Conflicted files: ${files.join(', ') || '(run `git diff --name-only --diff-filter=U`)'}.`,
+    `- "Ours" is this task's work. Read its intent in the task file ${task.file} (Goal, Details, acceptance criteria).`,
+    `- "Theirs" is what landed on \`${base}\` since this branch started (merge base ${inc.mb.slice(0, 7)}). Other people and other tasks wrote it, and it is authoritative: it is already part of the product. Commits:`,
+    ...inc.log.split('\n').map((l) => `    ${l}`),
+    `  To understand a conflicted file's other side use \`git log -p ${inc.mb.slice(0, 7)}..${base} -- <file>\`. Tasks of this pool that landed there have their Goal and Details in ${path.join(ROOT, 'tasks')}/*.md.`,
+    '',
+    'How to resolve:',
+    '1. For each conflicted file, understand what each side was trying to do, then write the version that does both. Never resolve by simply taking one side unless the other side\'s change is truly obsolete or identical in effect.',
+    '2. Do not remove, revert or rewrite what the other side added, and do not drop this task\'s behavior. If both sides changed the same lines for different reasons, combine them.',
+    '3. Beyond the conflict markers, change only what is needed to make the combined code consistent (for example a call site that the other side renamed). No refactors, no unrelated cleanup, no formatting churn.',
+    cfg.workers.run_tests
+      ? '4. Run the repository\'s tests, typecheck and lint (see package.json scripts and the README) and fix integration problems the merge caused. If a failure also happens on the base branch without your change, say so and leave it.'
+      : '4. Do not run the repository\'s tests; check by reading that the combined code is consistent.',
+    '5. Finish the merge: `git add` the resolved files and run `git commit --no-edit`.',
+    '',
+    'Rules:',
+    `- Allowed: read and edit files in ${worktree}, run read-only git commands, \`git add\`, \`git commit\`, and the repository's own test, typecheck and lint commands.`,
+    `- Not allowed: \`git push\`, \`git rebase\`, \`git reset --hard\`, \`git checkout\` or \`git switch\` to another branch, merging any other branch, editing files outside ${worktree} except the task file, or touching the main checkout of ${task.fm.repo}.`,
+    '- In the task file you may only append one line to the `## Log` section describing how you resolved the conflicts (which files, which choices). Do not change the frontmatter.',
+    `- If you cannot resolve a conflict with confidence (for example the two sides contradict each other), run \`git merge --abort\`, append a Log line that explains the contradiction, and stop. A human will decide.`,
+    '- Do not use the asf plugin. Do not write memories.',
+  ].join('\n');
+}
+
+export function startResolver(task, cfg, files) {
+  const { repo, branch, worktree } = task.fm;
+  const base = baseBranch(repo, cfg);
+  const tip = git(repo, 'rev-parse', branch);
+  const inc = incoming(repo, base, branch);
+  event('resolver_started', task.name, { files, round: Number(task.fm.conflict_round) || 0 });
+  spawnClaude({
+    kind: KIND, name: task.name, cwd: worktree, cfg,
+    model: cfg.resolver.model ?? cfg.workers.model,
+    effort: cfg.resolver.effort ?? cfg.workers.effort,
+    prompt: resolverPrompt(task, cfg, base, files, tip, inc),
+    addDirs: [ROOT, CONTROL, repo],
+    logName: `${task.name}.resolve.log`,
+    meta: { tip },
+    onError: (e) => {
+      try { git(worktree, 'merge', '--abort'); } catch { /* nothing to abort */ }
+      appendLog(task.file, `resolver failed to start: ${e.message}`);
+    },
+  });
+}
+
+export const resolving = (name) => !!readRecord(KIND, name);
+
+// Resolvers that finished (or ran too long): check the outcome and clean up.
+export function collectResolvers(cfg, say, act) {
+  const byName = new Map(listTasks().map((t) => [t.name, t]));
+  for (const name of listRecords(KIND)) {
+    const rec = readRecord(KIND, name);
+    const t = byName.get(name);
+    if (!rec || !t) { act(() => removeRecord(KIND, name)); continue; }
+    let timedOut = false;
+    if (isAlive(rec.pid)) {
+      if (Date.now() - rec.started <= cfg.resolver.max_minutes * 60e3) continue;
+      timedOut = true;
+      act(() => { try { process.kill(-rec.pid, 'SIGTERM'); } catch { /* gone */ } });
+    }
+    const limit = !timedOut && rec.out ? readLimit(rec.out) : null;
+    if (limit) act(() => { const until = holdForLimit(limit); appendLog(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`); });
+    const { repo, branch, worktree } = t.fm;
+    const inProgress = worktree && fs.existsSync(worktree) && gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD');
+    const newTip = repo && gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`) ? git(repo, 'rev-parse', branch) : rec.tip;
+    const resolved = !timedOut && !inProgress && newTip !== rec.tip;
+    act(() => {
+      endRun(KIND, name, rec, { resolved, timed_out: timedOut });
+      if (resolved) {
+        appendLog(t.file, `conflicts resolved at ${newTip.slice(0, 7)}; the new tip gets a new review`);
+      } else {
+        if (inProgress) { try { git(worktree, 'merge', '--abort'); } catch { /* ignore */ } }
+        appendLog(t.file, `resolver ${timedOut ? `stopped after ${cfg.resolver.max_minutes} min` : 'ended without finishing the merge'} (log: ${rec.log}); the merge is aborted and will be retried`);
+      }
+    });
+    say(resolved ? `${name}: conflicts resolved -> needs a new review` : `${name}: resolver did not finish the merge${timedOut ? ' (timed out)' : ''}; will retry`);
+  }
+}

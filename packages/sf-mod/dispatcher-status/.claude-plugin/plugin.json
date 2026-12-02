@@ -1,0 +1,6 @@
+{
+  "name": "dispatcher-status",
+  "version": "0.4.0",
+  "description": "A sidebar pane showing the software factory task dispatcher and its tasks",
+  "types": "./types/index.d.ts"
+}

@@ -1,0 +1,59 @@
+---
+name: add-task
+description: Add one new task (code, research or writing) to a software factory project or as an ad hoc task, after a short adaptive interview. Use when the user types /add-task <description>.
+---
+
+# Add a task
+
+Input: a short description of the task. Output: one task file, status `todo`, in a project's `tasks/` folder or in the ad hoc `tasks/` folder of the control folder (`examples/factory/`, relative to `/root/workspace`). For a whole new body of work use `/plan-project` instead. Do not use the `asf` plugin and do not write memories.
+
+## 1. Gather context (read-only)
+
+- `packages/sf/README.md` ("Task file format", "Projects") for the format and naming rules.
+- `node packages/sf/dispatcher/dispatch.mjs project list` and `status` for projects, their statuses, and existing task names.
+- The target repo, if the description implies one: structure, conventions, tests, and the files the task would touch. For a project task, also that project's `project.md` and its tasks, so the new task fits its goal and does not duplicate one.
+
+## 2. Interview (adaptive)
+
+Start from the description and from what the repo and the project already tell you. Ask only about what is still unclear, in one AskUserQuestion round of 2 to 4 multiple-choice questions (a second round only if answers open new gaps; recommended option first). Typical gaps:
+
+- **Placement:** which project, or ad hoc (ask when the description or the context does not settle it; list active, paused and draft projects).
+- **Scope and acceptance criteria:** what exactly is in and out, how to check it is done.
+- **Repo:** which repository (absent for research or writing tasks).
+- **Dependencies:** which existing tasks must be `done` first.
+- **Priority** (ad hoc only): `low | medium | high | critical`; a project task takes its project's.
+
+If the description is already complete, skip the interview and say what you assumed.
+
+## 3. Draft and confirm
+
+Show the finished task in chat: file name, frontmatter and body. Wait for the user's OK or changes before writing anything.
+
+Format (README, "Task file format"):
+
+```
+---
+status: todo
+repo: /absolute/path        # omit for research or writing tasks
+depends_on: [TODO-0003]     # task names or ids; [] if none
+touches: [src/x.ts, test/]  # optional: only when it shares files with other tasks
+priority: medium            # ad hoc tasks only
+---
+
+# Short title
+
+## Goal
+## Details
+## Acceptance criteria
+```
+
+Rules:
+- One coherent change a builder can finish and a reviewer can check on its own (roughly 15 to 90 minutes). If it is bigger, propose splitting it into several tasks and add them one by one.
+- Acceptance criteria are checkable: a command that passes, a behavior to observe.
+- Do not write `## Log`, `## Result` or `## Review`, nor any status other than `todo`.
+- **Project task:** file `projects/<name>/tasks/<ID>-NNNN-<slug>.md`, NNNN = highest existing number in that project + 1 (4 digits), slug lowercase kebab-case. Every `depends_on` entry must resolve to an existing task, and must not create a cycle.
+- **Ad hoc task:** file `tasks/<slug>.md`; the name must be unique across all tasks.
+
+## 4. Write and report
+
+Write the file after the user confirms. Reply in two lines: its path, and when it will start (`node packages/sf/dispatcher/dispatch.mjs dry-run` tells you): at once if its project is `active` or it is ad hoc and dependencies are met, otherwise why it waits (project paused or draft, unmet dependencies). Do not start the dispatcher.

@@ -1,0 +1,127 @@
+// Planner stage: when a human approves a draft project (`project approve <id>`), the project
+// goes to `status: planning` (or, for a change to an existing project, `change: planning`) and
+// the dispatcher starts a planner, a `claude -p` run that turns the approved project.md into
+// task files in the project's tasks/ folder. When it ends, the dispatcher checks the new files
+// and leaves the project `paused` so a person can inspect the tasks before `project resume`.
+// A planner that fails or writes nothing usable sends the project back to `draft`.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ROOT, CONTROL, ts, setFields, isAlive, readRecord, removeRecord, listRecords, event, listProjects,
+  readTask,
+} from '../lib.mjs';
+import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.mjs';
+
+const KIND = 'planners';
+const TASK_RE = (id) => new RegExp(`^${id}-\\d{4}-[a-z0-9]+(-[a-z0-9]+)*\\.md$`);
+
+// A project waiting for its tasks to be written.
+export const isPlanning = (p) => p.status === 'planning' || String(p.fm.change) === 'planning';
+const tasksDir = (p) => path.join(p.dir, 'tasks');
+const taskFiles = (p) => (fs.existsSync(tasksDir(p)) ? fs.readdirSync(tasksDir(p)).filter((f) => f.endsWith('.md')).sort() : []);
+
+export const livePlanners = () => listRecords(KIND).filter((n) => { const r = readRecord(KIND, n); return r && isAlive(r.pid); }).length;
+export const plannersReady = () => listRecords(KIND).some((n) => { const r = readRecord(KIND, n); return r && !isAlive(r.pid); });
+
+function history(p, line) {
+  let text = fs.readFileSync(p.file, 'utf8').replace(/\s*$/, '\n');
+  if (!text.includes('\n## History')) text += '\n## History\n';
+  fs.writeFileSync(p.file, `${text}- ${ts()} ${line}\n`);
+}
+
+function plannerPrompt(p, existing) {
+  const dir = tasksDir(p);
+  return [
+    'You are the planner of the software factory task pool. Your only job is to turn an approved project plan into task files.',
+    `Read ${path.join(ROOT, 'README.md')} first (task file format, statuses, depends_on, touches) and ${path.join(ROOT, 'CLAUDE.md')} if it exists.`,
+    `Read the project plan ${p.file}. Everything under "## Goal", "## Non-goals", "## Milestones", "## Repos and stack" and "## Decisions" is approved by the human and is authoritative; "## Open questions" are not decided: do not plan around a guess, mention them in a task's Details only when they affect it.`,
+    String(p.fm.change) === 'planning'
+      ? `This project already has tasks (${existing.length ? existing.join(', ') : 'none'}). The plan has a section "## Change ..." marked as awaiting planning: write tasks only for that change, continuing the numbering, and never edit or delete an existing task file.`
+      : `The project has no tasks yet: write the full set.`,
+    `The target repositories are listed in the plan (and the frontmatter \`repos:\`). Read them (read-only) so the tasks fit the code that exists: structure, stack, conventions, tests.`,
+    '',
+    'Write one markdown file per task into this folder, and nowhere else:',
+    `  ${dir}/`,
+    `Name: ${p.id}-NNNN-<slug>.md (4 digits, counted within the project${existing.length ? `, continue after ${existing[existing.length - 1]}` : ', starting at 0001'}; slug lowercase kebab-case).`,
+    'Format (README, "Task file format"): frontmatter with `status: todo`, `repo: <absolute path of the repo the task changes>` (omit for research or writing tasks), `depends_on: [<task names or ids>]`, optionally `touches: [...]`; then `# Title`, `## Goal`, `## Details`, `## Acceptance criteria`. Do not write `## Log`, `## Result` or `## Review`.',
+    '',
+    'Rules for good tasks:',
+    '- Each task is one coherent change a builder can finish and a reviewer can check on its own, roughly 15 to 90 minutes of work. Split bigger ones, merge trivial ones.',
+    '- Follow the milestone order through `depends_on`. Tasks that do not depend on each other must not share files when you can avoid it; declare `touches` for files several tasks edit, so the dispatcher serializes them.',
+    '- Details say what and why, with the constraints and decisions from the plan; leave the how to the builder unless the plan decided it. Acceptance criteria are checkable (a command that passes, a behavior to observe).',
+    '- Do not invent scope: every task must trace to the plan\'s goal or milestones, and nothing in "Non-goals" may be planned.',
+    '- Never write `status: done`, `doing`, `review` or anything but `todo`.',
+    '',
+    'Rules:',
+    `- Allowed: read files in the repos, ${ROOT} and ${CONTROL}, and create task files in ${dir}/. Do not modify project.md or any other file, do not run git commands that change anything, do not create worktrees or branches.`,
+    '- Your final message must be ONE line: how many tasks you wrote and the first and last file name. If the plan is too vague to plan, write no files and say what is missing in that line.',
+    '- Do not use the asf plugin. Do not write memories.',
+  ].join('\n');
+}
+
+export function startPlanner(p, cfg) {
+  fs.mkdirSync(tasksDir(p), { recursive: true });
+  const before = taskFiles(p);
+  const repos = [].concat(p.fm.repos ?? []).map(String).filter((r) => r.startsWith('/') && fs.existsSync(r));
+  history(p, 'planner started');
+  event('planner_started', p.name, {});
+  spawnClaude({
+    kind: KIND, name: p.name, cwd: p.dir, cfg,
+    model: cfg.planner.model ?? cfg.workers.model,
+    effort: cfg.planner.effort ?? cfg.workers.effort,
+    prompt: plannerPrompt(p, before.map((f) => f.replace(/\.md$/, ''))),
+    addDirs: [ROOT, CONTROL, ...repos],
+    logName: `${p.name}.planner.log`,
+    meta: { before },
+    onError: (e) => revert(p, `planner failed to start: ${e.message}`),
+  });
+}
+
+// Back to draft: a status `planning` returns to `draft`, a `change: planning` to `change: draft`.
+function revert(p, why) {
+  if (p.status === 'planning') setFields(p.file, { status: 'draft' });
+  else setFields(p.file, { change: 'draft' });
+  history(p, `planning failed: ${why}; fix the plan and run \`project approve ${p.id}\` again`);
+}
+
+// Planners that finished (or ran too long): check what they wrote.
+export function collectPlanners(cfg, say, act) {
+  const byName = new Map(listProjects().map((p) => [p.name, p]));
+  for (const name of listRecords(KIND)) {
+    const rec = readRecord(KIND, name);
+    const p = byName.get(name);
+    if (!rec || !p) { act(() => removeRecord(KIND, name)); continue; }
+    let timedOut = false;
+    if (isAlive(rec.pid)) {
+      if (Date.now() - rec.started <= cfg.planner.max_minutes * 60e3) continue;
+      timedOut = true;
+      act(() => { try { process.kill(-rec.pid, 'SIGTERM'); } catch { /* gone */ } });
+    }
+    const limit = !timedOut && rec.out ? readLimit(rec.out) : null;
+    if (limit) {
+      say(`${name}: planner hit the usage limit; planned again after the reset`);
+      act(() => { const until = holdForLimit(limit); endRun(KIND, name, rec, { limit: true }); history(p, `planner hit the usage limit (${limit}); it starts again at ${hhmm(until)}`); });
+      continue;
+    }
+    const fresh = taskFiles(p).filter((f) => !(rec.before || []).includes(f));
+    const bad = fresh.filter((f) => !TASK_RE(p.id).test(f) || String(readTask(path.join(tasksDir(p), f), p).fm.status) !== 'todo');
+    act(() => endRun(KIND, name, rec, { timed_out: timedOut, tasks: fresh.length }));
+    if (timedOut || !fresh.length || bad.length) {
+      const why = timedOut ? 'timed out' : !fresh.length ? 'wrote no task files' : `bad task file(s): ${bad.join(', ')}`;
+      say(`${name}: planning failed (${why}) -> back to draft`);
+      act(() => revert(p, `${why} (log: ${rec.log})`));
+      continue;
+    }
+    say(`${name}: planner wrote ${fresh.length} task(s) -> paused for your review`);
+    act(() => {
+      setFields(p.file, p.fm.change ? { status: 'paused', change: '' } : { status: 'paused' });
+      history(p, `planner wrote ${fresh.length} task(s) (${fresh[0].replace(/\.md$/, '')} .. ${fresh[fresh.length - 1].replace(/\.md$/, '')}); project paused: inspect the tasks, then \`project resume ${p.id}\``);
+    });
+  }
+}
+
+// Projects that need a planner and have none running.
+export function planningWaiting() {
+  return listProjects().filter((p) => isPlanning(p) && !readRecord(KIND, p.name));
+}

@@ -1,0 +1,62 @@
+// What `node dispatcher/view.mjs json` prints (dispatcher/view.mjs buildView), plus the
+// pane's own transient state.
+export type ViewRow = {
+  name: string
+  project: string // project id, '' = ad hoc
+  status: string
+  rank: number
+  verdict: string
+  merge: string
+  unmet: string
+  last: string
+  info: string // the task's state as one line
+  stats: string // "6t 196k/3k", '' = none
+  workSeconds: number
+}
+
+export type PlanLimit = {
+  kind: string // 'five_hour' | 'seven_day' | another window the account reports
+  percentUsed: number // 0 to 100
+  resetsAt: string // ISO 8601, '' = unknown
+}
+
+export type ViewProject = {
+  id: string // '' = the ad hoc tasks
+  name: string
+  status: string // active | paused | done | cancelled
+  priority: string
+  counts: { total: number; doing: number; review: number; blocked: number; todo: number; done: number; cancelled: number }
+}
+
+export type DispatcherView = {
+  // 'ok': the view was read. 'none': not the monorepo root. 'error': it failed.
+  state: 'ok' | 'none' | 'error'
+  message: string
+  at: number
+  running: boolean
+  paused: boolean
+  heartbeatAge: number
+  maxAgents: string
+  builders: number
+  reviewers: number
+  counts: { total: number; doing: number; review: number; blocked: number; todo: number; done: number; cancelled: number }
+  doneSeconds: number
+  projects: ViewProject[]
+  rows: ViewRow[]
+  attention: string[]
+  notes: string[]
+  logTail: string[]
+  totals: string
+  // The plan's rate-limit windows from the last API response of this session (the pane's own, not view.mjs's)
+  limits: PlanLimit[]
+  // The pane's own: a transient message, a stop waiting for its second press, the done toggle.
+  notice: string
+  confirm: '' | 'x'
+  showDone: boolean
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'dispatcher-status': { view: Shaped<DispatcherView> }
+  }
+}

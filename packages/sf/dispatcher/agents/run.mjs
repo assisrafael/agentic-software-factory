@@ -1,0 +1,180 @@
+// Running an agent: a detached headless `claude -p` with its prompt on stdin, its record
+// in .dispatcher/<kind>/<name>.json, its log and its usage. Shared by every agent kind
+// (builder, reviewer, scout, resolver).
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { STATE, LOGS, recordFile, removeRecord, event, ts } from '../lib.mjs';
+
+// Starts a detached headless `claude -p` process (prompt on stdin) and writes its
+// record to .dispatcher/<kind>/<name>.json. `meta` is stored in the record.
+export function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }) {
+  fs.mkdirSync(path.join(STATE, kind), { recursive: true });
+  fs.mkdirSync(LOGS, { recursive: true });
+  const logPath = path.join(LOGS, logName);
+  const outPath = logPath.replace(/\.log$/, '.out.json');
+  const err = fs.openSync(logPath, 'a');
+  const out = fs.openSync(outPath, 'w'); // `--output-format json`: one result object per run (tokens, turns)
+  const args = ['-p', '--output-format', 'json', '--permission-mode', cfg.workers.permission_mode];
+  for (const d of addDirs) args.push('--add-dir', d);
+  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length) args.push('--allowedTools', cfg.workers.allowed_tools.join(','));
+  if (model) args.push('--model', String(model));
+  if (effort) args.push('--effort', String(effort));
+  const child = spawn(cfg.workers.claude_command, args, { cwd, detached: true, stdio: ['pipe', out, err] });
+  child.on('error', (e) => { removeRecord(kind, name); onError(e); });
+  child.stdin.on('error', () => {});
+  child.stdin.end(prompt);
+  child.unref();
+  fs.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
+  return logPath;
+}
+
+// Usage of a finished run, from its `--output-format json` result; null if unreadable.
+export function readUsage(outPath) {
+  try {
+    const d = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    const o = Array.isArray(d) ? d[d.length - 1] : d;
+    const u = o.usage || {};
+    return {
+      turns: o.num_turns ?? null, api_ms: o.duration_api_ms ?? null, is_error: !!o.is_error, subtype: o.subtype ?? null,
+      models: Object.keys(o.modelUsage || {}),
+      in: u.input_tokens ?? 0, out: u.output_tokens ?? 0, cache_read: u.cache_read_input_tokens ?? 0, cache_create: u.cache_creation_input_tokens ?? 0,
+    };
+  } catch { return null; }
+}
+
+// Ends an agent run: records its usage as an event and removes its record.
+export function endRun(kind, name, rec, extra = {}) {
+  // The run ended when its output file was last written, not when the dispatcher noticed (up to one poll later).
+  let ended = Date.now();
+  try { if (rec.out) ended = Math.min(ended, fs.statSync(rec.out).mtimeMs); } catch {}
+  if (rec.out && classifyRun(rec.out).kind === 'ok') breakerSuccess();
+  else if (rec.out) keepFailedOutput(rec.out);
+  event(`${kind.replace(/s$/, '')}_finished`, name, { wall_ms: Math.max(0, Math.round(ended - rec.started)), ...(rec.out ? { usage: readUsage(rec.out) } : {}), ...extra });
+  removeRecord(kind, name);
+}
+
+// A failed run's output is overwritten by the next run of the same task, so keep a copy beside it
+// (`<name>.out.<timestamp>.failed.json`) for post-mortems. An empty or missing output is not kept.
+export function keepFailedOutput(outPath) {
+  try {
+    if (!fs.statSync(outPath).size) return null;
+    const dest = outPath.replace(/\.json$/, '') + `.${new Date().toISOString().replace(/[:.]/g, '-')}.failed.json`;
+    fs.copyFileSync(outPath, dest);
+    return dest;
+  } catch { return null; }
+}
+
+// ---------------------------------------------------------------- usage limit
+// An agent that hits the account's usage limit exits at once with an error result such as
+// "You've hit your 5-hour limit · resets 10:30pm (UTC)". That is not the task's fault: the
+// dispatcher holds every new agent until the reset instead of blocking or failing tasks.
+
+const LIMIT_FILE = path.join(STATE, 'limit');
+const TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
+const LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
+
+// How an agent run ended, from its `--output-format json` result:
+//   limit      the account's usage limit (held until the reset, never counted as a failure)
+//   transient  an API or network error that a retry can fix (overloaded, timeout, 5xx, connection)
+//   crash      no readable result at all: the process died or the container restarted
+//   error      the agent ran and reported a real error (max turns, tool failure): not retried
+//   ok         the agent finished its run
+export function classifyRun(outPath) {
+  let o;
+  try {
+    const raw = fs.readFileSync(outPath, 'utf8');
+    if (!raw.trim()) return { kind: 'crash', message: 'no output' };
+    const d = JSON.parse(raw);
+    o = Array.isArray(d) ? d[d.length - 1] : d;
+  } catch { return { kind: 'crash', message: 'no readable output' }; }
+  const msg = String(o.result ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200);
+  if (!o.is_error) return { kind: 'ok', message: msg };
+  if (LIMIT_RE.test(msg)) return { kind: 'limit', message: msg };
+  if (o.terminal_reason === 'api_error' || TRANSIENT_RE.test(msg)) return { kind: 'transient', message: msg || String(o.terminal_reason) };
+  return { kind: 'error', message: msg };
+}
+
+// The message of a run that ended on a usage limit, from its `--output-format json` result; else null.
+export function readLimit(outPath) {
+  const c = classifyRun(outPath);
+  return c.kind === 'limit' ? c.message : null;
+}
+
+// A failure a retry can fix, with the retry budget of a task: `retries` counts in the task's frontmatter.
+export const retryable = (c) => c.kind === 'transient' || c.kind === 'crash';
+export const retriesLeft = (cfg, t, field = 'retries') => cfg.recovery.enabled && (Number(t.fm[field]) || 0) < cfg.recovery.max_retries;
+// Minutes to wait before retry number `n` (1-based): backoff, 2x backoff, 3x backoff...
+export const backoffMs = (cfg, n) => cfg.recovery.backoff_minutes * 60e3 * Math.max(1, n);
+
+// When the limit resets, from "resets 10:30pm (UTC)"; a half hour from now when it says nothing usable.
+export function resetAt(msg, now = Date.now()) {
+  const m = /resets\s+(\d{1,2})(?::(\d\d))?\s*(am|pm)?\s*\(UTC\)/i.exec(msg);
+  if (m) {
+    let h = Number(m[1]) % 12; if (/pm/i.test(m[3] || '')) h += 12; else if (!m[3]) h = Number(m[1]);
+    const d = new Date(now); d.setUTCHours(h, Number(m[2] || 0), 0, 0);
+    if (d.getTime() <= now) d.setUTCDate(d.getUTCDate() + 1);
+    return d.getTime() + 60e3;
+  }
+  return now + 30 * 60e3;
+}
+
+export function holdForLimit(msg) {
+  const until = resetAt(msg);
+  try { fs.mkdirSync(STATE, { recursive: true }); fs.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() })); } catch { /* ignore */ }
+  return until;
+}
+
+// The active hold ({ until, message }), or null; an expired one is removed.
+export function limitHold() {
+  try {
+    const h = JSON.parse(fs.readFileSync(LIMIT_FILE, 'utf8'));
+    if (Date.now() < h.until) return h;
+    fs.rmSync(LIMIT_FILE, { force: true });
+  } catch { /* none */ }
+  return null;
+}
+
+export const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + ' UTC';
+
+// ---------------------------------------------------------------- circuit breaker
+// Retries fix a task's bad luck; they do not fix the environment. When `breaker_failures`
+// retryable failures (transient error, crash, could not start) happen in a row, across any
+// tasks, with no agent run finishing fine in between, the breaker opens: no new agents for
+// `breaker_minutes`, so a revoked token or a dead network does not burn every task's retries.
+// When it closes again the next failure opens it at once (a probe), and a good run resets it.
+
+const BREAKER_FILE = path.join(STATE, 'breaker.json');
+const readBreaker = () => { try { return JSON.parse(fs.readFileSync(BREAKER_FILE, 'utf8')); } catch { return { failures: 0 }; } };
+const writeBreaker = (b) => { try { fs.mkdirSync(STATE, { recursive: true }); fs.writeFileSync(BREAKER_FILE, JSON.stringify(b)); } catch { /* ignore */ } };
+
+export function breakerFailure(cfg, message) {
+  if (!cfg.recovery.enabled) return;
+  const b = readBreaker();
+  b.failures = (b.failures || 0) + 1; b.message = String(message).slice(0, 160);
+  if (b.failures >= cfg.recovery.breaker_failures) b.until = Date.now() + cfg.recovery.breaker_minutes * 60e3;
+  writeBreaker(b);
+}
+
+export function breakerSuccess() {
+  const b = readBreaker();
+  if (b.failures || b.until) writeBreaker({ failures: 0 });
+}
+
+// The open breaker ({ until, message }), or null. An expired one half-opens: one more failure reopens it.
+export function breakerHold(cfg) {
+  const b = readBreaker();
+  if (!b.until) return null;
+  if (Date.now() < b.until) return b;
+  writeBreaker({ failures: Math.max(0, cfg.recovery.breaker_failures - 1), message: b.message });
+  return null;
+}
+
+// What holds new agents now: a usage limit, else an open breaker; null when nothing does.
+export function activeHold(cfg) {
+  const l = limitHold();
+  if (l) return { ...l, why: 'usage limit' };
+  const b = breakerHold(cfg);
+  return b ? { ...b, why: 'circuit breaker open after repeated failures' } : null;
+}

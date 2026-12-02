@@ -1,0 +1,6 @@
+{
+  "name": "@software-factory/sf-mod",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Sidebar mod for the software factory dispatcher"
+}

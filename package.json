@@ -1,0 +1,6 @@
+{
+  "name": "agentic-software-factory",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.25.1"
+}

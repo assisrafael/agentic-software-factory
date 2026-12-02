@@ -1,0 +1,217 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+
+import type { DispatcherView } from '../types'
+
+// A right sidebar that mirrors dispatcher/watch.mjs. All data and actions come from
+// packages/sf/dispatcher/view.mjs (run with node), the same module the terminal dashboard uses; this
+// file only draws. The session runs in the monorepo root.
+const PANE = 'dispatcher-status'
+const VIEW = 'packages/sf/dispatcher/view.mjs'
+const EVERY_MS = 3000
+const WIDTH = 46
+const NEXT = 5 // tasks listed after the ones in progress
+
+const empty: DispatcherView = {
+  state: 'none', message: '', at: 0, running: false, paused: false, heartbeatAge: -1,
+  maxAgents: '?', builders: 0, reviewers: 0,
+  counts: { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 },
+  doneSeconds: 0, projects: [], rows: [], attention: [], notes: [], logTail: [], totals: '',
+  limits: [], notice: '', confirm: '', showDone: false,
+}
+
+// Change the tag when DispatcherView's fields change.
+const view = atom({ plugin: 'dispatcher-status', key: 'view' } as const, empty, { shape: 'view-5' })
+
+const COLOR: Record<string, string> = { doing: 'cyan', review: 'yellow', blocked: 'red', done: 'green', todo: 'gray', cancelled: 'gray' }
+const ICON: Record<string, string> = { doing: '●', review: '◐', blocked: '✗', done: '✓', todo: '○', cancelled: '–' }
+
+const LIMIT_LABEL: Record<string, string> = { five_hour: '5h', seven_day: '7d', spend_limit: '$' }
+const until = (iso: string, now: number) => {
+  const s = (Date.parse(iso) - now) / 1000
+  return Number.isFinite(s) && s > 0 ? age(s) : ''
+}
+const hot = (p: number) => (p >= 90 ? 'red' : p >= 70 ? 'yellow' : 'green')
+
+const fit = (t: string, w: number) => (t.length > w ? `${t.slice(0, Math.max(1, w - 1))}…` : t)
+const age = (s: number) =>
+  s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m`
+  : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`
+
+async function poll($: EngineInterface) {
+  const keep = await read($, view)
+  let next: DispatcherView = { ...empty, limits: keep.limits, notice: keep.notice, confirm: keep.confirm, showDone: keep.showDone }
+  try {
+    if (!(await $.fs.exists(VIEW))) {
+      next = { ...next, state: 'none' }
+    } else {
+      const ran = await $.process.run(['node', VIEW, 'json'], { timeoutMs: 10000 })
+      if (ran.exitCode !== 0) next = { ...next, state: 'error', message: ran.stderr.trim().slice(0, 200) }
+      else next = { ...next, ...JSON.parse(ran.stdout), state: 'ok', message: '' }
+    }
+  } catch (error) {
+    next = { ...next, state: 'error', message: String(error).slice(0, 200) }
+  }
+  try {
+    const u = await $.session.usage()
+    next = { ...next, limits: u.rateLimits.map(l => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt ?? '' })) }
+  } catch { /* keep the last reading */ }
+  await update($, view, () => next)
+}
+
+// Run a view.mjs action (pause, resume, start, stop) and show what it answered.
+async function act($: EngineInterface, action: string, confirm: DispatcherView['confirm'] = '') {
+  const ran = await $.process.run(['node', VIEW, action], { timeoutMs: 10000 })
+  let notice = ran.stderr.trim().slice(0, 120)
+  try { notice = JSON.parse(ran.stdout).message } catch { /* keep stderr */ }
+  await update($, view, v => ({ ...v, notice, confirm }))
+  await poll($)
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await $.command.register({ name: 'dispatcher-status', description: 'Show the software factory dispatcher and its tasks in a sidebar' })
+    void $.ui.open({ id: PANE, title: 'factory', columns: WIDTH })
+    void poll($)
+    $.clock.every(EVERY_MS, () => poll($))
+    return next(e)
+  })
+
+  on('command.run', { command: 'dispatcher-status' }, async $ => {
+    await $.ui.open({ id: PANE, title: 'factory', columns: WIDTH })
+    void poll($)
+    return { text: 'Dispatcher pane opened.' }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const v = await read($, view)
+    if (v.state === 'none') return <Text dimColor>No {VIEW} in this folder.</Text>
+    if (v.state === 'error') return <Text color="red">Status failed: {v.message}</Text>
+
+    const cols = Math.max(24, e.props.bodyColumns ?? WIDTH)
+    const c = v.counts
+    const dot = v.paused ? 'yellow' : v.running ? 'green' : 'red'
+
+    // Progress bar: each stage at least one cell when present.
+    const bw = Math.max(10, cols - 11)
+    const cell = (n: number) => (n > 0 ? Math.max(1, Math.floor((n * bw) / Math.max(1, c.total))) : 0)
+    const cDone = cell(c.done), cReview = cell(c.review), cDoing = cell(c.doing), cBlocked = cell(c.blocked)
+    const cTodo = Math.max(0, bw - cDone - cReview - cDoing - cBlocked)
+    const seg = (n: number, color: string, ch: string) => (n > 0 ? <Text color={color}>{ch.repeat(n)}</Text> : null)
+    const counts = (['doing', 'review', 'blocked', 'todo'] as const).filter(s => c[s] > 0).map(s => `${c[s]} ${s}`).join(' · ')
+
+    const visible = v.rows.filter(r => r.status !== 'cancelled' && (v.showDone || r.status !== 'done'))
+    const longest = Math.max(0, ...v.rows.map(r => r.name.length))
+    const namew = Math.max(12, Math.min(longest, Math.floor((cols * 2) / 5) - 3))
+    const infow = cols - 10 - namew - 1
+    const projs = v.projects.filter(p => p.status === 'active' || p.status === 'paused' || p.status === 'draft' || p.status === 'planning' || p.counts.total > p.counts.done)
+    const room = Math.max(3, (e.viewport?.rows ?? 30) - 24 - Math.min(3, v.attention.length) - (projs.length ? projs.length + 2 : 0))
+    const inProgress = visible.filter(r => r.status === 'doing' || r.status === 'review')
+    const upcoming = visible.filter(r => r.status === 'blocked' || r.status === 'todo').slice(0, NEXT)
+    const finished = visible.filter(r => r.status === 'done')
+    const all = [...inProgress, ...upcoming, ...finished]
+    const shown = all.slice(0, Math.max(room, inProgress.length))
+
+    return (
+      <Box flexDirection="column">
+        <Text>
+          <Text bold>factory </Text>
+          <Text color={dot}>● {v.paused ? 'paused' : v.running ? 'running' : 'stopped'}</Text>
+          {v.heartbeatAge >= 0 && <Text dimColor> hb {v.heartbeatAge}s</Text>}
+        </Text>
+        <Text dimColor>{fit(`builders ${v.builders} reviewers ${v.reviewers} · max agents ${v.maxAgents}`, cols)}</Text>
+        {v.notice !== '' && <Text color="yellow">{fit(v.notice, cols)}</Text>}
+
+        <Text>{seg(cDone, 'green', '█')}{seg(cReview, 'yellow', '█')}{seg(cDoing, 'cyan', '█')}{seg(cBlocked, 'red', '█')}{seg(cTodo, 'gray', '░')} {c.done}/{c.total}</Text>
+        <Text dimColor>{fit(counts, cols)}</Text>
+        <Text> </Text>
+
+        <Box flexDirection="column">
+          {v.limits.length === 0 ? (
+            <Text dimColor>plan usage: no reading yet</Text>
+          ) : (
+            v.limits.map(l => {
+              const pct = Math.max(0, Math.min(100, l.percentUsed))
+              const lw = Math.max(6, cols - 16)
+              const filled = Math.round((pct * lw) / 100)
+              const reset = l.resetsAt ? until(l.resetsAt, Date.now()) : ''
+              return (
+                <Text>
+                  <Text dimColor>{(LIMIT_LABEL[l.kind] ?? l.kind).padEnd(3)}</Text>
+                  <Text color={hot(pct)}>{'█'.repeat(filled)}</Text><Text dimColor>{'░'.repeat(lw - filled)}</Text>
+                  {' '}{String(Math.round(pct)).padStart(3)}%<Text dimColor>{reset ? ` ↻${reset}` : ''}</Text>
+                </Text>
+              )
+            })
+          )}
+        </Box>
+        <Text> </Text>
+
+        {v.attention.length > 0 ? (
+          <Box flexDirection="column">
+            <Text><Text bold color="yellow">NEEDS YOU</Text><Text dimColor> ({v.attention.length})</Text></Text>
+            {v.attention.slice(0, 3).map(a => <Text><Text color="yellow">!</Text> {fit(a, cols - 2)}</Text>)}
+            {v.attention.length > 3 && <Text dimColor>  +{v.attention.length - 3} more</Text>}
+          </Box>
+        ) : (
+          <Text dimColor>✓ nothing needs you</Text>
+        )}
+        {v.notes.map(n => <Text dimColor>{fit(`~ ${n}`, cols)}</Text>)}
+        <Text> </Text>
+
+        {projs.length > 0 && (
+          <Box flexDirection="column">
+            <Text dimColor>PROJECTS</Text>
+            {projs.map(p => {
+              const pc = p.counts
+              const tag = p.status === 'active' ? '' : ` ${p.status}`
+              const prio = p.priority && p.priority !== 'medium' ? ` ${p.priority}` : ''
+              const busy = pc.doing + pc.review ? ` · ${pc.doing + pc.review} active` : ''
+              const blk = pc.blocked ? ` · ${pc.blocked} blocked` : ''
+              return (
+                <Text>
+                  <Text color={p.status === 'paused' ? 'yellow' : p.status === 'active' ? 'cyan' : 'gray'}>{p.status === 'paused' ? '‖' : '▸'} </Text>
+                  {fit(`${p.id || p.name}${tag}${prio} ${pc.done}/${pc.total}${busy}${blk}`, cols - 2)}
+                </Text>
+              )
+            })}
+            <Text> </Text>
+          </Box>
+        )}
+        <Text dimColor>{fit(`  ${'STAGE'.padEnd(7)} ${'TASK'.padEnd(namew)}${infow >= 8 ? ' STATE' : ''}`, cols)}</Text>
+        {shown.map(r => {
+          const wide = infow >= 32 && r.stats !== '' && r.status !== 'blocked' && r.status !== 'todo'
+          const info = fit(wide ? `${r.info}${r.info ? ' · ' : ''}${r.stats}` : r.info, infow)
+          return (
+            <Text>
+              <Text color={COLOR[r.status] ?? 'gray'}>{ICON[r.status] ?? '○'} {r.status.padEnd(7)}</Text>
+              {' '}{fit(r.name, namew).padEnd(namew)}{' '}
+              <Text color={r.status === 'blocked' ? 'red' : undefined} dimColor={r.status !== 'blocked'}>{infow >= 8 ? info : ''}</Text>
+            </Text>
+          )
+        })}
+        {visible.length > shown.length && <Text dimColor>  +{visible.length - shown.length} more waiting</Text>}
+        {!v.showDone && c.done > 0 && (
+          <Text><Text color="green">✓</Text> <Text dimColor>{fit(`done ${c.done} · took ${age(v.doneSeconds)}`, cols - 2)}</Text></Text>
+        )}
+        <Text> </Text>
+
+        {v.totals !== '' && <Text dimColor>{fit(v.totals, cols)}</Text>}
+        <Text dimColor>{fit('t = turns, tokens in/out, finished runs only', cols)}</Text>
+        <Box>
+          <Button key="pause" hotkey="p" onPress={() => act($, v.paused ? 'resume' : 'pause')}>{v.paused ? 'p resume' : 'p pause'}</Button>
+          <Text> </Text>
+          <Button key="start" hotkey="s" onPress={() => act($, 'start')}>s start</Button>
+          <Text> </Text>
+          <Button key="stop" hotkey="x" onPress={() => (v.confirm === 'x' ? act($, 'stop') : update($, view, s => ({ ...s, notice: 'press x again to stop the dispatcher', confirm: 'x' as const })))}>{v.confirm === 'x' ? 'x confirm' : 'x stop'}</Button>
+          <Text> </Text>
+          <Button key="done" hotkey="d" onPress={() => update($, view, s => ({ ...s, showDone: !s.showDone }))}>d done</Button>
+        </Box>
+
+        {v.logTail.length > 0 && <Text> </Text>}
+        {v.logTail.slice(-4).map(l => <Text dimColor>{fit(l.replace(/^\[\d{4}-/, '['), cols)}</Text>)}
+      </Box>
+    )
+  })
+}

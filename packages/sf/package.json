@@ -1,0 +1,7 @@
+{
+  "name": "@software-factory/sf",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The factory definition: rules, dispatcher and agents"
+}

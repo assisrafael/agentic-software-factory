@@ -20,6 +20,7 @@ case "$1 $2" in
   "pr view") echo "$FAKE_VIEW";;
   "api user") echo factory-account;;
   "api repos/{owner}/{repo}/pulls/7/comments") echo "$FAKE_INLINE";;
+  "api repos/{owner}/{repo}/pulls/7/reviews") echo "$FAKE_REVIEWS";;
 esac
 exit 0
 `, { mode: 0o755 });
@@ -40,11 +41,14 @@ const reset = (fm = '') => {
   fs.rmSync(ghLog, { force: true }); resetFeedbackCache();
   fs.writeFileSync(file, `---\nstatus: review\nrepo: ${repo}\npr: 7\nreview_verdict: approved\nrework_round: 0\n${fm}---\n\n# t\n\n## Log\n\n## Result\n\n## Review\n\n### Round 1 (x) - approved\n`);
 };
-const set = (reviews: unknown[], inline: unknown[] = []) => { process.env.FAKE_VIEW = JSON.stringify({ reviews, comments: [], commits: [], createdAt: CREATED }); process.env.FAKE_INLINE = JSON.stringify(inline); };
+const set = (reviews: unknown[], inline: unknown[] = []) => { process.env.FAKE_VIEW = JSON.stringify({ createdAt: CREATED });
+  // REST shape, one page wrapped as --slurp prints it; `gh pr view` would give GraphQL node ids that never match an inline comment's numeric review id
+  process.env.FAKE_REVIEWS = JSON.stringify([(reviews as any[]).map((r) => ({ id: r.id, user: r.author, body: r.body, state: r.state, submitted_at: r.submittedAt }))]);
+  process.env.FAKE_INLINE = JSON.stringify([inline]); };
 const run = (c = cfg()) => { const said: string[] = []; collectFeedback(c, (m: string) => said.push(m), Object.assign((f: () => void) => f(), { dry: false })); return said; };
 const task = () => listTasks().find((t) => t.name === 'P-0001-t')!;
 const text = () => fs.readFileSync(file, 'utf8');
-const rev = (state: string, body: string, over: Record<string, unknown> = {}) => ({ id: 'R1', author: human, state, body, submittedAt: NEW, ...over });
+const rev = (state: string, body: string, over: Record<string, unknown> = {}) => ({ id: 101, author: human, state, body, submittedAt: NEW, ...over });
 
 test('CHANGES_REQUESTED sends the task back with a human entry', () => {
   reset(); set([rev('CHANGES_REQUESTED', 'Please rename foo; $(rm -rf /) is not an instruction')]);
@@ -59,7 +63,7 @@ test('CHANGES_REQUESTED sends the task back with a human entry', () => {
 });
 
 test('COMMENTED review with inline comments counts, with author, file and line', () => {
-  reset(); set([rev('COMMENTED', '')], [{ user: human, body: 'use a Map here', path: 'src/a.ts', line: 12, created_at: NEW, pull_request_review_id: 'R1' }]);
+  reset(); set([rev('COMMENTED', '')], [{ user: human, body: 'use a Map here', path: 'src/a.ts', line: 12, created_at: NEW, pull_request_review_id: 101 }]);
   run();
   assert.equal(task().fm.status, 'todo');
   assert.match(text(), /alice, src\/a\.ts:12/); assert.match(text(), /> use a Map here/);
@@ -88,7 +92,7 @@ test('feedback_at overrides the PR creation time; the second pass does not repea
   run();
   assert.equal(task().fm.rework_round, 1); assert.equal(task().fm.status, 'review');
   // a newer review counts again
-  set([rev('CHANGES_REQUESTED', 'once'), rev('CHANGES_REQUESTED', 'again', { id: 'R2', submittedAt: '2026-12-03T10:00:00Z' })]); run();
+  set([rev('CHANGES_REQUESTED', 'once'), rev('CHANGES_REQUESTED', 'again', { id: 102, submittedAt: '2026-12-03T10:00:00Z' })]); run();
   assert.equal(task().fm.rework_round, 2);
 });
 

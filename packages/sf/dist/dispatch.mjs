@@ -1220,10 +1220,16 @@ function factoryLogin(repo) {
   }
   return selfLogin;
 }
+var pages = (out) => {
+  const v = JSON.parse(out);
+  return Array.isArray(v) ? v.flat() : [];
+};
 function readPr(repo, pr) {
-  const view = JSON.parse(gh(repo, "pr", "view", pr, "--json", "reviews,comments,commits,createdAt"));
-  const inline = JSON.parse(gh(repo, "api", `repos/{owner}/{repo}/pulls/${String(pr).replace(/^.*\//, "")}/comments`, "--paginate"));
-  return { reviews: view.reviews ?? [], inline: Array.isArray(inline) ? inline : [], createdAt: String(view.createdAt ?? "") };
+  const n = String(pr).replace(/^.*\//, "");
+  const view = JSON.parse(gh(repo, "pr", "view", pr, "--json", "createdAt"));
+  const reviews = pages(gh(repo, "api", `repos/{owner}/{repo}/pulls/${n}/reviews`, "--paginate", "--slurp")).map((r) => ({ id: r.id, author: r.user, body: r.body, state: r.state, submittedAt: r.submitted_at }));
+  const inline = pages(gh(repo, "api", `repos/{owner}/{repo}/pulls/${n}/comments`, "--paginate", "--slurp"));
+  return { reviews, inline, createdAt: String(view.createdAt ?? "") };
 }
 var live = (t) => ["builders", "reviewers", "resolvers"].some((k) => {
   const r = readRecord(k, t.name);

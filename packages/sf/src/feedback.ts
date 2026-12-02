@@ -70,6 +70,7 @@ export function appendReview(file: string, entry: string): void {
 
 const gh = (repo: string, ...a: string[]): string => execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
+// Cached for the process, not per repo: the factory uses one account.
 let selfLogin: string | null | undefined;
 // The account the factory pushes and labels with; its own reviews and comments are not feedback. '' if unknown.
 function factoryLogin(repo: string): string {
@@ -79,10 +80,18 @@ function factoryLogin(repo: string): string {
 }
 export const resetFeedbackCache = (): void => { selfLogin = undefined; };
 
+// `--paginate --slurp` wraps the pages in one outer array; flatten it into a single list.
+const pages = (out: string): any[] => { const v = JSON.parse(out); return Array.isArray(v) ? v.flat() : []; };
+
+// Reviews and inline comments both come from the REST API, so `pull_request_review_id` and a review's `id` are the same numeric id
+// (`gh pr view --json reviews` gives GraphQL node ids that never match).
 function readPr(repo: string, pr: string): { reviews: PrReview[]; inline: PrInline[]; createdAt: string } {
-  const view = JSON.parse(gh(repo, 'pr', 'view', pr, '--json', 'reviews,comments,commits,createdAt'));
-  const inline = JSON.parse(gh(repo, 'api', `repos/{owner}/{repo}/pulls/${String(pr).replace(/^.*\//, '')}/comments`, '--paginate'));
-  return { reviews: view.reviews ?? [], inline: Array.isArray(inline) ? inline : [], createdAt: String(view.createdAt ?? '') };
+  const n = String(pr).replace(/^.*\//, '');
+  const view = JSON.parse(gh(repo, 'pr', 'view', pr, '--json', 'createdAt'));
+  const reviews: PrReview[] = pages(gh(repo, 'api', `repos/{owner}/{repo}/pulls/${n}/reviews`, '--paginate', '--slurp'))
+    .map((r) => ({ id: r.id, author: r.user, body: r.body, state: r.state, submittedAt: r.submitted_at }));
+  const inline: PrInline[] = pages(gh(repo, 'api', `repos/{owner}/{repo}/pulls/${n}/comments`, '--paginate', '--slurp'));
+  return { reviews, inline, createdAt: String(view.createdAt ?? '') };
 }
 
 const live = (t: Task): boolean => ['builders', 'reviewers', 'resolvers'].some((k) => { const r = readRecord(k, t.name); return !!r && isAlive(r.pid); });

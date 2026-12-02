@@ -1,0 +1,49 @@
+import fs from "node:fs";
+import { DEFAULTS, EFFORTS } from "./defaults.ts";
+import { parseScalar, stripComment } from "./parse.ts";
+import type { Config } from "./types.ts";
+
+/**
+ * Reads the factory's config.yml (path supplied by the caller) over the defaults.
+ * A missing or unreadable file yields the defaults. An invalid effort is reset to null with a warning.
+ */
+export function loadConfig(configFile: string): Config {
+  const cfg = structuredClone(DEFAULTS) as Config;
+  let text = "";
+  try {
+    text = fs.readFileSync(configFile, "utf8");
+  } catch {
+    return cfg;
+  }
+  const sections = cfg as unknown as Record<string, Record<string, unknown>>;
+  let section: string | null = null;
+  for (const raw of text.split("\n")) {
+    const line = stripComment(raw).replace(/\s+$/, "");
+    if (!line.trim()) continue;
+    const m = line.match(/^(\s*)([A-Za-z0-9_]+):\s*(.*)$/);
+    if (!m) continue;
+    const indent = m[1] as string;
+    const key = m[2] as string;
+    const value = m[3] as string;
+    if (indent.length === 0 && value === "") {
+      section = key;
+      sections[section] ??= {};
+      continue;
+    }
+    if (section && indent.length > 0) (sections[section] as Record<string, unknown>)[key] = parseScalar(value);
+  }
+  cfg.warnings = [];
+  for (const [sec, key] of [
+    ["workers", "effort"],
+    ["reviewer", "effort"],
+    ["planner", "effort"],
+  ] as const) {
+    const target = cfg[sec] as { effort: string | null };
+    const v = target[key];
+    if (v != null && !(EFFORTS as readonly string[]).includes(String(v))) {
+      cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
+      target[key] = null;
+    }
+  }
+  return cfg;
+}

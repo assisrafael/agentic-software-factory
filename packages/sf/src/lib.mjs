@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { loadConfig as coreLoadConfig, stripComment, parseScalar } from '@software-factory/core';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // The factory has three parts: this definition (rules, config, engine), a control folder
@@ -31,87 +32,8 @@ export const METRICS_MD = path.join(STATE, 'metrics.md');
 
 // ---------------------------------------------------------------- config
 
-export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-
-export const DEFAULTS = {
-  dispatcher: { poll_interval_minutes: 1, max_parallel_workers: 3, stale_doing_hours: 2, paused: false },
-  git: { branch_prefix: 'task/', worktree_dir: '../.worktrees', open_pr: true, draft_pr: false, base_branch: null },
-  recovery: { enabled: true, max_retries: 3, backoff_minutes: 10, breaker_failures: 3, breaker_minutes: 30 },
-  merge: { mode: 'auto', rereview: 'overlap', max_attempts: 3, max_conflict_rounds: 5, pr_label: 'approved', pr_method: 'squash' },
-  planner: { model: null, effort: null, max_minutes: 20 },
-  resolver: { model: null, effort: null, max_minutes: 20 },
-  scheduler: { overlap: 'serialize', scout: true, max_parallel_scouts: 2, scout_minutes: 5, scout_model: null, scout_effort: null },
-  reviewer: { enabled: true, max_parallel_reviewers: 2, max_rework_rounds: 2, max_review_minutes: 30, run_checks: true, model: null, effort: null },
-  workers: {
-    run_tests: true,
-    on_ambiguity: 'assume',
-    max_task_hours: 4,
-    claude_command: 'claude',
-    model: null,
-    effort: null,
-    permission_mode: 'auto',
-    allowed_tools: null,
-  },
-};
-
-export function stripComment(line) {
-  let q = null;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (q) { if (c === q) q = null; }
-    else if (c === '"' || c === "'") q = c;
-    else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i);
-  }
-  return line;
-}
-
-export function splitList(s) {
-  const out = []; let cur = ''; let q = null;
-  for (const c of s) {
-    if (q) { cur += c; if (c === q) q = null; }
-    else if (c === '"' || c === "'") { q = c; cur += c; }
-    else if (c === ',') { out.push(cur); cur = ''; }
-    else cur += c;
-  }
-  if (cur.trim() !== '') out.push(cur);
-  return out;
-}
-
-export function parseScalar(v) {
-  v = v.trim();
-  if (v === '') return null;
-  if (v.startsWith('[') && v.endsWith(']')) return splitList(v.slice(1, -1)).map(parseScalar).filter((x) => x !== null);
-  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) return v.slice(1, -1);
-  if (v === 'true') return true;
-  if (v === 'false') return false;
-  if (v === 'null' || v === '~') return null;
-  if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
-  return v;
-}
-
-export function loadConfig() {
-  const cfg = structuredClone(DEFAULTS);
-  let text = '';
-  try { text = fs.readFileSync(CONFIG_FILE, 'utf8'); } catch { return cfg; }
-  let section = null;
-  for (const raw of text.split('\n')) {
-    const line = stripComment(raw).replace(/\s+$/, '');
-    if (!line.trim()) continue;
-    const m = line.match(/^(\s*)([A-Za-z0-9_]+):\s*(.*)$/);
-    if (!m) continue;
-    if (m[1].length === 0 && m[3] === '') { section = m[2]; cfg[section] ??= {}; continue; }
-    if (section && m[1].length > 0) cfg[section][m[2]] = parseScalar(m[3]);
-  }
-  cfg.warnings = [];
-  for (const [sec, key] of [['workers', 'effort'], ['reviewer', 'effort'], ['planner', 'effort']]) {
-    const v = cfg[sec][key];
-    if (v != null && !EFFORTS.includes(String(v))) {
-      cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(', ')}; ignoring it`);
-      cfg[sec][key] = null;
-    }
-  }
-  return cfg;
-}
+export { EFFORTS, DEFAULTS, stripComment, splitList, parseScalar } from '@software-factory/core';
+export const loadConfig = () => coreLoadConfig(CONFIG_FILE);
 
 // ---------------------------------------------------------------- events (metrics)
 

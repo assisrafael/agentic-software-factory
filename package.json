@@ -11,6 +11,7 @@
   "scripts": {
     "typecheck": "tsc -p packages/sf/tsconfig.json && tsc -p packages/core/tsconfig.json",
     "test": "node --test \"packages/*/src/**/*.test.ts\" \"packages/*/test/**/*.test.ts\"",
-    "build": "echo \"build: placeholder until SF-0003\""
+    "build": "node packages/sf/build.mjs",
+    "build:check": "pnpm build && git diff --exit-code packages/sf/dist"
   }
 }

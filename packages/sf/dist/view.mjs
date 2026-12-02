@@ -1,0 +1,448 @@
+// packages/sf/src/view.mjs
+import fs3 from "node:fs";
+import path3 from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// packages/sf/src/lib.mjs
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+var ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+var CONTROL = process.env.FACTORY_CONTROL ? path.resolve(process.env.FACTORY_CONTROL) : fs.existsSync(path.join(process.cwd(), "config.yml")) && fs.existsSync(path.join(process.cwd(), "projects")) ? process.cwd() : fs.existsSync(path.join(ROOT, "..", "factory-control")) ? path.resolve(ROOT, "..", "factory-control") : fs.existsSync(path.join(ROOT, "..", "..", "examples", "factory")) ? path.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
+var TASKS_DIR = path.join(CONTROL, "tasks");
+var PROJECTS_DIR = path.join(CONTROL, "projects");
+var CONFIG_FILE = path.join(CONTROL, "config.yml");
+var STATE = path.join(CONTROL, ".dispatcher");
+var BUILDERS = path.join(STATE, "builders");
+var LOGS = path.join(STATE, "logs");
+var LOCK = path.join(STATE, "lock");
+var BEAT = path.join(STATE, "heartbeat");
+var EVENTS = path.join(STATE, "events.jsonl");
+var ELIGIBLE = path.join(STATE, "eligible.json");
+var METRICS_MD = path.join(STATE, "metrics.md");
+var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+var DEFAULTS = {
+  dispatcher: { poll_interval_minutes: 1, max_parallel_workers: 3, stale_doing_hours: 2, paused: false },
+  git: { branch_prefix: "task/", worktree_dir: "../.worktrees", open_pr: true, draft_pr: false, base_branch: null },
+  recovery: { enabled: true, max_retries: 3, backoff_minutes: 10, breaker_failures: 3, breaker_minutes: 30 },
+  merge: { mode: "auto", rereview: "overlap", max_attempts: 3, max_conflict_rounds: 5, pr_label: "approved", pr_method: "squash" },
+  planner: { model: null, effort: null, max_minutes: 20 },
+  resolver: { model: null, effort: null, max_minutes: 20 },
+  scheduler: { overlap: "serialize", scout: true, max_parallel_scouts: 2, scout_minutes: 5, scout_model: null, scout_effort: null },
+  reviewer: { enabled: true, max_parallel_reviewers: 2, max_rework_rounds: 2, max_review_minutes: 30, run_checks: true, model: null, effort: null },
+  workers: {
+    run_tests: true,
+    on_ambiguity: "assume",
+    max_task_hours: 4,
+    claude_command: "claude",
+    model: null,
+    effort: null,
+    permission_mode: "auto",
+    allowed_tools: null
+  }
+};
+function stripComment(line) {
+  let q = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) {
+      if (c === q) q = null;
+    } else if (c === '"' || c === "'") q = c;
+    else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i);
+  }
+  return line;
+}
+function splitList(s) {
+  const out = [];
+  let cur = "";
+  let q = null;
+  for (const c of s) {
+    if (q) {
+      cur += c;
+      if (c === q) q = null;
+    } else if (c === '"' || c === "'") {
+      q = c;
+      cur += c;
+    } else if (c === ",") {
+      out.push(cur);
+      cur = "";
+    } else cur += c;
+  }
+  if (cur.trim() !== "") out.push(cur);
+  return out;
+}
+function parseScalar(v) {
+  v = v.trim();
+  if (v === "") return null;
+  if (v.startsWith("[") && v.endsWith("]")) return splitList(v.slice(1, -1)).map(parseScalar).filter((x) => x !== null);
+  if (v.startsWith('"') && v.endsWith('"') || v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1);
+  if (v === "true") return true;
+  if (v === "false") return false;
+  if (v === "null" || v === "~") return null;
+  if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
+  return v;
+}
+function loadConfig() {
+  const cfg = structuredClone(DEFAULTS);
+  let text = "";
+  try {
+    text = fs.readFileSync(CONFIG_FILE, "utf8");
+  } catch {
+    return cfg;
+  }
+  let section = null;
+  for (const raw of text.split("\n")) {
+    const line = stripComment(raw).replace(/\s+$/, "");
+    if (!line.trim()) continue;
+    const m = line.match(/^(\s*)([A-Za-z0-9_]+):\s*(.*)$/);
+    if (!m) continue;
+    if (m[1].length === 0 && m[3] === "") {
+      section = m[2];
+      cfg[section] ??= {};
+      continue;
+    }
+    if (section && m[1].length > 0) cfg[section][m[2]] = parseScalar(m[3]);
+  }
+  cfg.warnings = [];
+  for (const [sec, key] of [["workers", "effort"], ["reviewer", "effort"], ["planner", "effort"]]) {
+    const v = cfg[sec][key];
+    if (v != null && !EFFORTS.includes(String(v))) {
+      cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
+      cfg[sec][key] = null;
+    }
+  }
+  return cfg;
+}
+var PRIORITIES = ["low", "medium", "high", "critical"];
+function parseFrontmatter(text) {
+  const m = text.match(/^---\n([\s\S]*?)\n---/);
+  const fm = {};
+  if (m) {
+    for (const l of m[1].split("\n")) {
+      const kv = stripComment(l).match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+      if (kv) fm[kv[1]] = parseScalar(kv[2]);
+    }
+  }
+  return fm;
+}
+function listProjects() {
+  if (!fs.existsSync(PROJECTS_DIR)) return [];
+  const out = [];
+  for (const d of fs.readdirSync(PROJECTS_DIR).sort()) {
+    const dir = path.join(PROJECTS_DIR, d);
+    const file = path.join(dir, "project.md");
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, "utf8");
+    const fm = parseFrontmatter(text);
+    out.push({
+      name: d,
+      dir,
+      file,
+      fm,
+      id: String(fm.id ?? ""),
+      status: String(fm.status ?? "active"),
+      priority: PRIORITIES.includes(String(fm.priority)) ? String(fm.priority) : "medium",
+      title: (text.match(/^# (.+)$/m) || [])[1] || d
+    });
+  }
+  return out;
+}
+function listTasks() {
+  const tasks = [];
+  for (const p of listProjects()) {
+    const dir = path.join(p.dir, "tasks");
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".md")).sort()) tasks.push(readTask(path.join(dir, f), p));
+  }
+  if (fs.existsSync(TASKS_DIR)) for (const f of fs.readdirSync(TASKS_DIR).filter((x) => x.endsWith(".md")).sort()) tasks.push(readTask(path.join(TASKS_DIR, f), null));
+  return tasks;
+}
+function readTask(full, project = null) {
+  const text = fs.readFileSync(full, "utf8");
+  const file = path.basename(full);
+  const title = (text.match(/^# (.+)$/m) || [])[1] || file;
+  return { name: file.replace(/\.md$/, ""), file: full, fm: parseFrontmatter(text), title, project };
+}
+var depRefs = (t) => (Array.isArray(t.fm.depends_on) ? t.fm.depends_on : t.fm.depends_on ? [t.fm.depends_on] : []).map(String);
+var resolveDep = (tasks, ref) => tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`)) ?? null;
+var isAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat[stat.lastIndexOf(")") + 2] !== "Z";
+  } catch {
+    return true;
+  }
+};
+var recordFile = (kind, name) => path.join(STATE, kind, `${name}.json`);
+var readRecord = (kind, name) => {
+  try {
+    return JSON.parse(fs.readFileSync(recordFile(kind, name), "utf8"));
+  } catch {
+    return null;
+  }
+};
+
+// packages/sf/src/agents/run.mjs
+import fs2 from "node:fs";
+import path2 from "node:path";
+var LIMIT_FILE = path2.join(STATE, "limit");
+function limitHold() {
+  try {
+    const h = JSON.parse(fs2.readFileSync(LIMIT_FILE, "utf8"));
+    if (Date.now() < h.until) return h;
+    fs2.rmSync(LIMIT_FILE, { force: true });
+  } catch {
+  }
+  return null;
+}
+var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
+var BREAKER_FILE = path2.join(STATE, "breaker.json");
+var readBreaker = () => {
+  try {
+    return JSON.parse(fs2.readFileSync(BREAKER_FILE, "utf8"));
+  } catch {
+    return { failures: 0 };
+  }
+};
+var writeBreaker = (b) => {
+  try {
+    fs2.mkdirSync(STATE, { recursive: true });
+    fs2.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+  } catch {
+  }
+};
+function breakerHold(cfg) {
+  const b = readBreaker();
+  if (!b.until) return null;
+  if (Date.now() < b.until) return b;
+  writeBreaker({ failures: Math.max(0, cfg.recovery.breaker_failures - 1), message: b.message });
+  return null;
+}
+function activeHold(cfg) {
+  const l = limitHold();
+  if (l) return { ...l, why: "usage limit" };
+  const b = breakerHold(cfg);
+  return b ? { ...b, why: "circuit breaker open after repeated failures" } : null;
+}
+
+// packages/sf/src/view.mjs
+var STOP = path3.join(STATE, "stop");
+var LOG = path3.join(STATE, "dispatcher.log");
+var clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
+var short = (n) => (/^\d+/.exec(n) || [n])[0];
+var age = (s) => s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}m`;
+var kf = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`;
+var fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
+var readText = (f) => {
+  try {
+    return fs3.readFileSync(f, "utf8");
+  } catch {
+    return "";
+  }
+};
+function metricsByTask() {
+  const by = /* @__PURE__ */ new Map();
+  const total = { work: 0, turns: 0, in: 0, out: 0 };
+  for (const l of readText(path3.join(STATE, "metrics.tsv")).split("\n")) {
+    const f = l.split("	");
+    if (f.length < 7) continue;
+    const m = { work: Number(f[2]) + Number(f[3]), turns: Number(f[4]), in: Number(f[5]), out: Number(f[6]) };
+    by.set(clean(f[0]), m);
+    total.work += m.work;
+    total.turns += m.turns;
+    total.in += m.in;
+    total.out += m.out;
+  }
+  return { by, total };
+}
+function planningFor(name, now) {
+  const r = readRecord("planners", name);
+  return r && r.started && isAlive(r.pid) ? age(Math.floor((now - r.started) / 1e3)) : "";
+}
+var mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
+function describe(t, now, mtime, cfg) {
+  const fm = t.fm;
+  const a = age((now - mtime) / 1e3);
+  const started = (kind) => {
+    const r = readRecord(kind, t.name);
+    return r && r.started ? Math.floor((now - r.started) / 1e3) : null;
+  };
+  switch (fm.status) {
+    case "doing": {
+      const run = started("builders") ?? started("workers");
+      const s = run != null ? `working ${age(run)}` : "starting";
+      return fm.rework_round ? `rework ${fm.rework_round} \xB7 ${s}` : s;
+    }
+    case "review":
+      switch (fm.review_verdict) {
+        case "pending": {
+          const run = started("reviewers");
+          return run != null ? `reviewing ${age(run)}` : "reviewing";
+        }
+        case "approved":
+          return mergeMode(t, cfg) !== "auto" ? `approved \xB7 held for you \xB7 ${a}` : `approved \xB7 merging \xB7 ${a}`;
+        case "sent_back":
+        case "changes_requested":
+          return `rework queued \xB7 ${a}`;
+        case "failed":
+          return `review failed \xB7 ${a}`;
+        default:
+          return `awaiting review \xB7 ${a}`;
+      }
+    default:
+      return null;
+  }
+}
+function buildView(now = Date.now()) {
+  const cfg = loadConfig();
+  const beat = Number(readText(BEAT).trim());
+  const heartbeatAge = Number.isFinite(beat) && beat > 0 ? Math.floor(now / 1e3 - beat) : -1;
+  const running = heartbeatAge >= 0 && heartbeatAge <= 60;
+  const paused = cfg.dispatcher.paused === true;
+  const { by, total } = metricsByTask();
+  const tasks = listTasks();
+  const status = new Map(tasks.map((t) => [t.name, t.fm.status]));
+  const logOf = (t) => {
+    let sec = "";
+    let last = "";
+    for (const line of readText(t.file).split("\n")) {
+      if (line.startsWith("## ")) sec = line;
+      else if (sec === "## Log" && line.startsWith("- ")) last = line;
+    }
+    return clean(last.replace(/^- [0-9-]+ [0-9:]+ /, ""));
+  };
+  const RANK = { doing: 1, review: 2, blocked: 3, todo: 4, done: 6, cancelled: 7 };
+  const rows = tasks.map((t) => {
+    const st = String(t.fm.status ?? "");
+    const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
+    let mtime = 0;
+    try {
+      mtime = fs3.statSync(t.file).mtimeMs;
+    } catch {
+    }
+    const m = by.get(t.name);
+    const last = logOf(t);
+    let info = describe(t, now, mtime, cfg);
+    if (st === "blocked") info = `! ${last}`;
+    else if (st === "cancelled") info = "cancelled";
+    else if (st === "todo" && t.project && t.project.status === "paused") info = "project paused";
+    else if (st === "todo") info = unmet ? `waits ${unmet}` : t.fm.rework_round ? `rework ${t.fm.rework_round} queued` : "ready";
+    else if (st === "done") info = m && m.work > 0 ? `took ${age(m.work / 1e3)}` : "";
+    else if (info == null) info = st;
+    return {
+      name: clean(t.name),
+      project: t.project ? clean(t.project.id) : "",
+      status: st,
+      rank: st === "todo" && unmet ? 5 : RANK[st] ?? 9,
+      verdict: clean(t.fm.review_verdict ?? ""),
+      merge: clean(mergeMode(t, cfg)),
+      unmet,
+      last,
+      info: clean(info),
+      stats: m && m.turns > 0 ? `${m.turns}t ${kf(m.in)}/${kf(m.out)}` : "",
+      workSeconds: m ? m.work / 1e3 : 0
+    };
+  }).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
+  const logTail = readText(LOG).split("\n").filter((l) => l.trim()).slice(-7).map(clean);
+  const attention = [];
+  const notes = [];
+  for (const r of rows) {
+    if (r.status === "blocked") attention.push(`${r.name} blocked: ${r.last}`);
+    if (r.status !== "review") continue;
+    if (r.verdict === "approved" && r.merge !== "auto") attention.push(`${r.name} approved, held for you: merge it by hand`);
+    else if (r.verdict === "failed") attention.push(`${r.name}: review failed, read its ## Review and Log`);
+    else if (r.verdict === "approved") {
+      const mine = readText(LOG).split("\n").filter((l) => l.includes(`${r.name}:`)).slice(-4).map(clean);
+      let streak = 0;
+      for (const l of mine) streak = l.includes("waiting to merge") ? streak + 1 : 0;
+      const why = (mine[mine.length - 1] || "").split("waiting to merge: ")[1] ?? "";
+      if (streak >= 2) attention.push(`${r.name} approved, still cannot merge: ${why}`);
+      else if (streak === 1) notes.push(`${r.name} approved, merge waiting (retries next pass): ${why}`);
+    }
+  }
+  const active = rows.filter((r) => r.status === "doing" || r.status === "review" || r.status === "todo" && !r.unmet).length;
+  const hold = activeHold(cfg);
+  if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until)}`);
+  if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
+  else if (!running && active > 0) attention.push("dispatcher is not running, work is waiting");
+  const n = (s) => rows.filter((r) => r.status === s).length;
+  const tally = (rs) => {
+    const c = (s) => rs.filter((r) => r.status === s).length;
+    return { total: rs.length - c("cancelled"), doing: c("doing"), review: c("review"), blocked: c("blocked"), todo: c("todo"), done: c("done"), cancelled: c("cancelled") };
+  };
+  const projects = listProjects().map((p) => ({ id: clean(p.id), name: clean(p.name), status: clean(p.status), priority: p.priority, planning: planningFor(p.name, now), counts: tally(rows.filter((r) => r.project === p.id)) })).sort((a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name));
+  const adhoc = rows.filter((r) => !r.project);
+  if (adhoc.length) projects.push({ id: "", name: "ad hoc", status: "active", priority: "", planning: "", counts: tally(adhoc) });
+  const reviewing = rows.filter((r) => r.status === "review" && r.verdict === "pending").length;
+  return {
+    at: now,
+    running,
+    paused,
+    heartbeatAge,
+    maxAgents: String(cfg.dispatcher.max_parallel_workers ?? "?"),
+    builders: n("doing"),
+    reviewers: reviewing,
+    counts: { total: rows.length - n("cancelled"), cancelled: n("cancelled"), doing: n("doing"), review: n("review"), blocked: n("blocked"), todo: n("todo"), done: n("done") },
+    doneSeconds: rows.filter((r) => r.status === "done").reduce((a, r) => a + r.workSeconds, 0),
+    projects,
+    rows,
+    attention,
+    notes,
+    logTail,
+    totals: total.turns > 0 ? `total ${total.turns}t \xB7 ${kf(total.in)} in / ${kf(total.out)} out \xB7 ${Math.floor(total.work / 6e4)}m work` : ""
+  };
+}
+function setPaused(paused) {
+  const file = CONFIG_FILE;
+  const src = readText(file);
+  const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
+  if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src)) return `could not find dispatcher.paused in ${CONFIG_FILE}`;
+  fs3.writeFileSync(file, out);
+  return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
+}
+function requestStop() {
+  const v = buildView();
+  if (!v.running) return "dispatcher is not running";
+  fs3.mkdirSync(STATE, { recursive: true });
+  fs3.writeFileSync(STOP, String(Date.now()));
+  return "stop requested (within 15 s); running agents keep going";
+}
+function startDispatcher() {
+  const v = buildView();
+  let lockAge = Infinity;
+  try {
+    lockAge = Date.now() - fs3.statSync(path3.join(STATE, "lock")).mtimeMs;
+  } catch {
+  }
+  if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
+  fs3.mkdirSync(STATE, { recursive: true });
+  const out = fs3.openSync(LOG, "a");
+  const child = spawn(process.execPath, [path3.join(path3.dirname(fileURLToPath2(import.meta.url)), "dispatch.mjs"), "run"], { cwd: ROOT, detached: true, stdio: ["ignore", out, out] });
+  child.unref();
+  return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
+}
+if (process.argv[1] === fileURLToPath2(import.meta.url)) {
+  const cmd = process.argv[2] || "json";
+  const act = { pause: () => setPaused(true), resume: () => setPaused(false), stop: requestStop, start: startDispatcher };
+  if (cmd === "json") console.log(JSON.stringify(buildView()));
+  else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
+  else {
+    console.error("usage: view.mjs [json|pause|resume|start|stop]");
+    process.exit(2);
+  }
+}
+export {
+  age,
+  buildView,
+  fit,
+  kf,
+  requestStop,
+  setPaused,
+  startDispatcher
+};

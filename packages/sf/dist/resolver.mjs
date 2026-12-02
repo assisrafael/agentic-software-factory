@@ -1,0 +1,475 @@
+// packages/sf/src/agents/resolver.mjs
+import fs3 from "node:fs";
+import path3 from "node:path";
+
+// packages/sf/src/lib.mjs
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+var ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+var CONTROL = process.env.FACTORY_CONTROL ? path.resolve(process.env.FACTORY_CONTROL) : fs.existsSync(path.join(process.cwd(), "config.yml")) && fs.existsSync(path.join(process.cwd(), "projects")) ? process.cwd() : fs.existsSync(path.join(ROOT, "..", "factory-control")) ? path.resolve(ROOT, "..", "factory-control") : fs.existsSync(path.join(ROOT, "..", "..", "examples", "factory")) ? path.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
+var TASKS_DIR = path.join(CONTROL, "tasks");
+var PROJECTS_DIR = path.join(CONTROL, "projects");
+var CONFIG_FILE = path.join(CONTROL, "config.yml");
+var STATE = path.join(CONTROL, ".dispatcher");
+var BUILDERS = path.join(STATE, "builders");
+var LOGS = path.join(STATE, "logs");
+var LOCK = path.join(STATE, "lock");
+var BEAT = path.join(STATE, "heartbeat");
+var EVENTS = path.join(STATE, "events.jsonl");
+var ELIGIBLE = path.join(STATE, "eligible.json");
+var METRICS_MD = path.join(STATE, "metrics.md");
+function stripComment(line) {
+  let q = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) {
+      if (c === q) q = null;
+    } else if (c === '"' || c === "'") q = c;
+    else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i);
+  }
+  return line;
+}
+function splitList(s) {
+  const out = [];
+  let cur = "";
+  let q = null;
+  for (const c of s) {
+    if (q) {
+      cur += c;
+      if (c === q) q = null;
+    } else if (c === '"' || c === "'") {
+      q = c;
+      cur += c;
+    } else if (c === ",") {
+      out.push(cur);
+      cur = "";
+    } else cur += c;
+  }
+  if (cur.trim() !== "") out.push(cur);
+  return out;
+}
+function parseScalar(v) {
+  v = v.trim();
+  if (v === "") return null;
+  if (v.startsWith("[") && v.endsWith("]")) return splitList(v.slice(1, -1)).map(parseScalar).filter((x) => x !== null);
+  if (v.startsWith('"') && v.endsWith('"') || v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1);
+  if (v === "true") return true;
+  if (v === "false") return false;
+  if (v === "null" || v === "~") return null;
+  if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
+  return v;
+}
+function event(type, task, data = {}) {
+  try {
+    fs.mkdirSync(STATE, { recursive: true });
+    const t = Date.now();
+    fs.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + "\n");
+  } catch {
+  }
+}
+var ts = () => {
+  const d = /* @__PURE__ */ new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+var PRIORITIES = ["low", "medium", "high", "critical"];
+function parseFrontmatter(text) {
+  const m = text.match(/^---\n([\s\S]*?)\n---/);
+  const fm = {};
+  if (m) {
+    for (const l of m[1].split("\n")) {
+      const kv = stripComment(l).match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+      if (kv) fm[kv[1]] = parseScalar(kv[2]);
+    }
+  }
+  return fm;
+}
+function listProjects() {
+  if (!fs.existsSync(PROJECTS_DIR)) return [];
+  const out = [];
+  for (const d of fs.readdirSync(PROJECTS_DIR).sort()) {
+    const dir = path.join(PROJECTS_DIR, d);
+    const file = path.join(dir, "project.md");
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, "utf8");
+    const fm = parseFrontmatter(text);
+    out.push({
+      name: d,
+      dir,
+      file,
+      fm,
+      id: String(fm.id ?? ""),
+      status: String(fm.status ?? "active"),
+      priority: PRIORITIES.includes(String(fm.priority)) ? String(fm.priority) : "medium",
+      title: (text.match(/^# (.+)$/m) || [])[1] || d
+    });
+  }
+  return out;
+}
+function listTasks() {
+  const tasks = [];
+  for (const p of listProjects()) {
+    const dir = path.join(p.dir, "tasks");
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".md")).sort()) tasks.push(readTask(path.join(dir, f), p));
+  }
+  if (fs.existsSync(TASKS_DIR)) for (const f of fs.readdirSync(TASKS_DIR).filter((x) => x.endsWith(".md")).sort()) tasks.push(readTask(path.join(TASKS_DIR, f), null));
+  return tasks;
+}
+function readTask(full, project = null) {
+  const text = fs.readFileSync(full, "utf8");
+  const file = path.basename(full);
+  const title = (text.match(/^# (.+)$/m) || [])[1] || file;
+  return { name: file.replace(/\.md$/, ""), file: full, fm: parseFrontmatter(text), title, project };
+}
+function appendLog(file, msg) {
+  const text = fs.readFileSync(file, "utf8");
+  const line = `- ${ts()} ${msg}`;
+  const idx = text.indexOf("\n## Log");
+  if (idx === -1) {
+    fs.writeFileSync(file, `${text.replace(/\s+$/, "")}
+
+## Log
+
+${line}
+`);
+    return;
+  }
+  const next = text.indexOf("\n## ", idx + 1);
+  const end = next === -1 ? text.length : next;
+  const section = text.slice(idx, end).replace(/\s+$/, "");
+  fs.writeFileSync(file, `${text.slice(0, idx)}${section}
+${line}
+${text.slice(end)}`);
+}
+function git(repo, ...args) {
+  return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+function setApprovedLabel(repo, pr, label, on = true) {
+  if (!label || !pr) return "";
+  const gh = (...a) => execFileSync("gh", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  try {
+    if (on) {
+      try {
+        gh("label", "create", label, "--color", "0E8A16", "--description", "Approved by the factory reviewer");
+      } catch {
+      }
+      gh("pr", "edit", String(pr), "--add-label", label);
+    } else gh("pr", "edit", String(pr), "--remove-label", label);
+    return "";
+  } catch (e) {
+    return String(e.stderr || e.message).split("\n")[0];
+  }
+}
+var gitOk = (repo, ...args) => {
+  try {
+    git(repo, ...args);
+    return true;
+  } catch {
+    return false;
+  }
+};
+function baseBranch(repo, cfg) {
+  if (cfg.git.base_branch) return cfg.git.base_branch;
+  try {
+    return git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").replace(/^origin\//, "");
+  } catch {
+  }
+  for (const b of ["main", "master"]) if (gitOk(repo, "rev-parse", "--verify", `refs/heads/${b}`)) return b;
+  return git(repo, "rev-parse", "--abbrev-ref", "HEAD");
+}
+var isAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat[stat.lastIndexOf(")") + 2] !== "Z";
+  } catch {
+    return true;
+  }
+};
+var recordFile = (kind, name) => path.join(STATE, kind, `${name}.json`);
+var readRecord = (kind, name) => {
+  try {
+    return JSON.parse(fs.readFileSync(recordFile(kind, name), "utf8"));
+  } catch {
+    return null;
+  }
+};
+var removeRecord = (kind, name) => fs.rmSync(recordFile(kind, name), { force: true });
+var listRecords = (kind) => {
+  try {
+    return fs.readdirSync(path.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+  } catch {
+    return [];
+  }
+};
+
+// packages/sf/src/agents/run.mjs
+import fs2 from "node:fs";
+import path2 from "node:path";
+import { spawn } from "node:child_process";
+function spawnClaude({ kind, name, cwd, prompt, cfg, model, effort, addDirs, logName, meta = {}, onError }) {
+  fs2.mkdirSync(path2.join(STATE, kind), { recursive: true });
+  fs2.mkdirSync(LOGS, { recursive: true });
+  const logPath = path2.join(LOGS, logName);
+  const outPath = logPath.replace(/\.log$/, ".out.json");
+  const err = fs2.openSync(logPath, "a");
+  const out = fs2.openSync(outPath, "w");
+  const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
+  for (const d of addDirs) args.push("--add-dir", d);
+  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length) args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
+  if (model) args.push("--model", String(model));
+  if (effort) args.push("--effort", String(effort));
+  const child = spawn(cfg.workers.claude_command, args, { cwd, detached: true, stdio: ["pipe", out, err] });
+  child.on("error", (e) => {
+    removeRecord(kind, name);
+    onError(e);
+  });
+  child.stdin.on("error", () => {
+  });
+  child.stdin.end(prompt);
+  child.unref();
+  fs2.writeFileSync(recordFile(kind, name), JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }));
+  return logPath;
+}
+function readUsage(outPath) {
+  try {
+    const d = JSON.parse(fs2.readFileSync(outPath, "utf8"));
+    const o = Array.isArray(d) ? d[d.length - 1] : d;
+    const u = o.usage || {};
+    return {
+      turns: o.num_turns ?? null,
+      api_ms: o.duration_api_ms ?? null,
+      is_error: !!o.is_error,
+      subtype: o.subtype ?? null,
+      models: Object.keys(o.modelUsage || {}),
+      in: u.input_tokens ?? 0,
+      out: u.output_tokens ?? 0,
+      cache_read: u.cache_read_input_tokens ?? 0,
+      cache_create: u.cache_creation_input_tokens ?? 0
+    };
+  } catch {
+    return null;
+  }
+}
+function endRun(kind, name, rec, extra = {}) {
+  let ended = Date.now();
+  try {
+    if (rec.out) ended = Math.min(ended, fs2.statSync(rec.out).mtimeMs);
+  } catch {
+  }
+  if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
+  else if (rec.out) keepFailedOutput(rec.out);
+  event(`${kind.replace(/s$/, "")}_finished`, name, { wall_ms: Math.max(0, Math.round(ended - rec.started)), ...rec.out ? { usage: readUsage(rec.out) } : {}, ...extra });
+  removeRecord(kind, name);
+}
+function keepFailedOutput(outPath) {
+  try {
+    if (!fs2.statSync(outPath).size) return null;
+    const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
+    fs2.copyFileSync(outPath, dest);
+    return dest;
+  } catch {
+    return null;
+  }
+}
+var LIMIT_FILE = path2.join(STATE, "limit");
+var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
+var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
+function classifyRun(outPath) {
+  let o;
+  try {
+    const raw = fs2.readFileSync(outPath, "utf8");
+    if (!raw.trim()) return { kind: "crash", message: "no output" };
+    const d = JSON.parse(raw);
+    o = Array.isArray(d) ? d[d.length - 1] : d;
+  } catch {
+    return { kind: "crash", message: "no readable output" };
+  }
+  const msg = String(o.result ?? "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 200);
+  if (!o.is_error) return { kind: "ok", message: msg };
+  if (LIMIT_RE.test(msg)) return { kind: "limit", message: msg };
+  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg)) return { kind: "transient", message: msg || String(o.terminal_reason) };
+  return { kind: "error", message: msg };
+}
+function readLimit(outPath) {
+  const c = classifyRun(outPath);
+  return c.kind === "limit" ? c.message : null;
+}
+function resetAt(msg, now = Date.now()) {
+  const m = /resets\s+(\d{1,2})(?::(\d\d))?\s*(am|pm)?\s*\(UTC\)/i.exec(msg);
+  if (m) {
+    let h = Number(m[1]) % 12;
+    if (/pm/i.test(m[3] || "")) h += 12;
+    else if (!m[3]) h = Number(m[1]);
+    const d = new Date(now);
+    d.setUTCHours(h, Number(m[2] || 0), 0, 0);
+    if (d.getTime() <= now) d.setUTCDate(d.getUTCDate() + 1);
+    return d.getTime() + 6e4;
+  }
+  return now + 30 * 6e4;
+}
+function holdForLimit(msg) {
+  const until = resetAt(msg);
+  try {
+    fs2.mkdirSync(STATE, { recursive: true });
+    fs2.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
+  } catch {
+  }
+  return until;
+}
+var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
+var BREAKER_FILE = path2.join(STATE, "breaker.json");
+var readBreaker = () => {
+  try {
+    return JSON.parse(fs2.readFileSync(BREAKER_FILE, "utf8"));
+  } catch {
+    return { failures: 0 };
+  }
+};
+var writeBreaker = (b) => {
+  try {
+    fs2.mkdirSync(STATE, { recursive: true });
+    fs2.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+  } catch {
+  }
+};
+function breakerSuccess() {
+  const b = readBreaker();
+  if (b.failures || b.until) writeBreaker({ failures: 0 });
+}
+
+// packages/sf/src/agents/resolver.mjs
+var KIND = "resolvers";
+function incoming(repo, base, branch) {
+  try {
+    const mb = git(repo, "merge-base", base, branch);
+    const log = git(repo, "log", "--format=%h %an: %s", "--max-count=40", `${mb}..${base}`);
+    return { mb, log: log || "(none)" };
+  } catch {
+    return { mb: "?", log: "(unavailable)" };
+  }
+}
+function resolverPrompt(task, cfg, base, files, tip, inc) {
+  const { branch, worktree } = task.fm;
+  return [
+    "You are a merge conflict resolver for the software factory task pool. You do one thing: finish a merge that has conflicts, so that both sides keep their intent.",
+    `Read ${path3.join(ROOT, "README.md")} (the rules) first, only for orientation.`,
+    "",
+    "Situation:",
+    `- Your working directory is the git worktree ${worktree} on branch ${branch} (its tip before the merge: ${tip}).`,
+    `- The dispatcher already ran \`git merge ${base}\` there. It stopped with conflicts and the merge is in progress (MERGE_HEAD is set). Do not start the merge again.`,
+    `- Conflicted files: ${files.join(", ") || "(run `git diff --name-only --diff-filter=U`)"}.`,
+    `- "Ours" is this task's work. Read its intent in the task file ${task.file} (Goal, Details, acceptance criteria).`,
+    `- "Theirs" is what landed on \`${base}\` since this branch started (merge base ${inc.mb.slice(0, 7)}). Other people and other tasks wrote it, and it is authoritative: it is already part of the product. Commits:`,
+    ...inc.log.split("\n").map((l) => `    ${l}`),
+    `  To understand a conflicted file's other side use \`git log -p ${inc.mb.slice(0, 7)}..${base} -- <file>\`. Tasks of this pool that landed there have their Goal and Details in ${path3.join(ROOT, "tasks")}/*.md.`,
+    "",
+    "How to resolve:",
+    "1. For each conflicted file, understand what each side was trying to do, then write the version that does both. Never resolve by simply taking one side unless the other side's change is truly obsolete or identical in effect.",
+    "2. Do not remove, revert or rewrite what the other side added, and do not drop this task's behavior. If both sides changed the same lines for different reasons, combine them.",
+    "3. Beyond the conflict markers, change only what is needed to make the combined code consistent (for example a call site that the other side renamed). No refactors, no unrelated cleanup, no formatting churn.",
+    cfg.workers.run_tests ? "4. Run the repository's tests, typecheck and lint (see package.json scripts and the README) and fix integration problems the merge caused. If a failure also happens on the base branch without your change, say so and leave it." : "4. Do not run the repository's tests; check by reading that the combined code is consistent.",
+    "5. Finish the merge: `git add` the resolved files and run `git commit --no-edit`.",
+    "",
+    "Rules:",
+    `- Allowed: read and edit files in ${worktree}, run read-only git commands, \`git add\`, \`git commit\`, and the repository's own test, typecheck and lint commands.`,
+    `- Not allowed: \`git push\`, \`git rebase\`, \`git reset --hard\`, \`git checkout\` or \`git switch\` to another branch, merging any other branch, editing files outside ${worktree} except the task file, or touching the main checkout of ${task.fm.repo}.`,
+    "- In the task file you may only append one line to the `## Log` section describing how you resolved the conflicts (which files, which choices). Do not change the frontmatter.",
+    `- If you cannot resolve a conflict with confidence (for example the two sides contradict each other), run \`git merge --abort\`, append a Log line that explains the contradiction, and stop. A human will decide.`,
+    "- Do not use the asf plugin. Do not write memories."
+  ].join("\n");
+}
+function startResolver(task, cfg, files) {
+  const { repo, branch, worktree } = task.fm;
+  const base = baseBranch(repo, cfg);
+  const tip = git(repo, "rev-parse", branch);
+  const inc = incoming(repo, base, branch);
+  event("resolver_started", task.name, { files, round: Number(task.fm.conflict_round) || 0 });
+  spawnClaude({
+    kind: KIND,
+    name: task.name,
+    cwd: worktree,
+    cfg,
+    model: cfg.resolver.model ?? cfg.workers.model,
+    effort: cfg.resolver.effort ?? cfg.workers.effort,
+    prompt: resolverPrompt(task, cfg, base, files, tip, inc),
+    addDirs: [ROOT, CONTROL, repo],
+    logName: `${task.name}.resolve.log`,
+    meta: { tip },
+    onError: (e) => {
+      try {
+        git(worktree, "merge", "--abort");
+      } catch {
+      }
+      appendLog(task.file, `resolver failed to start: ${e.message}`);
+    }
+  });
+}
+var resolving = (name) => !!readRecord(KIND, name);
+function collectResolvers(cfg, say, act) {
+  const byName = new Map(listTasks().map((t) => [t.name, t]));
+  for (const name of listRecords(KIND)) {
+    const rec = readRecord(KIND, name);
+    const t = byName.get(name);
+    if (!rec || !t) {
+      act(() => removeRecord(KIND, name));
+      continue;
+    }
+    let timedOut = false;
+    if (isAlive(rec.pid)) {
+      if (Date.now() - rec.started <= cfg.resolver.max_minutes * 6e4) continue;
+      timedOut = true;
+      act(() => {
+        try {
+          process.kill(-rec.pid, "SIGTERM");
+        } catch {
+        }
+      });
+    }
+    const limit = !timedOut && rec.out ? readLimit(rec.out) : null;
+    if (limit) act(() => {
+      const until = holdForLimit(limit);
+      appendLog(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
+    });
+    const { repo, branch, worktree } = t.fm;
+    const inProgress = worktree && fs3.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
+    const newTip = repo && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
+    const resolved = !timedOut && !inProgress && newTip !== rec.tip;
+    act(() => {
+      endRun(KIND, name, rec, { resolved, timed_out: timedOut });
+      if (resolved) {
+        appendLog(t.file, `conflicts resolved at ${newTip.slice(0, 7)}; the new tip gets a new review`);
+        if (t.fm.pr && repo) {
+          try {
+            git(repo, "push", "origin", branch);
+            appendLog(t.file, `pushed ${branch} to PR ${t.fm.pr}`);
+          } catch (e) {
+            appendLog(t.file, `could not push ${branch}: ${String(e.message).split("\n")[0]}`);
+          }
+          setApprovedLabel(repo, t.fm.pr, cfg.merge.pr_label, false);
+        }
+      } else {
+        if (inProgress) {
+          try {
+            git(worktree, "merge", "--abort");
+          } catch {
+          }
+        }
+        appendLog(t.file, `resolver ${timedOut ? `stopped after ${cfg.resolver.max_minutes} min` : "ended without finishing the merge"} (log: ${rec.log}); the merge is aborted and will be retried`);
+      }
+    });
+    say(resolved ? `${name}: conflicts resolved -> needs a new review` : `${name}: resolver did not finish the merge${timedOut ? " (timed out)" : ""}; will retry`);
+  }
+}
+export {
+  collectResolvers,
+  resolving,
+  startResolver
+};

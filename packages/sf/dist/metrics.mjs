@@ -1,0 +1,283 @@
+#!/usr/bin/env node
+
+// packages/sf/src/metrics.mjs
+import fs2 from "node:fs";
+import path2 from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// packages/sf/src/lib.mjs
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+var ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+var CONTROL = process.env.FACTORY_CONTROL ? path.resolve(process.env.FACTORY_CONTROL) : fs.existsSync(path.join(process.cwd(), "config.yml")) && fs.existsSync(path.join(process.cwd(), "projects")) ? process.cwd() : fs.existsSync(path.join(ROOT, "..", "factory-control")) ? path.resolve(ROOT, "..", "factory-control") : fs.existsSync(path.join(ROOT, "..", "..", "examples", "factory")) ? path.resolve(ROOT, "..", "..", "examples", "factory") : ROOT;
+var TASKS_DIR = path.join(CONTROL, "tasks");
+var PROJECTS_DIR = path.join(CONTROL, "projects");
+var CONFIG_FILE = path.join(CONTROL, "config.yml");
+var STATE = path.join(CONTROL, ".dispatcher");
+var BUILDERS = path.join(STATE, "builders");
+var LOGS = path.join(STATE, "logs");
+var LOCK = path.join(STATE, "lock");
+var BEAT = path.join(STATE, "heartbeat");
+var EVENTS = path.join(STATE, "events.jsonl");
+var ELIGIBLE = path.join(STATE, "eligible.json");
+var METRICS_MD = path.join(STATE, "metrics.md");
+function stripComment(line) {
+  let q = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) {
+      if (c === q) q = null;
+    } else if (c === '"' || c === "'") q = c;
+    else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i);
+  }
+  return line;
+}
+function splitList(s) {
+  const out = [];
+  let cur = "";
+  let q = null;
+  for (const c of s) {
+    if (q) {
+      cur += c;
+      if (c === q) q = null;
+    } else if (c === '"' || c === "'") {
+      q = c;
+      cur += c;
+    } else if (c === ",") {
+      out.push(cur);
+      cur = "";
+    } else cur += c;
+  }
+  if (cur.trim() !== "") out.push(cur);
+  return out;
+}
+function parseScalar(v) {
+  v = v.trim();
+  if (v === "") return null;
+  if (v.startsWith("[") && v.endsWith("]")) return splitList(v.slice(1, -1)).map(parseScalar).filter((x) => x !== null);
+  if (v.startsWith('"') && v.endsWith('"') || v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1);
+  if (v === "true") return true;
+  if (v === "false") return false;
+  if (v === "null" || v === "~") return null;
+  if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
+  return v;
+}
+var PRIORITIES = ["low", "medium", "high", "critical"];
+function parseFrontmatter(text) {
+  const m = text.match(/^---\n([\s\S]*?)\n---/);
+  const fm = {};
+  if (m) {
+    for (const l of m[1].split("\n")) {
+      const kv = stripComment(l).match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+      if (kv) fm[kv[1]] = parseScalar(kv[2]);
+    }
+  }
+  return fm;
+}
+function listProjects() {
+  if (!fs.existsSync(PROJECTS_DIR)) return [];
+  const out = [];
+  for (const d of fs.readdirSync(PROJECTS_DIR).sort()) {
+    const dir = path.join(PROJECTS_DIR, d);
+    const file = path.join(dir, "project.md");
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, "utf8");
+    const fm = parseFrontmatter(text);
+    out.push({
+      name: d,
+      dir,
+      file,
+      fm,
+      id: String(fm.id ?? ""),
+      status: String(fm.status ?? "active"),
+      priority: PRIORITIES.includes(String(fm.priority)) ? String(fm.priority) : "medium",
+      title: (text.match(/^# (.+)$/m) || [])[1] || d
+    });
+  }
+  return out;
+}
+function listTasks() {
+  const tasks = [];
+  for (const p of listProjects()) {
+    const dir = path.join(p.dir, "tasks");
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".md")).sort()) tasks.push(readTask(path.join(dir, f), p));
+  }
+  if (fs.existsSync(TASKS_DIR)) for (const f of fs.readdirSync(TASKS_DIR).filter((x) => x.endsWith(".md")).sort()) tasks.push(readTask(path.join(TASKS_DIR, f), null));
+  return tasks;
+}
+function readTask(full, project = null) {
+  const text = fs.readFileSync(full, "utf8");
+  const file = path.basename(full);
+  const title = (text.match(/^# (.+)$/m) || [])[1] || file;
+  return { name: file.replace(/\.md$/, ""), file: full, fm: parseFrontmatter(text), title, project };
+}
+
+// packages/sf/src/metrics.mjs
+var readEvents = () => {
+  try {
+    return fs2.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  } catch {
+    return [];
+  }
+};
+var dur = (ms) => {
+  if (ms == null || Number.isNaN(ms)) return "-";
+  const s = Math.round(ms / 1e3);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m${String(s % 60).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
+};
+var kfmt = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+var sum = (a) => a.reduce((x, y) => x + (y || 0), 0);
+var avg = (a) => a.length ? sum(a) / a.length : null;
+function compute() {
+  const events = readEvents();
+  const all_ = listTasks();
+  const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
+  const projectOf = new Map(all_.map((t) => [t.name, t.project ? t.project.id : "-"]));
+  const names = [.../* @__PURE__ */ new Set([...status.keys(), ...events.map((e) => e.task)])].sort();
+  const rows = names.map((name) => {
+    const ev = events.filter((e) => e.task === name);
+    const first = (type) => ev.find((e) => e.type === type);
+    const all = (type) => ev.filter((e) => e.type === type);
+    const builders = [...all("worker_finished"), ...all("builder_finished")];
+    const reviewers = all("reviewer_finished");
+    const usage = (list) => list.map((e) => e.usage).filter(Boolean);
+    const tok = (list) => ({
+      in: sum(usage(list).map((u) => u.in + u.cache_read + u.cache_create)),
+      out: sum(usage(list).map((u) => u.out)),
+      turns: sum(usage(list).map((u) => u.turns))
+    });
+    const done = first("done");
+    const eligible = first("eligible");
+    const started = first("builder_started") ?? first("worker_started");
+    const sentBack = all("sent_back");
+    return {
+      task: name,
+      project: projectOf.get(name) ?? "-",
+      status: status.get(name) ?? "removed",
+      work_ms: sum(builders.map((e) => e.wall_ms)),
+      review_ms: sum(reviewers.map((e) => e.wall_ms)),
+      queue_ms: eligible && started ? started.t - eligible.t : null,
+      lead_ms: eligible && done ? done.t - eligible.t : null,
+      builder_runs: builders.length,
+      review_runs: reviewers.length,
+      rework: sentBack.filter((e) => e.reason !== "conflict").length,
+      conflicts: all("conflict").length + sentBack.filter((e) => e.reason === "conflict").length,
+      blocked: all("status").filter((e) => e.to === "blocked").length,
+      builder: tok(builders),
+      reviewer: tok(reviewers),
+      commits: done?.commits ?? null,
+      files: done?.files ?? null,
+      added: done?.added ?? null,
+      removed: done?.removed ?? null,
+      is_done: !!done
+    };
+  });
+  const finished = rows.filter((r) => r.is_done);
+  const total = (f) => sum(rows.map(f));
+  const summary = {
+    tasks: rows.length,
+    done: finished.length,
+    in_progress: rows.filter((r) => ["doing", "review"].includes(r.status)).length,
+    blocked: rows.filter((r) => r.status === "blocked").length,
+    todo: rows.filter((r) => r.status === "todo").length,
+    first_pass_rate: finished.length ? finished.filter((r) => r.rework === 0).length / finished.length : null,
+    avg_lead_ms: avg(finished.map((r) => r.lead_ms).filter((x) => x != null)),
+    avg_work_ms: avg(finished.map((r) => r.work_ms)),
+    avg_review_ms: avg(finished.map((r) => r.review_ms)),
+    rework_rounds: total((r) => r.rework),
+    conflicts: total((r) => r.conflicts),
+    tokens_in: total((r) => r.builder.in + r.reviewer.in),
+    tokens_out: total((r) => r.builder.out + r.reviewer.out),
+    turns: total((r) => r.builder.turns + r.reviewer.turns),
+    builder_tokens_in: total((r) => r.builder.in),
+    builder_tokens_out: total((r) => r.builder.out),
+    reviewer_tokens_in: total((r) => r.reviewer.in),
+    reviewer_tokens_out: total((r) => r.reviewer.out),
+    lines_added: total((r) => r.added),
+    lines_removed: total((r) => r.removed),
+    since: events[0]?.at ?? null
+  };
+  return { rows, summary, events };
+}
+function render({ rows, summary: s }) {
+  const out = [];
+  out.push(`# factory metrics`, "");
+  out.push(`${s.done}/${s.tasks} done \xB7 ${s.in_progress} in progress \xB7 ${s.todo} todo \xB7 ${s.blocked} blocked${s.since ? ` \xB7 since ${s.since.slice(0, 16).replace("T", " ")}` : ""}`, "");
+  out.push("| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |");
+  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  for (const r of rows) {
+    out.push(`| ${r.task} | ${r.project} | ${r.status} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`);
+  }
+  const projects = [...new Set(rows.map((r) => r.project))].sort();
+  if (projects.length > 1 || projects[0] && projects[0] !== "-") {
+    out.push("", "## By project", "", "| project | tasks | done | in progress | todo | blocked | cancelled | work | tokens in/out |", "|---|---|---|---|---|---|---|---|---|");
+    for (const pr of projects) {
+      const rs = rows.filter((r) => r.project === pr);
+      const n = (st) => rs.filter((r) => r.status === st).length;
+      const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in));
+      const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out));
+      out.push(`| ${pr === "-" ? "(ad hoc)" : pr} | ${rs.length} | ${n("done")} | ${n("doing") + n("review")} | ${n("todo")} | ${n("blocked")} | ${n("cancelled")} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} |`);
+    }
+  }
+  out.push("", "## Summary", "");
+  out.push(`- First-pass approval (done tasks with no rework): ${s.first_pass_rate == null ? "-" : `${Math.round(s.first_pass_rate * 100)}%`}`);
+  out.push(`- Average lead time ${dur(s.avg_lead_ms)} \xB7 work ${dur(s.avg_work_ms)} \xB7 review ${dur(s.avg_review_ms)}`);
+  out.push(`- Rework rounds ${s.rework_rounds}, merge conflicts ${s.conflicts}`);
+  out.push(`- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) \xB7 ${s.turns} turns`);
+  out.push(`- Lines changed in done tasks: +${s.lines_added} / -${s.lines_removed}`);
+  return out.join("\n") + "\n";
+}
+function renderTsv({ rows }) {
+  return rows.map((r) => [
+    r.task,
+    r.status,
+    r.work_ms,
+    r.review_ms,
+    r.builder.turns + r.reviewer.turns,
+    r.builder.in + r.reviewer.in,
+    r.builder.out + r.reviewer.out,
+    r.builder_runs,
+    r.review_runs,
+    r.rework,
+    r.conflicts,
+    r.lead_ms ?? ""
+  ].join("	")).join("\n") + "\n";
+}
+function writeMetricsFile() {
+  try {
+    fs2.mkdirSync(STATE, { recursive: true });
+    const data = compute();
+    fs2.writeFileSync(METRICS_MD, render(data));
+    fs2.writeFileSync(path2.join(STATE, "metrics.tsv"), renderTsv(data));
+  } catch {
+  }
+}
+function timeline(name, events) {
+  const rows = events.filter((e) => e.task === name);
+  if (!rows.length) return `no events for ${name}
+`;
+  const t0 = rows[0].t;
+  return rows.map((e) => {
+    const { t, at, type, task, usage, ...rest } = e;
+    const u = usage ? ` ${(usage.models || []).join(",")} turns=${usage.turns} in=${kfmt(usage.in + usage.cache_read + usage.cache_create)} out=${kfmt(usage.out)}` : "";
+    return `+${dur(t - t0).padEnd(7)} ${type.padEnd(18)} ${JSON.stringify(rest)}${u}`;
+  }).join("\n") + "\n";
+}
+if (process.argv[1] === fileURLToPath2(import.meta.url)) {
+  const arg = process.argv[2];
+  const data = compute();
+  if (arg === "--json") console.log(JSON.stringify({ summary: data.summary, tasks: data.rows }, null, 2));
+  else if (arg) process.stdout.write(timeline(arg, data.events));
+  else process.stdout.write(render(data));
+}
+export {
+  compute,
+  render,
+  renderTsv,
+  writeMetricsFile
+};

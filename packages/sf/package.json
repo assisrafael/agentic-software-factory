@@ -3,5 +3,8 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "The factory definition: rules, dispatcher and agents"
+  "description": "The factory definition: rules, dispatcher and agents",
+  "dependencies": {
+    "@software-factory/core": "workspace:*"
+  }
 }

@@ -9,8 +9,8 @@
     "typescript": "^7.0.2"
   },
   "scripts": {
-    "typecheck": "tsc -p packages/sf/tsconfig.json",
-    "test": "node --test \"packages/*/src/**/*.test.ts\"",
+    "typecheck": "tsc -p packages/sf/tsconfig.json && tsc -p packages/core/tsconfig.json",
+    "test": "node --test \"packages/*/src/**/*.test.ts\" \"packages/*/test/**/*.test.ts\"",
     "build": "echo \"build: placeholder until SF-0003\""
   }
 }

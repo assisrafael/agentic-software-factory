@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EVENTS, METRICS_MD, STATE, listProjects, listTasks } from './lib.ts';
+import { EVENTS, METRICS_MD, STATE, listProjects, listTasks, loadConfig } from './lib.ts';
 import { isHuman } from './human.ts';
 
 interface Usage {
@@ -117,6 +117,30 @@ const kfmt = (n: number): string =>
 const sum = (a: (number | null | undefined)[]): number => a.reduce<number>((x, y) => x + (y || 0), 0);
 const avg = (a: number[]): number | null => (a.length ? sum(a) / a.length : null);
 
+// Tokens an agent run counts against a project's budget: input + output, cache reads and writes excluded.
+export const budgetTokens = (u: Usage | undefined): number => (u ? (u.in || 0) + (u.out || 0) : 0);
+
+// Budget tokens used per project (by project id), from every agent run recorded in events.jsonl:
+// builders, reviewers, resolvers and scouts (subject = task name) and planners (subject = project name).
+export function projectTokens(): Map<string, number> {
+  const owner = new Map<string, string>();
+  for (const t of listTasks()) if (t.project) owner.set(t.name, t.project.id);
+  for (const p of listProjects()) owner.set(p.name, p.id);
+  const used = new Map<string, number>();
+  for (const e of readEvents()) {
+    const id = owner.get(e.task);
+    if (id && e.usage) used.set(id, (used.get(id) ?? 0) + budgetTokens(e.usage));
+  }
+  return used;
+}
+
+// The token limit of a project: `max_tokens` in its project.md, else the config default; null = unlimited.
+export function projectLimit(p: { fm: Record<string, unknown> }, defaultMax: number | null): number | null {
+  const v = p.fm.max_tokens ?? defaultMax;
+  const n = Number(v);
+  return v != null && v !== '' && Number.isFinite(n) && n > 0 ? n : null;
+}
+
 export function compute(): Metrics {
   const events = readEvents();
   const all_ = listTasks();
@@ -198,7 +222,13 @@ export function compute(): Metrics {
   return { rows, summary, events };
 }
 
-export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>): string {
+export interface BudgetRow {
+  project: string;
+  used: number;
+  limit: number | null;
+}
+
+export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>, budgets: BudgetRow[] = []): string {
   const out: string[] = [];
   out.push(`# factory metrics`, '');
   out.push(
@@ -232,6 +262,15 @@ export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>):
         `| ${pr === '-' ? '(ad hoc)' : pr} | ${rs.length} | ${n('done')} | ${n('doing') + n('review')} | ${n('todo')} | ${n('blocked')} | ${n('cancelled')} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} |`,
       );
     }
+  }
+  const budgeted = budgets.filter((b) => b.used > 0 || b.limit != null);
+  if (budgeted.length) {
+    out.push('', '## Token budget by project', '', '| project | tokens used | budget | share |', '|---|---|---|---|');
+    for (const b of budgeted)
+      out.push(
+        `| ${b.project} | ${kfmt(b.used)} | ${b.limit == null ? 'unlimited' : kfmt(b.limit)} | ${b.limit == null ? '-' : `${Math.round((b.used / b.limit) * 100)}%`} |`,
+      );
+    out.push('', "Tokens count input + output of the project's agent runs; cache reads and writes are excluded.");
   }
   out.push('', '## Summary', '');
   out.push(
@@ -271,11 +310,16 @@ export function renderTsv({ rows }: Pick<Metrics, 'rows'>): string {
   );
 }
 
-export function writeMetricsFile() {
+export function budgetRows(defaultMax: number | null): BudgetRow[] {
+  const used = projectTokens();
+  return listProjects().map((p) => ({ project: p.id, used: used.get(p.id) ?? 0, limit: projectLimit(p, defaultMax) }));
+}
+
+export function writeMetricsFile(defaultMax: number | null = null) {
   try {
     fs.mkdirSync(STATE, { recursive: true });
     const data = compute();
-    fs.writeFileSync(METRICS_MD, render(data));
+    fs.writeFileSync(METRICS_MD, render(data, budgetRows(defaultMax)));
     fs.writeFileSync(path.join(STATE, 'metrics.tsv'), renderTsv(data));
   } catch {
     /* ignore */
@@ -304,5 +348,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const data = compute();
   if (arg === '--json') console.log(JSON.stringify({ summary: data.summary, tasks: data.rows }, null, 2));
   else if (arg) process.stdout.write(timeline(arg, data.events));
-  else process.stdout.write(render(data));
+  else process.stdout.write(render(data, budgetRows(loadConfig().budget.default_max_tokens)));
 }

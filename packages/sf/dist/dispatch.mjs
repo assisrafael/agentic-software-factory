@@ -52,6 +52,7 @@ var DEFAULTS = {
     ignore: ["**/dist/**"]
   },
   ci: { max_rounds: 3 },
+  budget: { default_max_tokens: null },
   reviewer: {
     enabled: true,
     max_parallel_reviewers: 2,
@@ -1346,7 +1347,7 @@ function restoreAgentEdits(say) {
 }
 
 // packages/sf/src/pass.ts
-import fs24 from "node:fs";
+import fs25 from "node:fs";
 
 // packages/sf/src/agents/builder.ts
 import fs14 from "node:fs";
@@ -3683,6 +3684,23 @@ var dur = (ms) => {
 var kfmt = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 var sum = (a) => a.reduce((x, y) => x + (y || 0), 0);
 var avg = (a) => a.length ? sum(a) / a.length : null;
+var budgetTokens = (u) => u ? (u.in || 0) + (u.out || 0) : 0;
+function projectTokens() {
+  const owner = /* @__PURE__ */ new Map();
+  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const p of listProjects2()) owner.set(p.name, p.id);
+  const used = /* @__PURE__ */ new Map();
+  for (const e of readEvents()) {
+    const id = owner.get(e.task);
+    if (id && e.usage) used.set(id, (used.get(id) ?? 0) + budgetTokens(e.usage));
+  }
+  return used;
+}
+function projectLimit(p, defaultMax) {
+  const v = p.fm.max_tokens ?? defaultMax;
+  const n = Number(v);
+  return v != null && v !== "" && Number.isFinite(n) && n > 0 ? n : null;
+}
 function compute() {
   const events = readEvents();
   const all_ = listTasks2();
@@ -3759,7 +3777,7 @@ function compute() {
   };
   return { rows, summary, events };
 }
-function render({ rows, summary: s }) {
+function render({ rows, summary: s }, budgets = []) {
   const out = [];
   out.push(`# factory metrics`, "");
   out.push(
@@ -3794,6 +3812,15 @@ function render({ rows, summary: s }) {
       );
     }
   }
+  const budgeted = budgets.filter((b) => b.used > 0 || b.limit != null);
+  if (budgeted.length) {
+    out.push("", "## Token budget by project", "", "| project | tokens used | budget | share |", "|---|---|---|---|");
+    for (const b of budgeted)
+      out.push(
+        `| ${b.project} | ${kfmt(b.used)} | ${b.limit == null ? "unlimited" : kfmt(b.limit)} | ${b.limit == null ? "-" : `${Math.round(b.used / b.limit * 100)}%`} |`
+      );
+    out.push("", "Tokens count input + output of the project's agent runs; cache reads and writes are excluded.");
+  }
   out.push("", "## Summary", "");
   out.push(
     `- First-pass approval (done tasks with no rework): ${s.first_pass_rate == null ? "-" : `${Math.round(s.first_pass_rate * 100)}%`}`
@@ -3824,11 +3851,15 @@ function renderTsv({ rows }) {
     ].join("	")
   ).join("\n") + "\n";
 }
-function writeMetricsFile() {
+function budgetRows(defaultMax) {
+  const used = projectTokens();
+  return listProjects2().map((p) => ({ project: p.id, used: used.get(p.id) ?? 0, limit: projectLimit(p, defaultMax) }));
+}
+function writeMetricsFile(defaultMax = null) {
   try {
     fs23.mkdirSync(STATE, { recursive: true });
     const data = compute();
-    fs23.writeFileSync(METRICS_MD, render(data));
+    fs23.writeFileSync(METRICS_MD, render(data, budgetRows(defaultMax)));
     fs23.writeFileSync(path17.join(STATE, "metrics.tsv"), renderTsv(data));
   } catch {
   }
@@ -3849,11 +3880,247 @@ if (process.argv[1] === fileURLToPath2(import.meta.url)) {
   const data = compute();
   if (arg === "--json") console.log(JSON.stringify({ summary: data.summary, tasks: data.rows }, null, 2));
   else if (arg) process.stdout.write(timeline(arg, data.events));
-  else process.stdout.write(render(data));
+  else process.stdout.write(render(data, budgetRows(loadConfig2().budget.default_max_tokens)));
+}
+
+// packages/sf/src/projects.ts
+import fs24 from "node:fs";
+import path18 from "node:path";
+var FINISHED = ["done", "cancelled"];
+var ID_RE = /^[A-Z]{2,6}$/;
+var errMessage4 = (e) => e instanceof Error ? e.message : String(e);
+var errStderr3 = (e) => String(e?.stderr ?? "");
+function findProject(ref) {
+  const r = String(ref ?? "").toLowerCase();
+  const p = listProjects2().find((x) => x.id.toLowerCase() === r || x.name.toLowerCase() === r);
+  if (!p)
+    throw new Error(
+      `no project "${ref}" (known: ${listProjects2().map((x) => `${x.id} ${x.name}`).join(", ") || "none"})`
+    );
+  return p;
+}
+var tasksOf = (p) => listTasks2().filter((t) => t.project && t.project.name === p.name);
+function stopAgents(t, outcome) {
+  const stopped = [];
+  for (const kind of AGENT_KINDS) {
+    const rec = readRecord(kind, t.name);
+    if (!rec) continue;
+    if (isAlive(rec)) {
+      try {
+        process.kill(-rec.pid, "SIGTERM");
+      } catch {
+        try {
+          process.kill(rec.pid, "SIGTERM");
+        } catch {
+        }
+      }
+      stopped.push(kind.replace(/s$/, ""));
+    }
+    endRun(kind, t.name, rec, { outcome });
+    const wt = t.fm.repo ? worktreeOf(t) : void 0;
+    if (kind === "resolvers" && wt && fs24.existsSync(wt)) {
+      try {
+        git(wt, "merge", "--abort");
+      } catch {
+      }
+    }
+  }
+  return stopped;
+}
+var liveAgentsOf = (t) => AGENT_KINDS.filter((k) => {
+  const r = readRecord(k, t.name);
+  return r && isAlive(r);
+}).map((k) => k.replace(/s$/, ""));
+function cancelTask(ref) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  if (FINISHED.includes(String(t.fm.status))) throw new Error(`${t.name} is already ${t.fm.status}`);
+  const notes = [];
+  const stopped = stopAgents(t, "cancelled");
+  if (stopped.length) notes.push(`stopped ${stopped.join(", ")}`);
+  const { repo, branch, pr } = t.fm;
+  const worktree = repo ? worktreeOf(t) : void 0;
+  if (pr) {
+    try {
+      run("gh", ["pr", "close", String(pr), "--delete-branch", "--comment", "Task cancelled in the factory."], {
+        cwd: repo || void 0
+      });
+      notes.push("closed the PR");
+    } catch (e) {
+      notes.push(`could not close the PR (${String(errStderr3(e) || errMessage4(e)).split("\n")[0]})`);
+    }
+  }
+  if (repo && worktree && fs24.existsSync(worktree)) {
+    try {
+      git(repo, "worktree", "remove", "--force", worktree);
+      notes.push("removed the worktree");
+    } catch (e) {
+      notes.push(`could not remove the worktree (${String(errMessage4(e)).split("\n")[0]})`);
+    }
+  }
+  if (repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
+    try {
+      git(repo, "branch", "-D", branch);
+      notes.push("deleted the branch");
+    } catch (e) {
+      notes.push(`could not delete the branch (${String(errMessage4(e)).split("\n")[0]})`);
+    }
+  }
+  setFields2(t.file, { status: "cancelled", updated: ts() });
+  appendLog2(t.file, `cancelled by a human${notes.length ? `: ${notes.join("; ")}` : ""}`);
+  return `${t.name} cancelled${notes.length ? ` (${notes.join("; ")})` : ""}`;
+}
+function setProjectStatus(p, status) {
+  updateTask2(p.file, [{ set: { status } }, { history: `status: ${status}` }]);
+}
+function pauseProject(ref) {
+  const p = findProject(ref);
+  if (p.status !== "active") throw new Error(`${p.name} is ${p.status}; only an active project can be paused`);
+  setProjectStatus(p, "paused");
+  const lines = [];
+  for (const t of tasksOf(p)) {
+    const stopped = stopAgents(t, "paused");
+    if (!stopped.length) continue;
+    if (t.fm.status === "doing") {
+      setFields2(t.file, { status: "todo", resume: true, updated: ts() });
+      appendLog2(t.file, `project ${p.name} paused: builder stopped; worktree and branch kept, it resumes from them`);
+    } else {
+      appendLog2(t.file, `project ${p.name} paused: stopped ${stopped.join(", ")}; it restarts on resume`);
+    }
+    lines.push(`${t.name}: stopped ${stopped.join(", ")}`);
+  }
+  return [`${p.name} paused`, ...lines].join("\n");
+}
+function enforceTokenBudgets(cfg, say, act) {
+  const used = projectTokens();
+  for (const p of listProjects2()) {
+    if (p.status !== "active") continue;
+    const limit = projectLimit(p, cfg.budget.default_max_tokens);
+    const n = used.get(p.id) ?? 0;
+    if (limit == null || n < limit) continue;
+    say(`${p.name}: token budget reached (${n} of ${limit}) -> paused`);
+    act(
+      () => updateTask2(p.file, [
+        { set: { status: "paused" } },
+        {
+          history: `status: paused (token budget reached: ${n} of ${limit} input+output tokens; raise max_tokens, then project resume ${p.id})`
+        }
+      ])
+    );
+  }
+}
+function resumeProject(ref) {
+  const p = findProject(ref);
+  if (p.status !== "paused") throw new Error(`${p.name} is ${p.status}; only a paused project can be resumed`);
+  setProjectStatus(p, "active");
+  return `${p.name} resumed`;
+}
+function closeProject(ref, status) {
+  const p = findProject(ref);
+  if (["done", "cancelled"].includes(p.status)) throw new Error(`${p.name} is already ${p.status}`);
+  if (p.status === "planning") throw new Error(`${p.name} is being planned; wait for the planner`);
+  const open = tasksOf(p).filter((t) => !FINISHED.includes(String(t.fm.status)));
+  if (open.length) {
+    const live3 = open.filter((t) => liveAgentsOf(t).length).map((t) => `${t.name} (${liveAgentsOf(t).join(", ")} running)`);
+    throw new Error(
+      `${p.name} cannot be ${status}: ${open.length} unfinished task(s): ${open.map((t) => `${t.name} [${t.fm.status}]`).join(", ")}` + (live3.length ? `
+running agents: ${live3.join(", ")}` : "") + `
+finish or \`cancel <task>\` each of them first`
+    );
+  }
+  setProjectStatus(p, status);
+  return `${p.name} ${status}`;
+}
+function cloneProjectRepos(p) {
+  const done = cloneMissingRepos([].concat(p.fm.repos ?? []), WORKSPACE).filter((r) => r.cloned);
+  return done.map((r) => `cloned ${r.ref} into ${r.path}
+`).join("");
+}
+function approveProject(ref) {
+  const p = findProject(ref);
+  const body = fs24.readFileSync(p.file, "utf8");
+  if (/^## Open questions[\s\S]*?^- \[ \]/m.test(body))
+    throw new Error(`${p.name} still has unchecked open questions; settle them (or tick them off) in project.md first`);
+  if (p.status === "draft") {
+    if (!/^## Goal\n(?!What should be true)/m.test(body)) throw new Error(`${p.name} has no real "## Goal" yet`);
+    const cloned = cloneProjectRepos(p);
+    setProjectStatus(p, "planning");
+    return `${cloned}${p.name} approved: the dispatcher's planner will write its tasks; the project ends paused so you can review them (project resume ${p.id}). Start the dispatcher if it is not running.`;
+  }
+  if (String(p.fm.change) === "draft") {
+    const cloned = cloneProjectRepos(p);
+    updateTask2(p.file, [{ set: { change: "planning" } }, { history: "change approved" }]);
+    return `${cloned}${p.name}: change approved; the planner will add tasks and the project is paused afterwards (project resume ${p.id}).`;
+  }
+  throw new Error(
+    `${p.name} is ${p.status}${p.status === "planning" ? " (already approved, waiting for the planner)" : ""}; only a draft project, or one with change: draft in project.md, can be approved`
+  );
+}
+var doneProject = (ref) => closeProject(ref, "done");
+var cancelProject = (ref) => closeProject(ref, "cancelled");
+function newProject(name, id, priority = "medium", draft = false) {
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name || ""))
+    throw new Error("project name: lowercase kebab-case, e.g. todo-app-poc");
+  if (!ID_RE.test(id || "")) throw new Error("project id: 2 to 6 capital letters, e.g. TODO");
+  if (!PRIORITIES.includes(priority))
+    throw new Error(`priority is one of ${PRIORITIES.join(", ")}`);
+  if (listProjects2().some((p) => p.id === id || p.name === name))
+    throw new Error("a project with that name or id exists already");
+  const dir = path18.join(PROJECTS_DIR, name);
+  fs24.mkdirSync(path18.join(dir, "tasks"), { recursive: true });
+  createTaskFile2(
+    path18.join(dir, "project.md"),
+    `---
+id: ${id}
+status: ${draft ? "draft" : "active"}
+priority: ${priority}
+---
+
+# ${name}
+
+## Goal
+What should be true when this project is done.
+`
+  );
+  return `${draft ? "draft " : ""}project ${name} (${id}) created in ${dir}; its tasks go in ${path18.join(dir, "tasks")} as ${id}-0001-<slug>.md`;
+}
+function projectProblems() {
+  const out = [];
+  const ids = /* @__PURE__ */ new Map();
+  for (const p of listProjects2()) {
+    if (!ID_RE.test(p.id)) out.push(`${p.name}: id "${p.id}" must be 2 to 6 capital letters`);
+    if (ids.has(p.id)) out.push(`${p.name}: id ${p.id} is also used by ${ids.get(p.id)}`);
+    else ids.set(p.id, p.name);
+    if (!PROJECT_STATUSES.includes(p.status))
+      out.push(`${p.name}: unknown status "${p.status}"`);
+    if (p.fm.priority && !PRIORITIES.includes(String(p.fm.priority)))
+      out.push(`${p.name}: priority "${p.fm.priority}" is not one of ${PRIORITIES.join(", ")}`);
+    for (const t of tasksOf(p))
+      if (!t.name.startsWith(`${p.id}-`)) out.push(`${t.name}: a task of ${p.name} must be named ${p.id}-NNNN-<slug>`);
+  }
+  const seen = /* @__PURE__ */ new Set();
+  for (const t of listTasks2()) {
+    if (seen.has(t.name)) out.push(`${t.name}: task name used twice`);
+    seen.add(t.name);
+  }
+  return out;
+}
+function listProjectsText() {
+  const lines = [];
+  for (const p of listProjects2()) {
+    const ts_ = tasksOf(p);
+    const n = (s) => ts_.filter((t) => t.fm.status === s).length;
+    lines.push(
+      `${p.id.padEnd(6)} ${p.name.padEnd(24)} ${p.status.padEnd(9)} ${p.priority.padEnd(8)} ${ts_.length} tasks: ${n("done")} done, ${n("doing") + n("review")} in progress, ${n("todo")} todo, ${n("blocked")} blocked, ${n("cancelled")} cancelled`
+    );
+  }
+  const adhoc = listTasks2().filter((t) => !t.project);
+  if (adhoc.length) lines.push(`(ad hoc) ${adhoc.length} task(s) in tasks/`);
+  return [...lines.length ? lines : ["no projects"], ...projectProblems().map((x) => `! ${x}`)].join("\n");
 }
 
 // packages/sf/src/pass.ts
-var errMessage4 = (e) => e instanceof Error ? e.message : String(e);
+var errMessage5 = (e) => e instanceof Error ? e.message : String(e);
 function pass(cfg, dry) {
   const report = [...cfg.warnings || []];
   const say = (s) => {
@@ -3899,7 +4166,7 @@ function pass(cfg, dry) {
     }
     const repo = repoOf(t);
     const branch = t.fm.branch;
-    if (!repo || !branch || !fs24.existsSync(repo)) continue;
+    if (!repo || !branch || !fs25.existsSync(repo)) continue;
     const base = baseBranch(repo, cfg);
     if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
       say(`${t.name}: branch ${branch} is gone -> blocked`);
@@ -3926,6 +4193,7 @@ function pass(cfg, dry) {
   collectHumanChecks(cfg, say, act);
   collectScouts(cfg, say, act);
   collectPlanners(cfg, say, act);
+  enforceTokenBudgets(cfg, say, act);
   const hold = activeHold(cfg);
   if (hold) {
     say(`${hold.why}: no new agents until ${hhmm(hold.until)} (${hold.message})`);
@@ -3948,7 +4216,7 @@ function pass(cfg, dry) {
       try {
         startPlanner(p, cfg);
       } catch (e) {
-        say(`${p.name}: could not start the planner: ${errMessage4(e)}`);
+        say(`${p.name}: could not start the planner: ${errMessage5(e)}`);
       }
     });
   }
@@ -4035,7 +4303,7 @@ function pass(cfg, dry) {
           startScout(t, cfg);
         } catch (e) {
           setFields2(t.file, { scouted: true, updated: ts() });
-          appendLogOnce2(t.file, `dispatcher could not start the scout: ${errMessage4(e)}`);
+          appendLogOnce2(t.file, `dispatcher could not start the scout: ${errMessage5(e)}`);
         }
       });
       continue;
@@ -4060,25 +4328,25 @@ function pass(cfg, dry) {
       try {
         startBuilder(t, cfg);
       } catch (e) {
-        breakerFailure(cfg, `could not start ${t.name}: ${errMessage4(e)}`);
+        breakerFailure(cfg, `could not start ${t.name}: ${errMessage5(e)}`);
         setFields2(t.file, { status: "blocked", updated: ts() });
-        appendLogOnce2(t.file, `dispatcher could not start the task: ${errMessage4(e)}`);
-        say(`${t.name}: could not start -> blocked (${errMessage4(e)})`);
+        appendLogOnce2(t.file, `dispatcher could not start the task: ${errMessage5(e)}`);
+        say(`${t.name}: could not start -> blocked (${errMessage5(e)})`);
       }
     });
   }
   if (waiting.length) say(`${waiting.length} task(s) waiting on dependencies (see status)`);
-  act(() => writeMetricsFile());
+  act(() => writeMetricsFile(cfg.budget.default_max_tokens));
   return report;
 }
 
 // packages/sf/src/passerror.ts
-import fs25 from "node:fs";
-import path18 from "node:path";
-var ERROR_FILE = path18.join(STATE, "error.json");
+import fs26 from "node:fs";
+import path19 from "node:path";
+var ERROR_FILE = path19.join(STATE, "error.json");
 function readPassError(file = ERROR_FILE) {
   try {
-    const e = JSON.parse(fs25.readFileSync(file, "utf8"));
+    const e = JSON.parse(fs26.readFileSync(file, "utf8"));
     return typeof e?.count === "number" ? e : null;
   } catch {
     return null;
@@ -4088,15 +4356,15 @@ var passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 
 function guardedPass(run2, failures, max, log2, now = () => (/* @__PURE__ */ new Date()).toISOString(), file = ERROR_FILE) {
   try {
     const lines = run2();
-    if (failures > 0 || fs25.existsSync(file)) fs25.rmSync(file, { force: true });
+    if (failures > 0 || fs26.existsSync(file)) fs26.rmSync(file, { force: true });
     return { lines, failures: 0, stop: false };
   } catch (e) {
     const count = failures + 1;
     const message = e instanceof Error ? e.message : String(e);
     log2(`pass failed (${count} in a row): ${e instanceof Error && e.stack || message}`);
     try {
-      fs25.mkdirSync(path18.dirname(file), { recursive: true });
-      fs25.writeFileSync(file, JSON.stringify({ at: now(), count, message }));
+      fs26.mkdirSync(path19.dirname(file), { recursive: true });
+      fs26.writeFileSync(file, JSON.stringify({ at: now(), count, message }));
     } catch {
     }
     const stop = count >= Math.max(1, max);
@@ -4104,224 +4372,6 @@ function guardedPass(run2, failures, max, log2, now = () => (/* @__PURE__ */ new
       log2(`stopping: ${count} consecutive failed passes (dispatcher.max_pass_failures); last error: ${message}`);
     return { lines: [], failures: count, stop };
   }
-}
-
-// packages/sf/src/projects.ts
-import fs26 from "node:fs";
-import path19 from "node:path";
-var FINISHED = ["done", "cancelled"];
-var ID_RE = /^[A-Z]{2,6}$/;
-var errMessage5 = (e) => e instanceof Error ? e.message : String(e);
-var errStderr3 = (e) => String(e?.stderr ?? "");
-function findProject(ref) {
-  const r = String(ref ?? "").toLowerCase();
-  const p = listProjects2().find((x) => x.id.toLowerCase() === r || x.name.toLowerCase() === r);
-  if (!p)
-    throw new Error(
-      `no project "${ref}" (known: ${listProjects2().map((x) => `${x.id} ${x.name}`).join(", ") || "none"})`
-    );
-  return p;
-}
-var tasksOf = (p) => listTasks2().filter((t) => t.project && t.project.name === p.name);
-function stopAgents(t, outcome) {
-  const stopped = [];
-  for (const kind of AGENT_KINDS) {
-    const rec = readRecord(kind, t.name);
-    if (!rec) continue;
-    if (isAlive(rec)) {
-      try {
-        process.kill(-rec.pid, "SIGTERM");
-      } catch {
-        try {
-          process.kill(rec.pid, "SIGTERM");
-        } catch {
-        }
-      }
-      stopped.push(kind.replace(/s$/, ""));
-    }
-    endRun(kind, t.name, rec, { outcome });
-    const wt = t.fm.repo ? worktreeOf(t) : void 0;
-    if (kind === "resolvers" && wt && fs26.existsSync(wt)) {
-      try {
-        git(wt, "merge", "--abort");
-      } catch {
-      }
-    }
-  }
-  return stopped;
-}
-var liveAgentsOf = (t) => AGENT_KINDS.filter((k) => {
-  const r = readRecord(k, t.name);
-  return r && isAlive(r);
-}).map((k) => k.replace(/s$/, ""));
-function cancelTask(ref) {
-  const t = findTask2(String(ref));
-  if (!t) throw new Error(`no task "${ref}"`);
-  if (FINISHED.includes(String(t.fm.status))) throw new Error(`${t.name} is already ${t.fm.status}`);
-  const notes = [];
-  const stopped = stopAgents(t, "cancelled");
-  if (stopped.length) notes.push(`stopped ${stopped.join(", ")}`);
-  const { repo, branch, pr } = t.fm;
-  const worktree = repo ? worktreeOf(t) : void 0;
-  if (pr) {
-    try {
-      run("gh", ["pr", "close", String(pr), "--delete-branch", "--comment", "Task cancelled in the factory."], {
-        cwd: repo || void 0
-      });
-      notes.push("closed the PR");
-    } catch (e) {
-      notes.push(`could not close the PR (${String(errStderr3(e) || errMessage5(e)).split("\n")[0]})`);
-    }
-  }
-  if (repo && worktree && fs26.existsSync(worktree)) {
-    try {
-      git(repo, "worktree", "remove", "--force", worktree);
-      notes.push("removed the worktree");
-    } catch (e) {
-      notes.push(`could not remove the worktree (${String(errMessage5(e)).split("\n")[0]})`);
-    }
-  }
-  if (repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
-    try {
-      git(repo, "branch", "-D", branch);
-      notes.push("deleted the branch");
-    } catch (e) {
-      notes.push(`could not delete the branch (${String(errMessage5(e)).split("\n")[0]})`);
-    }
-  }
-  setFields2(t.file, { status: "cancelled", updated: ts() });
-  appendLog2(t.file, `cancelled by a human${notes.length ? `: ${notes.join("; ")}` : ""}`);
-  return `${t.name} cancelled${notes.length ? ` (${notes.join("; ")})` : ""}`;
-}
-function setProjectStatus(p, status) {
-  updateTask2(p.file, [{ set: { status } }, { history: `status: ${status}` }]);
-}
-function pauseProject(ref) {
-  const p = findProject(ref);
-  if (p.status !== "active") throw new Error(`${p.name} is ${p.status}; only an active project can be paused`);
-  setProjectStatus(p, "paused");
-  const lines = [];
-  for (const t of tasksOf(p)) {
-    const stopped = stopAgents(t, "paused");
-    if (!stopped.length) continue;
-    if (t.fm.status === "doing") {
-      setFields2(t.file, { status: "todo", resume: true, updated: ts() });
-      appendLog2(t.file, `project ${p.name} paused: builder stopped; worktree and branch kept, it resumes from them`);
-    } else {
-      appendLog2(t.file, `project ${p.name} paused: stopped ${stopped.join(", ")}; it restarts on resume`);
-    }
-    lines.push(`${t.name}: stopped ${stopped.join(", ")}`);
-  }
-  return [`${p.name} paused`, ...lines].join("\n");
-}
-function resumeProject(ref) {
-  const p = findProject(ref);
-  if (p.status !== "paused") throw new Error(`${p.name} is ${p.status}; only a paused project can be resumed`);
-  setProjectStatus(p, "active");
-  return `${p.name} resumed`;
-}
-function closeProject(ref, status) {
-  const p = findProject(ref);
-  if (["done", "cancelled"].includes(p.status)) throw new Error(`${p.name} is already ${p.status}`);
-  if (p.status === "planning") throw new Error(`${p.name} is being planned; wait for the planner`);
-  const open = tasksOf(p).filter((t) => !FINISHED.includes(String(t.fm.status)));
-  if (open.length) {
-    const live3 = open.filter((t) => liveAgentsOf(t).length).map((t) => `${t.name} (${liveAgentsOf(t).join(", ")} running)`);
-    throw new Error(
-      `${p.name} cannot be ${status}: ${open.length} unfinished task(s): ${open.map((t) => `${t.name} [${t.fm.status}]`).join(", ")}` + (live3.length ? `
-running agents: ${live3.join(", ")}` : "") + `
-finish or \`cancel <task>\` each of them first`
-    );
-  }
-  setProjectStatus(p, status);
-  return `${p.name} ${status}`;
-}
-function cloneProjectRepos(p) {
-  const done = cloneMissingRepos([].concat(p.fm.repos ?? []), WORKSPACE).filter((r) => r.cloned);
-  return done.map((r) => `cloned ${r.ref} into ${r.path}
-`).join("");
-}
-function approveProject(ref) {
-  const p = findProject(ref);
-  const body = fs26.readFileSync(p.file, "utf8");
-  if (/^## Open questions[\s\S]*?^- \[ \]/m.test(body))
-    throw new Error(`${p.name} still has unchecked open questions; settle them (or tick them off) in project.md first`);
-  if (p.status === "draft") {
-    if (!/^## Goal\n(?!What should be true)/m.test(body)) throw new Error(`${p.name} has no real "## Goal" yet`);
-    const cloned = cloneProjectRepos(p);
-    setProjectStatus(p, "planning");
-    return `${cloned}${p.name} approved: the dispatcher's planner will write its tasks; the project ends paused so you can review them (project resume ${p.id}). Start the dispatcher if it is not running.`;
-  }
-  if (String(p.fm.change) === "draft") {
-    const cloned = cloneProjectRepos(p);
-    updateTask2(p.file, [{ set: { change: "planning" } }, { history: "change approved" }]);
-    return `${cloned}${p.name}: change approved; the planner will add tasks and the project is paused afterwards (project resume ${p.id}).`;
-  }
-  throw new Error(
-    `${p.name} is ${p.status}${p.status === "planning" ? " (already approved, waiting for the planner)" : ""}; only a draft project, or one with change: draft in project.md, can be approved`
-  );
-}
-var doneProject = (ref) => closeProject(ref, "done");
-var cancelProject = (ref) => closeProject(ref, "cancelled");
-function newProject(name, id, priority = "medium", draft = false) {
-  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name || ""))
-    throw new Error("project name: lowercase kebab-case, e.g. todo-app-poc");
-  if (!ID_RE.test(id || "")) throw new Error("project id: 2 to 6 capital letters, e.g. TODO");
-  if (!PRIORITIES.includes(priority))
-    throw new Error(`priority is one of ${PRIORITIES.join(", ")}`);
-  if (listProjects2().some((p) => p.id === id || p.name === name))
-    throw new Error("a project with that name or id exists already");
-  const dir = path19.join(PROJECTS_DIR, name);
-  fs26.mkdirSync(path19.join(dir, "tasks"), { recursive: true });
-  createTaskFile2(
-    path19.join(dir, "project.md"),
-    `---
-id: ${id}
-status: ${draft ? "draft" : "active"}
-priority: ${priority}
----
-
-# ${name}
-
-## Goal
-What should be true when this project is done.
-`
-  );
-  return `${draft ? "draft " : ""}project ${name} (${id}) created in ${dir}; its tasks go in ${path19.join(dir, "tasks")} as ${id}-0001-<slug>.md`;
-}
-function projectProblems() {
-  const out = [];
-  const ids = /* @__PURE__ */ new Map();
-  for (const p of listProjects2()) {
-    if (!ID_RE.test(p.id)) out.push(`${p.name}: id "${p.id}" must be 2 to 6 capital letters`);
-    if (ids.has(p.id)) out.push(`${p.name}: id ${p.id} is also used by ${ids.get(p.id)}`);
-    else ids.set(p.id, p.name);
-    if (!PROJECT_STATUSES.includes(p.status))
-      out.push(`${p.name}: unknown status "${p.status}"`);
-    if (p.fm.priority && !PRIORITIES.includes(String(p.fm.priority)))
-      out.push(`${p.name}: priority "${p.fm.priority}" is not one of ${PRIORITIES.join(", ")}`);
-    for (const t of tasksOf(p))
-      if (!t.name.startsWith(`${p.id}-`)) out.push(`${t.name}: a task of ${p.name} must be named ${p.id}-NNNN-<slug>`);
-  }
-  const seen = /* @__PURE__ */ new Set();
-  for (const t of listTasks2()) {
-    if (seen.has(t.name)) out.push(`${t.name}: task name used twice`);
-    seen.add(t.name);
-  }
-  return out;
-}
-function listProjectsText() {
-  const lines = [];
-  for (const p of listProjects2()) {
-    const ts_ = tasksOf(p);
-    const n = (s) => ts_.filter((t) => t.fm.status === s).length;
-    lines.push(
-      `${p.id.padEnd(6)} ${p.name.padEnd(24)} ${p.status.padEnd(9)} ${p.priority.padEnd(8)} ${ts_.length} tasks: ${n("done")} done, ${n("doing") + n("review")} in progress, ${n("todo")} todo, ${n("blocked")} blocked, ${n("cancelled")} cancelled`
-    );
-  }
-  const adhoc = listTasks2().filter((t) => !t.project);
-  if (adhoc.length) lines.push(`(ad hoc) ${adhoc.length} task(s) in tasks/`);
-  return [...lines.length ? lines : ["no projects"], ...projectProblems().map((x) => `! ${x}`)].join("\n");
 }
 
 // packages/sf/src/init.ts

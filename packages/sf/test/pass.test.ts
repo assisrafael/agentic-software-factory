@@ -402,3 +402,61 @@ test('5. a dry pass changes no task file', () => {
   dry();
   assert.equal(fs.readFileSync(taskFile('p', 'P-0001-a'), 'utf8'), before);
 });
+
+// ---- token budget (GUARDRAILS gap 6) ----
+const spend = (task: string, i: number, o: number) =>
+  fs.appendFileSync(
+    path.join(STATE, 'events.jsonl'),
+    JSON.stringify({
+      t: Date.now(),
+      at: new Date().toISOString(),
+      type: 'builder_finished',
+      task,
+      usage: { in: i, cache_read: 1e9, cache_create: 5, out: o, turns: 1 },
+    }) + '\n',
+  );
+const projFile = () => path.join(control, 'projects', 'p', 'project.md');
+const setLimit = (n: number) =>
+  fs.writeFileSync(projFile(), `---\nid: P\nstatus: active\npriority: medium\nmax_tokens: ${n}\n---\n# p\n`);
+const pstatus = () => String(readTask(projFile()).fm.status);
+
+test('6. reaching max_tokens pauses the project once; cache reads do not count', () => {
+  setLimit(1000);
+  write('p', 'P-0001-a', 'status: done');
+  spend('P-0001-a', 400, 100); // 500 of 1000, cache excluded
+  pass(cfg(), false);
+  assert.equal(pstatus(), 'active');
+  spend('P-0001-a', 300, 200);
+  const out = pass(cfg(), false);
+  assert.equal(pstatus(), 'paused');
+  assert.ok(has(out, /token budget reached \(1000 of 1000\)/), out.join('\n'));
+  pass(cfg(), false);
+  assert.equal(fs.readFileSync(projFile(), 'utf8').match(/token budget reached/g)?.length, 1);
+});
+
+test('6. resuming with a higher limit continues; a dry pass pauses nothing', () => {
+  setLimit(100);
+  write('p', 'P-0001-a', 'status: done');
+  spend('P-0001-a', 80, 40);
+  dry();
+  assert.equal(pstatus(), 'active');
+  pass(cfg(), false);
+  assert.equal(pstatus(), 'paused');
+  setLimit(500);
+  fs.writeFileSync(projFile(), fs.readFileSync(projFile(), 'utf8').replace('status: active', 'status: paused'));
+  fs.writeFileSync(projFile(), fs.readFileSync(projFile(), 'utf8').replace('status: paused', 'status: active'));
+  pass(cfg(), false);
+  assert.equal(pstatus(), 'active');
+});
+
+test('6. no limit never pauses; budget.default_max_tokens applies when the project sets none', () => {
+  write('p', 'P-0001-a', 'status: done');
+  spend('P-0001-a', 9e9, 9e9);
+  pass(cfg(), false);
+  assert.equal(pstatus(), 'active');
+  pass(
+    cfg((c) => (c.budget.default_max_tokens = 1000)),
+    false,
+  );
+  assert.equal(pstatus(), 'paused');
+});

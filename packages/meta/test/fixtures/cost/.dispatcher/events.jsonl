@@ -1,0 +1,16 @@
+{"t":10,"at":"2026-12-01T10:00:00.000Z","type":"builder_finished","task":"GAM-0001-merged-clean","wall_ms":100000,"outcome":"review","usage":{"in":100,"cache_read":400,"cache_create":0,"out":50,"turns":5,"models":["claude-sonnet-5-5"]}}
+{"t":20,"at":"2026-12-01T10:01:00.000Z","type":"reviewer_finished","task":"GAM-0001-merged-clean","wall_ms":20000,"verdict":"approved","usage":{"in":50,"cache_read":150,"cache_create":0,"out":30,"turns":3,"models":["claude-opus-5-5"]}}
+{"t":30,"at":"2026-12-01T10:02:00.000Z","type":"done","task":"GAM-0001-merged-clean","commits":1,"files":2,"added":30,"removed":10}
+{"t":40,"at":"2026-12-01T10:03:00.000Z","type":"builder_finished","task":"GAM-0002-merged-reworked","wall_ms":200000,"outcome":"review","usage":{"in":200,"cache_read":700,"cache_create":100,"out":100,"turns":9,"models":["claude-sonnet-5-5"]}}
+{"t":50,"at":"2026-12-01T10:04:00.000Z","type":"reviewer_finished","task":"GAM-0002-merged-reworked","wall_ms":30000,"verdict":"changes","usage":{"in":100,"cache_read":100,"cache_create":0,"out":50,"turns":4,"models":["claude-opus-5-5"]}}
+{"t":60,"at":"2026-12-01T10:05:00.000Z","type":"sent_back","task":"GAM-0002-merged-reworked","reason":"review"}
+{"t":70,"at":"2026-12-01T10:06:00.000Z","type":"builder_finished","task":"GAM-0002-merged-reworked","wall_ms":100000,"outcome":"review","usage":{"in":100,"cache_read":300,"cache_create":0,"out":50,"turns":4,"models":["claude-sonnet-5-5"]}}
+{"t":80,"at":"2026-12-01T10:07:00.000Z","type":"reviewer_finished","task":"GAM-0002-merged-reworked","wall_ms":20000,"verdict":"approved","usage":{"in":50,"cache_read":50,"cache_create":0,"out":20,"turns":2,"models":["claude-opus-5-5"]}}
+{"t":90,"at":"2026-12-01T10:08:00.000Z","type":"done","task":"GAM-0002-merged-reworked","commits":3,"files":4,"added":50,"removed":10}
+{"t":100,"at":"2026-12-01T10:09:00.000Z","type":"builder_finished","task":"GAM-0003-conflicted","wall_ms":50000,"outcome":"review","usage":{"in":100,"cache_read":100,"cache_create":0,"out":20,"turns":3,"models":["claude-sonnet-5-5"]}}
+{"t":110,"at":"2026-12-01T10:10:00.000Z","type":"conflict","task":"GAM-0003-conflicted"}
+{"t":120,"at":"2026-12-01T10:11:00.000Z","type":"resolver_finished","task":"GAM-0003-conflicted","wall_ms":40000,"resolved":true,"usage":{"in":50,"cache_read":50,"cache_create":0,"out":10,"turns":2,"models":["claude-sonnet-5-5"]}}
+{"t":125,"at":"2026-12-01T10:12:00.000Z","type":"sent_back","task":"GAM-0003-conflicted","reason":"conflict"}
+{"t":130,"at":"2026-12-01T10:13:00.000Z","type":"builder_finished","task":"GAM-0003-conflicted","wall_ms":30000,"outcome":"review","usage":{"in":40,"cache_read":40,"cache_create":0,"out":20,"turns":2,"models":["claude-sonnet-5-5"]}}
+{"t":140,"at":"2026-12-01T10:14:00.000Z","type":"builder_finished","task":"GAM-0004-timed-out","wall_ms":60000,"outcome":"timeout","timed_out":true,"usage":{"in":100,"cache_read":0,"cache_create":0,"out":0,"turns":1,"models":["claude-sonnet-5-5"]}}
+{"t":150,"at":"2026-12-01T10:15:00.000Z","type":"done","task":"GAM-0005-before-metrics","commits":1,"files":1,"added":5,"removed":5}

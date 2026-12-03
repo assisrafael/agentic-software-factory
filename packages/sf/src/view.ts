@@ -124,7 +124,7 @@ function metricsByTask() {
 // How long the project's planner has been running, e.g. '3m', or '' when none is.
 function planningFor(name: string, now: number): string {
   const r = readRecord('planners', name);
-  return r && r.started && isAlive(r.pid) ? age(Math.floor((now - r.started) / 1000)) : '';
+  return r && r.started && isAlive(r) ? age(Math.floor((now - r.started) / 1000)) : '';
 }
 
 // The state of a task as one line (without the token stats, which the renderer adds when wide).
@@ -242,7 +242,7 @@ export function buildView(now = Date.now()) {
         const seen = prStates[t.name];
         if (seen && seen.state === 'CONFLICTING' && seen.sha === t.fm.reviewed_sha && now - seen.at < 600000) {
           const rec = readRecord('resolvers', t.name);
-          conflict = rec && isAlive(rec.pid) ? 'resolving' : 'conflicts';
+          conflict = rec && isAlive(rec) ? 'resolving' : 'conflicts';
           info = conflict === 'resolving' ? '⚠ conflicts · resolver running' : '⚠ conflicts with the base';
         }
       }

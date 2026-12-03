@@ -181,7 +181,7 @@ export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act):
   for (const t of tasks) {
     if (t.fm.status !== 'doing') {
       const w0 = readBuilder(t.name);
-      if (w0 && !isAlive(w0.pid))
+      if (w0 && !isAlive(w0))
         act(() => {
           endRun('builders', t.name, w0, { outcome: t.fm.status });
           if (Number(t.fm.retries) > 0 && t.fm.status === 'review') setFields(t.file, { retries: 0 });
@@ -190,7 +190,7 @@ export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act):
     }
     const w = readBuilder(t.name);
     if (w) {
-      if (isAlive(w.pid)) {
+      if (isAlive(w)) {
         if (Date.now() - w.started > cfg.workers.max_task_hours * 3600e3) {
           say(`${t.name}: builder exceeded ${cfg.workers.max_task_hours}h, stopping it`);
           act(() => {

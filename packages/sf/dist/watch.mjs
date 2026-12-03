@@ -421,7 +421,7 @@ var init_src = __esm({
 import fs6 from "node:fs";
 import path5 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts;
+var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, procStart, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts;
 var init_lib = __esm({
   "packages/sf/src/lib.ts"() {
     "use strict";
@@ -448,15 +448,30 @@ var init_lib = __esm({
     ctx = { control: CONTROL };
     listProjects2 = () => listProjects(ctx);
     listTasks2 = () => listTasks(ctx);
-    isAlive = (pid) => {
+    procStart = (pid, procRoot = "/proc") => {
+      try {
+        const stat = fs6.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+        const n = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+        return Number.isFinite(n) ? n : null;
+      } catch {
+        return null;
+      }
+    };
+    isAlive = (who, procRoot = "/proc") => {
+      const pid = typeof who === "number" ? who : who.pid;
       try {
         process.kill(pid, 0);
       } catch {
         return false;
       }
       try {
-        const stat = fs6.readFileSync(`/proc/${pid}/stat`, "utf8");
-        return stat[stat.lastIndexOf(")") + 2] !== "Z";
+        const stat = fs6.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+        if (stat[stat.lastIndexOf(")") + 2] === "Z") return false;
+        if (typeof who !== "number" && typeof who.pstart === "number") {
+          const now = procStart(pid, procRoot);
+          if (now !== null && now !== who.pstart) return false;
+        }
+        return true;
       } catch {
         return true;
       }
@@ -482,7 +497,7 @@ var init_lib = __esm({
         k,
         listRecords(k).filter((name) => {
           const r = readRecord(k, name);
-          return r && isAlive(r.pid);
+          return r && isAlive(r);
         }).length
       ])
     );
@@ -668,7 +683,7 @@ function metricsByTask() {
 }
 function planningFor(name, now) {
   const r = readRecord("planners", name);
-  return r && r.started && isAlive(r.pid) ? age(Math.floor((now - r.started) / 1e3)) : "";
+  return r && r.started && isAlive(r) ? age(Math.floor((now - r.started) / 1e3)) : "";
 }
 function describe(t, now, mtime, cfg) {
   const fm = t.fm;
@@ -760,7 +775,7 @@ function buildView(now = Date.now()) {
       const seen = prStates[t.name];
       if (seen && seen.state === "CONFLICTING" && seen.sha === t.fm.reviewed_sha && now - seen.at < 6e5) {
         const rec = readRecord("resolvers", t.name);
-        conflict = rec && isAlive(rec.pid) ? "resolving" : "conflicts";
+        conflict = rec && isAlive(rec) ? "resolving" : "conflicts";
         info = conflict === "resolving" ? "\u26A0 conflicts \xB7 resolver running" : "\u26A0 conflicts with the base";
       }
     }

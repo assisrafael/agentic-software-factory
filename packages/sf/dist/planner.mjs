@@ -399,15 +399,30 @@ function setFields2(file, fields) {
   setFields(file, fields);
 }
 var updateTask2 = updateTask;
-var isAlive = (pid) => {
+var procStart = (pid, procRoot = "/proc") => {
+  try {
+    const stat = fs5.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    const n = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+};
+var isAlive = (who, procRoot = "/proc") => {
+  const pid = typeof who === "number" ? who : who.pid;
   try {
     process.kill(pid, 0);
   } catch {
     return false;
   }
   try {
-    const stat = fs5.readFileSync(`/proc/${pid}/stat`, "utf8");
-    return stat[stat.lastIndexOf(")") + 2] !== "Z";
+    const stat = fs5.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    if (stat[stat.lastIndexOf(")") + 2] === "Z") return false;
+    if (typeof who !== "number" && typeof who.pstart === "number") {
+      const now = procStart(pid, procRoot);
+      if (now !== null && now !== who.pstart) return false;
+    }
+    return true;
   } catch {
     return true;
   }
@@ -493,7 +508,15 @@ function spawnClaude({
   child.unref();
   fs7.writeFileSync(
     recordFile(kind, name),
-    JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta })
+    JSON.stringify({
+      pid: child.pid,
+      started: Date.now(),
+      pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
+      log: logPath,
+      out: outPath,
+      cwd,
+      ...meta
+    })
   );
   return logPath;
 }
@@ -617,11 +640,11 @@ var tasksDir2 = (p) => path8.join(p.dir, "tasks");
 var taskFiles = (p) => fs8.existsSync(tasksDir2(p)) ? fs8.readdirSync(tasksDir2(p)).filter((f) => f.endsWith(".md")).sort() : [];
 var livePlanners = () => listRecords(KIND).filter((n) => {
   const r = readRecord(KIND, n);
-  return r && isAlive(r.pid);
+  return r && isAlive(r);
 }).length;
 var plannersReady = () => listRecords(KIND).some((n) => {
   const r = readRecord(KIND, n);
-  return r && !isAlive(r.pid);
+  return r && !isAlive(r);
 });
 var SHARED_FILES = [
   "package.json",
@@ -707,7 +730,7 @@ function collectPlanners(cfg, say, act) {
       continue;
     }
     let timedOut = false;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       if (Date.now() - rec.started <= cfg.planner.max_minutes * 6e4) continue;
       timedOut = true;
       act(() => {

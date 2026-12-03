@@ -43,7 +43,7 @@ const num = (v: unknown): number => Number(v) || 0;
 const names = (out: string): string[] => out.split('\n').filter(Boolean);
 const live = (kind: string, name: string): boolean => {
   const r = readRecord(kind, name);
-  return !!r && isAlive(r.pid);
+  return !!r && isAlive(r);
 };
 
 // Land a task that has a pull request: push the reviewed tip, make sure the PR carries the approved label (the reviewer

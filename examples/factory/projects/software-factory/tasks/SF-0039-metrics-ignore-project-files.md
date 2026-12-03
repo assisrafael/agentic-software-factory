@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace
+repo: .
 depends_on: [SF-0008]
 touches: [packages/sf/src/metrics.mjs, packages/sf/src/metrics.ts]
 started: 2026-12-02 11:17
 updated: 2026-12-02 11:22
 pr: https://github.com/assisrafael/agentic-software-factory/pull/16
 branch: task/SF-0039-metrics-ignore-project-files
-worktree: /root/.worktrees/SF-0039-metrics-ignore-project-files
 base_sha: 807fd17aba8a2a57162ea904fc7aa7b9c896f515
 review_verdict: approved
 reviewed_sha: c29c890b0058fd570e7623bb798be376ce70fc69
@@ -28,15 +27,15 @@ The per-task table in the metrics report contains rows such as `notes-app-poc | 
 <!-- Everything below is written by agents -->
 
 ## Log
-- 2026-12-02 11:17 dispatcher started builder in /root/.worktrees/SF-0039-metrics-ignore-project-files
+- 2026-12-02 11:17 dispatcher started builder in <worktree>
 
 - 2026-12-02 11:30 implemented, PR opened; typecheck, 52 tests and build pass
 - 2026-12-02 11:17 dispatcher started reviewer for c29c890
 - 2026-12-02 11:18 review approved (round 1), waiting for your merge
 - 2026-12-02 11:18 PR https://github.com/assisrafael/agentic-software-factory/pull/16 labeled approved
-- 2026-12-02 11:22 PR merged, but the local base branch could not be updated: Command failed: git -C /root/workspace merge --ff-only origin/main
+- 2026-12-02 11:22 PR merged, but the local base branch could not be updated: Command failed: git -C . merge --ff-only origin/main
 - 2026-12-02 11:22 done: PR merged
-- 2026-12-02 11:22 removed worktree /root/.worktrees/SF-0039-metrics-ignore-project-files
+- 2026-12-02 11:22 removed worktree <worktree>
 
 ## Result
 Project status events (known project names, or names without a task-shaped ID) are skipped in the per-task table. PR: https://github.com/assisrafael/agentic-software-factory/pull/16

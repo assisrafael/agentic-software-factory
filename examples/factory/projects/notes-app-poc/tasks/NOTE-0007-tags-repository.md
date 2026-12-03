@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0005]
 touches: [src/lib/storage/tags.ts, src/lib/storage/tags.test.ts, src/lib/storage/notes.ts, src/lib/storage/types.ts, src/lib/storage/notes.test.ts, README.md]
 scouted: true
 updated: 2026-12-02 03:00
 started: 2026-12-02 02:50
 branch: task/NOTE-0007-tags-repository
-worktree: /root/workspace/.repos/.worktrees/NOTE-0007-tags-repository
 base_sha: 3d1509b28566fd241d61104ca851f043e9a2cd69
 pr: https://github.com/assisrafael/notes-app/pull/13
 review_verdict: approved
@@ -30,7 +29,7 @@ src/lib/storage/tags.ts: normalize a tag (trim, lowercase, no empty, de-duplicat
 
 - 2026-12-02 02:41 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 02:41 scout guessed touches: src/lib/storage/tags.ts, src/lib/storage/tags.test.ts, src/lib/storage/notes.ts, src/lib/storage/types.ts, src/lib/storage/notes.test.ts, README.md
-- 2026-12-02 02:50 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0007-tags-repository
+- 2026-12-02 02:50 dispatcher started builder in <worktree>
 - 2026-12-02 02:55 assumption: normalizeTag returns null for empty input; add/remove are no-ops (no updatedAt bump) when nothing changes
 - 2026-12-02 02:55 assumption: listTags sorts by count desc then alphabetically; tags on notes are normalized on read
 - 2026-12-02 02:55 PR opened: https://github.com/assisrafael/notes-app/pull/13; npm test, typecheck, lint pass
@@ -47,4 +46,4 @@ Acceptance criteria are met. The tests cover normalization, add/remove, duplicat
 - 2026-12-02 03:00 review approved (round 1), waiting for your merge
 - 2026-12-02 03:00 PR https://github.com/assisrafael/notes-app/pull/13 labeled approved and merged into main on GitHub
 - 2026-12-02 03:00 done: PR merged by the dispatcher
-- 2026-12-02 03:00 removed worktree /root/workspace/.repos/.worktrees/NOTE-0007-tags-repository
+- 2026-12-02 03:00 removed worktree <worktree>

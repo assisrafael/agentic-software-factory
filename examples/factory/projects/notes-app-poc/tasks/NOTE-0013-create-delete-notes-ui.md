@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0011, NOTE-0012]
 touches: [src/App.svelte]
 started: 2026-12-02 05:22
 updated: 2026-12-02 05:33
 pr: https://github.com/assisrafael/notes-app/pull/17
 branch: task/NOTE-0013-create-delete-notes-ui
-worktree: /root/workspace/.repos/.worktrees/NOTE-0013-create-delete-notes-ui
 base_sha: 2485f9d84fd4c24a60ae548ce2c4fa1e393c84aa
 review_verdict: approved
 reviewed_sha: 20f1cece3c42798815a0ede1c93fd671bcf6706c
@@ -28,7 +27,7 @@ A toolbar component src/lib/components/Toolbar.svelte mounted in the toolbar are
 
 ## Log
 
-- 2026-12-02 05:22 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0013-create-delete-notes-ui
+- 2026-12-02 05:22 dispatcher started builder in <worktree>
 - 2026-12-02 05:24 assumption: confirmation via window.confirm; new notes titled "Untitled"; ran npm ci in worktree (deps missing)
 - 2026-12-02 05:25 PR opened: https://github.com/assisrafael/notes-app/pull/17
 - 2026-12-02 05:28 dispatcher started reviewer for a2b2a81
@@ -36,7 +35,7 @@ A toolbar component src/lib/components/Toolbar.svelte mounted in the toolbar are
 - 2026-12-02 05:33 synced with main cleanly; no file changed on both sides, so the approval carries over
 - 2026-12-02 05:33 PR https://github.com/assisrafael/notes-app/pull/17 labeled approved and merged into main on GitHub
 - 2026-12-02 05:33 done: PR merged by the dispatcher
-- 2026-12-02 05:33 removed worktree /root/workspace/.repos/.worktrees/NOTE-0013-create-delete-notes-ui
+- 2026-12-02 05:33 removed worktree <worktree>
 
 ## Result
 Toolbar.svelte added and mounted in App (PR #17). npm test (92 tests), typecheck, lint and format:check pass.

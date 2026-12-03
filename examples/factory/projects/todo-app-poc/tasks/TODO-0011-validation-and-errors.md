@@ -1,6 +1,6 @@
 ---
 status: done
-repo: /root/workspace/.repos/todo-app
+repo: todo-app
 depends_on: [TODO-0005-list-and-add, TODO-0008-inline-edit]
 touches: [src/app.tsx, src/db.ts, src/views/Layout.tsx, src/views/TodoEdit.tsx, src/views/TodoItem.tsx, src/views/TodoList.tsx, src/views/, public/styles.css, test/app.test.ts, test/db.test.ts, test/helpers.ts, README.md]
 scouted: true
@@ -8,7 +8,6 @@ updated: 2026-12-02 02:03
 pr: https://github.com/assisrafael/todo-app/pull/12
 started: 2026-12-02 01:52
 branch: task/TODO-0011-validation-and-errors
-worktree: /root/workspace/.worktrees/TODO-0011-validation-and-errors
 base_sha: c39d934062a6c18393806fde48bbe661e043fdcf
 review_verdict: approved
 reviewed_sha: 07b266c889138eb1b4f026a9c4c537fac124fa3c
@@ -33,7 +32,7 @@ Consistent title validation with visible error messages delivered through htmx.
 ## Log
 - 2026-12-02 01:46 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 01:47 scout guessed touches: src/app.tsx, src/db.ts, src/views/Layout.tsx, src/views/TodoEdit.tsx, src/views/TodoItem.tsx, src/views/TodoList.tsx, src/views/, public/styles.css, test/app.test.ts, test/db.test.ts, test/helpers.ts, README.md
-- 2026-12-02 01:52 dispatcher started builder in /root/workspace/.worktrees/TODO-0011-validation-and-errors
+- 2026-12-02 01:52 dispatcher started builder in <worktree>
 
 - 2026-12-02 02:00 assumption: maxlength attr added to inputs as client hint; error regions are #error (add) and #error-<id> (edit)
 - 2026-12-02 02:05 PR opened: https://github.com/assisrafael/todo-app/pull/12; tests, typecheck, lint, prettier pass
@@ -41,7 +40,7 @@ Consistent title validation with visible error messages delivered through htmx.
 - 2026-12-02 02:02 review approved (round 1), waiting for your merge
 - 2026-12-02 02:03 PR https://github.com/assisrafael/todo-app/pull/12 labeled approved and merged into main on GitHub
 - 2026-12-02 02:03 done: PR merged by the dispatcher
-- 2026-12-02 02:03 removed worktree /root/workspace/.worktrees/TODO-0011-validation-and-errors
+- 2026-12-02 02:03 removed worktree <worktree>
 
 ## Result
 Titles are validated (trim, non-empty, max 200); invalid add/edit returns 422 with an error fragment shown via htmx. PR #12.

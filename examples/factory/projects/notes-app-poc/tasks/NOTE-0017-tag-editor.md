@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0007, NOTE-0012]
 touches: [src/lib/components/NoteEditor.svelte]
 started: 2026-12-02 05:28
 updated: 2026-12-02 05:38
 pr: https://github.com/assisrafael/notes-app/pull/18
 branch: task/NOTE-0017-tag-editor
-worktree: /root/workspace/.repos/.worktrees/NOTE-0017-tag-editor
 base_sha: a8fcb9520a1dac464c145d0a0da9a33f9228d61b
 review_verdict: approved
 reviewed_sha: d6f03ba65c81ff8f6e99a2daa37646877e3702ca
@@ -27,7 +26,7 @@ src/lib/components/TagEditor.svelte, used inside the editor: shows the note's ta
 
 ## Log
 
-- 2026-12-02 05:28 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0017-tag-editor
+- 2026-12-02 05:28 dispatcher started builder in <worktree>
 - 2026-12-02 05:33 assumption: tags persist immediately via the store's update (no debounce); TagEditor reads tags from the store through NoteEditor
 - 2026-12-02 05:35 PR opened: https://github.com/assisrafael/notes-app/pull/18; tests, typecheck, lint and prettier pass; status review
 - 2026-12-02 05:33 dispatcher started reviewer for d764985
@@ -35,7 +34,7 @@ src/lib/components/TagEditor.svelte, used inside the editor: shows the note's ta
 - 2026-12-02 05:38 synced with main cleanly; no file changed on both sides, so the approval carries over
 - 2026-12-02 05:38 PR https://github.com/assisrafael/notes-app/pull/18 labeled approved and merged into main on GitHub
 - 2026-12-02 05:38 done: PR merged by the dispatcher
-- 2026-12-02 05:38 removed worktree /root/workspace/.repos/.worktrees/NOTE-0017-tag-editor
+- 2026-12-02 05:38 removed worktree <worktree>
 
 ## Result
 Added `TagEditor.svelte` (chips, remove buttons, Enter-to-add input using the tags module's normalization), wired into `NoteEditorForm`, with component tests for add, remove, normalization, duplicates and persistence.

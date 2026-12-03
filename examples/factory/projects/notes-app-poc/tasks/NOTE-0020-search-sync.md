@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0010, NOTE-0019]
 touches: [src/lib/stores/notes.ts]
 started: 2026-12-02 02:50
 updated: 2026-12-02 05:17
 pr: https://github.com/assisrafael/notes-app/pull/12
 branch: task/NOTE-0020-search-sync
-worktree: /root/workspace/.repos/.worktrees/NOTE-0020-search-sync
 base_sha: 3d1509b28566fd241d61104ca851f043e9a2cd69
 review_verdict: approved
 reviewed_sha: 3d865a2e4cd026c200823efb4184552a3268c5b1
@@ -27,7 +26,7 @@ Wire the index into the notes store: build after load, update on create, update,
 
 ## Log
 
-- 2026-12-02 02:50 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0020-search-sync
+- 2026-12-02 02:50 dispatcher started builder in <worktree>
 - 2026-12-02 03:00 assumption: rebuildIndex() is an alias of load() (re-reads storage, rebuilds index, reloads list); blank query returns no results
 - 2026-12-02 03:00 PR opened: https://github.com/assisrafael/notes-app/pull/12; npm test, typecheck, lint pass
 - 2026-12-02 03:01 dispatcher started reviewer for a57cff8
@@ -37,7 +36,7 @@ Wire the index into the notes store: build after load, update on create, update,
 - 2026-12-02 05:16 synced with main cleanly; no file changed on both sides, so the approval carries over
 - 2026-12-02 05:17 PR https://github.com/assisrafael/notes-app/pull/12 labeled approved and merged into main on GitHub
 - 2026-12-02 05:17 done: PR merged by the dispatcher
-- 2026-12-02 05:17 removed worktree /root/workspace/.repos/.worktrees/NOTE-0020-search-sync
+- 2026-12-02 05:17 removed worktree <worktree>
 
 ## Result
 Notes store now builds the search index on load and updates it on create, update and remove. Added `rebuildIndex()`, `search(query)`, `searchQuery` and `searchResults`. Tests cover all of these. PR: https://github.com/assisrafael/notes-app/pull/12

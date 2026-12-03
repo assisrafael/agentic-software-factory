@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NAPD-0003, NAPD-0004]
 touches: [README.md]
 started: 2026-12-02 10:15
 updated: 2026-12-02 10:17
 pr: https://github.com/assisrafael/notes-app/pull/35
 branch: task/NAPD-0005-readme-deployment-docs
-worktree: /root/workspace/.repos/.worktrees/NAPD-0005-readme-deployment-docs
 base_sha: f5a1278a4687bb59e91bf3e53694b260e1f926f6
 review_verdict: approved
 reviewed_sha: 909a6e9997065e0f6fb1bec82d17fb5324515aea
@@ -30,7 +29,7 @@ The README links the live app and explains how deployment works, including the o
 
 ## Log
 
-- 2026-12-02 10:15 dispatcher started builder in /root/workspace/.repos/.worktrees/NAPD-0005-readme-deployment-docs
+- 2026-12-02 10:15 dispatcher started builder in <worktree>
 - 2026-12-02 10:30 assumption: local sub-path preview uses default port 4173; mentioned manual workflow_dispatch trigger
 - 2026-12-02 10:30 typecheck, lint, tests and format:check pass; PR opened: https://github.com/assisrafael/notes-app/pull/35
 - 2026-12-02 10:16 dispatcher started reviewer for 909a6e9
@@ -38,7 +37,7 @@ The README links the live app and explains how deployment works, including the o
 - 2026-12-02 10:17 PR https://github.com/assisrafael/notes-app/pull/35 labeled approved
 - 2026-12-02 10:17 PR https://github.com/assisrafael/notes-app/pull/35 (approved) merged into main on GitHub
 - 2026-12-02 10:17 done: PR merged by the dispatcher
-- 2026-12-02 10:17 removed worktree /root/workspace/.repos/.worktrees/NAPD-0005-readme-deployment-docs
+- 2026-12-02 10:17 removed worktree <worktree>
 
 ## Review
 

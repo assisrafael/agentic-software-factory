@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NAPD-0003]
 touches: [.github/workflows/deploy.yml, scripts/]
 started: 2026-12-02 10:13
 updated: 2026-12-02 10:15
 pr: https://github.com/assisrafael/notes-app/pull/34
 branch: task/NAPD-0004-post-deploy-smoke-check
-worktree: /root/workspace/.repos/.worktrees/NAPD-0004-post-deploy-smoke-check
 base_sha: ee3bb268717fd3e4bba38f1d68013b9c889a3c8e
 review_verdict: approved
 reviewed_sha: 6181219a4fd358c5ca5f90027701b7393d18d60d
@@ -31,7 +30,7 @@ After publishing, the workflow fetches the live URL and fails if the page, the w
 
 ## Log
 
-- 2026-12-02 10:13 dispatcher started builder in /root/workspace/.repos/.worktrees/NAPD-0004-post-deploy-smoke-check
+- 2026-12-02 10:13 dispatcher started builder in <worktree>
 - 2026-12-02 10:25 added scripts/smoke-check.mjs (Node, no deps) and a smoke-check job after deploy in deploy.yml; PR #34
 - 2026-12-02 10:25 verified against a static server of the APP_BASE=/notes-app/ build: passes (exit 0); with manifest.webmanifest removed exit 1 (404 printed); with sw.js removed exit 1 (404 printed). lint, format:check and tests pass
 - 2026-12-02 10:25 assumption: Node script rather than curl for JSON parsing; retry window 120s, configurable via SMOKE_TIMEOUT_SECONDS
@@ -49,4 +48,4 @@ Functional check against a local static server of a `/notes-app/` layout: passes
 - 2026-12-02 10:15 PR https://github.com/assisrafael/notes-app/pull/34 labeled approved
 - 2026-12-02 10:15 PR https://github.com/assisrafael/notes-app/pull/34 (approved) merged into main on GitHub
 - 2026-12-02 10:15 done: PR merged by the dispatcher
-- 2026-12-02 10:15 removed worktree /root/workspace/.repos/.worktrees/NAPD-0004-post-deploy-smoke-check
+- 2026-12-02 10:15 removed worktree <worktree>

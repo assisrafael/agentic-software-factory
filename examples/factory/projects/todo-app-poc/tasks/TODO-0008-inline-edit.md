@@ -1,14 +1,13 @@
 ---
 status: done
 pr: https://github.com/assisrafael/todo-app/pull/10
-repo: /root/workspace/.repos/todo-app
+repo: todo-app
 depends_on: [TODO-0005-list-and-add]
 touches: [src/app.tsx, src/db.ts, src/views/TodoItem.tsx, src/views/TodoList.tsx, src/views/TodoEdit.tsx, public/styles.css, test/app.test.ts, test/db.test.ts, test/helpers.ts, README.md]
 scouted: true
 updated: 2026-12-02 01:41
 started: 2026-12-02 01:31
 branch: task/TODO-0008-inline-edit
-worktree: /root/workspace/.worktrees/TODO-0008-inline-edit
 base_sha: 78419513891e44c8eb78fc5b6b6aeba38579a01a
 review_verdict: approved
 reviewed_sha: 4bbd10194ff5d3ea719cd5a771048d52f58e7507
@@ -33,13 +32,13 @@ Double-clicking a todo's title turns it into an input; saving updates it in plac
 ## Log
 - 2026-12-02 01:08 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 01:08 scout guessed touches: src/app.tsx, src/db.ts, src/views/TodoItem.tsx, src/views/TodoList.tsx, src/views/TodoEdit.tsx, public/styles.css, test/app.test.ts, test/db.test.ts, test/helpers.ts, README.md
-- 2026-12-02 01:31 dispatcher started builder in /root/workspace/.worktrees/TODO-0008-inline-edit
+- 2026-12-02 01:31 dispatcher started builder in <worktree>
 - 2026-12-02 01:40 builder implemented inline edit, tests/typecheck/lint/format pass, PR #10 opened. Assumptions: title trimmed, whitespace-only = 400; browser behaviour not manually tested.
 - 2026-12-02 01:36 dispatcher started reviewer for 4bbd101
 - 2026-12-02 01:41 review approved (round 1), waiting for your merge
 - 2026-12-02 01:41 PR https://github.com/assisrafael/todo-app/pull/10 labeled approved and merged into main on GitHub
 - 2026-12-02 01:41 done: PR merged by the dispatcher
-- 2026-12-02 01:41 removed worktree /root/workspace/.worktrees/TODO-0008-inline-edit
+- 2026-12-02 01:41 removed worktree <worktree>
 
 ## Result
 Inline edit implemented; see PR #10.

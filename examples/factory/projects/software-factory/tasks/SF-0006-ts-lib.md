@@ -1,13 +1,12 @@
 ---
 status: done
 pr: https://github.com/assisrafael/agentic-software-factory/pull/8
-repo: /root/workspace
+repo: .
 depends_on: [SF-0005]
 touches: [packages/sf/src/lib.mjs, packages/sf/src/lib.ts]
 started: 2026-12-02 10:42
 updated: 2026-12-02 10:46
 branch: task/SF-0006-ts-lib
-worktree: /root/.worktrees/SF-0006-ts-lib
 base_sha: 3488844917b264066040b9d74566d5007e68aaea
 review_verdict: approved
 reviewed_sha: 91a4d6738429bc36752807352c1b98af750ced3b
@@ -27,7 +26,7 @@ Rename and type `lib.mjs` to `lib.ts` and fix the importers' specifiers. Keep ex
 
 ## Log
 
-- 2026-12-02 10:42 dispatcher started builder in /root/.worktrees/SF-0006-ts-lib
+- 2026-12-02 10:42 dispatcher started builder in <worktree>
 - 2026-12-02 10:44 lib.mjs -> lib.ts (strict), importers updated, tests in packages/sf/test/lib.test.ts, dist rebuilt; merged origin/main (#7 moved task/project files into core) and re-applied the conversion on top
 - 2026-12-02 10:44 assumption: parseFrontmatter is re-exported from core for tests; dry-run output of the new dist equals origin/main's dist
 - 2026-12-02 10:44 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/8
@@ -35,7 +34,7 @@ Rename and type `lib.mjs` to `lib.ts` and fix the importers' specifiers. Keep ex
 - 2026-12-02 10:45 review approved (round 1), waiting for your merge
 - 2026-12-02 10:45 PR https://github.com/assisrafael/agentic-software-factory/pull/8 labeled approved
 - 2026-12-02 10:46 done: PR merged
-- 2026-12-02 10:46 removed worktree /root/.worktrees/SF-0006-ts-lib
+- 2026-12-02 10:46 removed worktree <worktree>
 
 ## Result
 

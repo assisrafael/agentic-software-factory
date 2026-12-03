@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace
+repo: .
 depends_on: [SF-0035]
 touches: [packages/sf/config.example.yml, packages/sf/README.md, examples/factory/config.yml]
 started: 2026-12-02 09:37
 updated: 2026-12-02 09:47
 pr: https://github.com/assisrafael/agentic-software-factory/pull/4
 branch: task/SF-0036-poll-interval-default
-worktree: /root/.worktrees/SF-0036-poll-interval-default
 base_sha: dcb08ae155d486ccbf028b2466f75e48dcc64acc
 review_verdict: approved
 reviewed_sha: f0088c3df4b472453e604bd80349ecb4493cc957
@@ -29,14 +28,14 @@ With agents waking the dispatcher (SF-0035), the poll interval only bounds how l
 <!-- Everything below is written by agents -->
 
 ## Log
-- 2026-12-02 09:37 dispatcher started builder in /root/.worktrees/SF-0036-poll-interval-default
+- 2026-12-02 09:37 dispatcher started builder in <worktree>
 - 2026-12-02 09:48 assumption: no dist/ exists and build is a placeholder, so nothing to commit there; sample config.yml was already 1 (comment updated)
 - 2026-12-02 09:50 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/4
 - 2026-12-02 09:38 dispatcher started reviewer for f0088c3
 - 2026-12-02 09:39 review approved (round 1), waiting for your merge
-- 2026-12-02 09:47 PR merged, but the local base branch could not be updated: Command failed: git -C /root/workspace merge --ff-only origin/main
+- 2026-12-02 09:47 PR merged, but the local base branch could not be updated: Command failed: git -C . merge --ff-only origin/main
 - 2026-12-02 09:47 done: PR merged
-- 2026-12-02 09:47 removed worktree /root/.worktrees/SF-0036-poll-interval-default
+- 2026-12-02 09:47 removed worktree <worktree>
 
 ## Result
 Default poll interval is 1 in lib.mjs, config.example.yml and the sample config; README explains what it governs. typecheck and test pass, build is a placeholder.

@@ -32,7 +32,7 @@ reviewer:
   max_review_minutes: 30        # a reviewer that runs longer is stopped, the task stays in review
   run_checks: true              # reviewers run the repo's tests, typecheck and lint
   model: sonnet                 # reviewer model (same forms as workers.model); null = same as workers.model
-  effort: low                   # reviewer effort; null = same as workers.effort
+  effort: high                  # reviewer effort; null = same as workers.effort
 
 scheduler:
   overlap: serialize            # serialize = hold a task that touches files an in-flight task also touches (declared `touches` + what its branch changed); off = start by dependencies only
@@ -41,7 +41,6 @@ scheduler:
   scout_minutes: 5              # a scout that runs longer is stopped; the task is scheduled without a footprint
   scout_model: null             # null = reviewer.model; scout_effort: null = low
   scout_effort: null
-  ignore: ['**/dist/**']        # globs of generated files that never count toward a task's footprint; files marked `linguist-generated` in .gitattributes are always ignored too
 
 planner:
   model: null                   # project planner model (writes task files from an approved project.md); null = workers.model

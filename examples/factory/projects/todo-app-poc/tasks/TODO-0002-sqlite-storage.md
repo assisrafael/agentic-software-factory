@@ -1,6 +1,6 @@
 ---
 status: done
-repo: /root/workspace/.repos/todo-app
+repo: todo-app
 depends_on: [TODO-0001-scaffold]
 touches: [src/db.ts, src/app.ts, src/index.ts, package.json, package-lock.json, README.md, tsconfig.json, .gitignore]
 scouted: true
@@ -8,7 +8,6 @@ updated: 2026-12-02 00:39
 pr: https://github.com/assisrafael/todo-app/pull/2
 started: 2026-12-02 00:29
 branch: task/TODO-0002-sqlite-storage
-worktree: /root/workspace/.worktrees/TODO-0002-sqlite-storage
 base_sha: e94d57e7162700938eb054f1511cf4ba20b8520b
 review_verdict: approved
 reviewed_sha: b40002cf41d5d931f54ef41e6cd831ec77a8aaf7
@@ -35,7 +34,7 @@ A small data-access module that persists todos in a SQLite file.
 ## Log
 - 2026-12-02 00:28 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 00:29 scout guessed touches: src/db.ts, src/app.ts, src/index.ts, package.json, package-lock.json, README.md, tsconfig.json, .gitignore
-- 2026-12-02 00:29 dispatcher started builder in /root/workspace/.worktrees/TODO-0002-sqlite-storage
+- 2026-12-02 00:29 dispatcher started builder in <worktree>
 - 2026-12-02 00:38 choice: built-in `node:sqlite` (works on Node 26 without flags); no new dependency
 - 2026-12-02 00:38 assumption: repository functions take `db` as first argument; `completed` is returned as boolean
 - 2026-12-02 00:39 typecheck passes; temp script verified create/list/toggle/delete against :memory:
@@ -44,7 +43,7 @@ A small data-access module that persists todos in a SQLite file.
 - 2026-12-02 00:39 review approved (round 1), waiting for your merge
 - 2026-12-02 00:39 PR https://github.com/assisrafael/todo-app/pull/2 labeled approved and merged into main on GitHub
 - 2026-12-02 00:39 done: PR merged by the dispatcher
-- 2026-12-02 00:39 removed worktree /root/workspace/.worktrees/TODO-0002-sqlite-storage
+- 2026-12-02 00:39 removed worktree <worktree>
 
 ## Result
 Added `src/db.ts` (createDb + typed repository functions) and wired `createApp` to accept a `db` dep, defaulting to `createDb()` (`DB_PATH` or `todos.db`). PR: https://github.com/assisrafael/todo-app/pull/2

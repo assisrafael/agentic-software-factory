@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0009, NOTE-0020, NOTE-0023]
 touches: [src/App.svelte]
 started: 2026-12-02 06:30
 updated: 2026-12-02 06:41
 pr: https://github.com/assisrafael/notes-app/pull/26
 branch: task/NOTE-0024-backup-ui
-worktree: /root/workspace/.repos/.worktrees/NOTE-0024-backup-ui
 base_sha: db0dabfde02bbb42d7b8957c5e2adb2496077512
 review_verdict: approved
 reviewed_sha: 4142d3867588bf661d17130e3978fd240c21c1e4
@@ -27,14 +26,14 @@ src/lib/components/BackupControls.svelte mounted in the toolbar: an Export butto
 
 ## Log
 
-- 2026-12-02 06:30 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0024-backup-ui
+- 2026-12-02 06:30 dispatcher started builder in <worktree>
 - 2026-12-02 06:38 assumption: import also reloads the folders store (backups contain folders); messages shown inline next to the buttons
 - 2026-12-02 06:40 npm test, typecheck and lint pass; PR opened: https://github.com/assisrafael/notes-app/pull/26
 - 2026-12-02 06:35 dispatcher started reviewer for 4142d38
 - 2026-12-02 06:40 review approved (round 1), waiting for your merge
 - 2026-12-02 06:41 PR https://github.com/assisrafael/notes-app/pull/26 labeled approved and merged into main on GitHub
 - 2026-12-02 06:41 done: PR merged by the dispatcher
-- 2026-12-02 06:41 removed worktree /root/workspace/.repos/.worktrees/NOTE-0024-backup-ui
+- 2026-12-02 06:41 removed worktree <worktree>
 
 ## Result
 Added BackupControls.svelte (Export / Import, inline status and error messages) mounted in the toolbar, with component tests. PR: https://github.com/assisrafael/notes-app/pull/26

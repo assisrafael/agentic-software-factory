@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace
+repo: .
 depends_on: [SF-0001, SF-0002]
 touches: [package.json, packages/sf/dist/, packages/sf/build.mjs, .gitignore]
 started: 2026-12-02 09:47
 updated: 2026-12-02 10:37
 pr: https://github.com/assisrafael/agentic-software-factory/pull/5
 branch: task/SF-0003-esbuild-bundle
-worktree: /root/.worktrees/SF-0003-esbuild-bundle
 base_sha: a74aea202eb4e712cd1b02e6f98e8410b2e61c2e
 review_verdict: approved
 reviewed_sha: 0c38bc87a20a356a3eb754b8a3e9d7fc29228141
@@ -29,7 +28,7 @@ One esbuild bundle per entry point: `dispatch`, `view`, `watch`, `metrics` and e
 
 ## Log
 
-- 2026-12-02 09:47 dispatcher started builder in /root/.worktrees/SF-0003-esbuild-bundle
+- 2026-12-02 09:47 dispatcher started builder in <worktree>
 - 2026-12-02 10:05 assumption: agents are in-process modules (they spawn claude -p), so only bundles were added; @software-factory/core does not exist, nothing to inline; ROOT unchanged (same depth in src/ and dist/); view.mjs now starts the dispatch.mjs beside itself
 - 2026-12-02 10:05 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/5
 - 2026-12-02 09:48 dispatcher started reviewer for 762b4ae
@@ -42,7 +41,7 @@ One esbuild bundle per entry point: `dispatch`, `view`, `watch`, `metrics` and e
 - 2026-12-02 10:23 review approved (round 1), waiting for your merge
 - 2026-12-02 10:23 PR https://github.com/assisrafael/agentic-software-factory/pull/5 labeled approved
 - 2026-12-02 10:37 done: PR merged
-- 2026-12-02 10:37 removed worktree /root/.worktrees/SF-0003-esbuild-bundle
+- 2026-12-02 10:37 removed worktree <worktree>
 
 ## Review
 

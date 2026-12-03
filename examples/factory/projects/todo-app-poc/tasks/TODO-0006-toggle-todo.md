@@ -1,6 +1,6 @@
 ---
 status: done
-repo: /root/workspace/.repos/todo-app
+repo: todo-app
 depends_on: [TODO-0005-list-and-add]
 touches: [src/app.tsx, src/db.ts, src/views/TodoItem.tsx, src/views/TodoList.tsx, public/styles.css, test/app.test.ts, test/db.test.ts, test/helpers.ts, README.md]
 scouted: true
@@ -8,7 +8,6 @@ updated: 2026-12-02 01:20
 pr: https://github.com/assisrafael/todo-app/pull/8
 started: 2026-12-02 01:16
 branch: task/TODO-0006-toggle-todo
-worktree: /root/workspace/.worktrees/TODO-0006-toggle-todo
 base_sha: 310b1fa7dc50ff320734cc5d306b96f6d0524f24
 review_verdict: approved
 reviewed_sha: 96354f1b5fedcd5e78375911cfc97ab45b1ac728
@@ -33,7 +32,7 @@ Clicking a checkbox toggles a todo's completed state via htmx.
 ## Log
 - 2026-12-02 01:08 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 01:08 scout guessed touches: src/app.tsx, src/db.ts, src/views/TodoItem.tsx, src/views/TodoList.tsx, public/styles.css, test/app.test.ts, test/db.test.ts, test/helpers.ts, README.md
-- 2026-12-02 01:16 dispatcher started builder in /root/workspace/.worktrees/TODO-0006-toggle-todo
+- 2026-12-02 01:16 dispatcher started builder in <worktree>
 - 2026-12-02 01:30 builder implemented toggle (checkbox, POST /todos/:id/toggle, 404, completed class) with tests; test, typecheck, lint, format pass; PR opened
 - 2026-12-02 01:30 assumption: checkbox placed before title; no CSS changes
 - 2026-12-02 01:18 dispatcher started reviewer for 96354f1
@@ -41,7 +40,7 @@ Clicking a checkbox toggles a todo's completed state via htmx.
 - 2026-12-02 01:20 merging the PR failed (Command failed: gh pr merge https://github.com/assisrafael/todo-app/pull/8 --merge; attempt 1 of 3); will sync again
 - 2026-12-02 01:20 PR https://github.com/assisrafael/todo-app/pull/8 labeled approved and merged into main on GitHub
 - 2026-12-02 01:20 done: PR merged by the dispatcher
-- 2026-12-02 01:20 removed worktree /root/workspace/.worktrees/TODO-0006-toggle-todo
+- 2026-12-02 01:20 removed worktree <worktree>
 
 ## Result
 PR https://github.com/assisrafael/todo-app/pull/8 — toggle implemented and tested.

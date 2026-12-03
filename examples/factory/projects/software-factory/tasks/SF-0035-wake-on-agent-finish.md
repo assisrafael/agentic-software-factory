@@ -1,13 +1,12 @@
 ---
 status: done
 pr: https://github.com/assisrafael/agentic-software-factory/pull/2
-repo: /root/workspace
+repo: .
 depends_on: []
 touches: [packages/sf/src/dispatch.mjs]
 started: 2026-12-02 09:27
 updated: 2026-12-02 09:37
 branch: task/SF-0035-wake-on-agent-finish
-worktree: /root/.worktrees/SF-0035-wake-on-agent-finish
 base_sha: 4f72ee449118ce82a2ef1765a29cb2a95ddcbbe9
 review_verdict: approved
 reviewed_sha: 2194e09208051acc6668ec443becf91b8d899b3e
@@ -29,11 +28,11 @@ Retro of the NOTE and TODO projects: about 95% of a task's lead time was waiting
 <!-- Everything below is written by agents -->
 
 ## Log
-- 2026-12-02 09:27 dispatcher started builder in /root/.worktrees/SF-0035-wake-on-agent-finish
+- 2026-12-02 09:27 dispatcher started builder in <worktree>
 - 2026-12-02 09:28 dispatcher started reviewer for 2194e09
 - 2026-12-02 09:29 review approved (round 1), waiting for your merge
 - 2026-12-02 09:37 done: PR merged
-- 2026-12-02 09:37 removed worktree /root/.worktrees/SF-0035-wake-on-agent-finish
+- 2026-12-02 09:37 removed worktree <worktree>
 
 ## Result
 Any finished agent (builder, reviewer, scout, resolver, planner) now ends the dispatcher's sleep within one 15s heartbeat step (`agentsReady` in `lib.mjs`, loop in `src/wake.mjs`). `node --test test/` passes (wake on dead pid; keeps sleeping and beating with a live one); `status`, `dry-run` and `stop` checked on a temp factory. Restart the dispatcher to load it.

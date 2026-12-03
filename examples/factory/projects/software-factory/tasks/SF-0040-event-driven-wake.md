@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace
+repo: .
 depends_on: [SF-0011, SF-0035]
 touches: [packages/sf/src/wake.mjs, packages/sf/src/wake.ts, packages/sf/src/dispatch.mjs, packages/sf/src/dispatch.ts, packages/sf/test/wake.test.mjs, packages/sf/test/wake.test.ts]
 started: 2026-12-02 15:11
 updated: 2026-12-02 16:10
 pr: https://github.com/assisrafael/agentic-software-factory/pull/20
 branch: task/SF-0040-event-driven-wake
-worktree: /root/.worktrees/SF-0040-event-driven-wake
 base_sha: 8b483051faca3c4a27769326a7c3aeb114920a17
 review_verdict: approved
 reviewed_sha: 90ac12b09aaf6e2016a96964a7349be825a1c73a
@@ -35,15 +34,15 @@ Why the interval and the pid check stay: `fs.watch` is unreliable on bind mounts
 
 ## Log
 
-- 2026-12-02 11:34 dispatcher started builder in /root/.worktrees/SF-0040-event-driven-wake
+- 2026-12-02 11:34 dispatcher started builder in <worktree>
 - 2026-12-02 11:35 builder hit the usage limit (You've hit your 5-hour limit · resets 3:10pm (UTC)); back to todo, new agents wait until 15:11 UTC
-- 2026-12-02 15:11 dispatcher started builder in /root/.worktrees/SF-0040-event-driven-wake
+- 2026-12-02 15:11 dispatcher started builder in <worktree>
 - 2026-12-02 15:20 builder: implementation in PR #20 (fs.watch + exit events + 15 s safety net); typecheck, test (89) and build pass; status review
 - 2026-12-02 15:11 dispatcher started reviewer for 90ac12b
 - 2026-12-02 15:12 review approved (round 1), waiting for your merge
 - 2026-12-02 15:12 PR https://github.com/assisrafael/agentic-software-factory/pull/20 labeled approved
 - 2026-12-02 16:10 done: PR merged
-- 2026-12-02 16:10 removed worktree /root/.worktrees/SF-0040-event-driven-wake
+- 2026-12-02 16:10 removed worktree <worktree>
 
 ## Review
 

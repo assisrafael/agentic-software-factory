@@ -1,13 +1,12 @@
 ---
 status: done
 pr: https://github.com/assisrafael/notes-app/pull/30
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0026, NOTE-0029]
 touches: [README.md]
 started: 2026-12-02 07:11
 updated: 2026-12-02 07:22
 branch: task/NOTE-0030-readme
-worktree: /root/workspace/.repos/.worktrees/NOTE-0030-readme
 base_sha: 725d1656dd430e8a72ee0220057611968cf3b045
 review_verdict: approved
 reviewed_sha: 1b9fb90c7b40a98aa05f6bb1fe519895f920e8e4
@@ -27,14 +26,14 @@ Rewrite README.md: what the app is, features (markdown, folders, tags, search, b
 
 ## Log
 
-- 2026-12-02 07:11 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0030-readme
+- 2026-12-02 07:11 dispatcher started builder in <worktree>
 - 2026-12-02 07:20 assumption: backup buttons described as Export/Import; PWA steps kept generic across browsers
 - 2026-12-02 07:20 PR opened: https://github.com/assisrafael/notes-app/pull/30; lint, format:check and tests pass
 - 2026-12-02 07:16 dispatcher started reviewer for 1b9fb90
 - 2026-12-02 07:21 review approved (round 1), waiting for your merge
 - 2026-12-02 07:22 PR https://github.com/assisrafael/notes-app/pull/30 labeled approved and merged into main on GitHub
 - 2026-12-02 07:22 done: PR merged by the dispatcher
-- 2026-12-02 07:22 removed worktree /root/workspace/.repos/.worktrees/NOTE-0030-readme
+- 2026-12-02 07:22 removed worktree <worktree>
 
 ## Review
 

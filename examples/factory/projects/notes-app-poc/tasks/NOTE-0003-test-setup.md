@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0001]
 touches: [package.json, package-lock.json, vite.config.ts]
 started: 2026-12-02 01:31
 updated: 2026-12-02 01:41
 pr: https://github.com/assisrafael/notes-app/pull/3
 branch: task/NOTE-0003-test-setup
-worktree: /root/workspace/.worktrees/NOTE-0003-test-setup
 base_sha: b41e550b6dd038c454be276ac4558050a7b0d8c3
 review_verdict: approved
 reviewed_sha: 27aa609389514b83edb9fe7d933423a9eecca020
@@ -27,7 +26,7 @@ Add Vitest with a jsdom environment, fake-indexeddb (auto-registered in a setup 
 
 ## Log
 
-- 2026-12-02 01:31 dispatcher started builder in /root/workspace/.worktrees/NOTE-0003-test-setup
+- 2026-12-02 01:31 dispatcher started builder in <worktree>
 - 2026-12-02 01:36 assumption: Vitest config lives in vite.config.ts; `browser` resolve condition applied only under Vitest so Svelte uses its client build
 - 2026-12-02 01:36 assumption: fresh DB per test via a new IDBFactory in beforeEach (setup file also imports fake-indexeddb/auto)
 - 2026-12-02 01:36 npm test, typecheck, lint, format:check and build pass
@@ -36,7 +35,7 @@ Add Vitest with a jsdom environment, fake-indexeddb (auto-registered in a setup 
 - 2026-12-02 01:41 review approved (round 1), waiting for your merge
 - 2026-12-02 01:41 PR https://github.com/assisrafael/notes-app/pull/3 labeled approved and merged into main on GitHub
 - 2026-12-02 01:41 done: PR merged by the dispatcher
-- 2026-12-02 01:41 removed worktree /root/workspace/.worktrees/NOTE-0003-test-setup
+- 2026-12-02 01:41 removed worktree <worktree>
 
 ## Review
 

@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0003, NOTE-0004]
 touches: [package.json, package-lock.json]
 started: 2026-12-02 02:03
 updated: 2026-12-02 02:39
 pr: https://github.com/assisrafael/notes-app/pull/7
 branch: task/NOTE-0019-search-index
-worktree: /root/workspace/.worktrees/NOTE-0019-search-index
 base_sha: f9d018dc739dacc9661cc5ee3973020d54831823
 review_verdict: approved
 reviewed_sha: 3bf3219d3b6c16a40261970fb0d103f834d8673a
@@ -27,7 +26,7 @@ src/lib/search/index.ts wrapping MiniSearch: build from a list of notes, add, up
 
 ## Log
 
-- 2026-12-02 02:03 dispatcher started builder in /root/workspace/.worktrees/NOTE-0019-search-index
+- 2026-12-02 02:03 dispatcher started builder in <worktree>
 - 2026-12-02 02:10 assumption: update = add-or-replace, remove ignores unknown ids, blank query returns no results
 - 2026-12-02 02:10 PR opened: https://github.com/assisrafael/notes-app/pull/7; tests, typecheck, lint pass
 - 2026-12-02 02:33 dispatcher started reviewer for 6dff206
@@ -35,7 +34,7 @@ src/lib/search/index.ts wrapping MiniSearch: build from a list of notes, add, up
 - 2026-12-02 02:39 synced with main cleanly; no file changed on both sides, so the approval carries over
 - 2026-12-02 02:39 PR https://github.com/assisrafael/notes-app/pull/7 labeled approved and merged into main on GitHub
 - 2026-12-02 02:39 done: PR merged by the dispatcher
-- 2026-12-02 02:39 removed worktree /root/workspace/.worktrees/NOTE-0019-search-index
+- 2026-12-02 02:39 removed worktree <worktree>
 
 ## Result
 Added src/lib/search/index.ts (SearchIndex, buildIndex) with tests; minisearch dependency added.

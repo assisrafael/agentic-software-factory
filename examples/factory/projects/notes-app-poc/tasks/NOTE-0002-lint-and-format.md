@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0001]
 touches: [package.json, package-lock.json]
 started: 2026-12-02 01:20
 updated: 2026-12-02 01:31
 pr: https://github.com/assisrafael/notes-app/pull/2
 branch: task/NOTE-0002-lint-and-format
-worktree: /root/workspace/.worktrees/NOTE-0002-lint-and-format
 base_sha: 2e1687d563fe587cf4c27104e28c3dbfe20dd5c7
 review_verdict: approved
 reviewed_sha: 84a17143e3fb7ceb4e3d43aaf0ee202d967d29b4
@@ -19,7 +18,7 @@ reviewed_sha: 84a17143e3fb7ceb4e3d43aaf0ee202d967d29b4
 ESLint and Prettier are configured for TypeScript and Svelte, as in the todo-app PoC.
 
 ## Details
-Look at /root/workspace/.repos/todo-app for how it exposes lint and format scripts and mirror the conventions where they apply. Add scripts `lint`, `format` and `format:check`. Fix any findings in the scaffold so lint is clean. Add ignores for dist and node_modules.
+Look at .repos/todo-app for how it exposes lint and format scripts and mirror the conventions where they apply. Add scripts `lint`, `format` and `format:check`. Fix any findings in the scaffold so lint is clean. Add ignores for dist and node_modules.
 
 ## Acceptance criteria
 - `npm run lint` and `npm run format:check` pass on a clean checkout.
@@ -27,7 +26,7 @@ Look at /root/workspace/.repos/todo-app for how it exposes lint and format scrip
 
 ## Log
 
-- 2026-12-02 01:20 dispatcher started builder in /root/workspace/.worktrees/NOTE-0002-lint-and-format
+- 2026-12-02 01:20 dispatcher started builder in <worktree>
 - 2026-12-02 01:30 assumption: Prettier options and ignores copied from todo-app; added svelte plugins; browser+node globals enabled
 - 2026-12-02 01:30 lint, format:check, typecheck all pass; PR opened: https://github.com/assisrafael/notes-app/pull/2
 - 2026-12-02 01:25 dispatcher started reviewer for 84a1714
@@ -41,4 +40,4 @@ Look at /root/workspace/.repos/todo-app for how it exposes lint and format scrip
 - 2026-12-02 01:30 review approved (round 1), waiting for your merge
 - 2026-12-02 01:31 PR https://github.com/assisrafael/notes-app/pull/2 labeled approved and merged into main on GitHub
 - 2026-12-02 01:31 done: PR merged by the dispatcher
-- 2026-12-02 01:31 removed worktree /root/workspace/.worktrees/NOTE-0002-lint-and-format
+- 2026-12-02 01:31 removed worktree <worktree>

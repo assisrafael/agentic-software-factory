@@ -1,6 +1,6 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: []
 touches: [package.json, package-lock.json, vite.config.ts, tsconfig.json, tsconfig.node.json, tsconfig.app.json, svelte.config.js, index.html, src/main.ts, src/App.svelte, src/app.css, src/vite-env.d.ts, public/, public/vite.svg, .gitignore, README.md]
 scouted: true
@@ -8,7 +8,6 @@ updated: 2026-12-02 01:20
 pr: https://github.com/assisrafael/notes-app/pull/1
 started: 2026-12-02 01:16
 branch: task/NOTE-0001-scaffold
-worktree: /root/workspace/.worktrees/NOTE-0001-scaffold
 base_sha: b6807b88ee0b2389af9376bf906d94dceae73edf
 review_verdict: approved
 reviewed_sha: 03e8aa3d43972f321056999c0f4608bedd2c4f15
@@ -32,7 +31,7 @@ The repo currently only has an initial commit (README.md, .gitignore). Create th
 
 - 2026-12-02 01:16 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 01:16 scout guessed touches: package.json, package-lock.json, vite.config.ts, tsconfig.json, tsconfig.node.json, tsconfig.app.json, svelte.config.js, index.html, src/main.ts, src/App.svelte, src/app.css, src/vite-env.d.ts, public/, public/vite.svg, .gitignore, README.md
-- 2026-12-02 01:16 dispatcher started builder in /root/workspace/.worktrees/NOTE-0001-scaffold
+- 2026-12-02 01:16 dispatcher started builder in <worktree>
 - 2026-12-02 01:20 assumption: typescript pinned to ^6 (svelte-check 4.x breaks on TypeScript 7); added @types/node for vite.config.ts typechecking
 - 2026-12-02 01:24 build and typecheck pass; dev server serves the page with the title "Notes"
 - 2026-12-02 01:25 PR opened: https://github.com/assisrafael/notes-app/pull/1
@@ -41,7 +40,7 @@ The repo currently only has an initial commit (README.md, .gitignore). Create th
 - 2026-12-02 01:20 merging the PR failed (Command failed: gh pr merge https://github.com/assisrafael/notes-app/pull/1 --merge; attempt 1 of 3); will sync again
 - 2026-12-02 01:20 PR https://github.com/assisrafael/notes-app/pull/1 labeled approved and merged into main on GitHub
 - 2026-12-02 01:20 done: PR merged by the dispatcher
-- 2026-12-02 01:20 removed worktree /root/workspace/.worktrees/NOTE-0001-scaffold
+- 2026-12-02 01:20 removed worktree <worktree>
 
 ## Result
 Vite + Svelte 5 + TypeScript scaffold committed on task/NOTE-0001-scaffold. `npm run build` and `npm run typecheck` pass. PR: https://github.com/assisrafael/notes-app/pull/1

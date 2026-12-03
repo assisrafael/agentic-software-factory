@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0006, NOTE-0013]
 touches: [src/App.svelte, src/lib/stores/notes.ts]
 started: 2026-12-02 05:39
 updated: 2026-12-02 05:49
 pr: https://github.com/assisrafael/notes-app/pull/21
 branch: task/NOTE-0014-folder-tree-view
-worktree: /root/workspace/.repos/.worktrees/NOTE-0014-folder-tree-view
 base_sha: 37a8705be24b3d420086c45aaf1416fcd70dde2d
 review_verdict: approved
 reviewed_sha: 5b4591961af45f5cda75dc5f3a29463741b4b1c9
@@ -27,7 +26,7 @@ src/lib/components/FolderTree.svelte mounted in the sidebar: shows "All notes" p
 
 ## Log
 
-- 2026-12-02 05:39 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0014-folder-tree-view
+- 2026-12-02 05:39 dispatcher started builder in <worktree>
 - 2026-12-02 05:41 assumption: selecting a folder filters to notes directly in it (not sub-folders); creating a folder selects it
 - 2026-12-02 05:41 PR opened: https://github.com/assisrafael/notes-app/pull/21
 - 2026-12-02 05:44 dispatcher started reviewer for 7dad85a
@@ -35,7 +34,7 @@ src/lib/components/FolderTree.svelte mounted in the sidebar: shows "All notes" p
 - 2026-12-02 05:49 synced with main cleanly; no file changed on both sides, so the approval carries over
 - 2026-12-02 05:49 PR https://github.com/assisrafael/notes-app/pull/21 labeled approved and merged into main on GitHub
 - 2026-12-02 05:49 done: PR merged by the dispatcher
-- 2026-12-02 05:49 removed worktree /root/workspace/.repos/.worktrees/NOTE-0014-folder-tree-view
+- 2026-12-02 05:49 removed worktree <worktree>
 
 ## Result
 FolderTree sidebar with nested tree, folder creation and folder filter; tests, typecheck, lint pass. PR #21.

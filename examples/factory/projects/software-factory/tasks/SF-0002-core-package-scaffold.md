@@ -1,13 +1,12 @@
 ---
 status: done
 pr: https://github.com/assisrafael/agentic-software-factory/pull/3
-repo: /root/workspace
+repo: .
 depends_on: [SF-0001]
 touches: [packages/core/, packages/sf/package.json, pnpm-lock.yaml]
 started: 2026-12-02 09:31
 updated: 2026-12-02 09:47
 branch: task/SF-0002-core-package-scaffold
-worktree: /root/.worktrees/SF-0002-core-package-scaffold
 base_sha: 926aebf27d8e2e53110283dd237ce2ff5ca092bd
 review_verdict: approved
 reviewed_sha: c0d69b76ef729e63b395d451d5f2891bbf51941e
@@ -28,8 +27,8 @@ Create `packages/core/` with `package.json` (name `@software-factory/core`, priv
 
 ## Log
 
-- 2026-12-02 09:31 dispatcher started builder in /root/.worktrees/SF-0002-core-package-scaffold
-- 2026-12-02 09:32 builder exited without setting a final status (ok: SF-0002 is done and in review: PR https://github.com/assisrafael/agentic-software-factory/pull/3. `pnpm install`, `pnpm typecheck` and `pnpm test` all pass (2 tests).  - **New package:** `packages/cor; log: /root/workspace/examples/factory/.dispatcher/logs/SF-0002-core-package-scaffold.log)
+- 2026-12-02 09:31 dispatcher started builder in <worktree>
+- 2026-12-02 09:32 builder exited without setting a final status (ok: SF-0002 is done and in review: PR https://github.com/assisrafael/agentic-software-factory/pull/3. `pnpm install`, `pnpm typecheck` and `pnpm test` all pass (2 tests).  - **New package:** `packages/cor; log: examples/factory/.dispatcher/logs/SF-0002-core-package-scaffold.log)
 - 2026-12-02 09:37 repaired by hand: the builder edited the worktree's copy of this file, so status review and PR #3 were set here
 - 2026-12-02 09:38 dispatcher started reviewer for 0a8cf87
 - 2026-12-02 09:39 review approved (round 1), waiting for your merge
@@ -39,9 +38,9 @@ Create `packages/core/` with `package.json` (name `@software-factory/core`, priv
 - 2026-12-02 09:45 dispatcher started reviewer for c0d69b7
 - 2026-12-02 09:46 review approved (round 1), waiting for your merge
 - 2026-12-02 09:46 PR https://github.com/assisrafael/agentic-software-factory/pull/3 labeled approved
-- 2026-12-02 09:47 PR merged, but the local base branch could not be updated: Command failed: git -C /root/workspace merge --ff-only origin/main
+- 2026-12-02 09:47 PR merged, but the local base branch could not be updated: Command failed: git -C . merge --ff-only origin/main
 - 2026-12-02 09:47 done: PR merged
-- 2026-12-02 09:47 removed worktree /root/.worktrees/SF-0002-core-package-scaffold
+- 2026-12-02 09:47 removed worktree <worktree>
 
 ## Review
 

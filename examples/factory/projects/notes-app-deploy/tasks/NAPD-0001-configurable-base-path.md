@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: []
 touches: [vite.config.ts]
 started: 2026-12-02 09:21
 updated: 2026-12-02 09:27
 pr: https://github.com/assisrafael/notes-app/pull/31
 branch: task/NAPD-0001-configurable-base-path
-worktree: /root/workspace/.repos/.worktrees/NAPD-0001-configurable-base-path
 base_sha: bbe9fb897a0f0bec311ca1e4c8a54c69b099afab
 review_verdict: approved
 reviewed_sha: 6206f837cb59a70a5c8c24f69e6c0f683d689722
@@ -31,14 +30,14 @@ A production build can be made for the sub-path `/notes-app/` by setting one env
 
 ## Log
 
-- 2026-12-02 09:21 dispatcher started builder in /root/workspace/.repos/.worktrees/NAPD-0001-configurable-base-path
+- 2026-12-02 09:21 dispatcher started builder in <worktree>
 - 2026-12-02 09:24 assumption: empty/unset APP_BASE means `/`; icons stay relative; no root-absolute URLs elsewhere in index.html/src
 - 2026-12-02 09:25 PR opened: https://github.com/assisrafael/notes-app/pull/31
 - 2026-12-02 09:26 dispatcher started reviewer for 6206f83
 - 2026-12-02 09:27 review approved (round 1), waiting for your merge
 - 2026-12-02 09:27 PR https://github.com/assisrafael/notes-app/pull/31 labeled approved and merged into main on GitHub
 - 2026-12-02 09:27 done: PR merged by the dispatcher
-- 2026-12-02 09:27 removed worktree /root/workspace/.repos/.worktrees/NAPD-0001-configurable-base-path
+- 2026-12-02 09:27 removed worktree <worktree>
 
 ## Result
 vite.config.ts now reads APP_BASE (normalized, default `/`) and uses it for Vite base, manifest start_url/scope and PWA scope. Both builds verified; typecheck, lint and 149 tests pass.

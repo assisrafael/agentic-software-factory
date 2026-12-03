@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0012, NOTE-0025]
 touches: [vite.config.ts]
 started: 2026-12-02 05:33
 updated: 2026-12-02 05:44
 pr: https://github.com/assisrafael/notes-app/pull/20
 branch: task/NOTE-0026-service-worker-offline
-worktree: /root/workspace/.repos/.worktrees/NOTE-0026-service-worker-offline
 base_sha: 591cd578354d9782ae5ea56a4f53e3c80a047fea
 review_verdict: approved
 reviewed_sha: a7d9bdf0b6b941c00d8a360ab8412b318d0ffa16
@@ -28,7 +27,7 @@ Configure vite-plugin-pwa (Workbox) to register the service worker and precache 
 
 ## Log
 
-- 2026-12-02 05:33 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0026-service-worker-offline
+- 2026-12-02 05:33 dispatcher started builder in <worktree>
 - 2026-12-02 05:38 assumption: vite.config.ts already had the Workbox precache config (html/js/css/png/webmanifest, no runtime caching), so only registration (src/main.ts via virtual:pwa-register) and a test were added
 - 2026-12-02 05:39 npm test (101), typecheck, lint, prettier all pass; test builds to a temp dir and checks sw.js precache has index.html, all assets/*.js|css and icons
 - 2026-12-02 05:39 manual offline check (not run, no headless browser): `npm run build && npm run preview`, open the preview URL, reload once so the SW installs, then DevTools > Network > Offline (or Application > Service Workers > Offline) and reload; the app should still load
@@ -38,7 +37,7 @@ Configure vite-plugin-pwa (Workbox) to register the service worker and precache 
 - 2026-12-02 05:44 synced with main cleanly; no file changed on both sides, so the approval carries over
 - 2026-12-02 05:44 PR https://github.com/assisrafael/notes-app/pull/20 labeled approved and merged into main on GitHub
 - 2026-12-02 05:44 done: PR merged by the dispatcher
-- 2026-12-02 05:44 removed worktree /root/workspace/.repos/.worktrees/NOTE-0026-service-worker-offline
+- 2026-12-02 05:44 removed worktree <worktree>
 
 ## Result
 PR #20: registers the service worker in src/main.ts and adds a build-output test of the precache manifest.

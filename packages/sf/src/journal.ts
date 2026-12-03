@@ -5,7 +5,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { ts, updateTask } from '@software-factory/core';
+import { appendReviewText, ts, updateTask } from '@software-factory/core';
 import type { TaskOp } from '@software-factory/core';
 
 export const ROLES = ['builder', 'reviewer', 'resolver', 'planner'] as const;
@@ -50,7 +50,7 @@ const ENVELOPE = ['type', 'ts', 'run', 'role'];
 export const ROLE_VERBS: Record<Role, string[]> = {
   builder: ['log', 'assumption', 'result', 'blocked'],
   reviewer: ['log', 'finding', 'verdict'],
-  resolver: ['log', 'assumption'],
+  resolver: ['log', 'blocked'],
   planner: ['log', 'assumption'],
 };
 
@@ -128,6 +128,8 @@ export interface RunInfo {
   role: Role;
   /** The sha a reviewer was started on. */
   sha?: string;
+  /** The review round a reviewer was started for (1-based). */
+  round?: number;
 }
 export interface ConsolidateOptions {
   taskFile: string;
@@ -135,6 +137,8 @@ export interface ConsolidateOptions {
   offsetFile: string;
   /** The agent runs the dispatcher started for this task, by run id. */
   runs: Record<string, RunInfo>;
+  /** Whether the task has a repo: a builder's `result` ends in `review` with one, in `done` without. */
+  hasRepo?: boolean;
 }
 export interface ConsolidateResult {
   applied: number;
@@ -154,7 +158,18 @@ export function setSectionText(text: string, heading: string, body: string): str
   return `${text.slice(0, idx)}## ${heading}\n\n${body}\n${end < text.length ? '\n' : ''}${text.slice(end).replace(/^\n+/, '')}`;
 }
 
-function toOps(e: Entry): TaskOp[] {
+/** Appends a review line, under a `### Round N` heading the first time this run writes to `## Review`. */
+function reviewOp(e: Entry, round: number | undefined, line: string): TaskOp {
+  const marker = `run ${e.run.slice(0, 8)}`;
+  return {
+    edit: (t) => {
+      const heading = `### Round ${round ?? '?'} (${ts()}) - reviewer ${marker}`;
+      return appendReviewText(t.includes(marker) ? t : appendReviewText(t, heading), line);
+    },
+  };
+}
+
+function toOps(e: Entry, run: RunInfo, hasRepo: boolean): TaskOp[] {
   const s = (k: string): string => String(e[k]);
   switch (e.type) {
     case 'log':
@@ -163,20 +178,22 @@ function toOps(e: Entry): TaskOp[] {
       return [{ log: `assumption: ${oneLine(s('text'))}` }];
     case 'finding': {
       const where = e.file ? ` \`${s('file')}${e.line ? `:${s('line')}` : ''}\`` : '';
-      return [{ review: `- **${s('severity')}**${where} ${oneLine(s('text'))}` }];
+      return [reviewOp(e, run.round, `- **${s('severity')}**${where} ${oneLine(s('text'))}`)];
     }
     case 'verdict':
       return [
         { set: { review_verdict: s('verdict'), reviewed_sha: s('sha'), updated: ts() } },
-        { review: `**Verdict: ${s('verdict')}** (${s('sha').slice(0, 7)})` },
+        reviewOp(e, run.round, `**Verdict: ${s('verdict')}** (${s('sha').slice(0, 7)})`),
       ];
     case 'result':
       return [
         { edit: (t) => setSectionText(t, 'Result', s('summary').trim() + (e.pr ? `\n\nPR: ${s('pr')}` : '')) },
-        ...(e.pr ? [{ set: { pr: s('pr') } } satisfies TaskOp] : []),
+        { set: { status: hasRepo ? 'review' : 'done', ...(e.pr ? { pr: s('pr') } : {}), updated: ts() } },
       ];
-    default: // blocked
-      return [{ set: { status: 'blocked', updated: ts() } }, { log: `blocked: ${oneLine(s('reason'))}` }];
+    default: // blocked: a builder blocks its task, a resolver only reports (its task stays in review)
+      return run.role === 'builder'
+        ? [{ set: { status: 'blocked', updated: ts() } }, { log: `blocked: ${oneLine(s('reason'))}` }]
+        : [{ log: `${run.role} blocked: ${oneLine(s('reason'))}` }];
   }
 }
 
@@ -238,7 +255,7 @@ export function consolidateJournal(o: ConsolidateOptions): ConsolidateResult {
     else if (entry.type === 'verdict' && (!run.sha || entry.sha !== run.sha))
       drop(`verdict for ${String(entry.sha).slice(0, 7)}, the reviewer was started on ${(run.sha ?? '?').slice(0, 7)}`);
     else {
-      ops.push(...toOps(entry));
+      ops.push(...toOps(entry, run, !!o.hasRepo));
       out.applied++;
     }
   }

@@ -514,7 +514,7 @@ var ENVELOPE = ["type", "ts", "run", "role"];
 var ROLE_VERBS = {
   builder: ["log", "assumption", "result", "blocked"],
   reviewer: ["log", "finding", "verdict"],
-  resolver: ["log", "assumption"],
+  resolver: ["log", "blocked"],
   planner: ["log", "assumption"]
 };
 function validateEntry(e) {
@@ -568,7 +568,16 @@ ${body}
 ${body}
 ${end < text.length ? "\n" : ""}${text.slice(end).replace(/^\n+/, "")}`;
 }
-function toOps(e) {
+function reviewOp(e, round, line) {
+  const marker = `run ${e.run.slice(0, 8)}`;
+  return {
+    edit: (t) => {
+      const heading = `### Round ${round ?? "?"} (${ts()}) - reviewer ${marker}`;
+      return appendReviewText(t.includes(marker) ? t : appendReviewText(t, heading), line);
+    }
+  };
+}
+function toOps(e, run2, hasRepo) {
   const s = (k) => String(e[k]);
   switch (e.type) {
     case "log":
@@ -577,22 +586,22 @@ function toOps(e) {
       return [{ log: `assumption: ${oneLine(s("text"))}` }];
     case "finding": {
       const where = e.file ? ` \`${s("file")}${e.line ? `:${s("line")}` : ""}\`` : "";
-      return [{ review: `- **${s("severity")}**${where} ${oneLine(s("text"))}` }];
+      return [reviewOp(e, run2.round, `- **${s("severity")}**${where} ${oneLine(s("text"))}`)];
     }
     case "verdict":
       return [
         { set: { review_verdict: s("verdict"), reviewed_sha: s("sha"), updated: ts() } },
-        { review: `**Verdict: ${s("verdict")}** (${s("sha").slice(0, 7)})` }
+        reviewOp(e, run2.round, `**Verdict: ${s("verdict")}** (${s("sha").slice(0, 7)})`)
       ];
     case "result":
       return [
         { edit: (t) => setSectionText(t, "Result", s("summary").trim() + (e.pr ? `
 
 PR: ${s("pr")}` : "")) },
-        ...e.pr ? [{ set: { pr: s("pr") } }] : []
+        { set: { status: hasRepo ? "review" : "done", ...e.pr ? { pr: s("pr") } : {}, updated: ts() } }
       ];
     default:
-      return [{ set: { status: "blocked", updated: ts() } }, { log: `blocked: ${oneLine(s("reason"))}` }];
+      return run2.role === "builder" ? [{ set: { status: "blocked", updated: ts() } }, { log: `blocked: ${oneLine(s("reason"))}` }] : [{ log: `${run2.role} blocked: ${oneLine(s("reason"))}` }];
   }
 }
 function readOffset(file) {
@@ -645,7 +654,7 @@ function consolidateJournal(o) {
     else if (entry.type === "verdict" && (!run2.sha || entry.sha !== run2.sha))
       drop(`verdict for ${String(entry.sha).slice(0, 7)}, the reviewer was started on ${(run2.sha ?? "?").slice(0, 7)}`);
     else {
-      ops.push(...toOps(entry));
+      ops.push(...toOps(entry, run2, !!o.hasRepo));
       out.applied++;
     }
   }
@@ -699,6 +708,15 @@ function event(type, task, data = {}) {
 }
 var ctx = { control: CONTROL };
 var listTasks2 = () => listTasks(ctx);
+var SNAPSHOTS = path6.join(STATE, "snapshots");
+var snapshotOf = (file) => path6.join(SNAPSHOTS, path6.basename(file));
+var refreshSnapshot = (file) => {
+  if (!fs7.existsSync(snapshotOf(file))) return;
+  try {
+    fs7.copyFileSync(file, snapshotOf(file));
+  } catch {
+  }
+};
 function setFields2(file, fields) {
   if (fields.status && path6.basename(file) !== "project.md") {
     const before = (fs7.readFileSync(file, "utf8").match(/^status:\s*(.*)$/m) || [])[1];
@@ -706,8 +724,12 @@ function setFields2(file, fields) {
       event("status", path6.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
   setFields(file, fields);
+  refreshSnapshot(file);
 }
-var appendLog2 = appendLog;
+function appendLog2(file, msg) {
+  appendLog(file, msg);
+  refreshSnapshot(file);
+}
 var errMessage = (e) => e instanceof Error ? e.message : String(e);
 var errStderr = (e) => String(e?.stderr ?? "");
 var LONG_FACTOR = 3;
@@ -797,6 +819,8 @@ var removeRecord = (kind, name) => {
   if (AGENT_ROLES[kind]) consolidateTaskJournal(name, () => {
   });
   fs7.rmSync(recordFile(kind, name), { force: true });
+  if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k) => readRecord(k, name)))
+    fs7.rmSync(path6.join(SNAPSHOTS, `${name}.md`), { force: true });
 };
 var listRecords = (kind) => {
   try {
@@ -819,15 +843,25 @@ function consolidateTaskJournal(name, say) {
   const runs = {};
   for (const [kind, role] of Object.entries(AGENT_ROLES)) {
     const r = readRecord(kind, name);
-    if (r && typeof r.run === "string") runs[r.run] = { role, sha: typeof r.sha === "string" ? r.sha : void 0 };
+    if (r && typeof r.run === "string")
+      runs[r.run] = {
+        role,
+        sha: typeof r.sha === "string" ? r.sha : void 0,
+        round: typeof r.round === "number" ? r.round : void 0
+      };
   }
+  const statusBefore = /^status:\s*(.*)$/m.exec(fs7.readFileSync(t.file, "utf8"))?.[1];
   try {
     const res = consolidateJournal({
       taskFile: t.file,
       journal: journalFile(name),
       offsetFile: path6.join(JOURNAL, `${name}.offset`),
-      runs
+      runs,
+      hasRepo: !!t.fm.repo
     });
+    refreshSnapshot(t.file);
+    const statusAfter = /^status:\s*(.*)$/m.exec(fs7.readFileSync(t.file, "utf8"))?.[1];
+    if (statusAfter !== statusBefore) event("status", name, { from: statusBefore ?? null, to: statusAfter ?? null });
     if (res.applied) event("journal_applied", name, { entries: res.applied });
     if (res.dropped) {
       event("journal_dropped", name, { entries: res.dropped, reasons: res.reasons });
@@ -836,6 +870,12 @@ function consolidateTaskJournal(name, say) {
   } catch (e) {
     say(`${name}: could not apply the journal: ${errMessage(e)}`);
   }
+}
+function snapshotTask(name) {
+  const t = listTasks2().find((x) => x.name === name);
+  if (!t) return;
+  fs7.mkdirSync(SNAPSHOTS, { recursive: true });
+  fs7.copyFileSync(t.file, snapshotOf(t.file));
 }
 
 // packages/sf/src/agents/rules.ts
@@ -866,6 +906,25 @@ import { EventEmitter } from "node:events";
 var agentExits = new EventEmitter();
 
 // packages/sf/src/agents/run.ts
+var ROLE_CLIS = ["builder", "reviewer", "resolver"];
+function roleBin() {
+  const dir = path8.join(STATE, "bin");
+  fs9.mkdirSync(dir, { recursive: true });
+  for (const r of ROLE_CLIS) {
+    const file = path8.join(dir, `sf-${r}`);
+    const body = `#!/bin/sh
+exec "${process.execPath}" "${path8.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
+`;
+    let cur = "";
+    try {
+      cur = fs9.readFileSync(file, "utf8");
+    } catch {
+    }
+    if (cur !== body) fs9.writeFileSync(file, body, { mode: 493 });
+    fs9.chmodSync(file, 493);
+  }
+  return dir;
+}
 function spawnClaude({
   kind,
   name,
@@ -893,7 +952,14 @@ function spawnClaude({
   if (effort) args.push("--effort", String(effort));
   const role = AGENT_ROLES[kind];
   const run2 = randomUUID();
-  const env = role ? { ...process.env, FACTORY_TASK: name, FACTORY_ROLE: role, FACTORY_RUN: run2, FACTORY_JOURNAL: journalFile(name) } : process.env;
+  const env = role ? {
+    ...process.env,
+    FACTORY_TASK: name,
+    FACTORY_ROLE: role,
+    FACTORY_RUN: run2,
+    FACTORY_JOURNAL: journalFile(name),
+    PATH: `${roleBin()}${path8.delimiter}${process.env.PATH ?? ""}`
+  } : process.env;
   const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });
   child.on("error", (e) => {
     removeRecord(kind, name);
@@ -904,8 +970,11 @@ function spawnClaude({
   });
   child.stdin?.end(prompt);
   child.unref();
-  if (role) consolidateTaskJournal(name, () => {
-  });
+  if (role) {
+    consolidateTaskJournal(name, () => {
+    });
+    snapshotTask(name);
+  }
   fs9.writeFileSync(
     recordFile(kind, name),
     JSON.stringify({
@@ -1069,9 +1138,8 @@ function reviewPrompt(task, cfg, tip) {
     "",
     "Rules:",
     "- Read-only. Do not modify tracked files, do not commit, stash, reset, checkout or merge, and do not create or remove worktrees or branches. Running checks is fine; remove any untracked files your checks created that are not gitignored, so `git status` is as you found it.",
-    `- In the task file you may edit only: the \`## Review\` section (create it at the end of the file if missing) and the frontmatter fields \`review_verdict\` and \`updated\`. Do not touch \`status\`, and do not edit other task files.`,
-    `- Append one entry to \`## Review\`: a heading \`### Round ${round} (${ts()}) - <verdict>\`, then findings as a list. Give each finding a severity (must-fix or nit), the file and line, what is wrong and why. Quote the failing command output for failed checks.`,
-    "- Set `review_verdict: changes_requested` only if there is at least one must-fix: an unmet acceptance criterion, a failing test or check, a real bug, or out-of-scope changes. Otherwise set `review_verdict: approved` (nits are listed but do not block).",
+    `- The task file is not yours to edit (a direct edit is reverted); the dispatcher writes it from what you report with \`sf-reviewer\` (on your PATH, bound to this task). One \`sf-reviewer finding --severity must-fix|nit|info [--file <path> --line <n>] --text "<what is wrong and why>"\` per finding (quote failing command output for failed checks; long text: \`--text -\` with a heredoc), \`sf-reviewer log "<note>"\` for free-form remarks, and last \`sf-reviewer verdict --verdict approved|changes_requested --sha ${tip}\`. The dispatcher groups them under \`### Round ${round}\` in \`## Review\`.`,
+    "- Give the verdict `changes_requested` only if there is at least one must-fix: an unmet acceptance criterion, a failing test or check, a real bug, or out-of-scope changes. Otherwise `approved` (nits are listed but do not block).",
     "- Do not use the asf plugin. Do not write memories."
   ].join("\n");
 }
@@ -1093,7 +1161,7 @@ function startReviewer(task, cfg) {
     prompt: reviewPrompt(task, cfg, tip),
     addDirs: [ROOT, CONTROL, repo],
     logName: `${task.name}.review.log`,
-    meta: { sha: tip },
+    meta: { sha: tip, round: num(task.fm.rework_round) + 1 },
     onError: (e) => {
       setFields2(task.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts() });
       appendLog2(task.file, `reviewer failed to start: ${e.message}`);

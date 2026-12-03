@@ -16,6 +16,8 @@ import {
   AGENT_ROLES,
   journalFile,
   consolidateTaskJournal,
+  snapshotTask,
+  ROOT,
 } from '../lib.ts';
 import type { AgentRecord, Task } from '../lib.ts';
 import { agentExits } from '../wake.ts';
@@ -66,6 +68,28 @@ interface ClaudeResult {
   };
 }
 
+// The folder put on an agent's PATH: one small launcher per role CLI (`sf-builder`, ...), so the prompt can say
+// `sf-builder log ...` and the command pattern can be allowed for that role alone. Written to the factory's
+// state folder, never to the (read-only) plugin folder.
+export const ROLE_CLIS = ['builder', 'reviewer', 'resolver'] as const;
+export function roleBin(): string {
+  const dir = path.join(STATE, 'bin');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const r of ROLE_CLIS) {
+    const file = path.join(dir, `sf-${r}`);
+    const body = `#!/bin/sh\nexec "${process.execPath}" "${path.join(ROOT, 'dist', `sf-${r}.mjs`)}" "$@"\n`;
+    let cur = '';
+    try {
+      cur = fs.readFileSync(file, 'utf8');
+    } catch {
+      /* new */
+    }
+    if (cur !== body) fs.writeFileSync(file, body, { mode: 0o755 });
+    fs.chmodSync(file, 0o755);
+  }
+  return dir;
+}
+
 // Starts a detached headless `claude -p` process (prompt on stdin) and writes its
 // record to .dispatcher/<kind>/<name>.json. `meta` is stored in the record.
 export function spawnClaude({
@@ -97,7 +121,14 @@ export function spawnClaude({
   const role = AGENT_ROLES[kind];
   const run = randomUUID();
   const env = role
-    ? { ...process.env, FACTORY_TASK: name, FACTORY_ROLE: role, FACTORY_RUN: run, FACTORY_JOURNAL: journalFile(name) }
+    ? {
+        ...process.env,
+        FACTORY_TASK: name,
+        FACTORY_ROLE: role,
+        FACTORY_RUN: run,
+        FACTORY_JOURNAL: journalFile(name),
+        PATH: `${roleBin()}${path.delimiter}${process.env.PATH ?? ''}`,
+      }
     : process.env;
   const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ['pipe', out, err] });
   child.on('error', (e: Error) => {
@@ -108,7 +139,10 @@ export function spawnClaude({
   child.stdin?.on('error', () => {});
   child.stdin?.end(prompt);
   child.unref();
-  if (role) consolidateTaskJournal(name, () => {}); // a replaced record's unread entries first
+  if (role) {
+    consolidateTaskJournal(name, () => {}); // a replaced record's unread entries first
+    snapshotTask(name); // the backstop for direct edits of the task file
+  }
   fs.writeFileSync(
     recordFile(kind, name),
     JSON.stringify({

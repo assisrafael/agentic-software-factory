@@ -75,9 +75,8 @@ export function reviewPrompt(task: Task, cfg: Config, tip: string): string {
     '',
     'Rules:',
     '- Read-only. Do not modify tracked files, do not commit, stash, reset, checkout or merge, and do not create or remove worktrees or branches. Running checks is fine; remove any untracked files your checks created that are not gitignored, so `git status` is as you found it.',
-    `- In the task file you may edit only: the \`## Review\` section (create it at the end of the file if missing) and the frontmatter fields \`review_verdict\` and \`updated\`. Do not touch \`status\`, and do not edit other task files.`,
-    `- Append one entry to \`## Review\`: a heading \`### Round ${round} (${ts()}) - <verdict>\`, then findings as a list. Give each finding a severity (must-fix or nit), the file and line, what is wrong and why. Quote the failing command output for failed checks.`,
-    '- Set `review_verdict: changes_requested` only if there is at least one must-fix: an unmet acceptance criterion, a failing test or check, a real bug, or out-of-scope changes. Otherwise set `review_verdict: approved` (nits are listed but do not block).',
+    `- The task file is not yours to edit (a direct edit is reverted); the dispatcher writes it from what you report with \`sf-reviewer\` (on your PATH, bound to this task). One \`sf-reviewer finding --severity must-fix|nit|info [--file <path> --line <n>] --text "<what is wrong and why>"\` per finding (quote failing command output for failed checks; long text: \`--text -\` with a heredoc), \`sf-reviewer log "<note>"\` for free-form remarks, and last \`sf-reviewer verdict --verdict approved|changes_requested --sha ${tip}\`. The dispatcher groups them under \`### Round ${round}\` in \`## Review\`.`,
+    '- Give the verdict `changes_requested` only if there is at least one must-fix: an unmet acceptance criterion, a failing test or check, a real bug, or out-of-scope changes. Otherwise `approved` (nits are listed but do not block).',
     '- Do not use the asf plugin. Do not write memories.',
   ].join('\n');
 }
@@ -100,7 +99,7 @@ function startReviewer(task: Task, cfg: Config): void {
     prompt: reviewPrompt(task, cfg, tip),
     addDirs: [ROOT, CONTROL, repo],
     logName: `${task.name}.review.log`,
-    meta: { sha: tip },
+    meta: { sha: tip, round: num(task.fm.rework_round) + 1 },
     onError: (e: Error) => {
       setFields(task.file, { review_verdict: 'failed', reviewed_sha: tip, updated: ts() });
       appendLog(task.file, `reviewer failed to start: ${e.message}`);

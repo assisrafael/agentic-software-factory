@@ -152,6 +152,19 @@ export const listProjects = (): Project[] => coreListProjects(ctx);
 export const listTasks = (): Task[] => coreListTasks(ctx);
 export const findTask = (ref: string | number): Task | null => coreFindTask(ctx, String(ref));
 
+// Task files of tasks with a journal-bound agent are shadowed in .dispatcher/snapshots/: every write the factory
+// makes refreshes the copy, so the copy is "what the factory last wrote" and a difference is an agent's own edit.
+export const SNAPSHOTS = path.join(STATE, 'snapshots');
+const snapshotOf = (file: string): string => path.join(SNAPSHOTS, path.basename(file));
+const refreshSnapshot = (file: string): void => {
+  if (!fs.existsSync(snapshotOf(file))) return;
+  try {
+    fs.copyFileSync(file, snapshotOf(file));
+  } catch {
+    /* the task file is gone */
+  }
+};
+
 export function setFields(file: string, fields: Record<string, Scalar | undefined>): void {
   if (fields.status && path.basename(file) !== 'project.md') {
     const before = (fs.readFileSync(file, 'utf8').match(/^status:\s*(.*)$/m) || [])[1];
@@ -159,11 +172,21 @@ export function setFields(file: string, fields: Record<string, Scalar | undefine
       event('status', path.basename(file, '.md'), { from: before ?? null, to: fields.status });
   }
   coreSetFields(file, fields);
+  refreshSnapshot(file);
 }
 
-export const appendLog = coreAppendLog;
-export const appendLogOnce = coreAppendLogOnce;
-export const updateTask = coreUpdateTask;
+export function appendLog(file: string, msg: string): void {
+  coreAppendLog(file, msg);
+  refreshSnapshot(file);
+}
+export function appendLogOnce(file: string, msg: string): void {
+  coreAppendLogOnce(file, msg);
+  refreshSnapshot(file);
+}
+export const updateTask: typeof coreUpdateTask = (file, change) => {
+  coreUpdateTask(file, change);
+  refreshSnapshot(file);
+};
 export const createTaskFile = coreCreateTaskFile;
 
 // ---------------------------------------------------------------- git
@@ -407,6 +430,8 @@ export const readRecord = (kind: string, name: string): AgentRecord | null => {
 export const removeRecord = (kind: string, name: string): void => {
   if (AGENT_ROLES[kind]) consolidateTaskJournal(name, () => {});
   fs.rmSync(recordFile(kind, name), { force: true });
+  if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k) => readRecord(k, name)))
+    fs.rmSync(path.join(SNAPSHOTS, `${name}.md`), { force: true });
 };
 export const listRecords = (kind: string): string[] => {
   try {
@@ -494,15 +519,25 @@ export function consolidateTaskJournal(name: string, say: Say): void {
   const runs: Record<string, RunInfo> = {};
   for (const [kind, role] of Object.entries(AGENT_ROLES)) {
     const r = readRecord(kind, name);
-    if (r && typeof r.run === 'string') runs[r.run] = { role, sha: typeof r.sha === 'string' ? r.sha : undefined };
+    if (r && typeof r.run === 'string')
+      runs[r.run] = {
+        role,
+        sha: typeof r.sha === 'string' ? r.sha : undefined,
+        round: typeof r.round === 'number' ? r.round : undefined,
+      };
   }
+  const statusBefore = /^status:\s*(.*)$/m.exec(fs.readFileSync(t.file, 'utf8'))?.[1];
   try {
     const res = consolidateJournal({
       taskFile: t.file,
       journal: journalFile(name),
       offsetFile: path.join(JOURNAL, `${name}.offset`),
       runs,
+      hasRepo: !!t.fm.repo,
     });
+    refreshSnapshot(t.file);
+    const statusAfter = /^status:\s*(.*)$/m.exec(fs.readFileSync(t.file, 'utf8'))?.[1];
+    if (statusAfter !== statusBefore) event('status', name, { from: statusBefore ?? null, to: statusAfter ?? null });
     if (res.applied) event('journal_applied', name, { entries: res.applied });
     if (res.dropped) {
       event('journal_dropped', name, { entries: res.dropped, reasons: res.reasons });
@@ -510,5 +545,64 @@ export function consolidateTaskJournal(name: string, say: Say): void {
     }
   } catch (e) {
     say(`${name}: could not apply the journal: ${errMessage(e)}`);
+  }
+}
+
+// Starts shadowing a task's file for the backstop below (the agent was just started, so the file is as the
+// factory wrote it).
+export function snapshotTask(name: string): void {
+  const t = listTasks().find((x) => x.name === name);
+  if (!t) return;
+  fs.mkdirSync(SNAPSHOTS, { recursive: true });
+  fs.copyFileSync(t.file, snapshotOf(t.file));
+}
+
+const fmLines = (text: string): string[] => (/^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? '').split('\n');
+
+// Backstop: a task file an agent edited directly (instead of using its role CLI) is restored from the snapshot
+// and the edit is logged. Runs at the start of every pass, before the journals are applied. A task with a
+// running agent from before the journal existed (its record has no `run`) is left alone: that agent still
+// writes the file the old way and is read once. Remove this compatibility one release after RVW-0015 ships.
+export function restoreAgentEdits(say: Say): void {
+  let names: string[];
+  try {
+    names = fs.readdirSync(SNAPSHOTS).filter((f) => f.endsWith('.md'));
+  } catch {
+    return;
+  }
+  for (const f of names) {
+    const name = f.replace(/\.md$/, '');
+    const t = listTasks().find((x) => x.name === name);
+    if (!t) {
+      fs.rmSync(path.join(SNAPSHOTS, f), { force: true });
+      continue;
+    }
+    const snap = fs.readFileSync(path.join(SNAPSHOTS, f), 'utf8');
+    const now = fs.readFileSync(t.file, 'utf8');
+    if (snap === now) continue;
+    const legacy = Object.keys(AGENT_ROLES).some((k) => {
+      const r = readRecord(k, name);
+      return r && typeof r.run !== 'string';
+    });
+    if (legacy) {
+      refreshSnapshot(t.file);
+      continue;
+    }
+    const was = new Set(fmLines(snap));
+    const changed = [
+      ...new Set(
+        fmLines(now)
+          .filter((l) => !was.has(l))
+          .map((l) => l.split(':')[0] as string),
+      ),
+    ];
+    coreUpdateTask(t.file, () => snap);
+    coreAppendLog(
+      t.file,
+      `dispatcher: reverted a direct edit of the task file by an agent${changed.length ? ` (frontmatter: ${changed.join(', ')})` : ''}; agents report through their sf-<role> CLI`,
+    );
+    refreshSnapshot(t.file);
+    event('task_edit_reverted', name, { fields: changed });
+    say(`${name}: reverted a direct edit of the task file by an agent`);
   }
 }

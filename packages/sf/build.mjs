@@ -5,7 +5,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const entries = ['dispatch', 'view', 'watch', 'metrics', 'errorlog', 'agent']; // agent = the generic agent CLI (dist/agent.mjs <role> <verb>); role CLIs reuse src/agent-cli.ts
+const entries = [
+  'dispatch',
+  'view',
+  'watch',
+  'metrics',
+  'errorlog',
+  'agent',
+  'sf-builder',
+  'sf-reviewer',
+  'sf-resolver',
+]; // sf-<role> = one CLI per role over the same library; agent = the generic agent CLI (dist/agent.mjs <role> <verb>); role CLIs reuse src/agent-cli.ts
 const agents = ['builder', 'reviewer', 'scout', 'resolver', 'planner'];
 
 await build({

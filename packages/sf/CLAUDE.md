@@ -7,3 +7,4 @@
 - **The plugin folder is read-only at runtime** (it may be a plugin cache): agents and the engine never write there. Writable state belongs in the factory folder (`.dispatcher/`, tasks, `config.yml`).
 - **Rules** live in `README.md` (how the factory works) and this file. A factory folder may add a `RULES.md` that extends them but cannot override them; agent prompts (`src/agents/rules.ts`) point at all of them.
 - Keep the README in sync with behavior changes; engine code changes need a dispatcher restart to take effect.
+- **Agents report through their role CLI** (`sf-builder`, `sf-reviewer`, `sf-resolver`, sources `src/sf-<role>.ts`, shared `src/agent-cli.ts`), never by editing the task file; prompts in `src/agents/` must name the role's verbs. The smoke test's fake agent does the same, and a result reaches the task file on the pass after the agent exits.

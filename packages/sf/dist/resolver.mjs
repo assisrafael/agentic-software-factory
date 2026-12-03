@@ -25,6 +25,7 @@ var DEFAULTS = {
   merge: {
     mode: "auto",
     rereview: "overlap",
+    rereview_paths: ["packages/*/src/**"],
     max_attempts: 3,
     max_conflict_rounds: 5,
     pr_label: "approved",

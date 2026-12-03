@@ -66,6 +66,7 @@ ci:
 merge:
   mode: auto                    # auto = the dispatcher lands approved branches itself; manual = you merge
   rereview: overlap             # after syncing the base into a branch: overlap = re-review only if a file changed on both sides, always, never
+  rereview_paths: ['packages/*/src/**']  # with rereview: overlap, a base-side change to a file matching these globs forces a new review even without an overlap; [] = off
   max_attempts: 3               # failed fast-forwards (base moved) before the task is blocked
   max_conflict_rounds: 5        # resolver runs a task may need (one per conflicting merge) before it is `blocked`; not review rework
   pr_label: approved             # tasks with a PR: the dispatcher adds this label to the PR once the reviewer approved the pushed tip, then merges it on GitHub

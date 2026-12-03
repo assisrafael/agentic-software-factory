@@ -546,7 +546,7 @@ function renderJson(r) {
 }
 
 // packages/meta/src/report/markdown.ts
-var cell = (v) => v === null ? "\u2014" : String(v).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+var cell = (v) => v === null ? "\u2014" : String(v).replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 function metricLine(m) {
   if (isUnavailable(m)) return `- ${m.name}: unavailable (${reasonOf(m)})`;
   return `- ${m.name}: ${m.value}${m.unit ? ` ${m.unit}` : ""}`;

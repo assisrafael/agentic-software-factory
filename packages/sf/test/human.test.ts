@@ -188,7 +188,7 @@ test('a check does not run while its project is paused, and runs once it is acti
 test('sidebar DONE: view action and the data behind the button', () => {
   const file = (n: string) => path.join(tasksDir, `${n}.md`);
   write('P-0060-dep', 'status: todo');
-  write('P-0061-human', 'status: todo\nassignee: human\ndepends_on: [P-0060]\ncheck: false');
+  write('P-0061-human', 'status: todo\nassignee: human\ndepends_on: [P-0060]\ncheck: exit 1');
   write('P-0062-agent', 'status: todo');
   write('P-0063-fin', 'status: done\nassignee: human');
   fs.writeFileSync(

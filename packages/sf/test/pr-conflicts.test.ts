@@ -236,6 +236,20 @@ test('CI red goes back to the builder with a source: ci entry, no approval, no l
   assert.match(text, /source: ci[\s\S]*step: Run tests[\s\S]*> AssertionError: boom/);
 });
 
+test('a failed check next to a running one waits: no rerun, no CI round, rerun budget kept', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  rollup(check('FAILURE'), check(null, 'IN_PROGRESS'));
+  run(ciCfg());
+  const t = task(w.name);
+  assert.equal(t.fm.status, 'review');
+  assert.equal(t.fm.ci_state, 'pending');
+  assert.equal(t.fm.ci_rerun_sha, undefined);
+  assert.equal(t.fm.ci_round, undefined);
+  assert.ok(!ghCalls().includes('run rerun'));
+});
+
 test('a pending CI waits: no merge, no review gate opened, nothing sent back', () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';

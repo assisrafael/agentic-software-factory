@@ -41,7 +41,8 @@ export function classifyChecks(rollup: any[] | null | undefined): Ci {
       else if (BAD_CONCLUSIONS.has(String(c.conclusion ?? '').toUpperCase())) fail();
     }
   }
-  return { state: failed.length ? 'red' : pending ? 'pending' : 'green', failed };
+  // Pending wins over red: a failed job cannot be rerun, nor its log read, while the run is still going.
+  return { state: pending ? 'pending' : failed.length ? 'red' : 'green', failed };
 }
 
 const gh = (repo: string, ...a: string[]): string =>

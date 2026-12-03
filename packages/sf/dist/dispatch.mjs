@@ -1859,7 +1859,7 @@ function classifyChecks(rollup) {
       else if (BAD_CONCLUSIONS.has(String(c.conclusion ?? "").toUpperCase())) fail();
     }
   }
-  return { state: failed.length ? "red" : pending ? "pending" : "green", failed };
+  return { state: pending ? "pending" : failed.length ? "red" : "green", failed };
 }
 var gh = (repo, ...a) => execFileSync2("gh", a, {
   cwd: repo,

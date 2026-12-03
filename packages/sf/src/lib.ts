@@ -38,7 +38,7 @@ export interface AgentRecord {
   [key: string]: unknown;
 }
 
-// The factory has three parts: this definition (rules, config, engine), a control folder
+// The factory has three parts: the plugin (rules, config template, engine), a factory folder
 // with the tasks and the dispatcher's runtime state, and the product repo the tasks
 // target. Where they are is decided in @software-factory/core (locate): CONTROL is $FACTORY_CONTROL, else the
 // current folder if it is a factory folder, else a sibling `factory-control/`, else the monorepo's `examples/factory/`, else ROOT.

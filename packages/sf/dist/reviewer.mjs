@@ -31,7 +31,8 @@ var DEFAULTS = {
     max_parallel_scouts: 2,
     scout_minutes: 5,
     scout_model: null,
-    scout_effort: null
+    scout_effort: null,
+    ignore: ["**/dist/**"]
   },
   ci: { max_rounds: 3 },
   reviewer: {

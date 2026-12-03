@@ -212,14 +212,21 @@ function pushTip(t: Task, worktree: string, branch: string): string {
 // resolver ('conflict'); a clean merge is pushed when the task has a PR, then `merge.rereview` decides whether the approval
 // carries over or the new tip needs a new review. Returns what happened: 'carried' | 'rereview' | 'conflict'; `pushed`
 // is false when the push failed (the tip is then pushed by the PR pass, which sees the PR head behind the branch).
-type SyncResult = { result: 'carried' | 'rereview' | 'conflict'; pushed: boolean };
+type SyncResult = {
+  result: 'carried' | 'rereview' | 'conflict';
+  pushed: boolean;
+};
 function syncBranch(t: Task, cfg: Config, target: string, why: string, say: Say, budget: Budget): SyncResult {
   const { branch, pr } = t.fm as Record<string, string | undefined>;
   const repo = repoOf(t) as string;
   const worktree = worktreeOf(t, cfg);
   const mb = git(repo, 'merge-base', target, branch as string);
   const onBranch = new Set(names(git(repo, 'diff', '--name-only', mb, branch as string)));
-  const overlap = names(git(repo, 'diff', '--name-only', mb, target)).filter((f) => onBranch.has(f));
+  const baseChanged = names(git(repo, 'diff', '--name-only', mb, target));
+  const overlap = baseChanged.filter((f) => onBranch.has(f));
+  // `merge.rereview_paths`: a base-side change to one of these forces a new review even without an overlap
+  const sensitiveRes = (cfg.merge.rereview_paths ?? []).map(globRe);
+  const sensitive = baseChanged.filter((f) => sensitiveRes.some((re) => re.test(f)));
   try {
     git(worktree, 'merge', '--no-edit', target);
   } catch {
@@ -236,8 +243,14 @@ function syncBranch(t: Task, cfg: Config, target: string, why: string, say: Say,
     return { result: 'conflict', pushed: false };
   }
   const tip = git(repo, 'rev-parse', branch as string);
-  const carry = cfg.merge.rereview === 'never' || (cfg.merge.rereview === 'overlap' && overlap.length === 0);
-  event('synced', t.name, { overlap: overlap.length, carried: carry, ...(pr ? { pr: true } : {}) });
+  const carry =
+    cfg.merge.rereview === 'never' ||
+    (cfg.merge.rereview === 'overlap' && overlap.length === 0 && sensitive.length === 0);
+  event('synced', t.name, {
+    overlap: overlap.length,
+    carried: carry,
+    ...(pr ? { pr: true } : {}),
+  });
   let pushed = false;
   let pushNote = '';
   if (pr) {
@@ -253,9 +266,10 @@ function syncBranch(t: Task, cfg: Config, target: string, why: string, say: Say,
     say(`${t.name}: ${why}, fixed by a clean merge${pushed ? ', pushed' : ''}; approval carried over`);
     return { result: 'carried', pushed };
   }
-  const detail = overlap.length
-    ? `${overlap.join(', ')} changed on both sides`
-    : 're-review is required by merge.rereview';
+  const parts: string[] = [];
+  if (overlap.length) parts.push(`${overlap.join(', ')} changed on both sides`);
+  if (sensitive.length) parts.push(`${sensitive.join(', ')} changed on the base side (merge.rereview_paths)`);
+  const detail = parts.length ? parts.join('; ') : 're-review is required by merge.rereview';
   let labelNote = '';
   if (pr) {
     const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
@@ -306,7 +320,11 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
   const pr = String(t.fm.pr);
   if (t.fm.ci_rerun_sha !== tip) {
     const n = rerunFailed(repo, ci.failed);
-    setFields(t.file, { ci_rerun_sha: tip, ci_rerun_at: Date.now(), updated: ts() });
+    setFields(t.file, {
+      ci_rerun_sha: tip,
+      ci_rerun_at: Date.now(),
+      updated: ts(),
+    });
     if (n) {
       appendLog(
         t.file,
@@ -325,7 +343,11 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
   const names = ci.failed.map((f) => f.name).join(', ');
   if (round >= cfg.ci.max_rounds) {
     say(`${t.name}: CI red on PR ${pr} after ${round} CI round(s) -> blocked`);
-    setFields(t.file, { status: 'blocked', review_verdict: 'changes_requested', updated: ts() });
+    setFields(t.file, {
+      status: 'blocked',
+      review_verdict: 'changes_requested',
+      updated: ts(),
+    });
     appendLog(
       t.file,
       `CI is red on PR ${pr} (${names}), but the limit (ci.max_rounds = ${cfg.ci.max_rounds}) is reached; needs a human`,

@@ -130,6 +130,30 @@ test('clean sync with a file changed on both sides (rereview: overlap) goes back
   );
 });
 
+test('rereview_paths: a base change under a matching path forces a review without an overlap', () => {
+  reset();
+  const w = world({ baseEdit: 'g' });
+  run(cfg({ rereview_paths: ['g.*'] }));
+  assert.equal(task(w.name).fm.status, 'review');
+  assert.equal(task(w.name).fm.reviewed_sha, w.tip);
+  assert.match(text(w.name), /g\.txt changed on the base side \(merge\.rereview_paths\)/);
+});
+
+test('rereview_paths: a base change outside the paths carries the approval over', () => {
+  reset();
+  const w = world({ baseEdit: 'g' });
+  run(cfg({ rereview_paths: ['packages/*/src/**'] }));
+  assert.equal(task(w.name).fm.status, 'done');
+  assert.match(text(w.name), /approval carries over/);
+});
+
+test('rereview_paths: an empty list restores the overlap-only behavior', () => {
+  reset();
+  const w = world({ baseEdit: 'g' });
+  run(cfg({ rereview_paths: [] }));
+  assert.equal(task(w.name).fm.status, 'done');
+});
+
 test('rereview: always sends even a no-overlap sync back for review', () => {
   reset();
   const w = world({ baseEdit: 'g' });

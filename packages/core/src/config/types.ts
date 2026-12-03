@@ -27,6 +27,7 @@ export interface Config {
   merge: {
     mode: string;
     rereview: string;
+    rereview_paths: string[];
     max_attempts: number;
     max_conflict_rounds: number;
     pr_label: string;

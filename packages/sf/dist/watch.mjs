@@ -598,10 +598,23 @@ var init_src = __esm({
 });
 
 // packages/sf/src/journal.ts
+var ROLE_VERBS, ROLE_REGISTRY;
 var init_journal = __esm({
   "packages/sf/src/journal.ts"() {
     "use strict";
     init_src();
+    ROLE_VERBS = {
+      builder: ["log", "assumption", "result", "blocked"],
+      reviewer: ["log", "finding", "verdict"],
+      resolver: ["log", "blocked"],
+      planner: ["log", "assumption"]
+    };
+    ROLE_REGISTRY = {
+      builder: { journal: ROLE_VERBS.builder, direct: [] },
+      reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
+      resolver: { journal: ROLE_VERBS.resolver, direct: [] },
+      planner: { journal: ROLE_VERBS.planner, direct: ["task add"] }
+    };
   }
 });
 
@@ -735,6 +748,14 @@ var init_overlap = __esm({
   }
 });
 
+// packages/sf/src/agents/guard.ts
+var init_guard = __esm({
+  "packages/sf/src/agents/guard.ts"() {
+    "use strict";
+    init_journal();
+  }
+});
+
 // packages/sf/src/wake.ts
 import { EventEmitter } from "node:events";
 var agentExits;
@@ -775,6 +796,7 @@ var init_run = __esm({
   "packages/sf/src/agents/run.ts"() {
     "use strict";
     init_lib();
+    init_guard();
     init_wake();
     LIMIT_FILE = path7.join(STATE, "limit");
     hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";

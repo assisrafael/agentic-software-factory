@@ -430,8 +430,10 @@ export const readRecord = (kind: string, name: string): AgentRecord | null => {
 export const removeRecord = (kind: string, name: string): void => {
   if (AGENT_ROLES[kind]) consolidateTaskJournal(name, () => {});
   fs.rmSync(recordFile(kind, name), { force: true });
-  if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k) => readRecord(k, name)))
+  if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k) => readRecord(k, name))) {
     fs.rmSync(path.join(SNAPSHOTS, `${name}.md`), { force: true });
+    unlockTask(name);
+  }
 };
 export const listRecords = (kind: string): string[] => {
   try {
@@ -557,6 +559,29 @@ export function snapshotTask(name: string): void {
   fs.copyFileSync(t.file, snapshotOf(t.file));
 }
 
+// The task file is read-only (mode 444) while an agent runs on it. The factory writes by rename into the folder,
+// which a read-only file does not block, and the write module keeps the file's mode. Root ignores the mode bits.
+const taskFile = (name: string): string | undefined => listTasks().find((x) => x.name === name)?.file;
+export function lockTask(name: string): void {
+  const f = taskFile(name);
+  if (f) fs.chmodSync(f, 0o444);
+}
+export function unlockTask(name: string): void {
+  const f = taskFile(name);
+  if (f && !(fs.statSync(f).mode & 0o200)) fs.chmodSync(f, 0o644);
+}
+// A killed dispatcher or agent can leave a task locked with no agent record: the next pass makes it writable.
+export function unlockIdleTasks(): void {
+  for (const t of listTasks()) {
+    try {
+      if (fs.statSync(t.file).mode & 0o200) continue;
+      if (!Object.keys(AGENT_ROLES).some((k) => readRecord(k, t.name))) fs.chmodSync(t.file, 0o644);
+    } catch {
+      /* gone */
+    }
+  }
+}
+
 const fmLines = (text: string): string[] => (/^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? '').split('\n');
 
 // Backstop: a task file an agent edited directly (instead of using its role CLI) is restored from the snapshot
@@ -596,13 +621,15 @@ export function restoreAgentEdits(say: Say): void {
           .map((l) => l.split(':')[0] as string),
       ),
     ];
+    const agent = Object.values(AGENT_ROLES).find((_, i) => readRecord(Object.keys(AGENT_ROLES)[i] as string, name));
+    const by = agent ? `a ${agent}` : 'an agent';
     coreUpdateTask(t.file, () => snap);
     coreAppendLog(
       t.file,
-      `dispatcher: reverted a direct edit of the task file by an agent${changed.length ? ` (frontmatter: ${changed.join(', ')})` : ''}; agents report through their sf-<role> CLI`,
+      `dispatcher: reverted a direct edit of the task file by ${by}${changed.length ? ` (frontmatter: ${changed.join(', ')})` : ''}; agents report through their sf-<role> CLI`,
     );
     refreshSnapshot(t.file);
-    event('task_edit_reverted', name, { fields: changed });
-    say(`${name}: reverted a direct edit of the task file by an agent`);
+    event('task_edit_reverted', name, { fields: changed, role: agent ?? null });
+    say(`${name}: reverted a direct edit of the task file by ${by}${changed.length ? ` (${changed.join(', ')})` : ''}`);
   }
 }

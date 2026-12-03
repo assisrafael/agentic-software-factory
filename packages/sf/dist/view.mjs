@@ -459,6 +459,22 @@ function formatProblem(factory, supported = FORMAT_VERSION) {
 import fs6 from "node:fs";
 import path5 from "node:path";
 import { fileURLToPath } from "node:url";
+
+// packages/sf/src/journal.ts
+var ROLE_VERBS = {
+  builder: ["log", "assumption", "result", "blocked"],
+  reviewer: ["log", "finding", "verdict"],
+  resolver: ["log", "blocked"],
+  planner: ["log", "assumption"]
+};
+var ROLE_REGISTRY = {
+  builder: { journal: ROLE_VERBS.builder, direct: [] },
+  reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
+  resolver: { journal: ROLE_VERBS.resolver, direct: [] },
+  planner: { journal: ROLE_VERBS.planner, direct: ["task add"] }
+};
+
+// packages/sf/src/lib.ts
 var LOC = locate({ bundleDir: path5.dirname(fileURLToPath(import.meta.url)) });
 var ROOT = LOC.pluginRoot;
 var WORKSPACE = LOC.workspaceRoot ?? path5.dirname(LOC.factory);

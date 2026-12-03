@@ -526,6 +526,12 @@ var ROLE_VERBS = {
   resolver: ["log", "blocked"],
   planner: ["log", "assumption"]
 };
+var ROLE_REGISTRY = {
+  builder: { journal: ROLE_VERBS.builder, direct: [] },
+  reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
+  resolver: { journal: ROLE_VERBS.resolver, direct: [] },
+  planner: { journal: ROLE_VERBS.planner, direct: ["task add"] }
+};
 function validateEntry(e) {
   if (!e || typeof e !== "object" || Array.isArray(e)) return "not an object";
   const o = e;
@@ -828,8 +834,10 @@ var removeRecord = (kind, name) => {
   if (AGENT_ROLES[kind]) consolidateTaskJournal(name, () => {
   });
   fs7.rmSync(recordFile(kind, name), { force: true });
-  if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k) => readRecord(k, name)))
+  if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k) => readRecord(k, name))) {
     fs7.rmSync(path6.join(SNAPSHOTS, `${name}.md`), { force: true });
+    unlockTask(name);
+  }
 };
 var listRecords = (kind) => {
   try {
@@ -886,6 +894,15 @@ function snapshotTask(name) {
   fs7.mkdirSync(SNAPSHOTS, { recursive: true });
   fs7.copyFileSync(t.file, snapshotOf(t.file));
 }
+var taskFile = (name) => listTasks2().find((x) => x.name === name)?.file;
+function lockTask(name) {
+  const f = taskFile(name);
+  if (f) fs7.chmodSync(f, 292);
+}
+function unlockTask(name) {
+  const f = taskFile(name);
+  if (f && !(fs7.statSync(f).mode & 128)) fs7.chmodSync(f, 420);
+}
 
 // packages/sf/src/agents/rules.ts
 import fs8 from "node:fs";
@@ -906,9 +923,25 @@ function rulesLines(scope = "the rules", control = CONTROL, root = ROOT) {
 
 // packages/sf/src/agents/run.ts
 import fs9 from "node:fs";
-import path8 from "node:path";
+import path9 from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+
+// packages/sf/src/agents/guard.ts
+import path8 from "node:path";
+var CONTROL_PATHS = ["projects", "tasks", "config.yml", ".dispatcher"];
+var abs = (p) => `/${path8.resolve(p)}`;
+function denyRules(control, role) {
+  const rules = [];
+  const tools = ["Edit", "Write", "NotebookEdit"];
+  for (const p of CONTROL_PATHS) {
+    const target = abs(path8.join(control, p));
+    for (const t of tools) rules.push(`${t}(${target})`, `${t}(${target}/**)`);
+  }
+  rules.push("Bash(*dispatch.mjs*)", "Bash(*/dist/*.mjs*)");
+  for (const r of ROLES) if (r !== role) rules.push(`Bash(sf-${r}:*)`, `Bash(sf-${r} *)`);
+  return rules;
+}
 
 // packages/sf/src/wake.ts
 import { EventEmitter } from "node:events";
@@ -917,12 +950,12 @@ var agentExits = new EventEmitter();
 // packages/sf/src/agents/run.ts
 var ROLE_CLIS = ["builder", "reviewer", "resolver", "planner"];
 function roleBin() {
-  const dir = path8.join(STATE, "bin");
+  const dir = path9.join(STATE, "bin");
   fs9.mkdirSync(dir, { recursive: true });
   for (const r of ROLE_CLIS) {
-    const file = path8.join(dir, `sf-${r}`);
+    const file = path9.join(dir, `sf-${r}`);
     const body = `#!/bin/sh
-exec "${process.execPath}" "${path8.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
+exec "${process.execPath}" "${path9.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
 `;
     let cur = "";
     try {
@@ -947,9 +980,9 @@ function spawnClaude({
   meta = {},
   onError
 }) {
-  fs9.mkdirSync(path8.join(STATE, kind), { recursive: true });
+  fs9.mkdirSync(path9.join(STATE, kind), { recursive: true });
   fs9.mkdirSync(LOGS, { recursive: true });
-  const logPath = path8.join(LOGS, logName);
+  const logPath = path9.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
   const err = fs9.openSync(logPath, "a");
   const out = fs9.openSync(outPath, "w");
@@ -957,9 +990,10 @@ function spawnClaude({
   for (const d of addDirs) args.push("--add-dir", d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
     args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
+  const role = AGENT_ROLES[kind];
+  args.push("--disallowedTools", denyRules(CONTROL, role ?? null).join(","));
   if (model) args.push("--model", String(model));
   if (effort) args.push("--effort", String(effort));
-  const role = AGENT_ROLES[kind];
   const run2 = randomUUID();
   const env = role ? {
     ...process.env,
@@ -968,7 +1002,7 @@ function spawnClaude({
     FACTORY_RUN: run2,
     FACTORY_JOURNAL: journalFile(name),
     FACTORY_CONTROL: CONTROL,
-    PATH: `${roleBin()}${path8.delimiter}${process.env.PATH ?? ""}`
+    PATH: `${roleBin()}${path9.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
   const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });
   child.on("error", (e) => {
@@ -984,6 +1018,7 @@ function spawnClaude({
     consolidateTaskJournal(name, () => {
     });
     snapshotTask(name);
+    lockTask(name);
   }
   fs9.writeFileSync(
     recordFile(kind, name),
@@ -1045,7 +1080,7 @@ function keepFailedOutput(outPath) {
     return null;
   }
 }
-var LIMIT_FILE = path8.join(STATE, "limit");
+var LIMIT_FILE = path9.join(STATE, "limit");
 var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
 var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
@@ -1094,7 +1129,7 @@ function holdForLimit(msg) {
   return until;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path8.join(STATE, "breaker.json");
+var BREAKER_FILE = path9.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
     return JSON.parse(fs9.readFileSync(BREAKER_FILE, "utf8"));

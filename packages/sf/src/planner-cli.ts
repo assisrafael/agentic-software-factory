@@ -7,10 +7,10 @@ import { addTask } from '@software-factory/core';
 import type { NewTaskInput } from '@software-factory/core';
 import { runAgentCli } from './agent-cli.ts';
 import type { CliIo, CliResult } from './agent-cli.ts';
-import { appendEntry } from './journal.ts';
+import { appendEntry, ROLE_REGISTRY } from './journal.ts';
 import type { Entry } from './journal.ts';
 
-const VERBS = ['task add', 'log', 'assumption'];
+const VERBS = [...ROLE_REGISTRY.planner.direct, ...ROLE_REGISTRY.planner.journal];
 export const plannerUsage = `  task add --title <title> [--repo <name|.>] [--depends-on <a,b>] [--touches <a,b>] [--assignee human] [--check <cmd>]
            --goal <text> --details <text> --acceptance <text>   (one text may be "-": read from stdin;
            or --body - with "## Goal", "## Details" and "## Acceptance criteria" sections on stdin)

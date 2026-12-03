@@ -28,6 +28,7 @@ import {
   run,
   consolidateJournals,
   restoreAgentEdits,
+  unlockIdleTasks,
 } from './lib.ts';
 import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
 import { collectReviews, startReviews } from './agents/reviewer.ts';
@@ -55,6 +56,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
 
   // 0. agent journals: apply what agents reported (also the final sweep of agents that just ended)
   act(() => restoreAgentEdits(say));
+  act(() => unlockIdleTasks());
   act(() => consolidateJournals(say));
   tasks = listTasks();
 

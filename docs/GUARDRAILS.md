@@ -33,11 +33,36 @@ The check is the job id `checks`, not the workflow name `CI`: a wrong name never
 - Human PR feedback overrides an approval and goes back to a builder.
 - `cancel` stops agents, removes the worktree and branch, closes the PR.
 
-## 4. Convention only (nothing technical enforces it)
+## 4. Control folder: enforced, detected, not covered
 
-- Agents follow the README and do not touch other tasks' files or write memories.
+An agent reports only through its role CLI (`sf-builder`, `sf-reviewer`, `sf-resolver`, `sf-planner`), bound to its own task or project by environment variables. The verbs each role may use are one table, `ROLE_REGISTRY` in `packages/sf/src/journal.ts`, read by the CLIs, the journal consolidation and the tests:
+
+| Role | Verbs |
+|---|---|
+| builder | `log`, `assumption`, `result`, `blocked` |
+| reviewer | `log`, `finding`, `verdict` |
+| resolver | `log`, `blocked` |
+| planner | `task add`, `log`, `assumption` |
+
+No role has a verb that edits an existing task, a project, `depends_on`, `merge`, `status` or the config; the dispatcher alone turns journal entries into those changes.
+
+| Layer | Stops | Does not stop |
+|---|---|---|
+| **Enforced** (CLI) | a verb outside the role, a flag outside the verb, naming another task or `FACTORY_*` through an argument, an entry from a run the dispatcher did not start, a verdict for another sha | anything that does not go through the CLI |
+| **Enforced** (`--disallowedTools`, `src/agents/guard.ts`) | the file tools writing under `projects/`, `tasks/`, `config.yml`, `.dispatcher/`; `Bash` running `dispatch.mjs`, `dist/*.mjs` or another role's CLI | a shell command that writes a file another way (`sed -i`, `>`, an interpreter): Bash rules match the command line, not what it does |
+| **Enforced** (mode 444) | a plain write to the task file while an agent runs | root (ignores the mode bits); a `chmod` by the agent, which Bash can run |
+| **Detected** (snapshot and revert) | a change to the agent's own task file by any means: reverted at the next pass and logged with the fields and the role | a change to another task's file or to `project.md` or `config.yml` by Bash: not snapshotted, it stays until a person notices (git history of the factory folder shows it) |
+| **Not covered** | reading anything the OS user can read; `git` and `gh` with the operator's credentials; network access | see the isolation note below |
+
+### Isolation (design only, not built)
+
+All of the above runs as the dispatcher's OS user, and an agent has Bash, so these layers are guard rails, not a boundary: a determined or injected agent can write any file that user can. What would stop it is running each agent as a separate user or in a sandbox or container: the worktree mounted writable, the control folder not mounted at all (or read-only), only the role CLI's journal path and a scoped token (see gap 1) available. The cost: a container or user per agent to build and start (seconds per run), the toolchain and `node_modules` available inside it, the journal folder shared across the boundary, `gh` and git credentials passed in narrowly, and the dispatcher's file ownership and permissions managed across two users. No code for it exists yet.
+
+## 5. Convention only (nothing technical enforces it)
+
+- Agents follow the README and do not write memories.
 - Agents run with `workers.permission_mode: auto` and the operator's credentials.
-- Log entries, assumptions recorded, Result written.
+- Log entries, assumptions recorded, Result written (the engine detects a missing Result, not its quality).
 
 ## Gaps and proposals
 

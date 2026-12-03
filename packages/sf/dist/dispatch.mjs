@@ -26,6 +26,15 @@ var DEFAULTS = {
     max_conflict_rounds: 5,
     pr_label: "approved",
     pr_label_hold: "do-not-merge",
+    pr_label_human: "needs-human-merge",
+    protected_paths: [
+      ".github/**",
+      ".githooks/**",
+      "package.json",
+      "pnpm-lock.yaml",
+      "**/CODEOWNERS",
+      ".oxlintrc.json"
+    ],
     pr_method: "squash"
   },
   human: { check_timeout_seconds: 20 },
@@ -3413,6 +3422,46 @@ function guardIdle(cfg, say, act) {
     }
   }
 }
+var asGlobs = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
+function protectedHits(t, cfg, repo, branch, base) {
+  const globs = [
+    ...cfg.merge.protected_paths ?? [],
+    ...asGlobs(t.project?.fm.protected_paths),
+    ...asGlobs(t.fm.protected_paths)
+  ];
+  if (!globs.length) return [];
+  const res = globs.map(globRe);
+  const changed = names(git(repo, "diff", "--name-only", `${base}...${branch}`));
+  return dropGenerated(t, cfg, changed).filter((f) => res.some((r) => r.test(f)));
+}
+function holdForHuman(t, cfg, repo, branch, base, say, act) {
+  let hits;
+  try {
+    hits = protectedHits(t, cfg, repo, branch, base);
+  } catch (e) {
+    say(`${t.name}: could not check the protected paths: ${String(errMessage3(e)).split("\n")[0]}`);
+    return true;
+  }
+  const was = String(t.fm.human_merge ?? "");
+  const label = cfg.merge.pr_label_human;
+  if (!hits.length) {
+    if (was && !act.dry) {
+      setFields2(t.file, { human_merge: "", updated: ts() });
+      if (t.fm.pr) setApprovedLabel(repo, t.fm.pr, label, false);
+    }
+    return false;
+  }
+  const list = hits.join(", ");
+  say(`${t.name}: approved, but touches protected path(s) ${list}: a person merges it`);
+  if (act.dry || was === list) return true;
+  const err = t.fm.pr ? setApprovedLabel(repo, t.fm.pr, label, true) : "";
+  setFields2(t.file, { human_merge: list, updated: ts() });
+  appendLog2(
+    t.file,
+    `touches protected path(s) ${list}; not merged by the dispatcher, a person must merge it${label && t.fm.pr ? ` (PR labeled ${label}${err ? `, but: ${err}` : ""})` : ""}`
+  );
+  return true;
+}
 function mergeApproved(cfg, say, act, budget) {
   const handled = prSignals(cfg, say, act, budget);
   if (cfg.dispatcher.paused) return;
@@ -3429,6 +3478,7 @@ function mergeApproved(cfg, say, act, budget) {
     if (t.fm.reviewed_sha !== tip) continue;
     if (live2("reviewers", t.name) || live2("builders", t.name) || live2("resolvers", t.name)) continue;
     const base = baseBranch(repo, cfg);
+    if (holdForHuman(t, cfg, repo, branch, base, say, act)) continue;
     if (!t.fm.pr) {
       const current = git(repo, "rev-parse", "--abbrev-ref", "HEAD");
       if (current !== base) {

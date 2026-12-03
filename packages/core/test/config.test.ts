@@ -95,3 +95,8 @@ test('DEFAULTS.dispatcher.poll_interval_minutes matches the documented default i
   assert.equal(loadConfig(example).dispatcher.poll_interval_minutes, DEFAULTS.dispatcher.poll_interval_minutes);
   assert.equal(DEFAULTS.dispatcher.poll_interval_minutes, 1);
 });
+
+test('config.example.yml: merge.protected_paths loads as the default list', () => {
+  const f = path.resolve(import.meta.dirname, '../../sf/config.example.yml');
+  assert.deepEqual(loadConfig(f).merge.protected_paths, DEFAULTS.merge.protected_paths);
+});

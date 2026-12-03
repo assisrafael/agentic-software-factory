@@ -13,6 +13,7 @@ import { classifyChecks, readView, rerunFailed, ciEntry } from './ci.ts';
 import type { Ci, PrView } from './ci.ts';
 import { feedbackFor, closeThreads, appendReview } from './feedback.ts';
 import type { Config } from '@software-factory/core';
+import { globRe, dropGenerated } from './overlap.ts';
 import type { Act, Budget, Say, Task } from './lib.ts';
 import {
   STATE,
@@ -477,6 +478,53 @@ function guardIdle(cfg: Config, say: Say, act: Act): void {
   }
 }
 
+// The files of the PR that sit on a protected path: `merge.protected_paths` plus the project's and the task's own
+// `protected_paths:`. What the branch changed against the base (generated files ignored) is matched against the globs.
+const asGlobs = (v: unknown): string[] =>
+  (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, '')).filter(Boolean);
+export function protectedHits(t: Task, cfg: Config, repo: string, branch: string, base: string): string[] {
+  const globs = [
+    ...(cfg.merge.protected_paths ?? []),
+    ...asGlobs(t.project?.fm.protected_paths),
+    ...asGlobs(t.fm.protected_paths),
+  ];
+  if (!globs.length) return [];
+  const res = globs.map(globRe);
+  const changed = names(git(repo, 'diff', '--name-only', `${base}...${branch}`));
+  return dropGenerated(t, cfg, changed).filter((f) => res.some((r) => r.test(f)));
+}
+
+// A PR that touches a protected path is not merged by the dispatcher: it stays approved in `review`, carries the
+// `merge.pr_label_human` label and is listed under NEEDS YOU (`human_merge` in the task holds the files). Returns true if held.
+function holdForHuman(t: Task, cfg: Config, repo: string, branch: string, base: string, say: Say, act: Act): boolean {
+  let hits: string[];
+  try {
+    hits = protectedHits(t, cfg, repo, branch, base);
+  } catch (e) {
+    say(`${t.name}: could not check the protected paths: ${String(errMessage(e)).split('\n')[0]}`);
+    return true; // cannot tell: do not merge
+  }
+  const was = String(t.fm.human_merge ?? '');
+  const label = cfg.merge.pr_label_human;
+  if (!hits.length) {
+    if (was && !act.dry) {
+      setFields(t.file, { human_merge: '', updated: ts() });
+      if (t.fm.pr) setApprovedLabel(repo, t.fm.pr as string, label, false);
+    }
+    return false;
+  }
+  const list = hits.join(', ');
+  say(`${t.name}: approved, but touches protected path(s) ${list}: a person merges it`);
+  if (act.dry || was === list) return true;
+  const err = t.fm.pr ? setApprovedLabel(repo, t.fm.pr as string, label, true) : '';
+  setFields(t.file, { human_merge: list, updated: ts() });
+  appendLog(
+    t.file,
+    `touches protected path(s) ${list}; not merged by the dispatcher, a person must merge it${label && t.fm.pr ? ` (PR labeled ${label}${err ? `, but: ${err}` : ''})` : ''}`,
+  );
+  return true;
+}
+
 export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): void {
   const handled = prSignals(cfg, say, act, budget);
   if (cfg.dispatcher.paused) return;
@@ -495,6 +543,7 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
     if (live('reviewers', t.name) || live('builders', t.name) || live('resolvers', t.name)) continue;
 
     const base = baseBranch(repo, cfg);
+    if (holdForHuman(t, cfg, repo, branch, base, say, act)) continue;
     // A PR is merged on GitHub, so the main checkout may be on any branch and dirty (the dispatcher's own task files make it
     // so). Only the local fast-forward of a task without a PR needs the base branch checked out and clean.
     if (!t.fm.pr) {

@@ -39,6 +39,15 @@ var init_defaults = __esm({
         max_conflict_rounds: 5,
         pr_label: "approved",
         pr_label_hold: "do-not-merge",
+        pr_label_human: "needs-human-merge",
+        protected_paths: [
+          ".github/**",
+          ".githooks/**",
+          "package.json",
+          "pnpm-lock.yaml",
+          "**/CODEOWNERS",
+          ".oxlintrc.json"
+        ],
         pr_method: "squash"
       },
       human: { check_timeout_seconds: 20 },
@@ -1021,6 +1030,7 @@ function buildView(now = Date.now()) {
       assignee: isHuman(t) ? "human" : "agent",
       rank: yours ? 0 : st === "todo" && unmet ? 5 : RANK[st] ?? 9,
       conflict,
+      humanMerge: clean(String(t.fm.human_merge ?? "")),
       verdict: clean(t.fm.review_verdict ?? ""),
       merge: clean(mergeMode(t, cfg)),
       overlap,
@@ -1037,7 +1047,9 @@ function buildView(now = Date.now()) {
   for (const r of rows) {
     if (r.status === "blocked") attention.push(`${r.name} blocked: ${r.last}`);
     if (r.status !== "review") continue;
-    if (r.verdict === "approved" && r.merge !== "auto")
+    if (r.verdict === "approved" && r.humanMerge)
+      attention.push(`${r.name} approved, touches protected paths (${r.humanMerge}): merge it by hand`);
+    else if (r.verdict === "approved" && r.merge !== "auto")
       attention.push(`${r.name} approved, held for you: merge it by hand`);
     else if (r.verdict === "failed") attention.push(`${r.name}: review failed, read its ## Review and Log`);
     else if (r.verdict === "approved") {

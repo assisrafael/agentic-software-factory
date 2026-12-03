@@ -2,7 +2,7 @@
 
 Builders never push tags or create releases: a human runs these steps. Example for `v0.1.0`; replace the version for later releases.
 
-1. **Versions.** `version` is the same in `package.json`, `packages/*/package.json` and `packages/sf/.claude-plugin/plugin.json`. Check with `grep -rn '"version"' package.json packages/*/package.json packages/sf/.claude-plugin/plugin.json`.
+1. **Versions.** `version` is the same in `package.json`, `packages/*/package.json` and `packages/sf/.claude-plugin/plugin.json`. `pnpm test` checks this (`packages/sf/test/versions.test.ts`), and that `CHANGELOG.md` has a section for the version. To look by hand: `grep -rn '"version"' package.json packages/*/package.json packages/sf/.claude-plugin/plugin.json`.
 2. **Changelog.** `CHANGELOG.md` has a section for the version; remove "(unreleased until tagged)" in a commit to main.
 3. **CI is green** on `main` (`gh run list --branch main --limit 5`). The Docs workflow needs GitHub Pages enabled (Settings > Pages > Source: GitHub Actions) and must pass too.
 4. **`pnpm build` leaves no diff:** from a clean, up-to-date `main` run `pnpm install && pnpm build:check`. Also run `pnpm typecheck && pnpm lint && pnpm test && pnpm smoke && pnpm run install-test`.

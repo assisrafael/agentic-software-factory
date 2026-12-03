@@ -1,0 +1,369 @@
+// The scheduling pass (README, "The dispatcher pass", steps 1-5), against a temp factory and temp git repos.
+// Most tests use a dry pass (nothing is started); the ones that need effects run a real pass with a fake `claude`.
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { DEFAULTS } from '@software-factory/core';
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-pass-'));
+const control = path.join(root, 'control');
+const bin = path.join(root, 'bin');
+fs.mkdirSync(path.join(control, '.dispatcher'), { recursive: true });
+fs.mkdirSync(bin);
+process.env.FACTORY_CONTROL = control;
+// fake claude and gh: claude stays alive briefly; gh reports $FAKE_PR_STATE for `pr view` and succeeds otherwise
+fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nsleep 5\n', { mode: 0o755 });
+fs.writeFileSync(
+  path.join(bin, 'gh'),
+  '#!/bin/sh\n[ "$FAKE_PR_STATE" = none ] && exit 1\nif [ "$1 $2" = "pr view" ]; then echo "$FAKE_PR_STATE"; fi\nexit 0\n',
+  { mode: 0o755 },
+);
+process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+
+const { pass } = await import('../src/pass.ts');
+const { listTasks, readTask, STATE, readRecord, removeRecord } = await import('../src/lib.ts');
+const { holdForLimit, breakerFailure } = await import('../src/agents/run.ts');
+
+const sh = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8' }).trim();
+const repo = path.join(root, 'repo');
+fs.mkdirSync(repo);
+sh(repo, 'init', '-q', '-b', 'main');
+sh(repo, 'config', 'user.email', 'a@b.c');
+sh(repo, 'config', 'user.name', 'a');
+fs.writeFileSync(path.join(repo, 'f.txt'), 'one\n');
+sh(repo, 'add', '.');
+sh(repo, 'commit', '-qm', 'init');
+const baseSha = sh(repo, 'rev-parse', 'HEAD');
+
+const cfg = (over: (c: any) => void = () => {}) => {
+  const c = structuredClone(DEFAULTS) as any;
+  c.workers.claude_command = path.join(bin, 'claude');
+  c.scheduler.scout = false;
+  over(c);
+  return c;
+};
+const project = (dir: string, priority: string, status = 'active') => {
+  fs.mkdirSync(path.join(control, 'projects', dir, 'tasks'), { recursive: true });
+  fs.writeFileSync(
+    path.join(control, 'projects', dir, 'project.md'),
+    `---\nid: ${dir.toUpperCase()}\nstatus: ${status}\npriority: ${priority}\n---\n# ${dir}\n`,
+  );
+};
+const taskFile = (proj: string, name: string) => path.join(control, 'projects', proj, 'tasks', `${name}.md`);
+const write = (proj: string, name: string, fm: string) =>
+  fs.writeFileSync(taskFile(proj, name), `---\n${fm}\n---\n\n# ${name}\n\n## Log\n`);
+const find = (name: string) => listTasks().find((t) => t.name === name)!;
+const status = (name: string) => String(find(name).fm.status);
+const dry = (c = cfg()) => pass(c, true);
+const has = (out: string[], re: RegExp) => out.some((l) => re.test(l));
+const todo = `status: todo\nrepo: ${repo}`;
+
+beforeEach(() => {
+  fs.rmSync(path.join(control, 'projects'), { recursive: true, force: true });
+  fs.rmSync(STATE, { recursive: true, force: true });
+  fs.mkdirSync(STATE, { recursive: true });
+  process.env.FAKE_PR_STATE = 'none';
+  project('p', 'medium');
+});
+
+// ---- step 1: finished builders ----
+test('1. a doing task whose builder exited without a final status becomes blocked', () => {
+  write(
+    'p',
+    'P-0001-a',
+    `status: doing\nrepo: ${repo}\nupdated: ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+  );
+  fs.mkdirSync(path.join(STATE, 'builders'), { recursive: true });
+  fs.writeFileSync(
+    path.join(STATE, 'builders', 'P-0001-a.json'),
+    JSON.stringify({ pid: 2 ** 22 - 1, started: Date.now(), log: 'x.log' }),
+  );
+  // a crash is transient: with recovery on it goes back to todo with a retry and a backoff
+  const out = pass(cfg(), false);
+  assert.ok(has(out, /P-0001-a: builder ended on a crash failure -> todo, retry 1 of 3/), out.join('\n'));
+  assert.equal(status('P-0001-a'), 'todo');
+  assert.equal(find('P-0001-a').fm.retries, 1);
+  assert.equal(readRecord('builders', 'P-0001-a'), null);
+});
+
+test('1. with recovery off, a builder that exited without a final status is blocked', () => {
+  write(
+    'p',
+    'P-0001-a',
+    `status: doing\nrepo: ${repo}\nupdated: ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+  );
+  fs.mkdirSync(path.join(STATE, 'builders'), { recursive: true });
+  fs.writeFileSync(
+    path.join(STATE, 'builders', 'P-0001-a.json'),
+    JSON.stringify({ pid: 2 ** 22 - 1, started: Date.now(), log: 'x.log' }),
+  );
+  const out = pass(
+    cfg((c) => (c.recovery.enabled = false)),
+    false,
+  );
+  assert.ok(has(out, /P-0001-a: builder exited without finishing -> blocked/), out.join('\n'));
+  assert.equal(status('P-0001-a'), 'blocked');
+});
+
+test('1. a live builder past max_task_hours is stopped and the task blocked', () => {
+  write('p', 'P-0001-a', `status: doing\nrepo: ${repo}`);
+  const child = execFileSync('sh', ['-c', 'sleep 30 >/dev/null 2>&1 & echo $!'], { encoding: 'utf8' }).trim();
+  fs.mkdirSync(path.join(STATE, 'builders'), { recursive: true });
+  fs.writeFileSync(
+    path.join(STATE, 'builders', 'P-0001-a.json'),
+    JSON.stringify({ pid: Number(child), started: Date.now() - 5 * 3600e3 }),
+  );
+  const out = pass(cfg(), false);
+  try {
+    process.kill(Number(child), 'SIGKILL');
+  } catch {
+    /* already gone */
+  }
+  assert.ok(has(out, /exceeded 4h/), out.join('\n'));
+  assert.equal(status('P-0001-a'), 'blocked');
+});
+
+// ---- step 2: reviews ----
+function reviewTask(name: string, fm: string) {
+  write('p', name, `status: review\nrepo: ${repo}\nbase_sha: ${baseSha}\n${fm}`);
+}
+test('2. review without a PR: branch merged into base -> done; no commits or branch gone -> blocked', () => {
+  sh(repo, 'branch', 'task/P-0001-merged');
+  sh(repo, 'branch', 'task/P-0002-empty');
+  reviewTask('P-0001-merged', 'branch: task/P-0001-merged');
+  // advance the base so the first branch is an ancestor and the empty one differs from base_sha only by recording
+  fs.writeFileSync(path.join(repo, 'f.txt'), 'two\n');
+  sh(repo, 'commit', '-qam', 'two');
+  const newBase = sh(repo, 'rev-parse', 'HEAD');
+  sh(repo, 'branch', '-f', 'task/P-0001-merged', 'HEAD');
+  reviewTask('P-0002-empty', 'branch: task/P-0002-empty');
+  reviewTask('P-0003-gone', 'branch: task/P-0003-gone');
+  const out = pass(cfg(), false);
+  assert.equal(status('P-0001-merged'), 'done', out.join('\n'));
+  assert.equal(status('P-0002-empty'), 'blocked');
+  assert.equal(status('P-0003-gone'), 'blocked');
+  assert.match(fs.readFileSync(taskFile('p', 'P-0002-empty'), 'utf8'), /no commits/);
+  assert.match(fs.readFileSync(taskFile('p', 'P-0003-gone'), 'utf8'), /no longer exists/);
+  sh(repo, 'reset', '-q', '--hard', baseSha);
+  assert.notEqual(newBase, baseSha);
+  for (const b of ['P-0001-merged', 'P-0002-empty']) sh(repo, 'branch', '-D', `task/${b}`);
+});
+
+test('2. review with a PR: MERGED -> done, CLOSED -> blocked, unknown stays', () => {
+  for (const [n, s] of [
+    ['P-0001-m', 'MERGED'],
+    ['P-0002-c', 'CLOSED'],
+    ['P-0003-o', 'OPEN'],
+  ] as const) {
+    write('p', n, `status: review\nrepo: ${repo}\npr: https://example/pr/${n}\nreview_verdict: pending`);
+    // the fake gh answers one state for all tasks, so run one pass per state and look at that task only
+    process.env.FAKE_PR_STATE = s;
+    pass(cfg(), false);
+  }
+  assert.equal(status('P-0001-m'), 'done');
+  assert.equal(status('P-0002-c'), 'blocked');
+  assert.equal(status('P-0003-o'), 'review');
+});
+
+// ---- step 3: stale doing ----
+test('3. a doing task with no builder record and an old update goes back to todo; a fresh one stays', () => {
+  write('p', 'P-0001-old', `status: doing\nrepo: ${repo}\nupdated: 2020-01-01 00:00`);
+  const fresh = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  write('p', 'P-0002-new', `status: doing\nrepo: ${repo}\nupdated: ${fresh}`);
+  const out = pass(
+    cfg((c) => (c.dispatcher.paused = true)),
+    false,
+  );
+  assert.ok(has(out, /P-0001-old: stale doing/), out.join('\n'));
+  assert.equal(status('P-0001-old'), 'todo');
+  assert.equal(status('P-0002-new'), 'doing');
+});
+
+// ---- step 4: eligibility ----
+test('4. a todo task starts only when every dependency is done; waiting ones are counted', () => {
+  write('p', 'P-0001-a', 'status: review\nrepo: x');
+  write('p', 'P-0002-b', `${todo}\ndepends_on: [P-0001]`);
+  write('p', 'P-0003-c', `${todo}\ndepends_on: [P-0001, P-0004]`);
+  write('p', 'P-0004-d', 'status: done');
+  const out = dry();
+  assert.ok(!has(out, /P-0002-b: would start/), 'P-0001 is only in review');
+  assert.ok(has(out, /task\(s\) waiting on dependencies/), out.join('\n'));
+  fs.rmSync(taskFile('p', 'P-0001-a'));
+  write('p', 'P-0001-a', 'status: done');
+  const out2 = dry();
+  assert.ok(has(out2, /P-0002-b: would start builder/), out2.join('\n'));
+  assert.ok(has(out2, /P-0003-c: would start builder/), 'both dependencies done');
+});
+
+test('4. a dependent of a cancelled task is blocked with blocked_dep, and resumes once depends_on changes', () => {
+  write('p', 'P-0001-a', 'status: cancelled');
+  write('p', 'P-0002-b', `${todo}\ndepends_on: [P-0001]`);
+  const out = pass(cfg(), false);
+  assert.ok(has(out, /P-0002-b: depends on P-0001-a, which was cancelled -> blocked/), out.join('\n'));
+  assert.equal(status('P-0002-b'), 'blocked');
+  assert.equal(find('P-0002-b').fm.blocked_dep, 'P-0001-a');
+  // still depends on it: stays blocked
+  pass(cfg(), false);
+  assert.equal(status('P-0002-b'), 'blocked');
+  // depends_on edited: back to todo (and then eligible in the same pass)
+  const f = taskFile('p', 'P-0002-b');
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('depends_on: [P-0001]\n', ''));
+  const out2 = dry();
+  assert.ok(has(out2, /no longer depends on P-0001-a -> todo/) || has(out2, /P-0002-b: would start/), out2.join('\n'));
+  pass(cfg(), false);
+  assert.notEqual(status('P-0002-b'), 'blocked');
+  assert.equal(find('P-0002-b').fm.blocked_dep || '', '');
+});
+
+test('4. higher project priority first, then filename order; slots limit how many start', () => {
+  project('low', 'low');
+  project('crit', 'critical');
+  write('low', 'A-0001-low', todo);
+  write('p', 'B-0001-med', todo);
+  write('crit', 'C-0001-crit', todo);
+  write('crit', 'C-0002-crit', todo);
+  const out = dry(cfg((c) => (c.dispatcher.max_parallel_workers = 3)));
+  const started = out.filter((l) => /would start builder/.test(l)).map((l) => l.split(':')[0]);
+  assert.deepEqual(started, ['C-0001-crit', 'C-0002-crit', 'B-0001-med']);
+  assert.ok(has(out, /A-0001-low: eligible, no free agent slot/), out.join('\n'));
+});
+
+test('4. running agents take slots: a live record leaves fewer for builders', () => {
+  write('p', 'P-0001-a', todo);
+  write('p', 'P-0002-b', todo);
+  fs.mkdirSync(path.join(STATE, 'scouts'), { recursive: true });
+  fs.writeFileSync(path.join(STATE, 'scouts', 'other.json'), JSON.stringify({ pid: process.pid, started: Date.now() }));
+  const out = dry(cfg((c) => (c.dispatcher.max_parallel_workers = 2)));
+  assert.equal(out.filter((l) => /would start builder/.test(l)).length, 1, out.join('\n'));
+  assert.ok(has(out, /P-0002-b: eligible, no free agent slot/));
+});
+
+test('4. a task of a paused project is not started', () => {
+  project('stopped', 'high', 'paused');
+  write('stopped', 'S-0001-a', todo);
+  const out = dry();
+  assert.ok(has(out, /S-0001-a: ready, but project stopped is paused/), out.join('\n'));
+});
+
+test('4. a task with an unusable repo is blocked', () => {
+  write('p', 'P-0001-a', `status: todo\nrepo: ${path.join(root, 'nowhere')}`);
+  const out = pass(cfg(), false);
+  assert.ok(has(out, /P-0001-a: .* -> blocked/), out.join('\n'));
+  assert.equal(status('P-0001-a'), 'blocked');
+});
+
+test('4. a task waiting out a retry backoff is not started', () => {
+  write('p', 'P-0001-a', `${todo}\nretries: 1\nretry_after: ${Date.now() + 3600e3}`);
+  const out = dry();
+  assert.ok(has(out, /P-0001-a: retry 1 waits until/), out.join('\n'));
+  assert.ok(!has(out, /would start/));
+});
+
+// ---- step 4: overlap ----
+test('4. overlap: a task is held while an in-flight task touches the same file; off and other repos are not', () => {
+  write(
+    'p',
+    'P-0001-run',
+    `status: doing\nrepo: ${repo}\ntouches: [src/]\nupdated: ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+  );
+  write('p', 'P-0002-same', `${todo}\ntouches: [src/a.ts]`);
+  write('p', 'P-0003-off', `${todo}\ntouches: [src/a.ts]\noverlap: off`);
+  write('p', 'P-0004-other', `${todo}\ntouches: [docs/]`);
+  const out = dry(cfg((c) => (c.dispatcher.max_parallel_workers = 9)));
+  assert.ok(has(out, /P-0002-same: held, overlaps P-0001-run \(src\/a\.ts ~ src\//), out.join('\n'));
+  assert.ok(has(out, /P-0003-off: would start builder/));
+  assert.ok(has(out, /P-0004-other: would start builder/));
+});
+
+test('4. overlap: two eligible tasks on the same file start one at a time; serialize off lifts it', () => {
+  write('p', 'P-0001-a', `${todo}\ntouches: [src/x.ts]`);
+  write('p', 'P-0002-b', `${todo}\ntouches: [src/x.ts]`);
+  const out = dry(cfg((c) => (c.dispatcher.max_parallel_workers = 9)));
+  assert.ok(has(out, /P-0001-a: would start builder/));
+  assert.ok(has(out, /P-0002-b: held, overlaps P-0001-a/), out.join('\n'));
+  const out2 = dry(cfg((c) => ((c.dispatcher.max_parallel_workers = 9), (c.scheduler.overlap = 'off'))));
+  assert.ok(has(out2, /P-0002-b: would start builder/), out2.join('\n'));
+});
+
+test('4. overlap: a held task is released once the in-flight one is done', () => {
+  write('p', 'P-0001-a', 'status: done\nrepo: x\ntouches: [src/x.ts]');
+  write('p', 'P-0002-b', `${todo}\ntouches: [src/x.ts]`);
+  assert.ok(has(dry(), /P-0002-b: would start builder/));
+});
+
+test('4. scout: an eligible task with no declared touches gets a scout first (when enabled)', () => {
+  write('p', 'P-0001-a', todo);
+  const out = dry(cfg((c) => (c.scheduler.scout = true)));
+  assert.ok(has(out, /P-0001-a: would start scout/), out.join('\n'));
+  assert.ok(!has(out, /would start builder/));
+});
+
+// ---- pause, usage limit, circuit breaker ----
+test('4. dispatcher.paused starts nothing but still marks tasks eligible', () => {
+  write('p', 'P-0001-a', todo);
+  const out = pass(
+    cfg((c) => (c.dispatcher.paused = true)),
+    false,
+  );
+  assert.ok(has(out, /P-0001-a: eligible, but dispatcher is paused/), out.join('\n'));
+  assert.equal(status('P-0001-a'), 'todo');
+});
+
+test('4. a usage limit holds every new agent until the reset', () => {
+  write('p', 'P-0001-a', todo);
+  holdForLimit("You've hit your limit · resets 11:59pm (UTC)");
+  const out = dry();
+  assert.ok(has(out, /usage limit: no new agents until/), out.join('\n'));
+  assert.ok(has(out, /P-0001-a: eligible, but usage limit holds new agents/));
+  assert.ok(!has(out, /would start/));
+});
+
+test('4. an open circuit breaker holds new agents; a good run (success) lifts it', async () => {
+  const { breakerSuccess } = await import('../src/agents/run.ts');
+  write('p', 'P-0001-a', todo);
+  const c = cfg();
+  for (let i = 0; i < c.recovery.breaker_failures; i++) breakerFailure(c, 'boom');
+  const out = dry(c);
+  assert.ok(has(out, /circuit breaker open after repeated failures: no new agents/), out.join('\n'));
+  assert.ok(has(out, /P-0001-a: eligible, but circuit breaker .* holds new agents/));
+  breakerSuccess();
+  assert.ok(has(dry(c), /P-0001-a: would start builder/));
+});
+
+test('4. below the breaker threshold nothing is held', () => {
+  write('p', 'P-0001-a', todo);
+  const c = cfg();
+  breakerFailure(c, 'boom');
+  assert.ok(has(dry(c), /P-0001-a: would start builder/));
+});
+
+// ---- step 5: start ----
+test('5. a real pass creates the worktree and branch, sets doing and starts the builder', () => {
+  write('p', 'P-0001-a', todo);
+  const out = pass(cfg(), false);
+  assert.ok(has(out, /P-0001-a: starting builder/), out.join('\n'));
+  const t = readTask(taskFile('p', 'P-0001-a'));
+  assert.equal(t.fm.status, 'doing');
+  assert.equal(t.fm.branch, 'task/P-0001-a');
+  assert.ok(fs.existsSync(String(t.fm.worktree)));
+  const rec = readRecord('builders', 'P-0001-a');
+  assert.ok(rec, 'builder record');
+  try {
+    process.kill(-rec.pid, 'SIGTERM');
+  } catch {
+    /* gone */
+  }
+  removeRecord('builders', 'P-0001-a');
+  sh(repo, 'worktree', 'remove', '--force', String(t.fm.worktree));
+  sh(repo, 'branch', '-D', 'task/P-0001-a');
+});
+
+test('5. a dry pass changes no task file', () => {
+  write('p', 'P-0001-a', todo);
+  const before = fs.readFileSync(taskFile('p', 'P-0001-a'), 'utf8');
+  dry();
+  assert.equal(fs.readFileSync(taskFile('p', 'P-0001-a'), 'utf8'), before);
+});

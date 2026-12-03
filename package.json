@@ -18,6 +18,7 @@
     "format": "oxfmt --write packages/*/src packages/*/test packages/sf/hooks packages/sf/build.mjs",
     "format:check": "oxfmt --check packages/*/src packages/*/test packages/sf/hooks packages/sf/build.mjs",
     "build:check": "pnpm build && git diff --exit-code packages/sf/dist",
-    "smoke": "node packages/sf/test/smoke.mjs"
+    "smoke": "node packages/sf/test/smoke.mjs",
+    "install-test": "node packages/sf/test/install-test.mjs"
   }
 }

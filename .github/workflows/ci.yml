@@ -55,3 +55,7 @@ jobs:
 
       - name: Smoke test (sample factory)
         run: pnpm smoke
+
+      # `pnpm install-test` is a built-in pnpm command, so the script runs through `pnpm run`
+      - name: Clean-workspace install test
+        run: pnpm run install-test

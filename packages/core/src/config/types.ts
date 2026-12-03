@@ -36,6 +36,8 @@ export interface Config {
     protected_paths: string[];
     pr_method: string;
   };
+  /** Whose PR comments may steer a builder: `collaborators` (write access or more), `any`, or a list of logins. */
+  feedback: { authors: string | string[] };
   ci: { max_rounds: number };
   human: { check_timeout_seconds: number };
   planner: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number };

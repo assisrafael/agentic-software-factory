@@ -69,6 +69,9 @@ recovery:
 ci:
   max_rounds: 3                 # red-CI rework rounds (a red PR goes back to the builder) before the task is `blocked`; a failure that passes on one rerun does not count
 
+feedback:
+  authors: collaborators        # whose PR reviews and comments become must-fix work for a builder: collaborators = users with write access or more on the repo | any = everyone not a bot | a list of logins, e.g. [alice, bob]; anyone else is ignored and logged once
+
 merge:
   mode: auto                    # auto = the dispatcher lands approved branches itself; manual = you merge
   rereview: overlap             # after syncing the base into a branch: overlap = re-review only if a file changed on both sides, always, never

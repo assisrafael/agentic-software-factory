@@ -64,12 +64,22 @@ const after = (when: string | undefined, since: string): boolean => {
 
 // What counts, as pure data: reviews and inline comments written by a person (not a bot; the account the factory acts as is NOT excluded, since in a single-user setup it is the person's own) after `since`.
 // CHANGES_REQUESTED always counts; COMMENTED counts with text or inline comments; APPROVED, DISMISSED, PENDING never do.
-export function selectFeedback(reviews: PrReview[], inline: PrInline[], since: string): Feedback | null {
+export function selectFeedback(
+  reviews: PrReview[],
+  inline: PrInline[],
+  since: string,
+  trusted: (login: string) => boolean = () => true,
+  ignored?: Set<string>,
+): Feedback | null {
   const out: Feedback['reviews'] = [];
   let latest = '';
   for (const r of reviews) {
     const who = login(r.author);
     if (!who || isBot(r.author) || marked(r.body) || !after(r.submittedAt, since)) continue;
+    if (!trusted(who)) {
+      ignored?.add(who);
+      continue;
+    }
     const state = String(r.state ?? '');
     const mine = inline
       .filter(
@@ -77,7 +87,8 @@ export function selectFeedback(reviews: PrReview[], inline: PrInline[], since: s
           String(c.pull_request_review_id ?? '') === String(r.id ?? '') &&
           !isBot(c.user) &&
           !marked(c.body) &&
-          String(c.body ?? '').trim(),
+          String(c.body ?? '').trim() &&
+          (trusted(login(c.user)) || (ignored?.add(login(c.user)), false)),
       )
       .map((c) => ({
         id: String(c.id ?? ''),
@@ -143,6 +154,46 @@ function readPr(repo: string, pr: string): { reviews: PrReview[]; inline: PrInli
     gh(repo, 'api', `repos/{owner}/{repo}/pulls/${n}/comments`, '--paginate', '--slurp'),
   );
   return { reviews, inline, createdAt: String(view.createdAt ?? '') };
+}
+
+// Whether a login may steer a builder (`feedback.authors`). `collaborators` asks GitHub for the login's permission on the repo
+// (write, maintain or admin pass) and caches the answer briefly; a failed lookup counts as not trusted.
+const permCache = new Map<string, { at: number; ok: boolean }>();
+const PERM_TTL_MS = 60_000;
+export function resetAuthorCache(): void {
+  permCache.clear();
+}
+export function authorCheck(cfg: Config, repo: string): (login: string) => boolean {
+  const mode = cfg.feedback?.authors ?? 'collaborators';
+  if (Array.isArray(mode)) {
+    const allowed = new Set(mode.map((x) => String(x).toLowerCase()));
+    return (who) => allowed.has(who.toLowerCase());
+  }
+  if (mode === 'any') return () => true;
+  if (mode !== 'collaborators') {
+    const one = String(mode).toLowerCase();
+    return (who) => who.toLowerCase() === one;
+  }
+  return (who) => {
+    const key = `${repo}\0${who.toLowerCase()}`;
+    const hit = permCache.get(key);
+    if (hit && Date.now() - hit.at < PERM_TTL_MS) return hit.ok;
+    let ok = false;
+    try {
+      const perm = gh(
+        repo,
+        'api',
+        `repos/{owner}/{repo}/collaborators/${encodeURIComponent(who)}/permission`,
+        '--jq',
+        '.permission',
+      ).trim();
+      ok = ['write', 'maintain', 'admin'].includes(perm);
+    } catch {
+      ok = false;
+    }
+    permCache.set(key, { at: Date.now(), ok });
+    return ok;
+  };
 }
 
 const live = (t: Task): boolean =>
@@ -326,7 +377,15 @@ export function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): boolean {
     return false;
   }
   const since = String(t.fm.feedback_at || data.createdAt || '');
-  const fb = selectFeedback(data.reviews, data.inline, since);
+  const ignored = new Set<string>();
+  const fb = selectFeedback(data.reviews, data.inline, since, authorCheck(cfg, repo), ignored);
+  if (ignored.size && !act.dry)
+    act(() =>
+      appendLogOnce(
+        t.file,
+        `ignored feedback from ${[...ignored].sort().join(', ')} on PR ${pr}: not allowed by feedback.authors`,
+      ),
+    );
   if (!fb) return false;
   const round = num(t.fm.rework_round);
   const limit = cfg.reviewer.max_rework_rounds;

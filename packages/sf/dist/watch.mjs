@@ -51,6 +51,7 @@ var init_defaults = __esm({
         ],
         pr_method: "squash"
       },
+      feedback: { authors: "collaborators" },
       human: { check_timeout_seconds: 20 },
       planner: { model: null, effort: null, max_minutes: 20 },
       resolver: { model: null, effort: null, max_minutes: 20 },

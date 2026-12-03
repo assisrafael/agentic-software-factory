@@ -38,6 +38,7 @@ var DEFAULTS = {
     ],
     pr_method: "squash"
   },
+  feedback: { authors: "collaborators" },
   human: { check_timeout_seconds: 20 },
   planner: { model: null, effort: null, max_minutes: 20 },
   resolver: { model: null, effort: null, max_minutes: 20 },
@@ -2825,15 +2826,19 @@ var after = (when, since) => {
   const s = Date.parse(since);
   return Number.isFinite(t) && (!Number.isFinite(s) || t > s);
 };
-function selectFeedback(reviews, inline, since) {
+function selectFeedback(reviews, inline, since, trusted = () => true, ignored) {
   const out = [];
   let latest = "";
   for (const r of reviews) {
     const who = login(r.author);
     if (!who || isBot(r.author) || marked(r.body) || !after(r.submittedAt, since)) continue;
+    if (!trusted(who)) {
+      ignored?.add(who);
+      continue;
+    }
     const state = String(r.state ?? "");
     const mine = inline.filter(
-      (c) => String(c.pull_request_review_id ?? "") === String(r.id ?? "") && !isBot(c.user) && !marked(c.body) && String(c.body ?? "").trim()
+      (c) => String(c.pull_request_review_id ?? "") === String(r.id ?? "") && !isBot(c.user) && !marked(c.body) && String(c.body ?? "").trim() && (trusted(login(c.user)) || (ignored?.add(login(c.user)), false))
     ).map((c) => ({
       id: String(c.id ?? ""),
       author: login(c.user),
@@ -2884,6 +2889,40 @@ function readPr(repo, pr) {
     gh2(repo, "api", `repos/{owner}/{repo}/pulls/${n}/comments`, "--paginate", "--slurp")
   );
   return { reviews, inline, createdAt: String(view.createdAt ?? "") };
+}
+var permCache = /* @__PURE__ */ new Map();
+var PERM_TTL_MS = 6e4;
+function authorCheck(cfg, repo) {
+  const mode = cfg.feedback?.authors ?? "collaborators";
+  if (Array.isArray(mode)) {
+    const allowed = new Set(mode.map((x) => String(x).toLowerCase()));
+    return (who) => allowed.has(who.toLowerCase());
+  }
+  if (mode === "any") return () => true;
+  if (mode !== "collaborators") {
+    const one = String(mode).toLowerCase();
+    return (who) => who.toLowerCase() === one;
+  }
+  return (who) => {
+    const key = `${repo}\0${who.toLowerCase()}`;
+    const hit = permCache.get(key);
+    if (hit && Date.now() - hit.at < PERM_TTL_MS) return hit.ok;
+    let ok = false;
+    try {
+      const perm = gh2(
+        repo,
+        "api",
+        `repos/{owner}/{repo}/collaborators/${encodeURIComponent(who)}/permission`,
+        "--jq",
+        ".permission"
+      ).trim();
+      ok = ["write", "maintain", "admin"].includes(perm);
+    } catch {
+      ok = false;
+    }
+    permCache.set(key, { at: Date.now(), ok });
+    return ok;
+  };
 }
 var live = (t) => ["builders", "reviewers", "resolvers"].some((k) => {
   const r = readRecord(k, t.name);
@@ -3041,7 +3080,15 @@ function feedbackFor(cfg, t, say, act) {
     return false;
   }
   const since = String(t.fm.feedback_at || data.createdAt || "");
-  const fb = selectFeedback(data.reviews, data.inline, since);
+  const ignored = /* @__PURE__ */ new Set();
+  const fb = selectFeedback(data.reviews, data.inline, since, authorCheck(cfg, repo), ignored);
+  if (ignored.size && !act.dry)
+    act(
+      () => appendLogOnce2(
+        t.file,
+        `ignored feedback from ${[...ignored].sort().join(", ")} on PR ${pr}: not allowed by feedback.authors`
+      )
+    );
   if (!fb) return false;
   const round = num2(t.fm.rework_round);
   const limit = cfg.reviewer.max_rework_rounds;

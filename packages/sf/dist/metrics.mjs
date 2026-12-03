@@ -164,6 +164,20 @@ function locate(o) {
   return { pluginRoot: locatePluginRoot(o), factory, workspaceRoot: locateWorkspace(factory, o.env) };
 }
 
+// packages/sf/src/journal.ts
+var ROLE_VERBS = {
+  builder: ["log", "assumption", "result", "blocked"],
+  reviewer: ["log", "finding", "verdict"],
+  resolver: ["log", "blocked"],
+  planner: ["log", "assumption"]
+};
+var ROLE_REGISTRY = {
+  builder: { journal: ROLE_VERBS.builder, direct: [] },
+  reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
+  resolver: { journal: ROLE_VERBS.resolver, direct: [] },
+  planner: { journal: ROLE_VERBS.planner, direct: ["task add"] }
+};
+
 // packages/sf/src/lib.ts
 var LOC = locate({ bundleDir: path3.dirname(fileURLToPath(import.meta.url)) });
 var ROOT = LOC.pluginRoot;

@@ -54,6 +54,19 @@ export const ROLE_VERBS: Record<Role, string[]> = {
   planner: ['log', 'assumption'],
 };
 
+/**
+ * Everything each role may use through its CLI: its journal verbs (ROLE_VERBS, read by the journal CLIs and the
+ * consolidation) and the verbs that act outside the journal (the planner's
+ * `task add`, which creates a task file in its own project). No role has a verb that edits an existing task,
+ * a project or the config. docs/GUARDRAILS.md describes it.
+ */
+export const ROLE_REGISTRY: Record<Role, { journal: string[]; direct: string[] }> = {
+  builder: { journal: ROLE_VERBS.builder, direct: [] },
+  reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
+  resolver: { journal: ROLE_VERBS.resolver, direct: [] },
+  planner: { journal: ROLE_VERBS.planner, direct: ['task add'] },
+};
+
 export interface Entry {
   type: string;
   ts: string;

@@ -282,6 +282,16 @@ An agent reports through an append-only journal bound to its own task, `.dispatc
 
 At the start of every pass, and again immediately before an agent's record is removed (collected) or replaced by a new run (the final sweep of an agent that exited or was killed, while the record still names its run), the dispatcher reads each journal from its stored byte offset (`<task>.offset`), validates the complete lines again and applies them through the write module. An entry is dropped, counted (event `journal_dropped`, a Log line) and never applied when it is malformed or oversize, has an unknown type or field, comes from a run the dispatcher did not start for this task, uses a verb outside its role, or is a `verdict` for another sha than the reviewer was started on. After a dispatcher stop, journals are consolidated on the next start. Not yet done: secret redaction of entry text (GOV-0009) and archiving finished tasks' journals (GOV-0008).
 
+### Control folder guard
+
+Three layers keep an agent out of the control folder (`docs/GUARDRAILS.md` lists what each stops and what it cannot):
+
+1. **Deny rules before the fact.** Every `claude -p` run gets `--disallowedTools` (`src/agents/guard.ts`): `Edit`, `Write` and `NotebookEdit` under `projects/`, `tasks/`, `config.yml` and `.dispatcher/` of the factory folder, `Bash` runs of `dispatch.mjs` and any `dist/*.mjs`, and the CLI of every other role (a scout gets all of them denied). The role's own `sf-<role>` stays allowed. File-tool rules are exact; Bash rules match the command line, so a shell that writes with `sed -i`, `>` or a script is not stopped by them.
+2. **Read-only task file.** From the start of a run the task file is mode 444; the dispatcher's own writes (by rename, keeping the mode) still work, and `removeRecord` or the next pass (`unlockIdleTasks`) restores 644, also after a kill. A process running as root ignores the mode bits.
+3. **Snapshot and revert.** A change of the task file made outside the CLI is reverted at the next pass and logged with the changed fields and the role (`task_edit_reverted`).
+
+The per-role verb table is `ROLE_REGISTRY` in `src/journal.ts`, read by the CLIs, the consolidation and the tests.
+
 ## Agents
 
 Every agent is a headless `claude -p` process started by the dispatcher, and each counts against `dispatcher.max_parallel_workers`:

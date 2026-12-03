@@ -309,6 +309,12 @@ var ROLE_VERBS = {
   resolver: ["log", "blocked"],
   planner: ["log", "assumption"]
 };
+var ROLE_REGISTRY = {
+  builder: { journal: ROLE_VERBS.builder, direct: [] },
+  reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
+  resolver: { journal: ROLE_VERBS.resolver, direct: [] },
+  planner: { journal: ROLE_VERBS.planner, direct: ["task add"] }
+};
 function validateEntry(e) {
   if (!e || typeof e !== "object" || Array.isArray(e)) return "not an object";
   const o = e;
@@ -441,7 +447,7 @@ ${usage(role)}`);
 }
 
 // packages/sf/src/planner-cli.ts
-var VERBS = ["task add", "log", "assumption"];
+var VERBS = [...ROLE_REGISTRY.planner.direct, ...ROLE_REGISTRY.planner.journal];
 var plannerUsage = `  task add --title <title> [--repo <name|.>] [--depends-on <a,b>] [--touches <a,b>] [--assignee human] [--check <cmd>]
            --goal <text> --details <text> --acceptance <text>   (one text may be "-": read from stdin;
            or --body - with "## Goal", "## Details" and "## Acceptance criteria" sections on stdin)

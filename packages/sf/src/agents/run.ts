@@ -18,9 +18,11 @@ import {
   journalFile,
   consolidateTaskJournal,
   snapshotTask,
+  lockTask,
   ROOT,
 } from '../lib.ts';
 import type { AgentRecord, Task } from '../lib.ts';
+import { denyRules } from './guard.ts';
 import { agentExits } from '../wake.ts';
 import type { Config } from '@software-factory/core';
 
@@ -116,10 +118,11 @@ export function spawnClaude({
   for (const d of addDirs) args.push('--add-dir', d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
     args.push('--allowedTools', cfg.workers.allowed_tools.join(','));
+  const role = AGENT_ROLES[kind];
+  args.push('--disallowedTools', denyRules(CONTROL, role ?? null).join(','));
   if (model) args.push('--model', String(model));
   if (effort) args.push('--effort', String(effort));
   // The journal binding: the agent's role CLI takes its task from here, never from an argument.
-  const role = AGENT_ROLES[kind];
   const run = randomUUID();
   const env = role
     ? {
@@ -144,6 +147,7 @@ export function spawnClaude({
   if (role) {
     consolidateTaskJournal(name, () => {}); // a replaced record's unread entries first
     snapshotTask(name); // the backstop for direct edits of the task file
+    lockTask(name); // read-only until the run ends (removeRecord or the next pass unlocks it)
   }
   fs.writeFileSync(
     recordFile(kind, name),

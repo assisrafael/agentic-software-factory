@@ -10,6 +10,7 @@ import {
   listTasks,
   setFields,
   appendLog,
+  appendLogOnce,
   git,
   gitOk,
   baseBranch,
@@ -225,7 +226,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
       say(`${t.name}: ${repoErr} -> blocked`);
       act(() => {
         setFields(t.file, { status: 'blocked', updated: ts() });
-        appendLog(t.file, repoErr);
+        appendLogOnce(t.file, repoErr);
       });
       continue;
     }
@@ -257,7 +258,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
           startScout(t, cfg);
         } catch (e) {
           setFields(t.file, { scouted: true, updated: ts() });
-          appendLog(t.file, `dispatcher could not start the scout: ${errMessage(e)}`);
+          appendLogOnce(t.file, `dispatcher could not start the scout: ${errMessage(e)}`);
         }
       });
       continue;
@@ -284,7 +285,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
       } catch (e) {
         breakerFailure(cfg, `could not start ${t.name}: ${errMessage(e)}`);
         setFields(t.file, { status: 'blocked', updated: ts() });
-        appendLog(t.file, `dispatcher could not start the task: ${errMessage(e)}`);
+        appendLogOnce(t.file, `dispatcher could not start the task: ${errMessage(e)}`);
         say(`${t.name}: could not start -> blocked (${errMessage(e)})`);
       }
     });

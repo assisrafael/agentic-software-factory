@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Scalar } from '../config/parse.ts';
-import { appendHistoryText, appendLogText, appendReviewText, setFieldsText } from './frontmatter.ts';
+import { appendHistoryText, appendLogOnceText, appendLogText, appendReviewText, setFieldsText } from './frontmatter.ts';
 
 export type TextChange = (text: string) => string;
 export type TaskOp =
@@ -161,4 +161,9 @@ export function setFields(file: string, fields: Record<string, Scalar | undefine
 /** Appends a timestamped one-line entry to the `## Log` section. */
 export function appendLog(file: string, msg: string): void {
   updateTask(file, [{ log: msg }]);
+}
+
+/** Like `appendLog`, but skips the entry when the latest Log line is the same message (a failure repeated every pass). */
+export function appendLogOnce(file: string, msg: string): void {
+  updateTask(file, (text) => appendLogOnceText(text, msg));
 }

@@ -11,6 +11,7 @@ import {
   runnable,
   setFields,
   appendLog,
+  appendLogOnce,
   updateTask,
   setApprovedLabel,
   event,
@@ -159,7 +160,8 @@ const threadsOf = (t: Task): string[] =>
 function replyTaken(t: Task, repo: string, pr: string, fb: Feedback, text: string): string[] {
   const n = prNumber(pr);
   const ids: string[] = [];
-  const fail = (e: unknown): void => appendLog(t.file, `could not reply on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+  const fail = (e: unknown): void =>
+    appendLogOnce(t.file, `could not reply on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
   for (const r of fb.reviews) {
     for (const c of r.inline) {
       if (!c.id) continue;
@@ -257,7 +259,7 @@ function closeThreads(say: Say, act: Act): void {
           first: String(x.comments?.nodes?.[0]?.databaseId ?? ''),
         }));
       } catch (e) {
-        appendLog(t.file, `could not read the review threads of PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+        appendLogOnce(t.file, `could not read the review threads of PR ${pr}: ${errMessage(e).split('\n')[0]}`);
       }
       const sha = tip.slice(0, 7);
       let resolved = 0;
@@ -282,7 +284,7 @@ function closeThreads(say: Say, act: Act): void {
             `body=${text}\n\n${MARKER}`,
           );
         } catch (e) {
-          appendLog(t.file, `could not reply on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+          appendLogOnce(t.file, `could not reply on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
           continue;
         }
         const node = nodes.find((x) => x.first === id);
@@ -299,7 +301,7 @@ function closeThreads(say: Say, act: Act): void {
             );
             resolved++;
           } catch (e) {
-            appendLog(t.file, `could not resolve a thread on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+            appendLogOnce(t.file, `could not resolve a thread on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
           }
         }
       }
@@ -347,7 +349,7 @@ export function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): boolean {
     );
     const threads = [...new Set([...threadsOf(t), ...taken])];
     const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-    if (err) appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
+    if (err) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
     if (round >= limit) {
       say(`${t.name}: human feedback on PR ${pr} after ${round} rework round(s) -> blocked`);
       setFields(t.file, {

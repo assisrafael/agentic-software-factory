@@ -12,6 +12,7 @@ import {
   findTask as coreFindTask,
   setFields as coreSetFields,
   appendLog as coreAppendLog,
+  appendLogOnce as coreAppendLogOnce,
   configureTaskWriter,
   updateTask as coreUpdateTask,
   createTaskFile as coreCreateTaskFile,
@@ -157,6 +158,7 @@ export function setFields(file: string, fields: Record<string, Scalar | undefine
 }
 
 export const appendLog = coreAppendLog;
+export const appendLogOnce = coreAppendLogOnce;
 export const updateTask = coreUpdateTask;
 export const createTaskFile = coreCreateTaskFile;
 

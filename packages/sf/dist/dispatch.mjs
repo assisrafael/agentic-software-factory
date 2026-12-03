@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
 // packages/sf/src/dispatch.ts
-import fs22 from "node:fs";
+import fs23 from "node:fs";
 import os from "node:os";
-import path13 from "node:path";
+import path14 from "node:path";
 
 // packages/sf/src/lib.ts
 import fs6 from "node:fs";
@@ -3106,32 +3106,82 @@ function listProjectsText() {
   return [...lines.length ? lines : ["no projects"], ...projectProblems().map((x) => `! ${x}`)].join("\n");
 }
 
+// packages/sf/src/init.ts
+import fs22 from "node:fs";
+import path13 from "node:path";
+var FORMAT_VERSION = "1";
+var GITIGNORE_LINES = [".repos/", ".worktrees/", ".dispatcher/"];
+function workspaceFor(folder, env) {
+  if (env.FACTORY_WORKSPACE) return path13.resolve(env.FACTORY_WORKSPACE);
+  for (let d = folder; ; d = path13.dirname(d)) {
+    if (fs22.existsSync(path13.join(d, ".repos"))) return d;
+    if (path13.dirname(d) === d) return folder;
+  }
+}
+function initFactory(folder, pluginRoot, env = process.env) {
+  folder = path13.resolve(folder);
+  const workspace = workspaceFor(folder, env);
+  const rel = (p) => path13.relative(process.cwd(), p) || ".";
+  const done = [];
+  const dir = (p) => {
+    if (fs22.existsSync(p)) return;
+    fs22.mkdirSync(p, { recursive: true });
+    done.push(`created ${rel(p)}/`);
+  };
+  const file = (p, content) => {
+    if (fs22.existsSync(p)) return;
+    fs22.mkdirSync(path13.dirname(p), { recursive: true });
+    fs22.writeFileSync(p, content(), { mode: 420 });
+    done.push(`created ${rel(p)}`);
+  };
+  const template = (name) => () => fs22.readFileSync(path13.join(pluginRoot, name), "utf8");
+  dir(folder);
+  file(path13.join(folder, "config.yml"), template("config.example.yml"));
+  dir(path13.join(folder, "projects"));
+  dir(path13.join(folder, "tasks"));
+  file(path13.join(folder, "RULES.md"), template("templates/RULES.md"));
+  file(path13.join(folder, ".factory-version"), () => `${FORMAT_VERSION}
+`);
+  dir(path13.join(workspace, ".repos"));
+  const gi = path13.join(workspace, ".gitignore");
+  const have = fs22.existsSync(gi) ? fs22.readFileSync(gi, "utf8") : "";
+  const present = new Set(have.split(/\r?\n/).map((l) => l.trim().replace(/^\//, "")));
+  const missing = GITIGNORE_LINES.filter((l) => !present.has(l) && !present.has(l.replace(/\/$/, "")));
+  if (missing.length) {
+    const sep = have && !have.endsWith("\n") ? "\n" : "";
+    fs22.writeFileSync(gi, `${have}${sep}${missing.join("\n")}
+`);
+    done.push(`${have ? "updated" : "created"} ${rel(gi)} (${missing.join(", ")})`);
+  }
+  return done;
+}
+
 // packages/sf/src/dispatch.ts
-var STOP = path13.join(STATE, "stop");
+var STOP = path14.join(STATE, "stop");
 var BEAT_FRESH_S = 90;
 var errCode = (e) => e?.code;
 var errMessage6 = (e) => e instanceof Error ? e.message : String(e);
 function lockHolder() {
   let l;
   try {
-    l = JSON.parse(fs22.readFileSync(LOCK, "utf8"));
+    l = JSON.parse(fs23.readFileSync(LOCK, "utf8"));
   } catch {
     return null;
   }
   if (l.host === os.hostname()) return isAlive(l.pid) ? l : null;
   let hb = NaN;
   try {
-    hb = Number(fs22.readFileSync(BEAT, "utf8"));
+    hb = Number(fs23.readFileSync(BEAT, "utf8"));
   } catch {
   }
   return !Number.isNaN(hb) && Date.now() / 1e3 - hb < BEAT_FRESH_S ? l : null;
 }
 function acquireLock() {
-  fs22.mkdirSync(STATE, { recursive: true });
+  fs23.mkdirSync(STATE, { recursive: true });
   const mine = JSON.stringify({ pid: process.pid, started: Date.now(), host: os.hostname() });
   for (let tries = 0; ; tries++) {
     try {
-      fs22.writeFileSync(LOCK, mine, { flag: "wx" });
+      fs23.writeFileSync(LOCK, mine, { flag: "wx" });
       break;
     } catch (e) {
       if (errCode(e) !== "EEXIST" || tries > 2) throw e;
@@ -3140,17 +3190,17 @@ function acquireLock() {
         console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`);
         process.exit(1);
       }
-      fs22.rmSync(LOCK, { force: true });
+      fs23.rmSync(LOCK, { force: true });
     }
   }
-  fs22.rmSync(STOP, { force: true });
+  fs23.rmSync(STOP, { force: true });
   beat();
   const release = () => {
     try {
-      const l = JSON.parse(fs22.readFileSync(LOCK, "utf8"));
+      const l = JSON.parse(fs23.readFileSync(LOCK, "utf8"));
       if (l.pid === process.pid) {
-        fs22.unlinkSync(LOCK);
-        fs22.rmSync(BEAT, { force: true });
+        fs23.unlinkSync(LOCK);
+        fs23.rmSync(BEAT, { force: true });
       }
     } catch {
     }
@@ -3160,14 +3210,14 @@ function acquireLock() {
 }
 var beat = () => {
   try {
-    fs22.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
+    fs23.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
   } catch {
   }
 };
 var log = (s) => console.log(`[${ts()}] ${s}`);
 var cfgStamp = () => {
   try {
-    return fs22.statSync(CONFIG_FILE).mtimeMs;
+    return fs23.statSync(CONFIG_FILE).mtimeMs;
   } catch {
     return 0;
   }
@@ -3190,6 +3240,16 @@ async function main() {
       if (overlapMode(t, cfg) === "off" && (t.fm.overlap != null || t.project?.fm.overlap != null))
         note += "  [overlap off]";
       console.log(`${String(t.fm.status).padEnd(9)} ${t.name}${t.project ? "" : "  (ad hoc)"}${note}`);
+    }
+    return;
+  }
+  if (cmd === "init") {
+    try {
+      const done = initFactory(process.argv[3] || process.cwd(), ROOT);
+      console.log(done.length ? done.join("\n") : "nothing to do: the factory is already set up");
+    } catch (e) {
+      console.error(errMessage6(e));
+      process.exit(2);
     }
     return;
   }
@@ -3242,8 +3302,8 @@ async function main() {
       console.log("dispatcher not running");
       return;
     }
-    fs22.mkdirSync(STATE, { recursive: true });
-    fs22.writeFileSync(STOP, String(Date.now()));
+    fs23.mkdirSync(STATE, { recursive: true });
+    fs23.writeFileSync(STOP, String(Date.now()));
     if (h.host === os.hostname()) process.kill(h.pid, "SIGTERM");
     console.log(
       `stop requested for the dispatcher (pid ${h.pid}${h.host === os.hostname() ? "" : `, in container ${h.host}`}); running agents keep going unless their container exits`
@@ -3256,7 +3316,7 @@ async function main() {
     return;
   }
   if (cmd !== "run" && cmd !== "once") {
-    console.error("usage: dispatch.mjs [run|once|dry-run|status|stop|cancel|task|project]");
+    console.error("usage: dispatch.mjs [run|once|dry-run|status|stop|init|cancel|task|project]");
     process.exit(2);
   }
   acquireLock();
@@ -3273,8 +3333,8 @@ async function main() {
     }
     for (const l of r) log(l);
     if (cmd === "once") break;
-    if (fs22.existsSync(STOP)) {
-      fs22.rmSync(STOP, { force: true });
+    if (fs23.existsSync(STOP)) {
+      fs23.rmSync(STOP, { force: true });
       log("stop requested; exiting");
       break;
     }
@@ -3284,12 +3344,12 @@ async function main() {
     }
     const stamp = cfgStamp();
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 6e4;
-    fs22.mkdirSync(STATE, { recursive: true });
-    for (const k of AGENT_KINDS) fs22.mkdirSync(path13.join(STATE, k), { recursive: true });
+    fs23.mkdirSync(STATE, { recursive: true });
+    for (const k of AGENT_KINDS) fs23.mkdirSync(path14.join(STATE, k), { recursive: true });
     await sleepUntil(end, {
       beat,
-      shouldWake: () => agentsReady() || fs22.existsSync(STOP) || cfgStamp() !== stamp,
-      watch: [STATE, path13.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k) => path13.join(STATE, k))]
+      shouldWake: () => agentsReady() || fs23.existsSync(STOP) || cfgStamp() !== stamp,
+      watch: [STATE, path14.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k) => path14.join(STATE, k))]
     });
   }
 }

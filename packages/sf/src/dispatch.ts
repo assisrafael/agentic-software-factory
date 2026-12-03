@@ -4,6 +4,7 @@
 // the agents it starts (builder, reviewer, scout, resolver) are in agents/.
 //
 // Usage: node src/dispatch.ts [run|once|dry-run|status|stop]
+//        node src/dispatch.ts init [folder]      scaffold a factory folder (idempotent, never overwrites)
 //        node src/dispatch.ts cancel <task>
 //        node src/dispatch.ts task done <task>   close a human task (assignee: human)
 //        node src/dispatch.ts resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
@@ -36,6 +37,7 @@ import * as proj from './projects.ts';
 import { resolveNow } from './merge.ts';
 import { doneHumanTask } from './human.ts';
 import { overlapMode } from './overlap.ts';
+import { initFactory } from './init.ts';
 
 // ---------------------------------------------------------------- lock + commands
 
@@ -148,6 +150,16 @@ async function main(): Promise<void> {
     }
     return;
   }
+  if (cmd === 'init') {
+    try {
+      const done = initFactory(process.argv[3] || process.cwd(), ROOT);
+      console.log(done.length ? done.join('\n') : 'nothing to do: the factory is already set up');
+    } catch (e) {
+      console.error(errMessage(e));
+      process.exit(2);
+    }
+    return;
+  }
   if (cmd === 'cancel' || cmd === 'project') {
     const [a, b, c, d] = process.argv.slice(3);
     try {
@@ -211,7 +223,7 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd !== 'run' && cmd !== 'once') {
-    console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|cancel|task|project]');
+    console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|init|cancel|task|project]');
     process.exit(2);
   }
   acquireLock();

@@ -408,7 +408,8 @@ test('a failing push is logged once and is not a merge attempt', () => {
   sh(w.repo, 'remote', 'set-url', 'origin', path.join(root, 'nowhere'));
   for (let i = 0; i < 3; i++) run(cfg({ mode: 'auto' }));
   const text = fs.readFileSync(w.file, 'utf8');
-  assert.equal(text.match(/could not push/g)?.length, 1, text);
+  // once before and once after the clean-merge line of the first pass; later passes add nothing
+  assert.equal(text.match(/could not push/g)?.length, 2, text);
   assert.equal(task(w.name).fm.status, 'review');
   assert.ok(!task(w.name).fm.merge_attempts);
   assert.ok(!ghCalls().includes('pr merge'));

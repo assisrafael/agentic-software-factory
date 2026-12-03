@@ -53,6 +53,21 @@ export function appendLogText(text: string, msg: string): string {
   return `${text.slice(0, idx)}${section}\n${line}\n${text.slice(end)}`;
 }
 
+/** Like `appendLogText`, but returns `text` unchanged when the latest Log line (ignoring its timestamp) is already `msg`. */
+export function appendLogOnceText(text: string, msg: string): string {
+  const idx = text.indexOf('\n## Log');
+  if (idx !== -1) {
+    const next = text.indexOf('\n## ', idx + 1);
+    const lines = text
+      .slice(idx, next === -1 ? text.length : next)
+      .split('\n')
+      .filter((l) => l.startsWith('- '));
+    const last = lines[lines.length - 1];
+    if (last !== undefined && last.replace(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} /, '- ') === `- ${msg}`) return text;
+  }
+  return appendLogText(text, msg);
+}
+
 /** Returns `text` with `- <time> line` appended at the end, under `## History` (created if missing). */
 export function appendHistoryText(text: string, line: string): string {
   let out = `${text.trimEnd()}\n`;

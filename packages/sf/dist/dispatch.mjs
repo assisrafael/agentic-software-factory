@@ -198,6 +198,16 @@ ${line}
 ${line}
 ${text.slice(end)}`;
 }
+function appendLogOnceText(text, msg) {
+  const idx = text.indexOf("\n## Log");
+  if (idx !== -1) {
+    const next = text.indexOf("\n## ", idx + 1);
+    const lines = text.slice(idx, next === -1 ? text.length : next).split("\n").filter((l) => l.startsWith("- "));
+    const last = lines[lines.length - 1];
+    if (last !== void 0 && last.replace(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "- ") === `- ${msg}`) return text;
+  }
+  return appendLogText(text, msg);
+}
 function appendHistoryText(text, line) {
   let out = `${text.trimEnd()}
 `;
@@ -340,6 +350,9 @@ function setFields(file, fields) {
 }
 function appendLog(file, msg) {
   updateTask(file, [{ log: msg }]);
+}
+function appendLogOnce(file, msg) {
+  updateTask(file, (text) => appendLogOnceText(text, msg));
 }
 
 // packages/core/src/tasks/files.ts
@@ -763,6 +776,7 @@ function setFields2(file, fields) {
   setFields(file, fields);
 }
 var appendLog2 = appendLog;
+var appendLogOnce2 = appendLogOnce;
 var updateTask2 = updateTask;
 var createTaskFile2 = createTaskFile;
 var errMessage = (e) => e instanceof Error ? e.message : String(e);
@@ -2451,7 +2465,7 @@ var threadsOf = (t) => (Array.isArray(t.fm.feedback_threads) ? t.fm.feedback_thr
 function replyTaken(t, repo, pr, fb, text) {
   const n = prNumber(pr);
   const ids = [];
-  const fail = (e) => appendLog2(t.file, `could not reply on PR ${pr}: ${errMessage2(e).split("\n")[0]}`);
+  const fail = (e) => appendLogOnce2(t.file, `could not reply on PR ${pr}: ${errMessage2(e).split("\n")[0]}`);
   for (const r of fb.reviews) {
     for (const c of r.inline) {
       if (!c.id) continue;
@@ -2538,7 +2552,7 @@ function closeThreads(say, act) {
           first: String(x.comments?.nodes?.[0]?.databaseId ?? "")
         }));
       } catch (e) {
-        appendLog2(t.file, `could not read the review threads of PR ${pr}: ${errMessage2(e).split("\n")[0]}`);
+        appendLogOnce2(t.file, `could not read the review threads of PR ${pr}: ${errMessage2(e).split("\n")[0]}`);
       }
       const sha = tip.slice(0, 7);
       let resolved = 0;
@@ -2559,7 +2573,7 @@ function closeThreads(say, act) {
 ${MARKER}`
           );
         } catch (e) {
-          appendLog2(t.file, `could not reply on PR ${pr}: ${errMessage2(e).split("\n")[0]}`);
+          appendLogOnce2(t.file, `could not reply on PR ${pr}: ${errMessage2(e).split("\n")[0]}`);
           continue;
         }
         const node = nodes.find((x) => x.first === id);
@@ -2576,7 +2590,7 @@ ${MARKER}`
             );
             resolved++;
           } catch (e) {
-            appendLog2(t.file, `could not resolve a thread on PR ${pr}: ${errMessage2(e).split("\n")[0]}`);
+            appendLogOnce2(t.file, `could not resolve a thread on PR ${pr}: ${errMessage2(e).split("\n")[0]}`);
           }
         }
       }
@@ -2619,7 +2633,7 @@ function feedbackFor(cfg, t, say, act) {
     );
     const threads = [.../* @__PURE__ */ new Set([...threadsOf(t), ...taken])];
     const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-    if (err) appendLog2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
+    if (err) appendLogOnce2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
     if (round >= limit) {
       say(`${t.name}: human feedback on PR ${pr} after ${round} rework round(s) -> blocked`);
       setFields2(t.file, {
@@ -2793,17 +2807,13 @@ function recordPrState(task, state, sha) {
   } catch {
   }
 }
-function logOnce(t, msg) {
-  const text = fs21.readFileSync(t.file, "utf8");
-  if (!text.split("\n").some((l) => l.endsWith(` ${msg}`))) appendLog2(t.file, msg);
-}
 function pushTip(t, worktree, branch) {
   try {
     git(worktree, "push", "origin", branch);
     return "";
   } catch (e) {
     const err = (errStderr2(e) || errMessage3(e)).trim().split("\n")[0];
-    logOnce(t, `could not push ${branch} to PR ${t.fm.pr}: ${err}; will retry`);
+    appendLogOnce2(t.file, `could not push ${branch} to PR ${t.fm.pr}: ${err}; will retry`);
     return err || "push failed";
   }
 }
@@ -2876,7 +2886,7 @@ function syncPr(t, cfg, why, say, budget) {
     syncBranch(t, cfg, target, `PR ${pr} ${why}`, say, budget);
   } catch (e) {
     say(`${t.name}: PR pass failed: ${String(errMessage3(e)).split("\n")[0]}`);
-    appendLog2(t.file, `PR pass failed: ${String(errMessage3(e)).split("\n")[0]}`);
+    appendLogOnce2(t.file, `PR pass failed: ${String(errMessage3(e)).split("\n")[0]}`);
   }
 }
 var RERUN_WAIT_MS = 2 * 60 * 1e3;
@@ -2900,7 +2910,7 @@ function sendBackRed(t, cfg, ci, tip, say) {
   }
   const round = num3(t.fm.ci_round);
   const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-  if (err) appendLog2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
+  if (err) appendLogOnce2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
   const names2 = ci.failed.map((f) => f.name).join(", ");
   if (round >= cfg.ci.max_rounds) {
     say(`${t.name}: CI red on PR ${pr} after ${round} CI round(s) -> blocked`);
@@ -3001,15 +3011,8 @@ function guardPr(t, cfg, repo, tip, v, act) {
   const labelOk = !label || !!v.labels?.some((l) => l.name === label) === !approved;
   if (draftOk && labelOk) return;
   if (act.dry) return;
-  const text = fs21.readFileSync(t.file, "utf8");
-  const start = text.search(/^## Log\s*$/m);
-  const rest = start < 0 ? "" : text.slice(start + 6);
-  const next = rest.search(/^## /m);
-  const logLines = (next < 0 ? rest : rest.slice(0, next)).split("\n");
-  for (const e of setHoldState(repo, String(t.fm.pr), label, !approved, v)) {
-    const msg = `PR ${t.fm.pr} do-not-merge guard: ${e}`;
-    if (!logLines.some((l) => l.endsWith(` ${msg}`))) appendLog2(t.file, msg);
-  }
+  const errs = setHoldState(repo, String(t.fm.pr), label, !approved, v);
+  if (errs.length) appendLogOnce2(t.file, `PR ${t.fm.pr} do-not-merge guard: ${errs.join("; ")}`);
 }
 function guardIdle(cfg, say, act) {
   for (const t of listTasks2()) {
@@ -3106,7 +3109,7 @@ function mergeApproved(cfg, say, act, budget) {
       finish(t, cfg, `${branch} merged into ${base} by the dispatcher`);
     } catch (e) {
       say(`${t.name}: merge step failed: ${String(errMessage3(e)).split("\n")[0]}`);
-      appendLog2(t.file, `merge step failed: ${String(errMessage3(e)).split("\n")[0]}`);
+      appendLogOnce2(t.file, `merge step failed: ${String(errMessage3(e)).split("\n")[0]}`);
     }
   }
 }
@@ -3449,7 +3452,7 @@ function pass(cfg, dry) {
       say(`${t.name}: ${repoErr} -> blocked`);
       act(() => {
         setFields2(t.file, { status: "blocked", updated: ts() });
-        appendLog2(t.file, repoErr);
+        appendLogOnce2(t.file, repoErr);
       });
       continue;
     }
@@ -3481,7 +3484,7 @@ function pass(cfg, dry) {
           startScout(t, cfg);
         } catch (e) {
           setFields2(t.file, { scouted: true, updated: ts() });
-          appendLog2(t.file, `dispatcher could not start the scout: ${errMessage4(e)}`);
+          appendLogOnce2(t.file, `dispatcher could not start the scout: ${errMessage4(e)}`);
         }
       });
       continue;
@@ -3508,7 +3511,7 @@ function pass(cfg, dry) {
       } catch (e) {
         breakerFailure(cfg, `could not start ${t.name}: ${errMessage4(e)}`);
         setFields2(t.file, { status: "blocked", updated: ts() });
-        appendLog2(t.file, `dispatcher could not start the task: ${errMessage4(e)}`);
+        appendLogOnce2(t.file, `dispatcher could not start the task: ${errMessage4(e)}`);
         say(`${t.name}: could not start -> blocked (${errMessage4(e)})`);
       }
     });

@@ -21,6 +21,7 @@ import {
   runnable,
   setFields,
   appendLog,
+  appendLogOnce,
   git,
   gitOk,
   baseBranch,
@@ -194,12 +195,6 @@ function recordPrState(task: string, state: string, sha: unknown): void {
   }
 }
 
-// Log a line once: a persistent failure repeated every pass is written to the task's `## Log` a single time.
-function logOnce(t: Task, msg: string): void {
-  const text = fs.readFileSync(t.file, 'utf8');
-  if (!text.split('\n').some((l) => l.endsWith(` ${msg}`))) appendLog(t.file, msg);
-}
-
 // Push the task branch to its PR. A failure is logged once (it is retried by the next pass) and returned.
 function pushTip(t: Task, worktree: string, branch: string): string {
   try {
@@ -207,7 +202,7 @@ function pushTip(t: Task, worktree: string, branch: string): string {
     return '';
   } catch (e) {
     const err = (errStderr(e) || errMessage(e)).trim().split('\n')[0];
-    logOnce(t, `could not push ${branch} to PR ${t.fm.pr}: ${err}; will retry`);
+    appendLogOnce(t.file, `could not push ${branch} to PR ${t.fm.pr}: ${err}; will retry`);
     return err || 'push failed';
   }
 }
@@ -298,7 +293,7 @@ function syncPr(t: Task, cfg: Config, why: string, say: Say, budget: Budget): vo
     syncBranch(t, cfg, target, `PR ${pr} ${why}`, say, budget);
   } catch (e) {
     say(`${t.name}: PR pass failed: ${String(errMessage(e)).split('\n')[0]}`);
-    appendLog(t.file, `PR pass failed: ${String(errMessage(e)).split('\n')[0]}`);
+    appendLogOnce(t.file, `PR pass failed: ${String(errMessage(e)).split('\n')[0]}`);
   }
 }
 
@@ -325,7 +320,7 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
   }
   const round = num(t.fm.ci_round);
   const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-  if (err) appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
+  if (err) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
   const names = ci.failed.map((f) => f.name).join(', ');
   if (round >= cfg.ci.max_rounds) {
     say(`${t.name}: CI red on PR ${pr} after ${round} CI round(s) -> blocked`);
@@ -449,16 +444,9 @@ function guardPr(t: Task, cfg: Config, repo: string, tip: string, v: PrView, act
   const labelOk = !label || !!v.labels?.some((l) => l.name === label) === !approved;
   if (draftOk && labelOk) return;
   if (act.dry) return;
-  // A persistent failure is logged once: skip a line already in the task's `## Log` section.
-  const text = fs.readFileSync(t.file, 'utf8');
-  const start = text.search(/^## Log\s*$/m);
-  const rest = start < 0 ? '' : text.slice(start + 6);
-  const next = rest.search(/^## /m);
-  const logLines = (next < 0 ? rest : rest.slice(0, next)).split('\n');
-  for (const e of setHoldState(repo, String(t.fm.pr), label, !approved, v)) {
-    const msg = `PR ${t.fm.pr} do-not-merge guard: ${e}`;
-    if (!logLines.some((l) => l.endsWith(` ${msg}`))) appendLog(t.file, msg);
-  }
+  // One line per pass (all errors together), so the repeat check against the latest Log line works.
+  const errs = setHoldState(repo, String(t.fm.pr), label, !approved, v);
+  if (errs.length) appendLogOnce(t.file, `PR ${t.fm.pr} do-not-merge guard: ${errs.join('; ')}`);
 }
 
 // The guard for tasks the signals loop does not read: `todo` (rework) and `blocked` tasks with a PR.
@@ -570,7 +558,7 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
       finish(t, cfg, `${branch} merged into ${base} by the dispatcher`);
     } catch (e) {
       say(`${t.name}: merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
-      appendLog(t.file, `merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
+      appendLogOnce(t.file, `merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
     }
   }
 }

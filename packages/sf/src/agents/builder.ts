@@ -15,6 +15,7 @@ import {
   git,
   gitOk,
   baseBranch,
+  startPoint,
   isAlive,
   readRecord,
   repoOf,
@@ -127,6 +128,7 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
   };
   let cwd = ROOT;
   let wt: string | null = null;
+  let warn: string | undefined;
   const repo = repoOf(task);
   if (repo) {
     if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--git-dir'))
@@ -136,18 +138,25 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
     const branch = plan.branch;
     wt = plan.wt;
     const branchExists = gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`);
+    let from = base;
     if (!fs.existsSync(wt)) {
       fs.mkdirSync(path.dirname(wt), { recursive: true });
       if (branchExists) git(repo, 'worktree', 'add', wt, branch);
-      else git(repo, 'worktree', 'add', '-b', branch, wt, base);
+      else {
+        const sp = startPoint(repo, cfg, base);
+        from = sp.ref;
+        warn = sp.warn;
+        git(repo, 'worktree', 'add', '-b', branch, wt, from);
+      }
     }
     fields.branch = branch;
-    if (!branchExists || !task.fm.base_sha) fields.base_sha = git(repo, 'rev-parse', base);
+    if (!branchExists || !task.fm.base_sha) fields.base_sha = git(repo, 'rev-parse', from);
     cwd = wt;
     task.fm = { ...task.fm, ...fields }; // for the prompt
   }
   task.resuming = resuming;
   setFields(task.file, fields);
+  if (warn) appendLog(task.file, `dispatcher: ${warn}`);
   appendLog(task.file, `dispatcher ${resuming ? 'resumed' : 'started'} builder${wt ? ' in <worktree>' : ''}`);
 
   spawnClaude({

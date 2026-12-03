@@ -1,0 +1,802 @@
+// packages/meta/src/commands/review.ts
+import path4 from "node:path";
+import { fileURLToPath } from "node:url";
+
+// packages/core/src/config/parse.ts
+function stripComment(line) {
+  let q = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) {
+      if (c === q) q = null;
+    } else if (c === '"' || c === "'") q = c;
+    else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i);
+  }
+  return line;
+}
+function splitList(s) {
+  const out = [];
+  let cur = "";
+  let q = null;
+  for (const c of s) {
+    if (q) {
+      cur += c;
+      if (c === q) q = null;
+    } else if (c === '"' || c === "'") {
+      q = c;
+      cur += c;
+    } else if (c === ",") {
+      out.push(cur);
+      cur = "";
+    } else cur += c;
+  }
+  if (cur.trim() !== "") out.push(cur);
+  return out;
+}
+function parseScalar(v) {
+  v = v.trim();
+  if (v === "") return null;
+  if (v.startsWith("[") && v.endsWith("]"))
+    return splitList(v.slice(1, -1)).map(parseScalar).filter((x) => x !== null);
+  if (v.startsWith('"') && v.endsWith('"') || v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1);
+  if (v === "true") return true;
+  if (v === "false") return false;
+  if (v === "null" || v === "~") return null;
+  if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
+  return v;
+}
+
+// packages/core/src/tasks/frontmatter.ts
+var FM = /^---\n([\s\S]*?)\n---/;
+function parseFrontmatter(text) {
+  const m = text.match(FM);
+  const fm = {};
+  if (m) {
+    for (const l of m[1].split("\n")) {
+      const kv = stripComment(l).match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+      if (kv) fm[kv[1]] = parseScalar(kv[2]);
+    }
+  }
+  return fm;
+}
+
+// packages/core/src/tasks/files.ts
+import fs from "node:fs";
+import path from "node:path";
+
+// packages/core/src/tasks/types.ts
+var PRIORITIES = ["low", "medium", "high", "critical"];
+
+// packages/core/src/tasks/files.ts
+var projectsDir = (ctx) => path.join(ctx.control, "projects");
+var tasksDir = (ctx) => path.join(ctx.control, "tasks");
+var mdFiles = (dir) => fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
+function listProjects(ctx) {
+  const root = projectsDir(ctx);
+  if (!fs.existsSync(root)) return [];
+  const out = [];
+  for (const d of fs.readdirSync(root).sort()) {
+    const dir = path.join(root, d);
+    const file = path.join(dir, "project.md");
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, "utf8");
+    const fm = parseFrontmatter(text);
+    const priority = String(fm.priority);
+    out.push({
+      name: d,
+      dir,
+      file,
+      fm,
+      id: String(fm.id ?? ""),
+      status: String(fm.status ?? "active"),
+      priority: PRIORITIES.includes(priority) ? priority : "medium",
+      title: (text.match(/^# (.+)$/m) || [])[1] || d
+    });
+  }
+  return out;
+}
+function readTask(full, project = null) {
+  const text = fs.readFileSync(full, "utf8");
+  const file = path.basename(full);
+  return {
+    name: file.replace(/\.md$/, ""),
+    file: full,
+    fm: parseFrontmatter(text),
+    title: (text.match(/^# (.+)$/m) || [])[1] || file,
+    project
+  };
+}
+function listTasks(ctx) {
+  const tasks = [];
+  for (const p of listProjects(ctx)) {
+    const dir = path.join(p.dir, "tasks");
+    for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), p));
+  }
+  const adhoc = tasksDir(ctx);
+  for (const f of mdFiles(adhoc)) tasks.push(readTask(path.join(adhoc, f), null));
+  return tasks;
+}
+
+// packages/core/src/locations/index.ts
+import fs2 from "node:fs";
+import path2 from "node:path";
+var isFactoryFolder = (d) => fs2.existsSync(path2.join(d, "config.yml")) && fs2.existsSync(path2.join(d, "projects"));
+function locatePluginRoot(o) {
+  const env = o.env ?? process.env;
+  return env.CLAUDE_PLUGIN_ROOT ? path2.resolve(env.CLAUDE_PLUGIN_ROOT) : path2.resolve(o.bundleDir, "..");
+}
+function locateFactory(o) {
+  const env = o.env ?? process.env;
+  const cwd = o.cwd ?? process.cwd();
+  const root = locatePluginRoot(o);
+  if (env.FACTORY_CONTROL) return path2.resolve(env.FACTORY_CONTROL);
+  if (isFactoryFolder(cwd)) return cwd;
+  const sibling = path2.join(root, "..", "factory-control");
+  if (fs2.existsSync(sibling)) return path2.resolve(sibling);
+  const sample = path2.join(root, "..", "..", "examples", "factory");
+  if (fs2.existsSync(sample)) return path2.resolve(sample);
+  return root;
+}
+
+// packages/meta/src/report/args.ts
+var ArgError = class extends Error {
+};
+var common = [
+  { name: "json", description: "print the report as JSON", type: "boolean" },
+  { name: "help", description: "show this help", type: "boolean" },
+  {
+    name: "factory",
+    description: "factory folder (default: $FACTORY_CONTROL, else the resolved factory folder)",
+    type: "string"
+  }
+];
+function parseArgs(argv, specs, o) {
+  const all = [...common, ...specs];
+  const flags = {};
+  for (const s of specs) if (s.default !== void 0) flags[s.name] = s.default;
+  const positionals = [];
+  let json = false;
+  let help = false;
+  let factory;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) {
+      positionals.push(arg);
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+    const spec = all.find((s) => s.name === name);
+    if (!spec) throw new ArgError(`unknown flag: --${name}`);
+    let value = eq === -1 ? void 0 : arg.slice(eq + 1);
+    if (spec.type === "boolean") {
+      if (value !== void 0) throw new ArgError(`--${name} takes no value`);
+    } else if (value === void 0) {
+      value = argv[++i];
+      if (value === void 0) throw new ArgError(`--${name} needs a value`);
+    }
+    let parsed = true;
+    if (spec.type === "string") parsed = value;
+    if (spec.type === "number") {
+      parsed = Number(value);
+      if (value.trim() === "" || !Number.isFinite(parsed))
+        throw new ArgError(`--${name} needs a number, got "${value}"`);
+    }
+    if (name === "json") json = true;
+    else if (name === "help") help = true;
+    else if (name === "factory") factory = parsed;
+    else flags[name] = parsed;
+  }
+  return {
+    json,
+    help,
+    factory: factory ? factory : locateFactory({ bundleDir: o.bundleDir, env: o.env, cwd: o.cwd }),
+    flags,
+    positionals
+  };
+}
+function helpText(command, summary2, specs) {
+  const rows = [...common, ...specs].map((s) => {
+    const arg = s.type === "boolean" ? "" : s.type === "number" ? " <n>" : " <value>";
+    const def = s.default === void 0 ? "" : ` (default: ${s.default})`;
+    return [`  --${s.name}${arg}`, `${s.description}${def}`];
+  });
+  const width = Math.max(...rows.map(([a]) => a.length));
+  return [
+    `Usage: ${command} [flags]`,
+    "",
+    summary2,
+    "",
+    "Flags:",
+    ...rows.map(([a, d]) => `${a.padEnd(width)}  ${d}`),
+    ""
+  ].join("\n");
+}
+
+// packages/meta/src/report/types.ts
+function unavailable(name, reason, unit) {
+  return unit === void 0 ? { name, value: null, unavailable: reason } : { name, value: null, unit, unavailable: reason };
+}
+function isUnavailable(m) {
+  return m.value === null;
+}
+function reasonOf(m) {
+  return m.unavailable ?? "no reason given";
+}
+function unavailableMetrics(r) {
+  const out = [];
+  for (const s of r.sections)
+    for (const m of s.metrics ?? []) if (isUnavailable(m)) out.push({ section: s.title, metric: m });
+  return out;
+}
+
+// packages/meta/src/report/json.ts
+function toJsonValue(r) {
+  return {
+    title: r.title,
+    notes: r.notes ?? [],
+    sections: r.sections.map((s) => ({
+      title: s.title,
+      metrics: (s.metrics ?? []).map((m) => ({
+        name: m.name,
+        value: m.value,
+        unit: m.unit ?? null,
+        unavailable: isUnavailable(m) ? reasonOf(m) : null
+      })),
+      tables: (s.tables ?? []).map((t2) => ({ title: t2.title ?? null, columns: t2.columns, rows: t2.rows })),
+      notes: s.notes ?? []
+    }))
+  };
+}
+function renderJson(r) {
+  return JSON.stringify(toJsonValue(r), null, 2) + "\n";
+}
+
+// packages/meta/src/report/markdown.ts
+var cell = (v) => v === null ? "\u2014" : String(v).replace(/[\\|]/g, "\\$&").replace(/\r?\n/g, " ");
+function metricLine(m) {
+  if (isUnavailable(m)) return `- ${m.name}: unavailable (${reasonOf(m)})`;
+  return `- ${m.name}: ${m.value}${m.unit ? ` ${m.unit}` : ""}`;
+}
+function tableLines(t2) {
+  const out = [];
+  if (t2.title) out.push(`**${t2.title}**`, "");
+  out.push(`| ${t2.columns.map(cell).join(" | ")} |`, `| ${t2.columns.map(() => "---").join(" | ")} |`);
+  for (const row of t2.rows) out.push(`| ${row.map(cell).join(" | ")} |`);
+  return out;
+}
+function renderMarkdown(r) {
+  const lines = [`# ${r.title}`, ""];
+  for (const n of r.notes ?? []) lines.push(`> ${n}`);
+  if (r.notes?.length) lines.push("");
+  for (const s of r.sections) {
+    lines.push(`## ${s.title}`, "");
+    if (s.metrics?.length) lines.push(...s.metrics.map(metricLine), "");
+    for (const t2 of s.tables ?? []) lines.push(...tableLines(t2), "");
+    for (const n of s.notes ?? []) lines.push(`> ${n}`);
+    if (s.notes?.length) lines.push("");
+  }
+  const missing = unavailableMetrics(r);
+  if (missing.length) {
+    lines.push("## Unavailable", "");
+    for (const { section: section2, metric } of missing) lines.push(`- ${section2} / ${metric.name}: ${reasonOf(metric)}`);
+    lines.push("");
+  }
+  return lines.join("\n").replace(/\n+$/, "\n");
+}
+
+// packages/meta/src/data/factory/events.ts
+import fs3 from "node:fs";
+import path3 from "node:path";
+var eventsFile = (factory) => path3.join(factory, ".dispatcher", "events.jsonl");
+var isEvent = (v) => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const o = v;
+  return typeof o.t === "number" && Number.isFinite(o.t) && typeof o.type === "string";
+};
+function parseEvents(text) {
+  const events = [];
+  let malformed = 0;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const v = JSON.parse(line);
+      if (isEvent(v)) events.push(v);
+      else malformed++;
+    } catch {
+      malformed++;
+    }
+  }
+  return { events, malformed };
+}
+function readEvents(factory) {
+  const file = eventsFile(factory);
+  let text;
+  try {
+    text = fs3.readFileSync(file, "utf8");
+  } catch (e) {
+    const code = e.code;
+    const why = code === "ENOENT" ? "file not found" : `cannot read: ${e.message}`;
+    return { events: [], malformed: 0, reason: `${file}: ${why}` };
+  }
+  return { ...parseEvents(text), reason: null };
+}
+
+// packages/meta/src/data/git/runner.ts
+import { execFile } from "node:child_process";
+var TIMEOUT_MS = 12e4;
+var GIT_READ = /* @__PURE__ */ new Set(["log", "show", "rev-parse", "rev-list", "remote"]);
+var GH_READ = /* @__PURE__ */ new Set(["pr", "run", "api"]);
+var GH_PR_READ = /* @__PURE__ */ new Set(["list", "view"]);
+function isReadOnly(cmd, args) {
+  if (cmd === "git") return GIT_READ.has(args[0] ?? "");
+  if (!GH_READ.has(args[0] ?? "")) return false;
+  if (args[0] === "pr") return GH_PR_READ.has(args[1] ?? "");
+  if (args[0] === "run") return args[1] === "list" || args[1] === "view";
+  return !args.some(
+    (a) => a === "-X" || a === "--method" || a === "-f" || a === "-F" || a === "--input" || a === "--field" || a === "--raw-field"
+  );
+}
+var defaultRunner = (cmd, args, opts) => new Promise((resolve) => {
+  if (!isReadOnly(cmd, args)) {
+    resolve({ ok: false, stdout: "", stderr: `refused non-read command: ${cmd} ${args[0]}`, code: "EREFUSED" });
+    return;
+  }
+  execFile(
+    cmd,
+    args,
+    { cwd: opts.cwd, timeout: TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" },
+    (err, stdout, stderr) => {
+      if (!err) resolve({ ok: true, stdout });
+      else {
+        const e = err;
+        resolve({
+          ok: false,
+          stdout: stdout ?? "",
+          stderr: e.killed ? `timed out after ${TIMEOUT_MS / 1e3}s` : stderr ?? "",
+          code: e.code ?? null
+        });
+      }
+    }
+  );
+});
+function reasonFor(cmd, r) {
+  const text = r.stderr.toLowerCase();
+  if (r.code === "ENOENT") return `${cmd} not found`;
+  if (text.includes("timed out")) return `${cmd} timed out`;
+  if (text.includes("rate limit")) return "rate limit exceeded";
+  if (/gh auth login|not logged in|authentication|gh_token/.test(text)) return "gh not authenticated";
+  if (/no git remotes|none of the git remotes|no such remote|not a github/.test(text)) return "no remote";
+  if (text.includes("not a git repository")) return "not a git repository";
+  const first = r.stderr.trim().split("\n")[0];
+  return `${cmd} failed (${r.code ?? "error"})${first ? `: ${first}` : ""}`;
+}
+async function run(runner, cmd, args, cwd) {
+  let r;
+  try {
+    r = await runner(cmd, args, { cwd });
+  } catch (e) {
+    r = { ok: false, stdout: "", stderr: String(e), code: e.code ?? null };
+  }
+  return r.ok ? { ok: true, data: r.stdout } : { ok: false, unavailable: reasonFor(cmd, r) };
+}
+
+// packages/meta/src/data/git/index.ts
+var REC = "";
+var FLD = "";
+var END = "";
+var LOG_FORMAT = `--format=${REC}%H${FLD}%cI${FLD}%P${FLD}%s${FLD}%b${END}`;
+function parseCommits(out) {
+  const commits = [];
+  for (const rec of out.split(REC)) {
+    if (!rec.trim()) continue;
+    const end = rec.indexOf(END);
+    const head = end < 0 ? rec : rec.slice(0, end);
+    const [sha = "", date = "", parents = "", subject = "", body = ""] = head.split(FLD);
+    const files = (end < 0 ? "" : rec.slice(end + 1)).split("\n").map((l) => l.trim()).filter(Boolean);
+    commits.push({
+      sha,
+      date,
+      subject,
+      body: body.trim(),
+      parents: parents.split(" ").filter(Boolean),
+      files
+    });
+  }
+  return commits;
+}
+async function readCommits(opts = {}) {
+  const args = ["log", "--first-parent", "--name-only", LOG_FORMAT];
+  if (opts.since) args.push(`--since=${opts.since}`);
+  args.push(opts.branch ?? "main");
+  const r = await run(opts.runner ?? defaultRunner, "git", args, opts.repo ?? process.cwd());
+  return r.ok ? { ok: true, data: parseCommits(r.data) } : r;
+}
+function taskIdFor(branch, title) {
+  const id = /^[A-Z][A-Z0-9]*-\d+/;
+  const b = branch.match(/^task\/(.+)$/)?.[1];
+  const fromBranch = b?.match(id)?.[0];
+  if (fromBranch) return fromBranch;
+  return title.match(/\b[A-Z][A-Z0-9]*-\d+\b/)?.[0] ?? null;
+}
+function parsePrs(json) {
+  const raw = JSON.parse(json);
+  return raw.map((p) => ({
+    number: p.number,
+    title: p.title,
+    mergeCommit: p.mergeCommit?.oid ?? null,
+    mergedAt: p.mergedAt,
+    branch: p.headRefName,
+    files: (p.files ?? []).map((f) => f.path),
+    body: p.body ?? "",
+    labels: (p.labels ?? []).map((l) => l.name),
+    taskId: taskIdFor(p.headRefName, p.title)
+  }));
+}
+async function readMergedPrs(opts = {}) {
+  const args = [
+    "pr",
+    "list",
+    "--state",
+    "merged",
+    "--limit",
+    "500",
+    "--json",
+    "number,title,mergeCommit,mergedAt,headRefName,files,body,labels"
+  ];
+  if (opts.since) args.push("--search", `merged:>=${opts.since.slice(0, 10)}`);
+  const r = await run(opts.runner ?? defaultRunner, "gh", args, opts.repo ?? process.cwd());
+  if (!r.ok) return r;
+  try {
+    return { ok: true, data: parsePrs(r.data) };
+  } catch {
+    return { ok: false, unavailable: "gh returned unparseable output" };
+  }
+}
+function parseRuns(json) {
+  return JSON.parse(json).map((x) => ({
+    headSha: x.headSha,
+    conclusion: x.conclusion || null,
+    createdAt: x.createdAt,
+    workflow: x.workflowName
+  }));
+}
+async function readCiRuns(opts = {}) {
+  const args = [
+    "run",
+    "list",
+    "--branch",
+    opts.branch ?? "main",
+    "--limit",
+    "500",
+    "--json",
+    "headSha,conclusion,createdAt,workflowName"
+  ];
+  if (opts.since) args.push("--created", `>=${opts.since.slice(0, 10)}`);
+  const r = await run(opts.runner ?? defaultRunner, "gh", args, opts.repo ?? process.cwd());
+  if (!r.ok) return r;
+  try {
+    return { ok: true, data: parseRuns(r.data) };
+  } catch {
+    return { ok: false, unavailable: "gh returned unparseable output" };
+  }
+}
+
+// packages/meta/src/quality/signals.ts
+var DAY_MS = 864e5;
+var FIX_WORDING = /\b(fix(es|ed|ing)?|hotfix|regress(ion|ions|ed)?|bug ?fix)\b/i;
+var RED = /* @__PURE__ */ new Set(["failure", "timed_out", "startup_failure"]);
+var t = (d) => Date.parse(d);
+function prNumberOf(subject) {
+  const m = subject.match(/\(#(\d+)\)\s*$/) ?? subject.match(/^Merge pull request #(\d+)/);
+  return m ? Number(m[1]) : null;
+}
+var namesTask = (text, id) => new RegExp(`(?<![\\w-])${id}(?![\\w-])`).test(text);
+var sameSha = (a, b) => a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a));
+function buildRecords(input) {
+  const ghBySha = /* @__PURE__ */ new Map();
+  const ghByNumber = /* @__PURE__ */ new Map();
+  for (const p of input.prs ?? []) {
+    ghByNumber.set(p.number, p);
+    if (p.mergeCommit) ghBySha.set(p.mergeCommit, p);
+  }
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const c of input.commits) {
+    const number = prNumberOf(c.subject);
+    if (number === null || seen.has(number)) continue;
+    seen.add(number);
+    const gh = ghByNumber.get(number) ?? ghBySha.get(c.sha);
+    out.push({
+      number,
+      sha: c.sha,
+      date: c.date,
+      title: gh?.title ?? c.subject,
+      text: [c.subject, c.body, gh?.title, gh?.body].filter(Boolean).join("\n"),
+      files: gh?.files.length ? gh.files : c.files,
+      taskId: gh?.taskId ?? taskIdFor("", c.subject) ?? taskIdFor("", c.body)
+    });
+  }
+  return out.sort((a, b) => t(a.date) - t(b.date));
+}
+var shortSha = (s) => s.slice(0, 7);
+function revertEvidence(pr, later) {
+  const ev = [];
+  for (const c of later) {
+    const reverts = /^revert\b/i.test(c.subject) || /this reverts commit/i.test(c.body);
+    if (!reverts) continue;
+    const text = `${c.subject}
+${c.body}`;
+    const own = prNumberOf(c.subject);
+    const named = [...text.matchAll(/#(\d+)/g)].some((m) => Number(m[1]) === pr.number && Number(m[1]) !== own);
+    const bySha = [...c.body.matchAll(/reverts commit ([0-9a-f]{7,40})/gi)].some((m) => sameSha(m[1], pr.sha));
+    if (named || bySha) ev.push({ by: shortSha(c.sha), detail: c.subject });
+  }
+  return ev;
+}
+function fixEvidence(pr, later, laterPrs) {
+  const ev = [];
+  for (const c of later) {
+    const own = laterPrs.get(c.sha);
+    const text = own ? own.text : `${c.subject}
+${c.body}`;
+    if (!FIX_WORDING.test(text)) continue;
+    const ownNumber = own?.number ?? prNumberOf(c.subject);
+    const byNumber = [...text.matchAll(/#(\d+)/g)].some(
+      (m) => Number(m[1]) === pr.number && Number(m[1]) !== ownNumber
+    );
+    const byTask = pr.taskId !== null && namesTask(text, pr.taskId);
+    if (byNumber || byTask) ev.push({ by: own ? `#${own.number}` : shortSha(c.sha), detail: c.subject });
+  }
+  return ev;
+}
+function ciState(pr, runs, why) {
+  if (!runs) return { state: "skipped", reason: why ?? "CI runs unavailable" };
+  const mine = runs.filter((r) => sameSha(r.headSha, pr.sha) && t(r.createdAt) >= t(pr.date));
+  if (!mine.length) return { state: "skipped", reason: "no CI run found for the merge commit" };
+  const first = /* @__PURE__ */ new Map();
+  for (const r of [...mine].sort((a, b) => t(a.createdAt) - t(b.createdAt))) {
+    if (!first.has(r.workflow)) first.set(r.workflow, r);
+  }
+  const red = [...first.values()].filter((r) => r.conclusion !== null && RED.has(r.conclusion));
+  return red.length ? {
+    state: "flagged",
+    evidence: red.map((r) => ({ by: r.workflow, detail: `${r.conclusion} on ${shortSha(r.headSha)}` }))
+  } : { state: "clear" };
+}
+function computeFlags(input, opts) {
+  const records = buildRecords(input);
+  const bySha = new Map(records.map((r) => [r.sha, r]));
+  const commits = [...input.commits].sort((a, b) => t(a.date) - t(b.date));
+  const windowMs = opts.windowDays * DAY_MS;
+  return records.map((pr) => {
+    const when = t(pr.date);
+    const later = commits.filter((c) => t(c.date) > when && c.sha !== pr.sha);
+    const revert = revertEvidence(pr, later);
+    const fix = fixEvidence(pr, later, bySha);
+    let shared;
+    if (opts.now.getTime() - when < windowMs) {
+      shared = { state: "skipped", reason: `merged less than ${opts.windowDays} days ago` };
+    } else {
+      const mine = new Set(pr.files);
+      const ev = [];
+      for (const other of records) {
+        if (other.number === pr.number || t(other.date) <= when || t(other.date) - when > windowMs) continue;
+        const common2 = other.files.filter((f) => mine.has(f));
+        if (common2.length) ev.push({ by: `#${other.number}`, detail: common2.join(", ") });
+      }
+      shared = ev.length ? { state: "flagged", evidence: ev } : { state: "clear" };
+    }
+    return {
+      number: pr.number,
+      title: pr.title,
+      taskId: pr.taskId,
+      mergedAt: pr.date,
+      signals: {
+        revert: revert.length ? { state: "flagged", evidence: revert } : { state: "clear" },
+        "shared-files": shared,
+        "fix-wording": fix.length ? { state: "flagged", evidence: fix } : { state: "clear" },
+        "red-ci": ciState(pr, input.ciRuns, input.ciUnavailable)
+      }
+    };
+  });
+}
+
+// packages/meta/src/quality/report.ts
+async function readQuality(opts) {
+  const commits = await readCommits(opts);
+  if (!commits.ok) return commits;
+  const prs = await readMergedPrs(opts);
+  const ci = await readCiRuns(opts);
+  const input = {
+    commits: commits.data,
+    prs: prs.ok ? prs.data : null,
+    prsUnavailable: prs.ok ? void 0 : prs.unavailable,
+    ciRuns: ci.ok ? ci.data : null,
+    ciUnavailable: ci.ok ? void 0 : ci.unavailable
+  };
+  const notes = [];
+  if (!prs.ok) notes.push(`gh unavailable (${prs.unavailable}): PRs are read from git history only.`);
+  if (!ci.ok) notes.push(`CI runs unavailable: ${ci.unavailable}.`);
+  return { ok: true, flags: computeFlags(input, opts), notes };
+}
+
+// packages/meta/src/review/compute.ts
+var PROBLEM_SIGNALS = ["revert", "fix-wording", "red-ci"];
+var prNumber = (pr) => {
+  const m = pr?.match(/(\d+)\s*$/);
+  return m ? Number(m[1]) : null;
+};
+var taskId = (name) => name.match(/^[A-Z][A-Z0-9]*-\d+/)?.[0] ?? null;
+function computeReview(input) {
+  const decisive = /* @__PURE__ */ new Map();
+  let undecided = 0;
+  for (const e of input.events) {
+    if (e.type !== "reviewer_finished") continue;
+    const v = String(e.verdict ?? "");
+    if (v === "approved" || v === "changes_requested") {
+      const list = decisive.get(e.task) ?? [];
+      list.push(v);
+      decisive.set(e.task, list);
+    } else undecided++;
+  }
+  const byRound = /* @__PURE__ */ new Map();
+  const roundsToApproval = /* @__PURE__ */ new Map();
+  const approvedNames = [];
+  let firstRound = 0;
+  let sum = 0;
+  let decisiveReviews = 0;
+  for (const [name, verdicts] of decisive) {
+    verdicts.forEach((v, i) => {
+      const round = i + 1;
+      const r = byRound.get(round) ?? { round, reviews: 0, approved: 0, changesRequested: 0 };
+      r.reviews++;
+      if (v === "approved") r.approved++;
+      else r.changesRequested++;
+      byRound.set(round, r);
+      decisiveReviews++;
+    });
+    const at = verdicts.indexOf("approved");
+    if (at >= 0) {
+      approvedNames.push(name);
+      roundsToApproval.set(at + 1, (roundsToApproval.get(at + 1) ?? 0) + 1);
+      sum += at + 1;
+      if (at === 0) firstRound++;
+    }
+  }
+  const taskByName = new Map(input.tasks.map((t2) => [t2.name, t2]));
+  const humanEvent = new Set(
+    input.events.filter((e) => e.type === "sent_back" && e.reason === "human").map((e) => e.task)
+  );
+  const humanFix = approvedNames.filter((n) => taskByName.get(n)?.reworkReason === "human" || humanEvent.has(n));
+  let flagged = null;
+  let problems = null;
+  let noMergedPr = 0;
+  if (input.flags) {
+    flagged = [];
+    for (const n of approvedNames) {
+      const t2 = taskByName.get(n);
+      const num = prNumber(t2?.pr ?? null);
+      const id = taskId(n);
+      const f = input.flags.find(
+        (x) => num !== null && x.number === num || num === null && id !== null && x.taskId === id
+      );
+      if (!f) {
+        noMergedPr++;
+        continue;
+      }
+      if (PROBLEM_SIGNALS.some((s) => f.signals[s].state === "flagged")) flagged.push(n);
+    }
+    problems = approvedNames.filter((n) => humanFix.includes(n) || flagged.includes(n));
+  }
+  return {
+    decisiveReviews,
+    undecidedReviews: undecided,
+    rounds: [...byRound.values()].sort((a, b) => a.round - b.round),
+    tasksReviewed: decisive.size,
+    approvedTasks: approvedNames.length,
+    roundsToApproval,
+    meanRoundsToApproval: approvedNames.length ? Math.round(sum / approvedNames.length * 100) / 100 : null,
+    firstRoundApprovals: firstRound,
+    humanFix,
+    flagged,
+    problems,
+    noMergedPr
+  };
+}
+
+// packages/meta/src/review/report.ts
+var NO_FINDINGS = "no structured findings";
+var pct = (n, d) => Math.round(n / d * 1e3) / 10;
+var share = (name, n, d, why) => d === 0 ? unavailable(name, why, "%") : { name, value: pct(n, d), unit: "%" };
+function buildReport(s, flagsReason, eventsReason) {
+  const noApproval = "no approved review yet";
+  const flagsWhy = flagsReason ?? "git and gh data unavailable";
+  const dist = [...s.roundsToApproval.entries()].sort((a, b) => a[0] - b[0]);
+  const notes = [
+    "A round is the nth review of a task that ended in approved or changes_requested; failed or empty runs are left out.",
+    "Post-approval problems count a task that had a human fix (`rework_reason: human`, a human send-back) or whose merged PR is flagged by revert, fix wording or red CI (the quality report, SFM-0007). Those signals are heuristics with false positives."
+  ];
+  if (eventsReason) notes.push(`events.jsonl: ${eventsReason}.`);
+  if (s.undecidedReviews) notes.push(`${s.undecidedReviews} review run(s) without a verdict left out.`);
+  return {
+    title: "Review quality report",
+    notes,
+    sections: [
+      {
+        title: "Verdicts per round",
+        metrics: [
+          { name: "Reviews", value: s.decisiveReviews },
+          { name: "Tasks reviewed", value: s.tasksReviewed }
+        ],
+        tables: [
+          {
+            columns: ["round", "reviews", "approved", "changes_requested"],
+            rows: s.rounds.map((r) => [r.round, r.reviews, r.approved, r.changesRequested])
+          }
+        ]
+      },
+      {
+        title: "Rounds to approval",
+        metrics: [
+          s.meanRoundsToApproval === null ? unavailable("Mean rounds to approval", noApproval) : { name: "Mean rounds to approval", value: s.meanRoundsToApproval },
+          share("First-round approval share", s.firstRoundApprovals, s.tasksReviewed, "no task reviewed yet")
+        ],
+        tables: [{ title: "Distribution", columns: ["rounds", "tasks"], rows: dist.map(([r, n]) => [r, n]) }]
+      },
+      {
+        title: "Findings",
+        metrics: [
+          unavailable("Findings per round", NO_FINDINGS),
+          unavailable("Must-fix share per round", NO_FINDINGS, "%"),
+          unavailable("Severity per round", NO_FINDINGS)
+        ],
+        notes: ["Needs the structured review findings parser of task KGR-0007; not parsed here."]
+      },
+      {
+        title: "Approved, then a problem",
+        metrics: [
+          { name: "Approved tasks", value: s.approvedTasks },
+          share("Human fix after approval", s.humanFix.length, s.approvedTasks, noApproval),
+          s.flagged === null ? unavailable("Merged PR flagged (revert, fix wording, red CI)", flagsWhy, "%") : share("Merged PR flagged (revert, fix wording, red CI)", s.flagged.length, s.approvedTasks, noApproval),
+          s.problems === null ? unavailable("Post-approval problem rate", flagsWhy, "%") : share("Post-approval problem rate", s.problems.length, s.approvedTasks, noApproval)
+        ],
+        notes: s.flagged === null || s.noMergedPr === 0 ? [] : [`${s.noMergedPr} approved task(s) have no merged PR among the flags and count as no problem.`],
+        tables: s.problems?.length ? [{ title: "Tasks with a problem", columns: ["task"], rows: s.problems.map((n) => [n]) }] : []
+      }
+    ]
+  };
+}
+async function readReview(factory) {
+  const tasks = listTasks({ control: factory }).map((t2) => ({
+    name: t2.name,
+    pr: t2.fm.pr ? String(t2.fm.pr) : null,
+    reworkReason: t2.fm.rework_reason ? String(t2.fm.rework_reason) : null
+  }));
+  const ev = readEvents(factory);
+  const q = await readQuality({ windowDays: 14, now: /* @__PURE__ */ new Date() });
+  const input = {
+    tasks,
+    events: ev.events,
+    flags: q.ok ? q.flags : null,
+    flagsReason: q.ok ? void 0 : q.unavailable
+  };
+  const stats = computeReview(input);
+  return { stats, report: buildReport(stats, input.flagsReason, ev.reason) };
+}
+
+// packages/meta/src/commands/review.ts
+var summary = "Reports how well the reviewer works: verdicts and rounds, first-round approvals, problems after approval.";
+try {
+  const args = parseArgs(process.argv.slice(2), [], { bundleDir: path4.dirname(fileURLToPath(import.meta.url)) });
+  if (args.help) process.stdout.write(helpText("node review.mjs", summary, []));
+  else {
+    const { report } = await readReview(args.factory);
+    process.stdout.write(args.json ? renderJson(report) : renderMarkdown(report));
+  }
+} catch (e) {
+  if (!(e instanceof ArgError)) throw e;
+  process.stderr.write(`${e.message}
+`);
+  process.exit(2);
+}

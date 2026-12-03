@@ -41,12 +41,25 @@ The plugin gives you:
 
 Run the commands from inside a *factory folder* (a folder with `config.yml` and `projects/`), or set `$FACTORY_CONTROL`.
 
+## Quick start
+
+1. Install the plugin (above).
+2. Scaffold a factory folder: `/sf:factory:init <folder>`.
+3. Clone the repo to build into `.repos/` (`git clone <url> .repos/<name>`); `/sf:project:plan` and init can also clone it for you.
+4. Plan a project: `/sf:project:plan <concept>`, then answer the short interview.
+5. Review the draft and approve it: `/sf:project:approve <id>`. The planner writes the tasks.
+6. Start the dispatcher: `/sf:dispatcher:start`. Follow progress with `/sf:status`.
+
+Documentation: https://assisrafael.github.io/agentic-software-factory/
+
 ## Layout
 
 | Path | What it is |
 |---|---|
 | `packages/sf/` | The plugin: rules (`README.md`, `CLAUDE.md`), `config.example.yml`, the engine (TypeScript in `src/`, built and committed in `dist/`; dispatcher and its scout, builder, reviewer, resolver and planner agents), `commands/`, and the sidebar mod in `hooks/` and `types/`. |
 | `examples/factory/` | The sample factory: `config.yml`, `projects/`, `tasks/`, and `.dispatcher/` (runtime state, gitignored). Includes the `software-factory` project that builds this repo. |
+| `packages/core/` | `@software-factory/core`: the internal library (config, task files, repos, locations) bundled into the plugin's `dist/`; see its `README.md`. |
+| `packages/docs/` | The documentation site (VitePress), generated from these READMEs, the commands and the config template; see its `README.md`. |
 | `.repos/` | Repos the factory builds, gitignored. |
 | `.worktrees/` | One git worktree per task in progress, gitignored. |
 
@@ -68,3 +81,7 @@ The dispatcher finds the factory folder as `$FACTORY_CONTROL`, else the current 
 `merge.mode` in `config.yml` (`auto` or `manual`) can be overridden per project (`merge:` in `project.md`) and per task (`merge:` in the task file).
 
 Read `packages/sf/README.md` for the rules, file formats and commands.
+
+## License
+
+MIT, see `LICENSE`.

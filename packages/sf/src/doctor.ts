@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { planMigration } from '@software-factory/core';
+import { planMigration, readFormatVersion, FORMAT_VERSION } from '@software-factory/core';
 
 export type Level = 'ok' | 'warn' | 'fail';
 export interface Check {
@@ -29,7 +29,6 @@ export interface DoctorInput {
   control: string;
   workspace: string;
   dispatcher: DispatcherState;
-  cwd?: string;
 }
 
 interface Out {
@@ -40,7 +39,23 @@ interface Out {
 function sh(cmd: string, args: string[], cwd?: string): Out {
   const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout: 20000 });
   const missing = (r.error as { code?: string } | undefined)?.code === 'ENOENT';
-  return { status: r.status, out: `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim(), missing };
+  return {
+    status: r.status,
+    out: `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim(),
+    missing,
+  };
+}
+
+function onPath(cmd: string): boolean {
+  const dirs = cmd.includes('/') ? [''] : (process.env.PATH ?? '').split(path.delimiter);
+  return dirs.some((d) => {
+    try {
+      const f = d ? path.join(d, cmd) : cmd;
+      return fs.statSync(f).isFile() && (fs.accessSync(f, fs.constants.X_OK), true);
+    } catch {
+      return false;
+    }
+  });
 }
 
 // ">=a.b.c" only (what `engines` uses here); anything else is not checked.
@@ -69,14 +84,23 @@ export function checkGhAuth(out: Out): Check {
   const name = 'gh auth';
   if (out.missing) return { name, level: 'fail', message: 'gh is not installed' };
   if (out.status !== 0)
-    return { name, level: 'fail', message: 'not logged in (gh auth status failed); run `gh auth login`' };
+    return {
+      name,
+      level: 'fail',
+      message: 'not logged in (gh auth status failed); run `gh auth login`',
+    };
   const account = out.out.match(/account\s+(\S+)/)?.[1] ?? 'unknown account';
   const token = out.out.match(/Token:\s*(\S+)/)?.[1] ?? null;
   const scopes = (out.out.match(/Token scopes:\s*(.*)/)?.[1] ?? '').match(/[\w:.-]+/g) ?? [];
   const kind = tokenKind(token);
   const who = `${account}, ${kind} token`;
   const risky = scopes.filter((s) => s.startsWith('admin:') || s === 'delete_repo');
-  if (risky.length) return { name, level: 'warn', message: `${who} with scopes ${risky.join(', ')}; ${RECOMMEND}` };
+  if (risky.length)
+    return {
+      name,
+      level: 'warn',
+      message: `${who} with scopes ${risky.join(', ')}; ${RECOMMEND}`,
+    };
   if (kind === 'classic') return { name, level: 'warn', message: `${who}; ${RECOMMEND}` };
   return { name, level: 'ok', message: who };
 }
@@ -90,21 +114,22 @@ export function doctor(i: DoctorInput): Check[] {
   if (sat === false) add('node', 'fail', `v${i.nodeVersion} does not satisfy engines ${i.engines}`);
   else add('node', 'ok', `v${i.nodeVersion}${i.engines ? ` (engines ${i.engines})` : ''}`);
 
-  // tools
-  for (const [tool, args] of [
-    ['git', ['--version']],
-    ['pnpm', ['--version']],
-    [i.claudeCommand, ['--version']],
-  ] as const) {
-    const label = tool === i.claudeCommand ? `claude_command (${tool})` : tool;
-    const r = sh(tool, [...args]);
+  // tools: a tool that exists but fails `--version` is a failure too
+  const tool = (label: string, cmd: string, args: string[]) => {
+    const r = sh(cmd, args);
     if (r.missing) add(label, 'fail', 'not found on PATH');
+    else if (r.status !== 0) add(label, 'fail', `\`${cmd} ${args.join(' ')}\` exited ${r.status}`);
     else add(label, 'ok', r.out.split('\n')[0] || 'present');
-  }
-  const gh = sh('gh', ['--version']);
-  if (gh.missing) add('gh', 'fail', 'not found on PATH');
-  else add('gh', 'ok', gh.out.split('\n')[0] || 'present');
-  if (!gh.missing) checks.push(checkGhAuth(sh('gh', ['auth', 'status'])));
+    return r;
+  };
+  tool('git', 'git', ['--version']);
+  tool('pnpm', 'pnpm', ['--version']);
+  // claude_command is only looked up, not run: it may be any wrapper that does not understand --version
+  const claudeLabel = `claude_command (${i.claudeCommand})`;
+  if (onPath(i.claudeCommand)) add(claudeLabel, 'ok', 'found');
+  else add(claudeLabel, 'fail', 'not found on PATH');
+  const gh = tool('gh', 'gh', ['--version']);
+  if (!gh.missing && gh.status === 0) checks.push(checkGhAuth(sh('gh', ['auth', 'status'])));
 
   // git identity
   const name = sh('git', ['config', 'user.name']);
@@ -117,6 +142,11 @@ export function doctor(i: DoctorInput): Check[] {
 
   // factory format version
   try {
+    const found = readFormatVersion(i.control);
+    if (found > FORMAT_VERSION)
+      throw new Error(
+        `version ${found} is newer than this plugin supports (version ${FORMAT_VERSION}): update the plugin`,
+      );
     const plan = planMigration(i.control);
     if (plan.changes.length || plan.from !== plan.to)
       add(

@@ -4451,8 +4451,23 @@ import { spawnSync as spawnSync2 } from "node:child_process";
 function sh(cmd, args, cwd) {
   const r = spawnSync2(cmd, args, { cwd, encoding: "utf8", timeout: 2e4 });
   const missing = r.error?.code === "ENOENT";
-  return { status: r.status, out: `${r.stdout ?? ""}
-${r.stderr ?? ""}`.trim(), missing };
+  return {
+    status: r.status,
+    out: `${r.stdout ?? ""}
+${r.stderr ?? ""}`.trim(),
+    missing
+  };
+}
+function onPath(cmd) {
+  const dirs = cmd.includes("/") ? [""] : (process.env.PATH ?? "").split(path21.delimiter);
+  return dirs.some((d) => {
+    try {
+      const f = d ? path21.join(d, cmd) : cmd;
+      return fs29.statSync(f).isFile() && (fs29.accessSync(f, fs29.constants.X_OK), true);
+    } catch {
+      return false;
+    }
+  });
 }
 function satisfies(version, range) {
   const m = range.trim().match(/^>=\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?$/);
@@ -4476,14 +4491,23 @@ function checkGhAuth(out) {
   const name = "gh auth";
   if (out.missing) return { name, level: "fail", message: "gh is not installed" };
   if (out.status !== 0)
-    return { name, level: "fail", message: "not logged in (gh auth status failed); run `gh auth login`" };
+    return {
+      name,
+      level: "fail",
+      message: "not logged in (gh auth status failed); run `gh auth login`"
+    };
   const account = out.out.match(/account\s+(\S+)/)?.[1] ?? "unknown account";
   const token = out.out.match(/Token:\s*(\S+)/)?.[1] ?? null;
   const scopes = (out.out.match(/Token scopes:\s*(.*)/)?.[1] ?? "").match(/[\w:.-]+/g) ?? [];
   const kind = tokenKind(token);
   const who = `${account}, ${kind} token`;
   const risky = scopes.filter((s) => s.startsWith("admin:") || s === "delete_repo");
-  if (risky.length) return { name, level: "warn", message: `${who} with scopes ${risky.join(", ")}; ${RECOMMEND}` };
+  if (risky.length)
+    return {
+      name,
+      level: "warn",
+      message: `${who} with scopes ${risky.join(", ")}; ${RECOMMEND}`
+    };
   if (kind === "classic") return { name, level: "warn", message: `${who}; ${RECOMMEND}` };
   return { name, level: "ok", message: who };
 }
@@ -4493,20 +4517,20 @@ function doctor(i) {
   const sat = i.engines ? satisfies(i.nodeVersion, i.engines) : null;
   if (sat === false) add("node", "fail", `v${i.nodeVersion} does not satisfy engines ${i.engines}`);
   else add("node", "ok", `v${i.nodeVersion}${i.engines ? ` (engines ${i.engines})` : ""}`);
-  for (const [tool, args] of [
-    ["git", ["--version"]],
-    ["pnpm", ["--version"]],
-    [i.claudeCommand, ["--version"]]
-  ]) {
-    const label = tool === i.claudeCommand ? `claude_command (${tool})` : tool;
-    const r = sh(tool, [...args]);
+  const tool = (label, cmd, args) => {
+    const r = sh(cmd, args);
     if (r.missing) add(label, "fail", "not found on PATH");
+    else if (r.status !== 0) add(label, "fail", `\`${cmd} ${args.join(" ")}\` exited ${r.status}`);
     else add(label, "ok", r.out.split("\n")[0] || "present");
-  }
-  const gh3 = sh("gh", ["--version"]);
-  if (gh3.missing) add("gh", "fail", "not found on PATH");
-  else add("gh", "ok", gh3.out.split("\n")[0] || "present");
-  if (!gh3.missing) checks.push(checkGhAuth(sh("gh", ["auth", "status"])));
+    return r;
+  };
+  tool("git", "git", ["--version"]);
+  tool("pnpm", "pnpm", ["--version"]);
+  const claudeLabel = `claude_command (${i.claudeCommand})`;
+  if (onPath(i.claudeCommand)) add(claudeLabel, "ok", "found");
+  else add(claudeLabel, "fail", "not found on PATH");
+  const gh3 = tool("gh", "gh", ["--version"]);
+  if (!gh3.missing && gh3.status === 0) checks.push(checkGhAuth(sh("gh", ["auth", "status"])));
   const name = sh("git", ["config", "user.name"]);
   const email = sh("git", ["config", "user.email"]);
   const n = name.status === 0 ? name.out.trim() : "";
@@ -4515,6 +4539,11 @@ function doctor(i) {
     add("git identity", "fail", `${[!n && "user.name", !e && "user.email"].filter(Boolean).join(" and ")} not set`);
   else add("git identity", "ok", `${n} <${e}>`);
   try {
+    const found = readFormatVersion(i.control);
+    if (found > FORMAT_VERSION)
+      throw new Error(
+        `version ${found} is newer than this plugin supports (version ${FORMAT_VERSION}): update the plugin`
+      );
     const plan = planMigration(i.control);
     if (plan.changes.length || plan.from !== plan.to)
       add(

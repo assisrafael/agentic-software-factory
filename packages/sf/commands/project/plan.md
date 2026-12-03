@@ -11,7 +11,7 @@ Input (`$ARGUMENTS`): a concept (free text) or the id/name of an existing projec
 
 - `${CLAUDE_PLUGIN_ROOT}/README.md` (task format, "Projects", "Planning a project") and the control folder's `config.yml`.
 - `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs project list`, and the `project.md` of related projects, so ids, names and scope do not collide.
-- The target repo(s) the concept implies: structure, stack, conventions, tests, README. If the repo is unclear, ask in round 1.
+- The target repo(s) the concept implies (a GitHub URL not yet in `.repos/` is cloned by `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs repo clone <url>`: offer it to the user, and `project approve` clones any `repos:` URL still missing): structure, stack, conventions, tests, README. If the repo is unclear, ask in round 1.
 - For an existing project id: its `project.md`, its tasks (status, goals) and the repo state.
 
 ## 2. Expand the concept

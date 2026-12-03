@@ -24,9 +24,11 @@ import {
   ts,
   readRecord,
   isAlive,
+  WORKSPACE,
 } from './lib.ts';
 import type { Project, Task } from './lib.ts';
 import { endRun } from './agents/run.ts';
+import { cloneMissingRepos } from '@software-factory/core';
 
 const FINISHED = ['done', 'cancelled'];
 const ID_RE = /^[A-Z]{2,6}$/;
@@ -181,6 +183,13 @@ function closeProject(ref: string | undefined, status: string): string {
 }
 // Approve a plan: a draft project (or an active/paused one with `change: draft`) goes to the
 // dispatcher's planner, which writes the task files and leaves the project paused for review.
+// Planning step: clone the project's `repos:` URLs that are missing from .repos/ before the planner reads them.
+// Runs in the human's `project approve`, never in the dispatcher's pass.
+function cloneProjectRepos(p: Project): string {
+  const done = cloneMissingRepos(([] as unknown[]).concat(p.fm.repos ?? []), WORKSPACE).filter((r) => r.cloned);
+  return done.map((r) => `cloned ${r.ref} into ${r.path}\n`).join('');
+}
+
 export function approveProject(ref: string | undefined): string {
   const p = findProject(ref);
   const body = fs.readFileSync(p.file, 'utf8');
@@ -188,13 +197,15 @@ export function approveProject(ref: string | undefined): string {
     throw new Error(`${p.name} still has unchecked open questions; settle them (or tick them off) in project.md first`);
   if (p.status === 'draft') {
     if (!/^## Goal\n(?!What should be true)/m.test(body)) throw new Error(`${p.name} has no real "## Goal" yet`);
+    const cloned = cloneProjectRepos(p);
     setProjectStatus(p, 'planning');
-    return `${p.name} approved: the dispatcher's planner will write its tasks; the project ends paused so you can review them (project resume ${p.id}). Start the dispatcher if it is not running.`;
+    return `${cloned}${p.name} approved: the dispatcher's planner will write its tasks; the project ends paused so you can review them (project resume ${p.id}). Start the dispatcher if it is not running.`;
   }
   if (String(p.fm.change) === 'draft') {
+    const cloned = cloneProjectRepos(p);
     setFields(p.file, { change: 'planning' });
     fs.writeFileSync(p.file, `${fs.readFileSync(p.file, 'utf8').replace(/\s*$/, '\n')}- ${ts()} change approved\n`);
-    return `${p.name}: change approved; the planner will add tasks and the project is paused afterwards (project resume ${p.id}).`;
+    return `${cloned}${p.name}: change approved; the planner will add tasks and the project is paused afterwards (project resume ${p.id}).`;
   }
   throw new Error(
     `${p.name} is ${p.status}${p.status === 'planning' ? ' (already approved, waiting for the planner)' : ''}; only a draft project, or one with change: draft in project.md, can be approved`,

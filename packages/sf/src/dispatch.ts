@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   ROOT,
+  WORKSPACE,
   CONFIG_FILE,
   STATE,
   LOCK,
@@ -38,6 +39,7 @@ import { resolveNow } from './merge.ts';
 import { doneHumanTask } from './human.ts';
 import { overlapMode } from './overlap.ts';
 import { initFactory } from './init.ts';
+import { cloneRepo } from '@software-factory/core';
 
 // ---------------------------------------------------------------- lock + commands
 
@@ -152,8 +154,29 @@ async function main(): Promise<void> {
   }
   if (cmd === 'init') {
     try {
-      const done = initFactory(process.argv[3] || process.cwd(), ROOT);
+      const args = process.argv.slice(3);
+      const repos: string[] = [];
+      const rest: string[] = [];
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] === '--repo') {
+          if (!args[i + 1]) throw new Error('usage: dispatch.mjs init [folder] [--repo <github url>]...');
+          repos.push(args[++i]!);
+        } else rest.push(args[i]!);
+      }
+      const done = initFactory(rest[0] || process.cwd(), ROOT, process.env, repos);
       console.log(done.length ? done.join('\n') : 'nothing to do: the factory is already set up');
+    } catch (e) {
+      console.error(errMessage(e));
+      process.exit(2);
+    }
+    return;
+  }
+  if (cmd === 'repo') {
+    try {
+      if (process.argv[3] !== 'clone' || !process.argv[4])
+        throw new Error('usage: dispatch.mjs repo clone <github url | name>');
+      const r = cloneRepo(process.argv[4], WORKSPACE);
+      console.log(r.cloned ? `cloned ${r.ref} into ${r.path}` : `already there: ${r.path}`);
     } catch (e) {
       console.error(errMessage(e));
       process.exit(2);
@@ -223,7 +246,7 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd !== 'run' && cmd !== 'once') {
-    console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|init|cancel|task|project]');
+    console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|init|repo|cancel|task|project]');
     process.exit(2);
   }
   acquireLock();

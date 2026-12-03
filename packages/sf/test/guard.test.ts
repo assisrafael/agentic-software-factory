@@ -123,9 +123,14 @@ test('review with an unreviewed tip: held; approved tip: ready and label gone', 
 test('a failed gh call is logged in the task and does not block it', () => {
   setup('status: blocked', false, []);
   fs.writeFileSync(path.join(state, 'fail'), '');
-  fs.writeFileSync(path.join(state, 'fail'), '');
+  run();
   run();
   const t = listTasks().find((x) => x.name === 'P-0001-t')!;
   assert.equal(t.fm.status, 'blocked');
   assert.match(fs.readFileSync(file, 'utf8'), /do-not-merge guard: could not convert to draft: gh broke/);
+  assert.equal(
+    fs.readFileSync(file, 'utf8').split('do-not-merge guard:').length - 1,
+    2,
+    'each error logged once over two passes',
+  );
 });

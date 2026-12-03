@@ -2616,8 +2616,15 @@ function guardPr(t, cfg, repo, tip, v, act) {
   const labelOk = !label || !!v.labels?.some((l) => l.name === label) === !approved;
   if (draftOk && labelOk) return;
   if (act.dry) return;
-  for (const e of setHoldState(repo, String(t.fm.pr), label, !approved, v))
-    appendLog2(t.file, `PR ${t.fm.pr} do-not-merge guard: ${e}`);
+  const tail2 = [];
+  for (const l of fs20.readFileSync(t.file, "utf8").trimEnd().split("\n").reverse()) {
+    if (!l.includes(" do-not-merge guard: ")) break;
+    tail2.push(l);
+  }
+  for (const e of setHoldState(repo, String(t.fm.pr), label, !approved, v)) {
+    const msg = `PR ${t.fm.pr} do-not-merge guard: ${e}`;
+    if (!tail2.some((l) => l.endsWith(` ${msg}`))) appendLog2(t.file, msg);
+  }
 }
 function guardIdle(cfg, say, act) {
   for (const t of listTasks2()) {

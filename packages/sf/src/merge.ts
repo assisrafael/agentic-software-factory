@@ -398,8 +398,16 @@ function guardPr(t: Task, cfg: Config, repo: string, tip: string, v: PrView, act
   const labelOk = !label || !!v.labels?.some((l) => l.name === label) === !approved;
   if (draftOk && labelOk) return;
   if (act.dry) return;
-  for (const e of setHoldState(repo, String(t.fm.pr), label, !approved, v))
-    appendLog(t.file, `PR ${t.fm.pr} do-not-merge guard: ${e}`);
+  // A persistent failure is logged once: skip a line already in the trailing run of guard lines in the Log.
+  const tail: string[] = [];
+  for (const l of fs.readFileSync(t.file, 'utf8').trimEnd().split('\n').reverse()) {
+    if (!l.includes(' do-not-merge guard: ')) break;
+    tail.push(l);
+  }
+  for (const e of setHoldState(repo, String(t.fm.pr), label, !approved, v)) {
+    const msg = `PR ${t.fm.pr} do-not-merge guard: ${e}`;
+    if (!tail.some((l) => l.endsWith(` ${msg}`))) appendLog(t.file, msg);
+  }
 }
 
 // The guard for tasks the signals loop does not read: `todo` (rework) and `blocked` tasks with a PR.

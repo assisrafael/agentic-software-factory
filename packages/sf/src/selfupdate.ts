@@ -89,7 +89,11 @@ export function createUpdater(deps: Deps): Updater {
         }
       }
       deps.log('self-update: no agent running; restarting onto the new code');
-      deps.markRestart({ from: start, to: now });
+      try {
+        deps.markRestart({ from: start, to: now });
+      } catch (e) {
+        deps.log(`self-update: cannot write restart.json: ${e instanceof Error ? e.message : e}`);
+      }
       restarted = true;
       deps.restart();
       return { hold: true };
@@ -146,7 +150,9 @@ export interface RestartMark {
 export function writeRestartMark(file: string, info: { from: Snapshot; to: Snapshot }, now = new Date()): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const mark: RestartMark = { ...info, at: now.toISOString() };
-  fs.writeFileSync(file, JSON.stringify(mark));
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(mark));
+  fs.renameSync(tmp, file);
 }
 
 export function readRestartMark(file: string): RestartMark | null {
@@ -181,7 +187,7 @@ export function restartFailure(file: string, logFile: string, live: boolean, now
   const at = Date.parse(m.at);
   if (Number.isFinite(at) && now - at < RESTART_STALE_MS) return null;
   const ver = m.from.version === m.to.version ? m.to.version : `${m.from.version} -> ${m.to.version}`;
-  const tail = logTail(logFile);
+  const tail = logTail(logFile).map((l) => l.replace(/[\x00-\x1f\x7f]/g, ''));
   return [
     `self-update restart failed (${ver}): no dispatcher running after the restart; fix the code, then /sf:dispatcher:start`,
     ...tail,

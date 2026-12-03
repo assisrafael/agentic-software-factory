@@ -439,7 +439,7 @@ function restartFailure(file, logFile, live, now = Date.now()) {
   const at = Date.parse(m.at);
   if (Number.isFinite(at) && now - at < RESTART_STALE_MS) return null;
   const ver = m.from.version === m.to.version ? m.to.version : `${m.from.version} -> ${m.to.version}`;
-  const tail = logTail(logFile);
+  const tail = logTail(logFile).map((l) => l.replace(/[\x00-\x1f\x7f]/g, ""));
   return [
     `self-update restart failed (${ver}): no dispatcher running after the restart; fix the code, then /sf:dispatcher:start`,
     ...tail

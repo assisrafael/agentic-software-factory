@@ -125,7 +125,7 @@ test('clean sync with a file changed on both sides (rereview: overlap) goes back
   assert.notEqual(sh(w.repo, 'rev-parse', w.branch), w.tip, 'the base was merged into the branch');
   assert.equal(sh(w.repo, 'rev-parse', 'main'), mainBefore, 'base untouched');
   assert.ok(
-    out.some((m) => m.includes('f.txt changed on both sides -> needs a new review')),
+    out.some((m) => m.includes('needs a new review (f.txt changed on both sides)')),
     out.join('\n'),
   );
 });

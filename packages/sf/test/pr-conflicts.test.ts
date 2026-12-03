@@ -269,6 +269,10 @@ test('green CI and an approved tip merge', () => {
   rollup(check('SUCCESS'));
   sh(w.repo, 'merge', '-q', 'origin/main');
   run(cfg({ mode: 'auto' }));
+  // the base was behind: the synced tip is pushed and the merge waits for CI on it
+  assert.ok(!ghCalls().includes('pr merge'));
+  process.env.FAKE_HEAD = sh(w.repo, 'rev-parse', w.branch);
+  run(cfg({ mode: 'auto' }));
   assert.equal(task(w.name).fm.ci_state, 'green');
   assert.match(ghCalls(), /pr merge/);
 });
@@ -281,6 +285,8 @@ test('an approved PR lands while the main checkout is dirty and on another branc
   sh(w.repo, 'merge', '-q', 'origin/main');
   sh(w.repo, 'checkout', '-q', '-b', 'other');
   fs.writeFileSync(path.join(w.repo, 'g.txt'), 'dirty\n');
+  run(cfg({ mode: 'auto' }));
+  process.env.FAKE_HEAD = sh(w.repo, 'rev-parse', w.branch);
   const said = run(cfg({ mode: 'auto' }));
   assert.match(ghCalls(), /pr merge/);
   assert.equal(task(w.name).fm.status, 'done');
@@ -341,4 +347,69 @@ test('the CI round limit blocks the task', () => {
   const t = task(w.name);
   assert.equal(t.fm.status, 'blocked');
   assert.match(fs.readFileSync(w.file, 'utf8'), /ci\.max_rounds = 3/);
+});
+
+// RVW-0019: a synced tip must reach GitHub before it is re-reviewed
+const green = () => rollup(check('SUCCESS'));
+const tipOnOrigin = (w: { repo: string; branch: string }) => sh(w.repo, 'rev-parse', `origin/${w.branch}`);
+
+test('overlap sync: the new tip is pushed, re-reviewed, then merges once CI on that tip is green', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  // task and base both change f.txt (different lines, so the merge is clean but the file overlaps)
+  const w = world({ conflict: false });
+  fs.writeFileSync(path.join(w.wt, 'f.txt'), 'one\ntask\n');
+  sh(w.wt, 'commit', '-qam', 'task edits f');
+  sh(w.wt, 'push', '-q', 'origin', w.branch);
+  const oldTip = sh(w.repo, 'rev-parse', w.branch);
+  fs.writeFileSync(path.join(w.repo, 'f.txt'), 'base\none\n');
+  sh(w.repo, 'commit', '-qam', 'base edits f');
+  sh(w.repo, 'push', '-q', 'origin', 'main');
+  process.env.FAKE_HEAD = oldTip;
+  fs.writeFileSync(w.file, fs.readFileSync(w.file, 'utf8').replace(/reviewed_sha: \w+/, `reviewed_sha: ${oldTip}`));
+  green();
+  run(cfg({ mode: 'auto' }));
+  const synced = sh(w.repo, 'rev-parse', w.branch);
+  assert.notEqual(synced, oldTip);
+  assert.equal(tipOnOrigin(w), synced, 'the synced tip is on the remote');
+  assert.equal(task(w.name).fm.reviewed_sha, oldTip, 'needs a new review');
+  // the reviewer approves the new tip; GitHub now reports it as the head
+  fs.writeFileSync(w.file, fs.readFileSync(w.file, 'utf8').replace(/reviewed_sha: \w+/, `reviewed_sha: ${synced}`));
+  process.env.FAKE_HEAD = synced;
+  run(cfg({ mode: 'auto' }));
+  assert.equal(task(w.name).fm.status, 'done');
+  assert.match(ghCalls(), /pr merge/);
+});
+
+test('a stuck task (local tip ahead of the PR head, approved) is pushed by the pass', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  sh(w.repo, 'merge', '-q', 'origin/main'); // base is merged in already
+  sh(w.wt, 'merge', '-q', '--no-edit', 'main');
+  sh(w.wt, 'push', '-q', 'origin', w.branch); // remote has w.tip's descendant? start from the old tip instead
+  sh(w.repo, 'push', '-q', '-f', 'origin', `${w.tip}:refs/heads/${w.branch}`);
+  const tip = sh(w.repo, 'rev-parse', w.branch);
+  fs.writeFileSync(w.file, fs.readFileSync(w.file, 'utf8').replace(/reviewed_sha: \w+/, `reviewed_sha: ${tip}`));
+  process.env.FAKE_HEAD = w.tip; // GitHub still has the old tip
+  rollup(check(null, 'IN_PROGRESS'));
+  const said = run(cfg({ mode: 'auto' }));
+  assert.equal(tipOnOrigin(w), tip);
+  assert.ok(said.some((m) => m.includes('not for the current tip yet')));
+  assert.ok(!ghCalls().includes('pr merge'));
+  assert.match(fs.readFileSync(w.file, 'utf8'), /pushed task\/.*: GitHub had/);
+});
+
+test('a failing push is logged once and is not a merge attempt', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  green();
+  sh(w.repo, 'remote', 'set-url', 'origin', path.join(root, 'nowhere'));
+  for (let i = 0; i < 3; i++) run(cfg({ mode: 'auto' }));
+  const text = fs.readFileSync(w.file, 'utf8');
+  assert.equal(text.match(/could not push/g)?.length, 1, text);
+  assert.equal(task(w.name).fm.status, 'review');
+  assert.ok(!task(w.name).fm.merge_attempts);
+  assert.ok(!ghCalls().includes('pr merge'));
 });

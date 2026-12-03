@@ -2765,6 +2765,70 @@ function recordPrState(task, state, sha) {
   } catch {
   }
 }
+function logOnce(t, msg) {
+  const text = fs21.readFileSync(t.file, "utf8");
+  if (!text.split("\n").some((l) => l.endsWith(` ${msg}`))) appendLog2(t.file, msg);
+}
+function pushTip(t, worktree, branch) {
+  try {
+    git(worktree, "push", "origin", branch);
+    return "";
+  } catch (e) {
+    const err = (errStderr2(e) || errMessage3(e)).trim().split("\n")[0];
+    logOnce(t, `could not push ${branch} to PR ${t.fm.pr}: ${err}; will retry`);
+    return err || "push failed";
+  }
+}
+function syncBranch(t, cfg, target, why, say, budget) {
+  const { branch, pr } = t.fm;
+  const repo = repoOf(t);
+  const worktree = worktreeOf(t, cfg);
+  const mb = git(repo, "merge-base", target, branch);
+  const onBranch = new Set(names(git(repo, "diff", "--name-only", mb, branch)));
+  const overlap = names(git(repo, "diff", "--name-only", mb, target)).filter((f) => onBranch.has(f));
+  try {
+    git(worktree, "merge", "--no-edit", target);
+  } catch {
+    const files = names(git(worktree, "diff", "--name-only", "--diff-filter=U"));
+    if (!files.length) {
+      try {
+        git(worktree, "merge", "--abort");
+      } catch {
+      }
+      throw new Error(`merging ${target} failed without conflicts`);
+    }
+    resolveConflict(t, cfg, files, say, budget);
+    return { result: "conflict", pushed: false };
+  }
+  const tip = git(repo, "rev-parse", branch);
+  const carry = cfg.merge.rereview === "never" || cfg.merge.rereview === "overlap" && overlap.length === 0;
+  event("synced", t.name, { overlap: overlap.length, carried: carry, ...pr ? { pr: true } : {} });
+  let pushed = false;
+  let pushNote = "";
+  if (pr) {
+    pushed = !pushTip(t, worktree, branch);
+    pushNote = pushed ? ` and pushed ${branch} to PR ${pr}` : ` (the push to PR ${pr} failed; it is retried)`;
+  }
+  if (carry) {
+    setFields2(t.file, { reviewed_sha: tip, updated: ts() });
+    appendLog2(
+      t.file,
+      `merged ${target} cleanly${pushNote}; no file changed on both sides, so the approval carries over`
+    );
+    say(`${t.name}: ${why}, fixed by a clean merge${pushed ? ", pushed" : ""}; approval carried over`);
+    return { result: "carried", pushed };
+  }
+  const detail = overlap.length ? `${overlap.join(", ")} changed on both sides` : "re-review is required by merge.rereview";
+  let labelNote = "";
+  if (pr) {
+    const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+    if (err) labelNote = ` (could not remove the ${cfg.merge.pr_label} label: ${err})`;
+  }
+  setFields2(t.file, { updated: ts() });
+  appendLog2(t.file, `merged ${target} cleanly${pushNote}; ${detail}, so the new tip gets a new review${labelNote}`);
+  say(`${t.name}: ${why}, fixed by a clean merge${pushed ? ", pushed" : ""} -> needs a new review (${detail})`);
+  return { result: "rereview", pushed };
+}
 function syncPr(t, cfg, why, say, budget) {
   const { branch, pr } = t.fm;
   const repo = repoOf(t);
@@ -2781,43 +2845,7 @@ function syncPr(t, cfg, why, say, budget) {
     }
     const target = gitOk(worktree, "rev-parse", "--verify", `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
     appendLog2(t.file, `PR ${pr} is ${why} (GitHub says so); merging ${target} into the branch`);
-    const mb = git(repo, "merge-base", target, branch);
-    const onBranch = new Set(names(git(repo, "diff", "--name-only", mb, branch)));
-    const overlap = names(git(repo, "diff", "--name-only", mb, target)).filter((f) => onBranch.has(f));
-    try {
-      git(worktree, "merge", "--no-edit", target);
-    } catch {
-      const files = names(git(worktree, "diff", "--name-only", "--diff-filter=U"));
-      if (!files.length) {
-        try {
-          git(worktree, "merge", "--abort");
-        } catch {
-        }
-        throw new Error(`merging ${target} failed without conflicts`);
-      }
-      resolveConflict(t, cfg, files, say, budget);
-      return;
-    }
-    const tip = git(repo, "rev-parse", branch);
-    git(worktree, "push", "origin", branch);
-    const carry = cfg.merge.rereview === "never" || cfg.merge.rereview === "overlap" && overlap.length === 0;
-    event("synced", t.name, { overlap: overlap.length, carried: carry, pr: true });
-    if (carry) {
-      setFields2(t.file, { reviewed_sha: tip, updated: ts() });
-      appendLog2(
-        t.file,
-        `merged ${target} cleanly and pushed ${branch} to PR ${pr}; no file changed on both sides, so the approval carries over`
-      );
-      say(`${t.name}: PR ${pr} ${why}, fixed by a clean merge, pushed; approval carried over`);
-    } else {
-      const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-      setFields2(t.file, { updated: ts() });
-      appendLog2(
-        t.file,
-        `merged ${target} cleanly and pushed ${branch} to PR ${pr}; ${overlap.length ? `${overlap.join(", ")} changed on both sides` : "re-review is required by merge.rereview"}, so the new tip gets a new review${err ? ` (could not remove the ${cfg.merge.pr_label} label: ${err})` : ""}`
-      );
-      say(`${t.name}: PR ${pr} ${why}, fixed by a clean merge, pushed -> needs a new review`);
-    }
+    syncBranch(t, cfg, target, `PR ${pr} ${why}`, say, budget);
   } catch (e) {
     say(`${t.name}: PR pass failed: ${String(errMessage3(e)).split("\n")[0]}`);
     appendLog2(t.file, `PR pass failed: ${String(errMessage3(e)).split("\n")[0]}`);
@@ -2871,6 +2899,11 @@ function sendBackRed(t, cfg, ci, tip, say) {
     `CI is red on PR ${pr} (${names2}); sent back for CI round ${round + 1} of ${cfg.ci.max_rounds}, no review`
   );
 }
+function pushUnseenTip(t, repo, branch, tip, v) {
+  if (!v.headRefOid || !gitOk(repo, "merge-base", "--is-ancestor", v.headRefOid, tip)) return;
+  if (pushTip(t, repo, branch)) return;
+  appendLog2(t.file, `pushed ${branch}: GitHub had ${v.headRefOid.slice(0, 7)}, the approved tip is ${tip.slice(0, 7)}`);
+}
 function prSignals(cfg, say, act, budget) {
   const handled = /* @__PURE__ */ new Set();
   for (const t of listTasks2()) {
@@ -2921,6 +2954,8 @@ function prSignals(cfg, say, act, budget) {
     mark(ci.state);
     if (ci.state === "pending") {
       handled.add(t.name);
+      if (approved && v.headRefOid !== tip && !act.dry && !cfg.dispatcher.paused)
+        pushUnseenTip(t, repo, branch, tip, v);
       say(`${t.name}: CI on PR ${pr} is ${v.headRefOid === tip ? "pending" : "not for the current tip yet"}; waiting`);
       continue;
     }
@@ -2973,7 +3008,7 @@ function mergeApproved(cfg, say, act, budget) {
     if (String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode) !== "auto") continue;
     if (t.fm.review_verdict !== "approved") continue;
     if (!fs21.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
-    let tip = git(repo, "rev-parse", branch);
+    const tip = git(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha !== tip) continue;
     if (live2("reviewers", t.name) || live2("builders", t.name) || live2("resolvers", t.name)) continue;
     const base = baseBranch(repo, cfg);
@@ -3013,30 +3048,9 @@ function mergeApproved(cfg, say, act, budget) {
     if (act.dry) continue;
     try {
       if (needsSync) {
-        const mb = git(repo, "merge-base", base, branch);
-        const onBranch = new Set(names(git(repo, "diff", "--name-only", mb, branch)));
-        const overlap = names(git(repo, "diff", "--name-only", mb, base)).filter((f) => onBranch.has(f));
-        try {
-          git(worktree, "merge", "--no-edit", base);
-        } catch {
-          resolveConflict(t, cfg, names(git(worktree, "diff", "--name-only", "--diff-filter=U")), say, budget);
-          continue;
-        }
-        tip = git(repo, "rev-parse", branch);
-        const carry = cfg.merge.rereview === "never" || cfg.merge.rereview === "overlap" && overlap.length === 0;
-        event("synced", t.name, { overlap: overlap.length, carried: carry });
-        if (!carry) {
-          say(
-            `${t.name}: synced with ${base}; ${overlap.length ? overlap.join(", ") + " changed on both sides" : "policy says always"} -> needs a new review`
-          );
-          appendLog2(
-            t.file,
-            `synced with ${base}; ${overlap.length ? `${overlap.join(", ")} changed on both sides` : "re-review is required by merge.rereview"}, so the new tip gets a new review`
-          );
-          continue;
-        }
-        setFields2(t.file, { reviewed_sha: tip, updated: ts() });
-        appendLog2(t.file, `synced with ${base} cleanly; no file changed on both sides, so the approval carries over`);
+        const r = syncBranch(t, cfg, base, `synced with ${base}`, say, budget);
+        if (r.result === "conflict" || r.result === "rereview") continue;
+        if (t.fm.pr) continue;
       }
       const before = git(repo, "rev-parse", base);
       try {

@@ -1,0 +1,42 @@
+[
+  {
+    "number": 14,
+    "title": "Fix the parser crash from #12",
+    "mergeCommit": { "oid": "ddd4444" },
+    "mergedAt": "2026-12-03T12:00:00Z",
+    "headRefName": "fix-parser",
+    "files": [{ "path": "src/a.ts" }, { "path": "test/a.test.ts" }],
+    "body": "Follow-up to #12.",
+    "labels": []
+  },
+  {
+    "number": 13,
+    "title": "Revert \"Add parser\"",
+    "mergeCommit": { "oid": "ccc3333" },
+    "mergedAt": "2026-12-02T12:00:00Z",
+    "headRefName": "revert-12",
+    "files": [{ "path": "src/a.ts" }],
+    "body": "",
+    "labels": [{ "name": "revert" }]
+  },
+  {
+    "number": 12,
+    "title": "Add parser",
+    "mergeCommit": { "oid": "bbb2222" },
+    "mergedAt": "2026-12-01T12:00:00Z",
+    "headRefName": "task/SFM-0003-parser",
+    "files": [{ "path": "src/a.ts" }, { "path": "src/b.ts" }],
+    "body": "Body of twelve.",
+    "labels": [{ "name": "approved" }]
+  },
+  {
+    "number": 11,
+    "title": "SFM-0001: scaffold",
+    "mergeCommit": null,
+    "mergedAt": "2026-11-30T12:00:00Z",
+    "headRefName": "scaffold",
+    "files": [],
+    "body": "",
+    "labels": []
+  }
+]

@@ -2,7 +2,7 @@
 # Folds the dist rebuilt by `pre-merge-commit` into the merge commit (see there).
 # `git commit --amend` refuses while the merge state still exists, so replace HEAD with plumbing.
 cd "$(git rev-parse --show-toplevel)" || exit 1
-git diff --cached --quiet -- packages/sf/dist packages/meta/dist && exit 0
+git diff --cached --quiet -- packages/sf/dist packages/meta/dist 2>/dev/null && exit 0
 # only when dist is the only staged change
 [ -z "$(git diff --cached --name-only | grep -Ev "^packages/(sf|meta)/dist/")" ] || exit 0
 parents=$(git rev-list --parents -n 1 HEAD | cut -d' ' -f2- | sed 's/[0-9a-f]\{40,\}/-p &/g')

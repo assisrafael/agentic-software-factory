@@ -27,6 +27,10 @@ This repo must stay portable: everything an agent needs to work here lives in it
 
 `pnpm install` points `core.hooksPath` at the tracked `.githooks/` (worktrees share it). A commit or a merge that touches a build input (`packages/*/src/**`, `packages/sf/build.mjs`, `package.json`, `pnpm-lock.yaml`, `packages/sf/dist/**`) runs `pnpm build` and adds `packages/sf/dist` to it, so `dist/` is never stale; other commits exit at once. A failing build aborts the commit or merge, and a missing `node_modules` triggers `pnpm install --frozen-lockfile` first. For a clean merge, `pre-merge-commit` rebuilds and `post-merge` folds the result into the merge commit. `git commit --no-verify` skips them; CI `build:check` and the required `checks` status remain the backstop.
 
+## CI security checks
+
+`.github/workflows/security.yml` has one `security` job with three named steps: gitleaks secret scan over the PR's commits, `pnpm audit --prod --audit-level high`, and GitHub's dependency review (pull requests only; needs the dependency graph enabled). Every action is pinned to a commit SHA. The job is not a required check yet: add `security` to the ruleset's required status checks to enforce it (see docs/GUARDRAILS.md gaps 7 and 8).
+
 ## Factory conventions
 
 - The rules, task format and commands are in `packages/sf/README.md` and `packages/sf/CLAUDE.md`.

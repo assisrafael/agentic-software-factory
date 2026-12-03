@@ -185,6 +185,7 @@ var METRICS_MD = path3.join(STATE, "metrics.md");
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
 var listTasks2 = () => listTasks(ctx);
+var SNAPSHOTS = path3.join(STATE, "snapshots");
 
 // packages/sf/src/human.ts
 import path4 from "node:path";

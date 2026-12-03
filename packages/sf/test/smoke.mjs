@@ -70,7 +70,7 @@ try {
     `---\nstatus: todo\nrepo: ${target}\ndepends_on: []\ntouches: []\nupdated: 2026-01-01 00:00\n---\n\n# Smoke\n\n## Goal\nAdd a file.\n\n## Log\n\n`,
   );
 
-  // the fake agent: commits a file in its cwd (the worktree) and sets the task to review
+  // the fake agent: commits a file in its cwd (the worktree) and reports through sf-builder
   const fake = path.join(ws, 'fake-claude.mjs');
   fs.writeFileSync(
     fake,
@@ -83,8 +83,7 @@ process.stdin.on('end', () => {
   fs.writeFileSync('smoke.txt', 'built by the fake agent\\n');
   execFileSync('git', ['add', 'smoke.txt']);
   execFileSync('git', ['commit', '-q', '-m', 'fake agent work']);
-  const f = ${JSON.stringify(task)};
-  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/^status: .*$/m, 'status: review'));
+  execFileSync('sf-builder', ['result', '--summary', 'fake agent done']); // on PATH, bound by FACTORY_*
   fs.writeFileSync(${JSON.stringify(path.join(ws, 'fake-ran'))}, process.argv.slice(2).join(' '));
   console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }));
 });
@@ -108,6 +107,7 @@ process.stdin.on('end', () => {
   const seen = new Set([status()]);
   for (let i = 0; i < 100 && status() !== 'review'; i++) {
     await sleep(200);
+    run('once'); // the next pass applies what the agent reported through its journal
     seen.add(status());
   }
   check(seen.has('doing') || status() === 'review', 'task left todo for doing');

@@ -311,6 +311,7 @@ var loadConfig2 = () => loadConfig(CONFIG_FILE);
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
 var listTasks2 = () => listTasks(ctx);
+var SNAPSHOTS = path4.join(STATE, "snapshots");
 var procStart = (pid, procRoot = "/proc") => {
   try {
     const stat = fs5.readFileSync(`${procRoot}/${pid}/stat`, "utf8");

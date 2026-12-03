@@ -47,7 +47,7 @@ test('workerPrompt: repo, rework, resume and no-repo variants', () => {
   assert.doesNotMatch(p, /rework round|resuming/);
   assert.match(workerPrompt(task({ ...base, rework_round: 2 }), c, '/wt'), /rework round 2/);
   assert.match(workerPrompt({ ...task(base), resuming: true } as Task, c, '/wt'), /paused and is resuming/);
-  assert.match(workerPrompt(task({}), c, null), /no repo.*status: done/);
+  assert.match(workerPrompt(task({}), c, null), /no repo.*the task is then done/);
 });
 
 test('reviewOutcome: verdict handling', () => {

@@ -34,7 +34,7 @@ var ENVELOPE = ["type", "ts", "run", "role"];
 var ROLE_VERBS = {
   builder: ["log", "assumption", "result", "blocked"],
   reviewer: ["log", "finding", "verdict"],
-  resolver: ["log", "assumption"],
+  resolver: ["log", "blocked"],
   planner: ["log", "assumption"]
 };
 function validateEntry(e) {

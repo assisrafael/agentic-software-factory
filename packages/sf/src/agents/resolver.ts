@@ -80,8 +80,8 @@ export function resolverPrompt(
     'Rules:',
     `- Allowed: read and edit files in ${worktree}, run read-only git commands, \`git add\`, \`git commit\`, and the repository's own test, typecheck and lint commands.`,
     `- Not allowed: \`git push\`, \`git rebase\`, \`git reset --hard\`, \`git checkout\` or \`git switch\` to another branch, merging any other branch, editing files outside ${worktree} except the task file, or touching the main checkout of ${repoOf(task)}.`,
-    '- In the task file you may only append one line to the `## Log` section describing how you resolved the conflicts (which files, which choices). Do not change the frontmatter.',
-    `- If you cannot resolve a conflict with confidence (for example the two sides contradict each other), run \`git merge --abort\`, append a Log line that explains the contradiction, and stop. A human will decide.`,
+    '- The task file is not yours to edit (a direct edit is reverted). Report with `sf-resolver` (on your PATH, bound to this task): one `sf-resolver log "<how you resolved the conflicts: which files, which choices>"` when done.',
+    `- If you cannot resolve a conflict with confidence (for example the two sides contradict each other), run \`git merge --abort\`, run \`sf-resolver blocked --reason "<the contradiction>"\`, and stop. A human will decide.`,
     '- Do not use the asf plugin. Do not write memories.',
   ].join('\n');
 }

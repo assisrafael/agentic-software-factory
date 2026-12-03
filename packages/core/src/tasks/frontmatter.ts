@@ -46,16 +46,16 @@ export function ts(d: Date = new Date()): string {
 export function appendLogText(text: string, msg: string): string {
   const line = `- ${ts()} ${msg}`;
   const idx = text.indexOf('\n## Log');
-  if (idx === -1) return `${text.replace(/\s+$/, '')}\n\n## Log\n\n${line}\n`;
+  if (idx === -1) return `${text.trimEnd()}\n\n## Log\n\n${line}\n`;
   const next = text.indexOf('\n## ', idx + 1);
   const end = next === -1 ? text.length : next;
-  const section = text.slice(idx, end).replace(/\s+$/, '');
+  const section = text.slice(idx, end).trimEnd();
   return `${text.slice(0, idx)}${section}\n${line}\n${text.slice(end)}`;
 }
 
 /** Returns `text` with `- <time> line` appended at the end, under `## History` (created if missing). */
 export function appendHistoryText(text: string, line: string): string {
-  let out = text.replace(/\s*$/, '\n');
+  let out = `${text.trimEnd()}\n`;
   if (!out.includes('\n## History')) out += '\n## History\n';
   return `${out}- ${ts()} ${line}\n`;
 }
@@ -63,9 +63,9 @@ export function appendHistoryText(text: string, line: string): string {
 /** Returns `text` with `entry` appended to the `## Review` section (created at the end if missing). */
 export function appendReviewText(text: string, entry: string): string {
   const idx = text.search(/^## Review[ \t]*$/m);
-  if (idx === -1) return `${text.replace(/\s+$/, '')}\n\n## Review\n\n${entry}\n`;
+  if (idx === -1) return `${text.trimEnd()}\n\n## Review\n\n${entry}\n`;
   const rest = text.slice(idx + 1);
   const m = rest.search(/\n## /);
   const end = m === -1 ? text.length : idx + 1 + m;
-  return `${text.slice(0, end).replace(/\s+$/, '')}\n\n${entry}\n${text.slice(end)}`;
+  return `${text.slice(0, end).trimEnd()}\n\n${entry}\n${text.slice(end)}`;
 }

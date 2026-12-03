@@ -176,7 +176,7 @@ function ts(d = /* @__PURE__ */ new Date()) {
 function appendLogText(text, msg) {
   const line = `- ${ts()} ${msg}`;
   const idx = text.indexOf("\n## Log");
-  if (idx === -1) return `${text.replace(/\s+$/, "")}
+  if (idx === -1) return `${text.trimEnd()}
 
 ## Log
 
@@ -184,20 +184,21 @@ ${line}
 `;
   const next = text.indexOf("\n## ", idx + 1);
   const end = next === -1 ? text.length : next;
-  const section = text.slice(idx, end).replace(/\s+$/, "");
+  const section = text.slice(idx, end).trimEnd();
   return `${text.slice(0, idx)}${section}
 ${line}
 ${text.slice(end)}`;
 }
 function appendHistoryText(text, line) {
-  let out = text.replace(/\s*$/, "\n");
+  let out = `${text.trimEnd()}
+`;
   if (!out.includes("\n## History")) out += "\n## History\n";
   return `${out}- ${ts()} ${line}
 `;
 }
 function appendReviewText(text, entry) {
   const idx = text.search(/^## Review[ \t]*$/m);
-  if (idx === -1) return `${text.replace(/\s+$/, "")}
+  if (idx === -1) return `${text.trimEnd()}
 
 ## Review
 
@@ -206,7 +207,7 @@ ${entry}
   const rest = text.slice(idx + 1);
   const m = rest.search(/\n## /);
   const end = m === -1 ? text.length : idx + 1 + m;
-  return `${text.slice(0, end).replace(/\s+$/, "")}
+  return `${text.slice(0, end).trimEnd()}
 
 ${entry}
 ${text.slice(end)}`;

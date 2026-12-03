@@ -4,6 +4,8 @@ A pool of tasks and projects written in markdown and built by background Claude 
 
 ## Install
 
+Requires Node.js 22.18 or newer (`engines.node`): the engine runs `.ts` sources through Node's built-in type stripping, which is on by default from 22.18. CI runs the tests and the smoke test on 22.18 and on the current release.
+
 From GitHub, on Claude Code 2.1.275 or later:
 
 ```sh

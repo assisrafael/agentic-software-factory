@@ -1,0 +1,5 @@
+[
+  { "headSha": "ddd4444", "conclusion": "success", "createdAt": "2026-12-03T12:05:00Z", "workflowName": "checks" },
+  { "headSha": "ccc3333", "conclusion": "failure", "createdAt": "2026-12-02T12:05:00Z", "workflowName": "checks" },
+  { "headSha": "bbb2222", "conclusion": "", "createdAt": "2026-12-01T12:05:00Z", "workflowName": "checks" }
+]

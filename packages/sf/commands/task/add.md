@@ -5,7 +5,7 @@ argument-hint: <description>
 
 # Add a task
 
-Input (`$ARGUMENTS`): a short description of the task. Output: one task file, status `todo`, in a project's `tasks/` folder or in the ad hoc `tasks/` folder of the control folder (`examples/factory/`, relative to `/root/workspace`). For a whole new body of work use `/sf:project:plan` instead. Do not use the `asf` plugin and do not write memories.
+Input (`$ARGUMENTS`): a short description of the task. Output: one task file, status `todo`, in a project's `tasks/` folder or in the ad hoc `tasks/` folder of the factory folder (`examples/factory/`, relative to `/root/workspace`). For a whole new body of work use `/sf:project:plan` instead. Do not use the `asf` plugin and do not write memories.
 
 ## 1. Gather context (read-only)
 

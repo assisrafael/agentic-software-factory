@@ -54,11 +54,23 @@ Values the engine reads or writes. Anything outside these lists is free text.
 | Log line | `- YYYY-MM-DD HH:MM <text>`; conventional prefixes such as `assumption:` |
 | Review entry | `### Round N (date) - <verdict>`; `source: human` for PR feedback |
 
+## Glossary: the three places
+
+| Concept | What it is | Name |
+|---|---|---|
+| The tool | `packages/sf`: engine, commands, agents | "the plugin" (the code), "the dispatcher" (the running process) |
+| The factory folder | Where `config.yml`, `projects/`, `tasks/`, `rules` and `.dispatcher/` live (`examples/factory/` here) | **factory folder** (formerly also "control folder") |
+| The product repos | What the tasks change (`.repos/<name>`, or `.` for this monorepo) | "repo" |
+
+- **Monorepo:** in this repo one checkout is both the plugin (`packages/sf/`) and the factory folder (`examples/factory/`). That double role is the usual source of confusion.
+- **`FACTORY_CONTROL`:** the environment variable that points at the factory folder. Kept as a compatibility name; the code identifier `CONTROL` keeps it too.
+- **Control copy:** the dispatcher-owned copy of a task or project file in the factory folder, as opposed to the copy a builder's worktree holds (see `CLAUDE.md`). Only the control copy is read by the dispatcher.
+
 ## Gaps
 
 1. **`blocked` is overloaded.** Cancelled dependency (`blocked_dep`), dead builder, builder timeout, conflict limit, merge-attempt limit, closed PR, review failure, needs a human. Only free text tells them apart. A `blocked_reason` code (and a matching view filter) would let tooling react.
 2. **`review` is overloaded.** Awaiting a reviewer, approved and waiting, resolving, feedback queued. It is derived from `review_verdict`, `reviewed_sha`, agent records and PR state, so no single field answers "what is this task waiting for?".
 3. **`done` means two things.** Merged (code) and delivered (non-repo).
 4. **Log prefixes and event types are conventions.** No schema; new event types appear in code only.
-5. **One thing, three names.** "Factory folder", "control folder", "factory definition" (README, CLAUDE.md, config). Pick one.
+5. **Two names for the factory folder, and a double role.** The factory folder had a second name (now replaced; `FACTORY_CONTROL` and "control copy" remain as defined in the glossary). In the monorepo one checkout is both the plugin and the factory folder, see the glossary.
 6. **Undocumented fields.** Some frontmatter fields (`retries`, `retry_after`, `review_retries`, `scouted`, `feedback_threads`) appear only in code or the Self-healing section, not in the field list.

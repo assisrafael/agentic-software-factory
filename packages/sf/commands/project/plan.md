@@ -5,11 +5,11 @@ argument-hint: <concept or project id>
 
 # Plan a project
 
-Input (`$ARGUMENTS`): a concept (free text) or the id/name of an existing project. Output: a **draft** `project.md` in the control folder (`examples/factory/projects/<name>/`, relative to `/root/workspace`). You write no task files and never approve: the human reviews and runs `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs project approve <id>`, after which the dispatcher's planner writes the tasks. Do not use the `asf` plugin and do not write memories.
+Input (`$ARGUMENTS`): a concept (free text) or the id/name of an existing project. Output: a **draft** `project.md` in the factory folder (`examples/factory/projects/<name>/`, relative to `/root/workspace`). You write no task files and never approve: the human reviews and runs `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs project approve <id>`, after which the dispatcher's planner writes the tasks. Do not use the `asf` plugin and do not write memories.
 
 ## 1. Gather context (read-only, before asking anything)
 
-- `${CLAUDE_PLUGIN_ROOT}/README.md` (task format, "Projects", "Planning a project") and the control folder's `config.yml`.
+- `${CLAUDE_PLUGIN_ROOT}/README.md` (task format, "Projects", "Planning a project") and the factory folder's `config.yml`.
 - `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs project list`, and the `project.md` of related projects, so ids, names and scope do not collide.
 - The target repo(s) the concept implies (a GitHub URL not yet in `.repos/` is cloned by `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs repo clone <url>`: offer it to the user, and `project approve` clones any `repos:` URL still missing): structure, stack, conventions, tests, README. If the repo is unclear, ask in round 1.
 - For an existing project id: its `project.md`, its tasks (status, goals) and the repo state.

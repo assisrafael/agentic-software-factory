@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "The factory definition: rules, dispatcher and agents",
+  "description": "The software factory plugin: rules, dispatcher and agents",
   "dependencies": {
     "@software-factory/core": "workspace:*"
   }

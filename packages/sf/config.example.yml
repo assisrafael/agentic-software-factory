@@ -62,6 +62,9 @@ recovery:
   breaker_failures: 3           # this many retryable failures in a row, across tasks, with no agent run finishing fine, open the circuit breaker
   breaker_minutes: 30           # an open breaker holds all new agents this long; then one more failure reopens it, a good run resets it
 
+ci:
+  max_rounds: 3                 # red-CI rework rounds (a red PR goes back to the builder) before the task is `blocked`; a failure that passes on one rerun does not count
+
 merge:
   mode: auto                    # auto = the dispatcher lands approved branches itself; manual = you merge
   rereview: overlap             # after syncing the base into a branch: overlap = re-review only if a file changed on both sides, always, never

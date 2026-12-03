@@ -10,6 +10,9 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { startResolver } from './agents/resolver.ts';
+import { classifyChecks, readView, rerunFailed, ciEntry } from './ci.ts';
+import type { Ci, PrView } from './ci.ts';
+import { feedbackFor, closeThreads, appendReview } from './feedback.ts';
 import type { Config } from '@software-factory/core';
 import type { Act, Budget, Say, Task } from './lib.ts';
 import {
@@ -168,24 +171,6 @@ export function resolveNow(ref: string | undefined, cfg: Config): string {
   return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
 }
 
-// What GitHub says about a PR's mergeability: MERGEABLE, CONFLICTING or UNKNOWN (right after a push). null if gh fails.
-function prMergeable(repo: string, pr: string | number): string | { error: string } {
-  try {
-    return execFileSync('gh', ['pr', 'view', String(pr), '--json', 'mergeable', '--jq', '.mergeable'], {
-      cwd: repo,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
-  } catch (e) {
-    return {
-      error:
-        String(errStderr(e) || errMessage(e))
-          .trim()
-          .split('\n')[0] ?? '',
-    };
-  }
-}
-
 // What the conflict pass last saw on GitHub for each approved task's PR, so the sidebar can show it without asking GitHub
 // itself: { "<task>": { state, sha, at } } in .dispatcher/pr-state.json (state = MERGEABLE, CONFLICTING or UNKNOWN).
 export const PR_STATE_FILE = `${STATE}/pr-state.json`;
@@ -208,103 +193,203 @@ function recordPrState(task: string, state: string, sha: unknown): void {
   }
 }
 
-// Conflict pass, for every merge mode: an approved task whose PR GitHub reports as CONFLICTING gets the base merged
-// into its branch (a resolver finishes a conflicting merge, collectResolvers pushes it), and a clean merge is pushed here.
-// Only tasks approved at their current tip are touched. Returns the names of the tasks it acted on.
-export function resolvePrConflicts(cfg: Config, say: Say, act: Act, budget: Budget): Set<string> {
-  const handled = new Set<string>();
-  if (cfg.dispatcher.paused) return handled;
-  for (const t of listTasks()) {
-    const { branch, worktree, pr } = t.fm as Record<string, string | undefined>;
-    const repo = repoOf(t);
-    if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch || !pr) continue;
-    if (t.fm.review_verdict !== 'approved') continue;
-    if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
-    if (t.fm.reviewed_sha !== git(repo, 'rev-parse', branch)) continue;
-    if (live('reviewers', t.name) || live('builders', t.name) || live('resolvers', t.name)) continue;
-    if (!worktree || !fs.existsSync(worktree)) continue;
-    const state = prMergeable(repo, pr);
-    if (typeof state === 'object') {
-      say(`${t.name}: could not ask GitHub about PR ${pr}: ${state.error}`);
-      continue;
-    }
-    recordPrState(t.name, state, t.fm.reviewed_sha);
-    if (state !== 'CONFLICTING') continue;
-    handled.add(t.name);
-    if (
-      gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD') ||
-      git(worktree, 'status', '--porcelain', '--untracked-files=no')
-    ) {
-      say(`${t.name}: PR ${pr} conflicts, but its worktree has a merge in progress or uncommitted changes`);
-      continue;
-    }
-    if (act.dry) {
-      say(`${t.name}: PR ${pr} conflicts with the base -> would merge the base and resolve`);
-      continue;
-    }
+// Bring the base into an approved task's branch because GitHub says the PR conflicts or is behind (strict checks): a clean
+// merge is pushed here, a conflicting one goes to a resolver (collectResolvers pushes it).
+function syncPr(t: Task, cfg: Config, why: string, say: Say, budget: Budget): void {
+  const { branch, worktree, pr } = t.fm as Record<string, string | undefined>;
+  const repo = repoOf(t) as string;
+  if (
+    !worktree ||
+    !fs.existsSync(worktree) ||
+    gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD') ||
+    git(worktree, 'status', '--porcelain', '--untracked-files=no')
+  ) {
+    say(`${t.name}: PR ${pr} is ${why}, but its worktree is missing, has a merge in progress or uncommitted changes`);
+    return;
+  }
+  try {
+    const base = baseBranch(repo, cfg);
     try {
-      const base = baseBranch(repo, cfg);
-      try {
-        git(worktree, 'fetch', 'origin', base);
-      } catch {
-        /* no remote: use the local base */
+      git(worktree, 'fetch', 'origin', base);
+    } catch {
+      /* no remote: use the local base */
+    }
+    const target = gitOk(worktree, 'rev-parse', '--verify', `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
+    appendLog(t.file, `PR ${pr} is ${why} (GitHub says so); merging ${target} into the branch`);
+    const mb = git(repo, 'merge-base', target, branch as string);
+    const onBranch = new Set(names(git(repo, 'diff', '--name-only', mb, branch as string)));
+    const overlap = names(git(repo, 'diff', '--name-only', mb, target)).filter((f) => onBranch.has(f));
+    try {
+      git(worktree, 'merge', '--no-edit', target);
+    } catch {
+      const files = names(git(worktree, 'diff', '--name-only', '--diff-filter=U'));
+      if (!files.length) {
+        try {
+          git(worktree, 'merge', '--abort');
+        } catch {
+          /* nothing */
+        }
+        throw new Error(`merging ${target} failed without conflicts`);
       }
-      const target = gitOk(worktree, 'rev-parse', '--verify', `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
+      resolveConflict(t, cfg, files, say, budget);
+      return;
+    }
+    const tip = git(repo, 'rev-parse', branch as string);
+    git(worktree, 'push', 'origin', branch as string);
+    const carry = cfg.merge.rereview === 'never' || (cfg.merge.rereview === 'overlap' && overlap.length === 0);
+    event('synced', t.name, { overlap: overlap.length, carried: carry, pr: true });
+    if (carry) {
+      setFields(t.file, { reviewed_sha: tip, updated: ts() });
       appendLog(
         t.file,
-        `PR ${pr} has merge conflicts with ${base} (GitHub says CONFLICTING); merging ${target} into the branch`,
+        `merged ${target} cleanly and pushed ${branch} to PR ${pr}; no file changed on both sides, so the approval carries over`,
       );
-      const mb = git(repo, 'merge-base', target, branch);
-      const onBranch = new Set(names(git(repo, 'diff', '--name-only', mb, branch)));
-      const overlap = names(git(repo, 'diff', '--name-only', mb, target)).filter((f) => onBranch.has(f));
-      try {
-        git(worktree, 'merge', '--no-edit', target);
-      } catch {
-        const files = names(git(worktree, 'diff', '--name-only', '--diff-filter=U'));
-        if (!files.length) {
-          try {
-            git(worktree, 'merge', '--abort');
-          } catch {
-            /* nothing */
-          }
-          throw new Error(`merging ${target} failed without conflicts`);
-        }
-        resolveConflict(t, cfg, files, say, budget);
-        continue;
-      }
-      const tip = git(repo, 'rev-parse', branch);
-      git(worktree, 'push', 'origin', branch);
-      const carry = cfg.merge.rereview === 'never' || (cfg.merge.rereview === 'overlap' && overlap.length === 0);
-      event('synced', t.name, { overlap: overlap.length, carried: carry, pr: true });
-      if (carry) {
-        setFields(t.file, { reviewed_sha: tip, updated: ts() });
-        appendLog(
-          t.file,
-          `merged ${target} cleanly and pushed ${branch} to PR ${pr}; no file changed on both sides, so the approval carries over`,
-        );
-        say(`${t.name}: PR ${pr} conflicts fixed by a clean merge, pushed; approval carried over`);
-      } else {
-        const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-        setFields(t.file, { updated: ts() });
-        appendLog(
-          t.file,
-          `merged ${target} cleanly and pushed ${branch} to PR ${pr}; ${overlap.length ? `${overlap.join(', ')} changed on both sides` : 're-review is required by merge.rereview'}, so the new tip gets a new review${err ? ` (could not remove the ${cfg.merge.pr_label} label: ${err})` : ''}`,
-        );
-        say(`${t.name}: PR ${pr} conflicts fixed by a clean merge, pushed -> needs a new review`);
-      }
-    } catch (e) {
-      say(`${t.name}: conflict pass failed: ${String(errMessage(e)).split('\n')[0]}`);
-      appendLog(t.file, `conflict pass failed: ${String(errMessage(e)).split('\n')[0]}`);
+      say(`${t.name}: PR ${pr} ${why}, fixed by a clean merge, pushed; approval carried over`);
+    } else {
+      const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+      setFields(t.file, { updated: ts() });
+      appendLog(
+        t.file,
+        `merged ${target} cleanly and pushed ${branch} to PR ${pr}; ${overlap.length ? `${overlap.join(', ')} changed on both sides` : 're-review is required by merge.rereview'}, so the new tip gets a new review${err ? ` (could not remove the ${cfg.merge.pr_label} label: ${err})` : ''}`,
+      );
+      say(`${t.name}: PR ${pr} ${why}, fixed by a clean merge, pushed -> needs a new review`);
     }
+  } catch (e) {
+    say(`${t.name}: PR pass failed: ${String(errMessage(e)).split('\n')[0]}`);
+    appendLog(t.file, `PR pass failed: ${String(errMessage(e)).split('\n')[0]}`);
   }
+}
+
+// A red PR goes back to the builder (no reviewer). The first red result at a tip reruns the failed jobs once; only a failure
+// that survives the rerun counts as a CI round (`ci.max_rounds`, then `blocked`).
+const RERUN_WAIT_MS = 2 * 60 * 1000;
+function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void {
+  const repo = repoOf(t) as string;
+  const pr = String(t.fm.pr);
+  if (t.fm.ci_rerun_sha !== tip) {
+    const n = rerunFailed(repo, ci.failed);
+    setFields(t.file, { ci_rerun_sha: tip, ci_rerun_at: Date.now(), updated: ts() });
+    if (n) {
+      appendLog(
+        t.file,
+        `CI is red on PR ${pr} (${ci.failed.map((f) => f.name).join(', ')}); reran the failed jobs once before counting it`,
+      );
+      say(`${t.name}: CI red on PR ${pr} -> rerunning failed jobs`);
+      return;
+    }
+  } else if (Date.now() - num(t.fm.ci_rerun_at) < RERUN_WAIT_MS) {
+    say(`${t.name}: CI on PR ${pr} was rerun a moment ago, waiting`);
+    return;
+  }
+  const round = num(t.fm.ci_round);
+  const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+  if (err) appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
+  const names = ci.failed.map((f) => f.name).join(', ');
+  if (round >= cfg.ci.max_rounds) {
+    say(`${t.name}: CI red on PR ${pr} after ${round} CI round(s) -> blocked`);
+    setFields(t.file, { status: 'blocked', review_verdict: 'changes_requested', updated: ts() });
+    appendLog(
+      t.file,
+      `CI is red on PR ${pr} (${names}), but the limit (ci.max_rounds = ${cfg.ci.max_rounds}) is reached; needs a human`,
+    );
+    return;
+  }
+  appendReview(t.file, ciEntry(repo, pr, ci, num(t.fm.rework_round) + round + 1));
+  say(`${t.name}: CI red on PR ${pr} -> todo (CI round ${round + 1})`);
+  event('sent_back', t.name, { reason: 'ci', round: round + 1 });
+  setFields(t.file, {
+    status: 'todo',
+    review_verdict: 'sent_back',
+    ci_round: round + 1,
+    rework_reason: 'ci',
+    ci_state: 'red',
+    updated: ts(),
+  });
+  appendLog(
+    t.file,
+    `CI is red on PR ${pr} (${names}); sent back for CI round ${round + 1} of ${cfg.ci.max_rounds}, no review`,
+  );
+}
+
+// The PR signals pass, for every merge mode: one `gh pr view` per task in `review` with a PR and no agent running.
+// In order: conflicts or behind the base (approved tip: merge the base), CI red (back to the builder), CI pending (wait),
+// human feedback (back to the builder). What is left is green and up to date, and may be reviewed and merged.
+// `ci_state` in the task is what startReviews reads. Returns the names of the tasks that must not merge this cycle.
+export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget): Set<string> {
+  const handled = new Set<string>();
+  for (const t of listTasks()) {
+    const { branch, pr } = t.fm as Record<string, string | undefined>;
+    const repo = repoOf(t);
+    if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch || !pr) continue;
+    if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
+    if (live('reviewers', t.name) || live('builders', t.name) || live('resolvers', t.name)) continue;
+    let v: PrView;
+    try {
+      v = readView(repo, pr);
+    } catch (e) {
+      say(
+        `${t.name}: could not ask GitHub about PR ${pr}: ${
+          String(errStderr(e) || errMessage(e))
+            .trim()
+            .split('\n')[0]
+        }`,
+      );
+      handled.add(t.name);
+      continue;
+    }
+    const tip = git(repo, 'rev-parse', branch);
+    const approved = t.fm.review_verdict === 'approved' && t.fm.reviewed_sha === tip;
+    if (approved) recordPrState(t.name, String(v.mergeable ?? ''), t.fm.reviewed_sha);
+    const mark = (state: string): void => {
+      if (t.fm.ci_state !== state && !act.dry) setFields(t.file, { ci_state: state });
+    };
+
+    // 1. conflicts, or behind the base with strict required checks
+    const why =
+      v.mergeable === 'CONFLICTING' ? 'conflicting' : v.mergeStateStatus === 'BEHIND' ? 'behind the base' : '';
+    if (approved && why) {
+      handled.add(t.name);
+      if (cfg.dispatcher.paused) continue;
+      if (act.dry) say(`${t.name}: PR ${pr} is ${why} -> would merge the base`);
+      else syncPr(t, cfg, why, say, budget);
+      continue;
+    }
+
+    // 2. CI at the branch's current tip (a result for another commit is ignored: wait for the right one)
+    let ci: Ci = v.headRefOid === tip ? classifyChecks(v.statusCheckRollup) : { state: 'pending', failed: [] };
+    if (ci.state === 'green' && !v.statusCheckRollup?.length && t.fm.ci_seen !== tip) {
+      // nothing reported yet right after a push: give the checks one cycle to appear
+      if (!act.dry) setFields(t.file, { ci_seen: tip });
+      ci = { state: 'pending', failed: [] };
+    }
+    if (ci.state === 'red') {
+      handled.add(t.name);
+      if (act.dry) say(`${t.name}: CI is red on PR ${pr} -> would send back`);
+      else {
+        mark('red');
+        act(() => sendBackRed(t, cfg, ci, tip, say));
+      }
+      continue;
+    }
+    mark(ci.state);
+    if (ci.state === 'pending') {
+      handled.add(t.name);
+      say(`${t.name}: CI on PR ${pr} is ${v.headRefOid === tip ? 'pending' : 'not for the current tip yet'}; waiting`);
+      continue;
+    }
+
+    // 3. human feedback
+    if ((v.reviews?.length || v.comments?.length) && feedbackFor(cfg, t, say, act)) handled.add(t.name);
+  }
+  closeThreads(say, act);
   return handled;
 }
 
 export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): void {
+  const handled = prSignals(cfg, say, act, budget);
   if (cfg.dispatcher.paused) return;
-  const handled = resolvePrConflicts(cfg, say, act, budget);
   for (const t of listTasks()) {
-    if (handled.has(t.name)) continue; // the conflict pass already dealt with it this cycle
+    if (handled.has(t.name)) continue; // the PR pass dealt with it (or CI is not green) this cycle
     const { branch, worktree } = t.fm as Record<string, string | undefined>;
     const repo = repoOf(t);
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch) continue;

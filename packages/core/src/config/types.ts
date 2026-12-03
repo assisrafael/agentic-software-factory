@@ -27,6 +27,7 @@ export interface Config {
     max_attempts: number;
     max_conflict_rounds: number;
     pr_label: string;
+    pr_label_hold: string;
     pr_method: string;
   };
   ci: { max_rounds: number };

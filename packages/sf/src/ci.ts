@@ -13,6 +13,9 @@ export type PrView = {
   reviews?: any[] | null;
   comments?: any[] | null;
   headRefOid?: string;
+  isDraft?: boolean;
+  labels?: { name: string }[] | null;
+  state?: string;
 };
 
 const BAD_CONCLUSIONS = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED']);
@@ -61,7 +64,7 @@ export function readView(repo: string, pr: string | number): PrView {
       'view',
       String(pr),
       '--json',
-      'mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid',
+      'mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state',
     ),
   );
 }

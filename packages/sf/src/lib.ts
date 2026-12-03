@@ -181,6 +181,44 @@ export function setApprovedLabel(
   }
 }
 
+// The hold state of a PR the factory will not merge: a draft with the hold label (`hold` true), or ready without it.
+// Acts only where `isDraft` / `labels` (from the PR signals pass's `gh pr view`) differ. Returns the errors, one per
+// failed `gh` call, and never throws.
+export function setHoldState(
+  repo: string,
+  pr: string | number,
+  label: string,
+  hold: boolean,
+  seen: { isDraft?: boolean; labels?: { name: string }[] | null },
+): string[] {
+  const errs: string[] = [];
+  const gh = (...a: string[]) =>
+    execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const attempt = (what: string, f: () => void) => {
+    try {
+      f();
+    } catch (e) {
+      errs.push(`${what}: ${String(errStderr(e) || errMessage(e)).split('\n')[0]}`);
+    }
+  };
+  const isDraft = seen.isDraft === true;
+  const hasLabel = !!label && !!seen.labels?.some((l) => l.name === label);
+  if (hold && !isDraft) attempt('could not convert to draft', () => gh('pr', 'ready', String(pr), '--undo'));
+  if (!hold && isDraft) attempt('could not mark ready', () => gh('pr', 'ready', String(pr)));
+  if (label && hold && !hasLabel)
+    attempt(`could not add the ${label} label`, () => {
+      try {
+        gh('label', 'create', label, '--color', 'B60205', '--description', 'The factory will not merge this PR yet');
+      } catch {
+        /* exists already */
+      }
+      gh('pr', 'edit', String(pr), '--add-label', label);
+    });
+  if (label && !hold && hasLabel)
+    attempt(`could not remove the ${label} label`, () => gh('pr', 'edit', String(pr), '--remove-label', label));
+  return errs;
+}
+
 export const gitOk = (repo: string, ...args: string[]): boolean => {
   try {
     git(repo, ...args);

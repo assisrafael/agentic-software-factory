@@ -14,6 +14,7 @@ const w = (rel: string, text: string) => {
   return f;
 };
 w('config.yml', '');
+w('.factory-version', '1\n');
 w('projects/alpha/project.md', '---\nid: AL\nstatus: active\npriority: high\n---\n# Alpha project\n\n## Goal\nShip.\n');
 w(
   'projects/alpha/tasks/AL-0001-first.md',

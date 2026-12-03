@@ -31,6 +31,8 @@ export interface Config {
     max_conflict_rounds: number;
     pr_label: string;
     pr_label_hold: string;
+    pr_label_human: string;
+    protected_paths: string[];
     pr_method: string;
   };
   ci: { max_rounds: number };

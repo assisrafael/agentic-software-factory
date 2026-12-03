@@ -29,6 +29,15 @@ var DEFAULTS = {
     max_conflict_rounds: 5,
     pr_label: "approved",
     pr_label_hold: "do-not-merge",
+    pr_label_human: "needs-human-merge",
+    protected_paths: [
+      ".github/**",
+      ".githooks/**",
+      "package.json",
+      "pnpm-lock.yaml",
+      "**/CODEOWNERS",
+      ".oxlintrc.json"
+    ],
     pr_method: "squash"
   },
   human: { check_timeout_seconds: 20 },

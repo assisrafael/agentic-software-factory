@@ -171,6 +171,10 @@ With `merge.mode: auto` (the default in `config.yml`), the dispatcher lands an a
 3. **Re-review:** with `merge.rereview: overlap` (default), a clean sync keeps the approval if no file was changed on both sides; if some file was, the new tip gets a fresh review. `always` and `never` do what they say.
 4. **Merge:** `git merge --ff-only` of the task branch into the base branch in the main checkout, which marks the task `done` and removes its worktree. If the base moved in between, it syncs again, up to `merge.max_attempts` times, then `blocked`. The Log records the base commit before and after, so a bad merge can be undone with one revert or reset.
 
+## Protected paths
+
+A PR that changes a protected path is never merged by the dispatcher, even with `merge.mode: auto`. `merge.protected_paths` (globs; default `.github/**`, `.githooks/**`, `package.json`, `pnpm-lock.yaml`, `**/CODEOWNERS`, `.oxlintrc.json`) is extended by a `protected_paths:` list in a project's or task's frontmatter. The files checked are those the branch changes against the base (`git diff base...branch`), generated files (`scheduler.ignore`, `linguist-generated`) left out. A hit keeps the task in `review`, approved; the PR gets the label `merge.pr_label_human` (default `needs-human-merge`; empty = no label), the files are kept in the task's `human_merge` field and shown under NEEDS YOU. When the person merges the PR the task closes as for any hand-merged PR. If the branch no longer touches a protected path, the field and label are removed and the PR is merged as usual.
+
 ## The do-not-merge guard
 
 A PR the factory will not merge must not be mergeable by accident on GitHub. The dispatcher (no agent) keeps every task PR in one of two states, on each PR signals pass:

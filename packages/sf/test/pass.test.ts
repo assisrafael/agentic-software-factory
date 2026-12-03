@@ -348,7 +348,9 @@ test('5. a real pass creates the worktree and branch, sets doing and starts the 
   const t = readTask(taskFile('p', 'P-0001-a'));
   assert.equal(t.fm.status, 'doing');
   assert.equal(t.fm.branch, 'task/P-0001-a');
-  assert.ok(fs.existsSync(String(t.fm.worktree)));
+  assert.equal(t.fm.worktree, undefined, 'the worktree is derived, not stored');
+  const wt = path.join(root, '.worktrees', 'P-0001-a');
+  assert.ok(fs.existsSync(wt));
   const rec = readRecord('builders', 'P-0001-a');
   assert.ok(rec, 'builder record');
   try {
@@ -357,8 +359,35 @@ test('5. a real pass creates the worktree and branch, sets doing and starts the 
     /* gone */
   }
   removeRecord('builders', 'P-0001-a');
-  sh(repo, 'worktree', 'remove', '--force', String(t.fm.worktree));
+  sh(repo, 'worktree', 'remove', '--force', wt);
   sh(repo, 'branch', '-D', 'task/P-0001-a');
+});
+
+test('5. a started task carries no machine path: repo is a name, no worktree field, no path in the Log', () => {
+  fs.mkdirSync(path.join(root, '.repos'), { recursive: true });
+  fs.symlinkSync(repo, path.join(root, '.repos', 'fake-repo'));
+  try {
+    write('p', 'P-0001-a', 'status: todo\nrepo: fake-repo');
+    const out = pass(cfg(), false);
+    assert.ok(has(out, /P-0001-a: starting builder/), out.join('\n'));
+    const text = fs.readFileSync(taskFile('p', 'P-0001-a'), 'utf8');
+    assert.match(text, /^repo: fake-repo$/m);
+    assert.doesNotMatch(text, /^worktree:/m);
+    assert.match(text, /started builder in <worktree>/);
+    assert.equal(text.includes(root), false, `a machine path leaked into the task file:\n${text}`);
+    assert.ok(fs.existsSync(path.join(root, '.worktrees', 'P-0001-a')));
+    const rec = readRecord('builders', 'P-0001-a');
+    try {
+      process.kill(-rec!.pid, 'SIGTERM');
+    } catch {
+      /* gone */
+    }
+    removeRecord('builders', 'P-0001-a');
+    sh(repo, 'worktree', 'remove', '--force', path.join(root, '.worktrees', 'P-0001-a'));
+    sh(repo, 'branch', '-D', 'task/P-0001-a');
+  } finally {
+    fs.rmSync(path.join(root, '.repos'), { recursive: true, force: true });
+  }
 });
 
 test('5. a dry pass changes no task file', () => {

@@ -32,6 +32,7 @@ export function repoPathFor(
     if (!name || name === '.' || name === '..') return null;
     return { path: path.join(workspaceRoot, '.repos', name), kind: 'url', name, url: value };
   }
+  if (value === '.') return { path: path.resolve(workspaceRoot), kind: 'path' }; // the workspace root itself (a monorepo)
   if (path.isAbsolute(value)) return { path: path.resolve(value), kind: 'path' };
   if (/^[A-Za-z0-9._-]+\/*$/.test(value)) {
     const name = value.replace(/\/+$/, '');
@@ -43,7 +44,7 @@ export function repoPathFor(
 
 /**
  * Resolves a task's `repo:` reference to a local path: a bare name is
- * `<workspaceRoot>/.repos/<name>`, a GitHub URL maps to `.repos/<name>`, an absolute
+ * `<workspaceRoot>/.repos/<name>`, `.` is the workspace root, a GitHub URL maps to `.repos/<name>`, an absolute
  * path is used as is. Never clones; says what to do when the repo is missing.
  */
 export function resolveRepo(ref: string, workspaceRoot: string): ResolvedRepo {

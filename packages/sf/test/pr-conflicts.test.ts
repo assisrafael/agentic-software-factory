@@ -57,7 +57,7 @@ function world(opts: { conflict: boolean; verdict?: string; staleSha?: boolean; 
   const name = `P-000${n}-t`;
   const origin = path.join(root, `origin${n}`),
     repo = path.join(root, `repo${n}`),
-    wt = path.join(root, `wt${n}`);
+    wt = path.join(root, '.worktrees', name);
   execFileSync('git', ['init', '-q', '-b', 'main', '--bare', origin]);
   execFileSync('git', ['clone', '-q', origin, repo]);
   sh(repo, 'config', 'user.email', 'a@b.c');
@@ -82,7 +82,7 @@ function world(opts: { conflict: boolean; verdict?: string; staleSha?: boolean; 
   const file = path.join(control, 'projects/p/tasks', `${name}.md`);
   fs.writeFileSync(
     file,
-    `---\nstatus: review\nrepo: ${repo}\nbranch: ${branch}\nworktree: ${wt}\npr: https://example/pr/${n}\nreview_verdict: ${opts.verdict ?? 'approved'}\nreviewed_sha: ${opts.staleSha ? 'deadbeef' : tip}\nconflict_round: ${opts.round ?? 0}\n---\n\n# t\n\n## Log\n`,
+    `---\nstatus: review\nrepo: ${repo}\nbranch: ${branch}\npr: https://example/pr/${n}\nreview_verdict: ${opts.verdict ?? 'approved'}\nreviewed_sha: ${opts.staleSha ? 'deadbeef' : tip}\nconflict_round: ${opts.round ?? 0}\n---\n\n# t\n\n## Log\n`,
   );
   return { name, repo, wt, file, branch, tip };
 }

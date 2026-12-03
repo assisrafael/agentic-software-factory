@@ -66,6 +66,12 @@ export function repoOf(t: Task, workspace: string = WORKSPACE): string | undefin
   return r.path || String(ref);
 }
 
+// Where a task's worktree is: `<workspace>/<git.worktree_dir>/<task name>`. It is derived, never stored in the
+// task file, so task files carry no machine path.
+export function worktreeOf(t: Task, cfg: Config = loadConfig(), workspace: string = WORKSPACE): string {
+  return path.resolve(workspace, cfg.git.worktree_dir, t.name);
+}
+
 // Why a task's repo cannot be used (naming the reference, the path looked at and the fix), or null when it is fine
 // or the task has no repo. The engine never clones: a missing repo is for a person to clone into .repos/.
 export function repoProblem(t: Task, workspace: string = WORKSPACE): string | null {
@@ -275,14 +281,14 @@ export function finish(t: Task, cfg: Config, why: string): void {
   event('done', t.name, { why, ...stats });
   setFields(t.file, { status: 'done', updated: ts() });
   appendLog(t.file, `done: ${why}`);
-  const wt = t.fm.worktree as string | undefined;
   const repo = repoOf(t);
+  const wt = repo ? worktreeOf(t) : undefined;
   if (repo && wt && fs.existsSync(wt)) {
     try {
       git(repo, 'worktree', 'remove', wt);
-      appendLog(t.file, `removed worktree ${wt}`);
+      appendLog(t.file, 'removed worktree <worktree>');
     } catch (e) {
-      appendLog(t.file, `could not remove worktree ${wt}: ${String(errMessage(e)).split('\n')[0]}`);
+      appendLog(t.file, `could not remove worktree <worktree>: ${String(errMessage(e)).split('\n')[0]}`);
     }
   }
 }

@@ -65,6 +65,7 @@ function repoPathFor(ref, workspaceRoot) {
     if (!name || name === "." || name === "..") return null;
     return { path: path.join(workspaceRoot, ".repos", name), kind: "url", name, url: value };
   }
+  if (value === ".") return { path: path.resolve(workspaceRoot), kind: "path" };
   if (path.isAbsolute(value)) return { path: path.resolve(value), kind: "path" };
   if (/^[A-Za-z0-9._-]+\/*$/.test(value)) {
     const name = value.replace(/\/+$/, "");
@@ -488,7 +489,7 @@ function startBuilder(task, cfg) {
   const repo = repoOf(task);
   if (repo) {
     if (!fs7.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
-      throw new Error(`repo is not a git repository: ${repo}`);
+      throw new Error(`repo is not a git repository: ${String(task.fm.repo)}`);
     const base = baseBranch(repo, cfg);
     const plan = worktreePlan(WORKSPACE, cfg, name);
     const branch = plan.branch;
@@ -500,14 +501,13 @@ function startBuilder(task, cfg) {
       else git(repo, "worktree", "add", "-b", branch, wt, base);
     }
     fields.branch = branch;
-    fields.worktree = wt;
     if (!branchExists || !task.fm.base_sha) fields.base_sha = git(repo, "rev-parse", base);
     cwd = wt;
     task.fm = { ...task.fm, ...fields };
   }
   task.resuming = resuming;
   setFields2(task.file, fields);
-  appendLog2(task.file, `dispatcher ${resuming ? "resumed" : "started"} builder${wt ? ` in ${wt}` : ""}`);
+  appendLog2(task.file, `dispatcher ${resuming ? "resumed" : "started"} builder${wt ? " in <worktree>" : ""}`);
   spawnClaude({
     kind: "builders",
     name,

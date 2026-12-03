@@ -21,6 +21,7 @@ import {
   event,
   setApprovedLabel,
   repoOf,
+  worktreeOf,
 } from '../lib.ts';
 import { rulesLines } from './rules.ts';
 import type { Task } from '../lib.ts';
@@ -61,7 +62,7 @@ export function reviewPrompt(task: Task, cfg: Config, tip: string): string {
     'You are a code reviewer for the software factory task pool.',
     ...rulesLines(),
     `Read ${CONFIG_FILE} (the settings) first.`,
-    `The task file is ${task.file}. The implementation is on branch ${task.fm.branch} (tip ${tip}), checked out in the git worktree ${task.fm.worktree}, which is your working directory. The branch started from ${task.fm.base_sha}; review everything in \`git diff ${task.fm.base_sha}..HEAD\`.`,
+    `The task file is ${task.file}. The implementation is on branch ${task.fm.branch} (tip ${tip}), checked out in the git worktree ${worktreeOf(task, cfg)}, which is your working directory. The branch started from ${task.fm.base_sha}; review everything in \`git diff ${task.fm.base_sha}..HEAD\`.`,
     `This is review round ${round}.`,
     '',
     'Review against all of these:',
@@ -82,8 +83,9 @@ export function reviewPrompt(task: Task, cfg: Config, tip: string): string {
 }
 
 function startReviewer(task: Task, cfg: Config): void {
-  const { repo, branch, worktree } = task.fm as { repo: string; branch: string; worktree: string };
-  if (!worktree || !fs.existsSync(worktree)) throw new Error(`worktree missing: ${worktree}`);
+  const { repo, branch } = task.fm as { repo: string; branch: string };
+  const worktree = worktreeOf(task, cfg);
+  if (!fs.existsSync(worktree)) throw new Error('worktree missing: <worktree>');
   const tip = git(repo, 'rev-parse', branch);
   setFields(task.file, { review_verdict: 'pending', updated: ts() });
   appendLog(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);

@@ -18,7 +18,7 @@ A pool of tasks written in markdown and implemented by background agents. This f
 ```markdown
 ---
 status: todo            # todo | doing | review | done | blocked
-repo: /path/to/repo     # optional: omit for research/writing tasks
+repo: my-repo          # optional: omit for research/writing tasks. A folder name under .repos/, a GitHub URL, or . for the workspace root itself; an absolute path also works but makes the file machine-specific
 depends_on: []          # task filenames (without .md) that must be done first
 touches: []             # optional: files, dirs/ or globs the task will edit; overlapping tasks run one at a time
 overlap: serialize      # optional: serialize | off, overrides scheduler.overlap for this task (see "The dispatcher", step 4)
@@ -41,7 +41,7 @@ Context, constraints, acceptance criteria.
 ## Review
 ```
 
-Optional frontmatter fields (set by the dispatcher and agents; you may set `merge: manual` or `merge: auto` to override `merge.mode` for one task; the same field in `project.md` does it for a project; `overlap: serialize|off` works the same way for the overlap rules): `branch`, `pr`, `worktree`, `base_sha`, `started`, `updated`, and for reviews `review_verdict` (`pending`, `approved`, `changes_requested`, `sent_back`, `failed`), `reviewed_sha` (the branch tip that was last reviewed) and `rework_round` (review rework), `conflict_round` (merge conflicts), `rework_reason` (`review`, `human`, `ci`), `ci_round`, `ci_state`, `feedback_at` and `merge_attempts`.
+Optional frontmatter fields (set by the dispatcher and agents; you may set `merge: manual` or `merge: auto` to override `merge.mode` for one task; the same field in `project.md` does it for a project; `overlap: serialize|off` works the same way for the overlap rules): `branch`, `pr`, `base_sha`, `started`, `updated`, and for reviews `review_verdict` (`pending`, `approved`, `changes_requested`, `sent_back`, `failed`), `reviewed_sha` (the branch tip that was last reviewed) and `rework_round` (review rework), `conflict_round` (merge conflicts), `rework_reason` (`review`, `human`, `ci`), `ci_round`, `ci_state`, `feedback_at` and `merge_attempts`.
 
 ## Human tasks
 
@@ -268,7 +268,7 @@ They share the `builders:` settings in `config.yml` (command, permission mode, d
 Each builder handles exactly one task.
 
 **Tasks with `repo:`**
-1. The dispatcher has already created the git worktree (`<workspace>/<git.worktree_dir>/<task-filename>`, default `<workspace>/.worktrees/<task>`, shared by every repo including the monorepo) on branch `<git.branch_prefix><task-filename>` and recorded `branch`, `worktree` and `base_sha` in the frontmatter. The builder runs inside that worktree. It never touches the repo's main checkout or default branch.
+1. The dispatcher has already created the git worktree (`<workspace>/<git.worktree_dir>/<task-filename>`, default `<workspace>/.worktrees/<task>`, shared by every repo including the monorepo) on branch `<git.branch_prefix><task-filename>` and recorded `branch` and `base_sha` in the frontmatter (the worktree path is derived from the task name and not stored, so task files carry no machine path; Log lines write `<worktree>` for it). The builder runs inside that worktree. It never touches the repo's main checkout or default branch.
 2. Implement the task. Run the repo's existing tests and checks where they exist (`workers.run_tests`).
 3. Commit on the task branch. If `git.open_pr` is true, push and open a pull request (title = task title, body links the task file and summarizes assumptions) and record `pr`; if false, do not push, and leave the branch in the local repo.
 4. Append to Log and Result, and set `status: review`.
@@ -297,7 +297,7 @@ Agents run without anyone to answer permission prompts, so they start with `--pe
 Builders append to the task file, never rewrite the human-written part above the agent marker. Log entries are timestamped, one per line:
 
 ```
-- 2026-11-30 14:02 started, worktree at ...
+- 2026-11-30 14:02 dispatcher started builder in <worktree>
 - 2026-11-30 14:20 assumption: ...
 - 2026-11-30 15:05 PR opened: <url>
 ```

@@ -33,6 +33,7 @@ import {
   setApprovedLabel,
   setHoldState,
   repoOf,
+  worktreeOf,
 } from './lib.ts';
 
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -65,7 +66,7 @@ function landPr(t: Task, cfg: Config, repo: string, branch: string, base: string
 // The merge of the base into the task branch conflicted: keep it in progress in the
 // worktree and hand it to a resolver, up to merge.max_conflict_rounds times.
 function resolveConflict(t: Task, cfg: Config, files: string[], say: Say, budget: Budget): void {
-  const worktree = t.fm.worktree as string;
+  const worktree = worktreeOf(t, cfg);
   const n = num(t.fm.conflict_round);
   const list = files.join(', ') || '(see git)';
   if (n >= cfg.merge.max_conflict_rounds) {
@@ -106,17 +107,18 @@ export function resolveNow(ref: string | undefined, cfg: Config): string {
   const tasks = listTasks();
   const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
   if (!t) throw new Error(`no task "${ref}"`);
-  const { branch, worktree, pr } = t.fm as Record<string, string | undefined>;
+  const { branch, pr } = t.fm as Record<string, string | undefined>;
   const repo = repoOf(t);
+  const worktree = repo ? worktreeOf(t, cfg) : '';
   if (t.fm.status !== 'review') throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
   if (!repo || !branch || !worktree || !fs.existsSync(worktree))
     throw new Error(`${t.name} has no worktree to merge in`);
   if (live('resolvers', t.name)) throw new Error(`${t.name} already has a resolver running`);
   if (live('reviewers', t.name)) throw new Error(`${t.name} is being reviewed; wait for the review to finish`);
   if (gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'))
-    throw new Error(`${t.name} has a merge in progress in ${worktree}; finish or abort it first`);
+    throw new Error(`${t.name} has a merge in progress in <worktree>; finish or abort it first`);
   if (git(worktree, 'status', '--porcelain', '--untracked-files=no'))
-    throw new Error(`${worktree} has uncommitted changes; commit or discard them first`);
+    throw new Error(`<worktree> has uncommitted changes; commit or discard them first`);
   const base = baseBranch(repo, cfg);
   try {
     git(worktree, 'fetch', 'origin', base);
@@ -135,7 +137,7 @@ export function resolveNow(ref: string | undefined, cfg: Config): string {
       } catch {
         /* nothing */
       }
-      throw new Error(`merging ${target} failed without conflicts; see git in ${worktree}`);
+      throw new Error(`merging ${target} failed without conflicts; see git in <worktree>`);
     }
     const n = num(t.fm.conflict_round) + 1;
     setFields(t.file, { conflict_round: n, updated: ts() });
@@ -197,8 +199,9 @@ function recordPrState(task: string, state: string, sha: unknown): void {
 // Bring the base into an approved task's branch because GitHub says the PR conflicts or is behind (strict checks): a clean
 // merge is pushed here, a conflicting one goes to a resolver (collectResolvers pushes it).
 function syncPr(t: Task, cfg: Config, why: string, say: Say, budget: Budget): void {
-  const { branch, worktree, pr } = t.fm as Record<string, string | undefined>;
+  const { branch, pr } = t.fm as Record<string, string | undefined>;
   const repo = repoOf(t) as string;
+  const worktree = worktreeOf(t, cfg);
   if (
     !worktree ||
     !fs.existsSync(worktree) ||
@@ -430,8 +433,9 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
   if (cfg.dispatcher.paused) return;
   for (const t of listTasks()) {
     if (handled.has(t.name)) continue; // the PR pass dealt with it (or CI is not green) this cycle
-    const { branch, worktree } = t.fm as Record<string, string | undefined>;
+    const { branch } = t.fm as Record<string, string | undefined>;
     const repo = repoOf(t);
+    const worktree = worktreeOf(t, cfg);
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch) continue;
     // merge mode: the task's `merge:`, else its project's, else `merge.mode` in config.yml
     if (String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode) !== 'auto') continue;
@@ -444,7 +448,7 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
     const base = baseBranch(repo, cfg);
     const current = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
     if (current !== base) {
-      say(`${t.name}: approved, waiting to merge: ${repo} is on ${current}, not ${base}`);
+      say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} is on ${current}, not ${base}`);
       continue;
     }
     // A dirty-looking checkout has cleared itself before (right after our own merge): look again a few times.
@@ -460,7 +464,7 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
         .map((l) => l.trim())
         .join(', ');
       say(
-        `${t.name}: approved, waiting to merge: ${repo} has uncommitted changes (${files}${dirty.split('\n').length > 3 ? ', ...' : ''})`,
+        `${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files}${dirty.split('\n').length > 3 ? ', ...' : ''})`,
       );
       continue;
     }

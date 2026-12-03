@@ -34,3 +34,7 @@ This repo must stay portable: everything an agent needs to work here lives in it
 - After changing engine code, restart the dispatcher (`/sf:dispatcher:restart`): it loads its code only at start.
 - After the main checkout receives changes to `package.json` or `pnpm-lock.yaml` (a merged PR), run `pnpm install` there. The engine imports workspace packages such as `@software-factory/core`; until they are linked, the sidebar, `view.ts` and any engine command fail with `ERR_MODULE_NOT_FOUND`.
 - Edit task files only at their factory path, never at the copy a builder's worktree holds.
+
+## Human-only paths
+
+The paths listed in `.github/CODEOWNERS` (`.github/`, `.githooks/`, `package.json`, `pnpm-lock.yaml`, `packages/sf/src/`, `packages/core/src/`, `docs/`) are human-only: agents do not decide changes there on their own, and the owner reviews every PR that touches them.

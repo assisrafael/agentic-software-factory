@@ -47,3 +47,15 @@ test('a current factory is not refused', () => {
   const r = sh('dispatch.ts', factory('1\n'), 'dry-run');
   assert.equal(r.status, 0, r.stderr);
 });
+
+test('migrate upgrades an unversioned factory through the CLI; dry-run writes nothing', () => {
+  const d = factory();
+  const dry = sh('dispatch.ts', d, 'migrate', '--dry-run');
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /would migrate/);
+  assert.equal(fs.existsSync(path.join(d, '.factory-version')), false);
+  const r = sh('dispatch.ts', d, 'migrate');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.readFileSync(path.join(d, '.factory-version'), 'utf8'), '1\n');
+  assert.match(sh('dispatch.ts', d, 'migrate').stdout, /up to date/);
+});

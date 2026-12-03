@@ -36,6 +36,7 @@ import type { Task, Project } from './lib.ts';
 import type { Config, Priority } from '@software-factory/core';
 import { overlapMode } from './overlap.ts';
 import { activeHold, hhmm } from './agents/run.ts';
+import { readPassError, passErrorLine } from './passerror.ts';
 import { isHuman, CHECK_RESULTS } from './human.ts';
 
 const STOP = path.join(STATE, 'stop');
@@ -309,6 +310,8 @@ export function buildView(now = Date.now()) {
   ).length;
   const hold = activeHold(cfg);
   if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
+  const passError = readPassError();
+  if (passError) attention.unshift(passErrorLine(passError));
   if (paused) attention.push('dispatcher is paused (dispatcher.paused in config.yml)');
   else if (!running && active > 0) attention.push('dispatcher is not running, work is waiting');
 

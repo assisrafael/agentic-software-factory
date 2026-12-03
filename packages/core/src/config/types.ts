@@ -7,6 +7,7 @@ export interface Config {
     stale_doing_hours: number;
     paused: boolean;
     command_timeout_seconds: number;
+    max_pass_failures: number;
   };
   git: {
     branch_prefix: string;

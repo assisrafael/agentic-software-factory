@@ -35,6 +35,7 @@ import {
   liveAgents,
 } from './lib.ts';
 import { pass } from './pass.ts';
+import { guardedPass, readPassError, passErrorLine } from './passerror.ts';
 import { isPlanning } from './agents/planner.ts';
 import { sleepUntil } from './wake.ts';
 import { readBuilder } from './agents/builder.ts';
@@ -138,6 +139,8 @@ async function main(): Promise<void> {
     const h = lockHolder();
     console.log(h ? `dispatcher running (pid ${h.pid})` : 'dispatcher not running');
     const cfg = loadConfig();
+    const pe = readPassError();
+    if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
     for (const t of listTasks()) {
       const w = readBuilder(t.name);
       const r = readRecord('reviewers', t.name);
@@ -291,18 +294,16 @@ async function main(): Promise<void> {
       log(`self-update disabled: ${errMessage(e)}`);
     }
   }
+  let failures = 0;
   for (;;) {
     beat();
     let cfg = loadConfig();
     // a new plugin version or dist/: drain (no new agents), then restart onto the new code
     if (updater && updater.step().hold) cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
-    let r: string[] = [];
-    try {
-      r = pass(cfg, false);
-    } catch (e) {
-      log(`pass failed: ${(e instanceof Error && e.stack) || errMessage(e)}`);
-    }
-    for (const l of r) log(l);
+    const o = guardedPass(() => pass(cfg, false), failures, cfg.dispatcher.max_pass_failures, log);
+    failures = o.failures;
+    for (const l of o.lines) log(l);
+    if (o.stop) process.exit(1);
     if (cmd === 'once') break;
     if (fs.existsSync(STOP)) {
       fs.rmSync(STOP, { force: true });
@@ -327,4 +328,7 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+main().catch((e) => {
+  console.error(`dispatcher failed: ${(e instanceof Error && e.stack) || errMessage(e)}`);
+  process.exit(1);
+});

@@ -26,7 +26,8 @@ var init_defaults = __esm({
         max_parallel_workers: 3,
         stale_doing_hours: 2,
         paused: false,
-        command_timeout_seconds: 120
+        command_timeout_seconds: 120,
+        max_pass_failures: 10
       },
       git: { branch_prefix: "task/", worktree_dir: ".worktrees", open_pr: true, draft_pr: false, base_branch: null },
       recovery: { enabled: true, max_retries: 3, backoff_minutes: 10, breaker_failures: 3, breaker_minutes: 30 },
@@ -559,16 +560,37 @@ var init_run = __esm({
   }
 });
 
-// packages/sf/src/human.ts
+// packages/sf/src/passerror.ts
+import fs8 from "node:fs";
 import path7 from "node:path";
+function readPassError(file = ERROR_FILE) {
+  try {
+    const e = JSON.parse(fs8.readFileSync(file, "utf8"));
+    return typeof e?.count === "number" ? e : null;
+  } catch {
+    return null;
+  }
+}
+var ERROR_FILE, passErrorLine;
+var init_passerror = __esm({
+  "packages/sf/src/passerror.ts"() {
+    "use strict";
+    init_lib();
+    ERROR_FILE = path7.join(STATE, "error.json");
+    passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 1 ? "" : "s"} in a row (last ${e.at}): ${e.message}`;
+  }
+});
+
+// packages/sf/src/human.ts
+import path8 from "node:path";
 var isHuman, CHECKS, CHECK_RESULTS;
 var init_human = __esm({
   "packages/sf/src/human.ts"() {
     "use strict";
     init_lib();
     isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
-    CHECKS = path7.join(STATE, "human-checks.json");
-    CHECK_RESULTS = path7.join(STATE, "human-check-results.json");
+    CHECKS = path8.join(STATE, "human-checks.json");
+    CHECK_RESULTS = path8.join(STATE, "human-check-results.json");
   }
 });
 
@@ -587,14 +609,14 @@ __export(view_exports, {
   startDispatcher: () => startDispatcher,
   taskDetail: () => taskDetail
 });
-import fs8 from "node:fs";
-import path8 from "node:path";
+import fs9 from "node:fs";
+import path9 from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
   const total = { work: 0, turns: 0, in: 0, out: 0 };
-  for (const l of readText(path8.join(STATE, "metrics.tsv")).split("\n")) {
+  for (const l of readText(path9.join(STATE, "metrics.tsv")).split("\n")) {
     const f = l.split("	");
     if (f.length < 7) continue;
     const m = { work: Number(f[2]) + Number(f[3]), turns: Number(f[4]), in: Number(f[5]), out: Number(f[6]) };
@@ -654,7 +676,7 @@ function buildView(now = Date.now()) {
   const tasks = listTasks2();
   let prStates = {};
   try {
-    prStates = JSON.parse(readText(path8.join(STATE, "pr-state.json")));
+    prStates = JSON.parse(readText(path9.join(STATE, "pr-state.json")));
   } catch {
   }
   const status = new Map(tasks.map((t) => [t.name, t.fm.status]));
@@ -679,7 +701,7 @@ function buildView(now = Date.now()) {
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
     let mtime = 0;
     try {
-      mtime = fs8.statSync(t.file).mtimeMs;
+      mtime = fs9.statSync(t.file).mtimeMs;
     } catch {
     }
     const m = by.get(t.name);
@@ -756,6 +778,8 @@ function buildView(now = Date.now()) {
   ).length;
   const hold = activeHold(cfg);
   if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
+  const passError = readPassError();
+  if (passError) attention.unshift(passErrorLine(passError));
   if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
   else if (!running && active > 0) attention.push("dispatcher is not running, work is waiting");
   const n = (s) => rows.filter((r) => r.status === s).length;
@@ -827,8 +851,8 @@ function detail(kind, name, title, project, file) {
   let text;
   let mtime = 0;
   try {
-    text = fs8.readFileSync(file, "utf8");
-    mtime = fs8.statSync(file).mtimeMs;
+    text = fs9.readFileSync(file, "utf8");
+    mtime = fs9.statSync(file).mtimeMs;
   } catch {
     return { error: `cannot read ${kind} "${name}"` };
   }
@@ -879,28 +903,28 @@ function setPaused(paused) {
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
   if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
     return `could not find dispatcher.paused in ${CONFIG_FILE}`;
-  fs8.writeFileSync(file, out);
+  fs9.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
 function requestStop() {
   const v = buildView();
   if (!v.running) return "dispatcher is not running";
-  fs8.mkdirSync(STATE, { recursive: true });
-  fs8.writeFileSync(STOP, String(Date.now()));
+  fs9.mkdirSync(STATE, { recursive: true });
+  fs9.writeFileSync(STOP, String(Date.now()));
   return "stop requested (within 15 s); running agents keep going";
 }
 function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs8.statSync(path8.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs9.statSync(path9.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
-  fs8.mkdirSync(STATE, { recursive: true });
-  const out = fs8.openSync(LOG, "a");
-  const here = path8.dirname(fileURLToPath3(import.meta.url));
-  const dispatcher = [path8.join(here, "dispatch.mjs"), path8.join(here, "dispatch.ts")].find((f) => fs8.existsSync(f)) ?? path8.join(here, "dispatch.mjs");
+  fs9.mkdirSync(STATE, { recursive: true });
+  const out = fs9.openSync(LOG, "a");
+  const here = path9.dirname(fileURLToPath3(import.meta.url));
+  const dispatcher = [path9.join(here, "dispatch.mjs"), path9.join(here, "dispatch.ts")].find((f) => fs9.existsSync(f)) ?? path9.join(here, "dispatch.mjs");
   const child = spawn(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,
@@ -917,9 +941,10 @@ var init_view = __esm({
     init_lib();
     init_overlap();
     init_run();
+    init_passerror();
     init_human();
-    STOP = path8.join(STATE, "stop");
-    LOG = path8.join(STATE, "dispatcher.log");
+    STOP = path9.join(STATE, "stop");
+    LOG = path9.join(STATE, "dispatcher.log");
     clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
     short = (n) => (/^\d+/.exec(n) || [n])[0];
     KIND = {
@@ -939,7 +964,7 @@ var init_view = __esm({
     fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
     readText = (f) => {
       try {
-        return fs8.readFileSync(f, "utf8");
+        return fs9.readFileSync(f, "utf8");
       } catch {
         return "";
       }

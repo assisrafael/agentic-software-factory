@@ -11,6 +11,7 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     paused: false,
     command_timeout_seconds: 120,
     max_pass_failures: 10,
+    exit_when_idle: false,
   },
   git: { branch_prefix: 'task/', worktree_dir: '.worktrees', open_pr: true, draft_pr: false, base_branch: null },
   recovery: { enabled: true, max_retries: 3, backoff_minutes: 10, breaker_failures: 3, breaker_minutes: 30 },

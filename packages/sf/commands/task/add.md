@@ -60,4 +60,4 @@ Rules:
 
 ## 4. Write and report
 
-Write the file after the user confirms. Reply in two lines: its path, and when it will start (`node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs dry-run` tells you): at once if its project is `active` or it is ad hoc and dependencies are met, otherwise why it waits (project paused or draft, unmet dependencies). Do not start the dispatcher.
+Write the file after the user confirms. Reply in two lines: its path, and when it will start (`node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs dry-run` tells you): at once if its project is `active` or it is ad hoc and dependencies are met, otherwise why it waits (project paused or draft, unmet dependencies). Run `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs status`: if it says `dispatcher not running`, add that nothing starts until `/sf:dispatcher:start`. Do not start the dispatcher yourself.

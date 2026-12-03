@@ -131,6 +131,8 @@ A scheduling pass that throws is logged and retried on the next poll. The consec
 
 Every `git` and `gh` call the engine makes goes through one helper (`run` in `src/lib.ts`) that kills the call after `dispatcher.command_timeout_seconds` (default 120; `git push`, `gh pr merge` and `gh run view --log-failed` get 3x as much). A timeout is an ordinary failure of that call: the caller's existing `catch` logs it once (a merge in progress is aborted), so a stalled network or credential prompt cannot freeze the single-threaded dispatcher.
 
+**Idle:** the dispatcher stays up when no task is left to do, until `stop` or the stop file, so a task added later starts without a restart. An idle dispatcher costs no tokens: only agents spend tokens, a pass is deterministic, with no open task it makes no `git` or `gh` call (tested in `test/idle.test.ts`), and the sleep is event-driven. `dispatcher.exit_when_idle: true` makes it exit instead when nothing is left (for smoke tests and CI; default `false`). `/sf:task:add` and `/sf:project:resume` say when no dispatcher is running.
+
 Each pass re-reads `config.yml` and then:
 
 1. **Finished builders:** a `doing` task whose builder process has exited without setting a final status becomes `blocked`; a builder running longer than `workers.max_task_hours` is stopped and the task becomes `blocked`.

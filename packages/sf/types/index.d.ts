@@ -80,8 +80,21 @@ export type DispatcherView = {
   showDone: boolean
 }
 
+/** The details overlay (pane `task-view`): the task or project the person opened from the sidebar. */
+export type TaskViewState = {
+  open: boolean
+  kind: 'task' | 'project'
+  name: string // what was asked for: a task name or a project id
+  /** the last good read; null until the first one */
+  detail: Extract<DetailView, { kind: 'task' | 'project' }> | null
+  /** the view's last error, '' when the last read worked */
+  error: string
+  /** true once a read failed after one had worked: the item is gone */
+  gone: boolean
+}
+
 declare module 'claude-code' {
   interface PluginState {
-    sf: { view: Shaped<DispatcherView> }
+    sf: { view: Shaped<DispatcherView>; taskView: Shaped<TaskViewState> }
   }
 }

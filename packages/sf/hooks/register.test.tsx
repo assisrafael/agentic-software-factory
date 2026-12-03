@@ -1,0 +1,133 @@
+import { expect, test } from 'claude-code/testing';
+
+const OVERLAY = {
+  plugin: 'sf',
+  component: 'Pane',
+  requestId: 'task-view',
+  surface: 'terminal',
+  props: {
+    title: 'SF-0001-x',
+    isFocused: true,
+    bodyColumns: 80,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 30 },
+  },
+} as const;
+const SIDEBAR = { ...OVERLAY, requestId: 'dispatcher-status', props: { ...OVERLAY.props, bodyColumns: 46 } } as const;
+
+const DETAIL = {
+  kind: 'task',
+  name: 'SF-0001-x',
+  title: 'Do the thing',
+  project: 'SF',
+  frontmatter: {
+    status: 'review',
+    review_verdict: 'approved',
+    branch: 'task/SF-0001-x',
+    pr: 'https://example.test/pr/1',
+  },
+  body: '## Goal\nShip it.\n',
+  updated: 1,
+};
+const VIEW = {
+  state: 'ok',
+  counts: { total: 1, doing: 0, review: 1, blocked: 0, todo: 0, done: 0, cancelled: 0 },
+  agents: { total: 0, builders: 0, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
+  projects: [],
+  attention: [],
+  notes: [],
+  logTail: [],
+  limits: [],
+  rows: [
+    {
+      name: 'SF-0001-x',
+      project: 'SF',
+      status: 'review',
+      stage: 'review',
+      assignee: 'agent',
+      info: 'waiting',
+      stats: '',
+    },
+  ],
+};
+
+// The engine's side of the mod: env lookups, view.mjs answers, panes.
+function engine(
+  on: (name: string, fn: (...a: never[]) => unknown) => void,
+  detail: () => unknown,
+  opened: string[],
+  closed: string[] = [],
+) {
+  const o = on as (name: string, fn: (...a: any[]) => unknown) => void;
+  o('process.run', (_: unknown, e: { argv: string[] }) => {
+    const a = e.argv;
+    if (a[0] === 'printenv')
+      return { value: { exitCode: 0, stdout: a[1] === 'FACTORY_CONTROL' ? '/f' : '/p', stderr: '' } };
+    const cmd = a.slice(a.indexOf('node') + 2);
+    const out = cmd[0] === 'json' ? VIEW : detail();
+    return { value: { exitCode: 0, stdout: JSON.stringify(out), stderr: '' } };
+  });
+  o('fs.exists', () => ({ value: true }));
+  o('session.usage', () => ({ value: { rateLimits: [] } }));
+  o('ui.open', (_: unknown, e: { id: string }) => {
+    opened.push(e.id);
+    return { value: { isPlaced: true } };
+  });
+  o('ui.close', (_: unknown, e: { id: string }) => {
+    closed.push(e.id);
+    return { value: undefined };
+  });
+  o('clock.every', () => ({ value: () => {} }));
+  o('command.register', () => ({ value: { command: 'dispatcher-status' } }));
+  o('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }));
+}
+
+const start = ($: any) => $.session.start({ cwd: '/f', surface: 'terminal', isInteractive: true });
+
+test('a click on a task row opens the overlay with the fetched content, the X closes it', async ($, on) => {
+  const opened: string[] = [];
+  const closed: string[] = [];
+  engine(on, () => DETAIL, opened, closed);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'task:SF-0001-x' });
+  expect(opened).toContain('task-view');
+
+  const ui = await $.ui.mount(OVERLAY);
+  expect((await ui.find({ type: 'Text', text: /Do the thing/ }))?.text).toBe('Do the thing');
+  expect(
+    await ui.find({ type: 'Text', text: /status review · project SF · review approved · branch task\/SF-0001-x · PR/ }),
+  ).toBeDefined();
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toContain('Ship it.');
+  await ui.press({ key: 'close' });
+  expect(closed).toContain('task-view');
+  await ui.unmount();
+  await side.unmount();
+});
+
+test('an error from the view is shown', async ($, on) => {
+  engine(on, () => ({ error: 'no task "SF-0001-x"' }), []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'task:SF-0001-x' });
+  const ui = await $.ui.mount(OVERLAY);
+  expect(await ui.find({ type: 'Text', text: /no task "SF-0001-x"/ })).toBeDefined();
+  await ui.unmount();
+  await side.unmount();
+});
+
+test('an item that disappears is said so, not failed', async ($, on) => {
+  let gone = false;
+  engine(on, () => (gone ? { error: 'no task "SF-0001-x"' } : DETAIL), []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'task:SF-0001-x' });
+  gone = true;
+  // the sidebar's poll, run here by its command
+  await $.command.run({ command: 'dispatcher-status', args: '' });
+  const ui = await $.ui.mount(OVERLAY);
+  expect(await ui.find({ type: 'Text', text: /no longer exists/ })).toBeDefined();
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toContain('Ship it.');
+  await ui.unmount();
+  await side.unmount();
+});

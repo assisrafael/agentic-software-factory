@@ -100,8 +100,7 @@ export function validateNewTask(ctx: FactoryContext, project: Project, input: Ne
       return fail(`repo must be a folder name under .repos/ or ".", never a path (got "${input.repo}")`);
     if (input.repo !== '.' && !NAME_PART.test(input.repo))
       return fail(`repo must be a folder name under .repos/ or "." (got "${input.repo}")`);
-    if (input.repo.includes('..'))
-      return fail(`repo must be a folder name under .repos/ or "." (got "${input.repo}")`);
+    if (input.repo.includes('..')) return fail(`repo must be a folder name under .repos/ or "." (got "${input.repo}")`);
   }
   for (const t of input.touches ?? [])
     if (!oneLine(t) || /[,[\]]/.test(t))

@@ -45,7 +45,7 @@ import { doneHumanTask } from './human.ts';
 import { overlapMode } from './overlap.ts';
 import { initFactory } from './init.ts';
 import { cloneRepo } from '@software-factory/core';
-import { createUpdater, realDeps } from './selfupdate.ts';
+import { createUpdater, realDeps, confirmRestart, restartFailure } from './selfupdate.ts';
 
 // ---------------------------------------------------------------- lock + commands
 
@@ -54,6 +54,7 @@ import { createUpdater, realDeps } from './selfupdate.ts';
 // pid decides, from anywhere else a fresh heartbeat does.
 const STOP = path.join(STATE, 'stop');
 const BEAT_FRESH_S = 90;
+const RESTART_FILE = path.join(STATE, 'restart.json');
 interface LockInfo {
   pid: number;
   started: number;
@@ -141,6 +142,8 @@ async function main(): Promise<void> {
     const cfg = loadConfig();
     const pe = readPassError();
     if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
+    const rf = restartFailure(RESTART_FILE, path.join(STATE, 'dispatcher.log'), h !== null);
+    if (rf) console.log(`ERROR: ${rf.join('\n  ')}`);
     for (const t of listTasks()) {
       const w = readBuilder(t.name);
       const r = readRecord('reviewers', t.name);
@@ -287,6 +290,7 @@ async function main(): Promise<void> {
           liveAgents,
           releaseLock: () => fs.rmSync(LOCK, { force: true }),
           logFile: path.join(STATE, 'dispatcher.log'),
+          restartFile: RESTART_FILE,
           log,
         }),
       );
@@ -302,6 +306,7 @@ async function main(): Promise<void> {
     if (updater && updater.step().hold) cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
     const o = guardedPass(() => pass(cfg, false), failures, cfg.dispatcher.max_pass_failures, log);
     failures = o.failures;
+    if (o.failures === 0) confirmRestart(RESTART_FILE); // the new code got through a pass
     for (const l of o.lines) log(l);
     if (o.stop) process.exit(1);
     if (cmd === 'once') break;

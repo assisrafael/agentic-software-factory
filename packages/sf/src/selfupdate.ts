@@ -21,6 +21,8 @@ export interface Deps {
   build(): void; // throws on failure
   liveAgents(): number;
   restart(): void; // re-execute detached and exit
+  restartPending(): boolean; // a previous restart is not confirmed yet (restart.json present)
+  markRestart(info: { from: Snapshot; to: Snapshot }): void; // record it before re-executing
   log(s: string): void;
 }
 
@@ -33,6 +35,7 @@ export function createUpdater(deps: Deps): Updater {
   const start = deps.read();
   let restarted = false;
   let waitLogged = false;
+  let pendingLogged = false;
   let failedStamp: number | null = null; // source stamp at the last failed or impossible build
   return {
     step() {
@@ -47,6 +50,12 @@ export function createUpdater(deps: Deps): Updater {
         return { hold: false };
       }
       if (now.version === start.version && now.hash === start.hash) return { hold: false };
+      if (deps.restartPending()) {
+        if (!pendingLogged)
+          deps.log('self-update: the last restart is not confirmed yet (restart.json); not restarting again');
+        pendingLogged = true;
+        return { hold: false };
+      }
       const live = deps.liveAgents();
       if (live > 0) {
         if (!waitLogged)
@@ -80,6 +89,7 @@ export function createUpdater(deps: Deps): Updater {
         }
       }
       deps.log('self-update: no agent running; restarting onto the new code');
+      deps.markRestart({ from: start, to: now });
       restarted = true;
       deps.restart();
       return { hold: true };
@@ -122,11 +132,68 @@ export function sourcesNewer(pluginRoot: string): boolean {
   return newest(src) > newest(dist);
 }
 
+// ---------------------------------------------------------------- restart marker
+
+// .dispatcher/restart.json is written just before a self-restart and removed by the new
+// dispatcher after its first successful pass. Left behind, the new code never got that far.
+export const RESTART_STALE_MS = 2 * 60e3;
+export interface RestartMark {
+  from: Snapshot;
+  to: Snapshot;
+  at: string; // ISO time
+}
+
+export function writeRestartMark(file: string, info: { from: Snapshot; to: Snapshot }, now = new Date()): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const mark: RestartMark = { ...info, at: now.toISOString() };
+  fs.writeFileSync(file, JSON.stringify(mark));
+}
+
+export function readRestartMark(file: string): RestartMark | null {
+  try {
+    const m = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return m && typeof m.at === 'string' ? (m as RestartMark) : null;
+  } catch {
+    return fs.existsSync(file) ? { from: { version: '?', hash: '' }, to: { version: '?', hash: '' }, at: '' } : null;
+  }
+}
+
+export const confirmRestart = (file: string): void => fs.rmSync(file, { force: true });
+
+export function logTail(logFile: string, n = 5): string[] {
+  try {
+    return fs
+      .readFileSync(logFile, 'utf8')
+      .split('\n')
+      .filter((l) => l.trim())
+      .slice(-n);
+  } catch {
+    return [];
+  }
+}
+
+// A restart that nobody confirmed: the marker is older than 2 minutes and no live dispatcher
+// holds the lock. Returns the message lines to show (first line is the headline), or null.
+export function restartFailure(file: string, logFile: string, live: boolean, now = Date.now()): string[] | null {
+  if (live) return null;
+  const m = readRestartMark(file);
+  if (!m) return null;
+  const at = Date.parse(m.at);
+  if (Number.isFinite(at) && now - at < RESTART_STALE_MS) return null;
+  const ver = m.from.version === m.to.version ? m.to.version : `${m.from.version} -> ${m.to.version}`;
+  const tail = logTail(logFile);
+  return [
+    `self-update restart failed (${ver}): no dispatcher running after the restart; fix the code, then /sf:dispatcher:start`,
+    ...tail,
+  ];
+}
+
 export function realDeps(opts: {
   pluginRoot: string;
   liveAgents: () => number;
   releaseLock: () => void;
   logFile: string;
+  restartFile: string;
   log: (s: string) => void;
 }): Deps {
   const repoRoot = path.resolve(opts.pluginRoot, '..', '..');
@@ -142,6 +209,8 @@ export function realDeps(opts: {
     },
     liveAgents: opts.liveAgents,
     log: opts.log,
+    restartPending: () => fs.existsSync(opts.restartFile),
+    markRestart: (info) => writeRestartMark(opts.restartFile, info),
     restart: () => {
       opts.releaseLock();
       const out = fs.openSync(opts.logFile, 'a');

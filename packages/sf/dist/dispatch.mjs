@@ -3832,6 +3832,7 @@ function createUpdater(deps) {
   const start = deps.read();
   let restarted = false;
   let waitLogged = false;
+  let pendingLogged = false;
   let failedStamp = null;
   return {
     step() {
@@ -3846,6 +3847,12 @@ function createUpdater(deps) {
         return { hold: false };
       }
       if (now.version === start.version && now.hash === start.hash) return { hold: false };
+      if (deps.restartPending()) {
+        if (!pendingLogged)
+          deps.log("self-update: the last restart is not confirmed yet (restart.json); not restarting again");
+        pendingLogged = true;
+        return { hold: false };
+      }
       const live3 = deps.liveAgents();
       if (live3 > 0) {
         if (!waitLogged)
@@ -3878,6 +3885,7 @@ function createUpdater(deps) {
         }
       }
       deps.log("self-update: no agent running; restarting onto the new code");
+      deps.markRestart({ from: start, to: now });
       restarted = true;
       deps.restart();
       return { hold: true };
@@ -3905,6 +3913,41 @@ function sourcesNewer(pluginRoot) {
   if (!src.length || !dist.length) return false;
   return newest(src) > newest(dist);
 }
+var RESTART_STALE_MS = 2 * 6e4;
+function writeRestartMark(file, info, now = /* @__PURE__ */ new Date()) {
+  fs27.mkdirSync(path19.dirname(file), { recursive: true });
+  const mark = { ...info, at: now.toISOString() };
+  fs27.writeFileSync(file, JSON.stringify(mark));
+}
+function readRestartMark(file) {
+  try {
+    const m = JSON.parse(fs27.readFileSync(file, "utf8"));
+    return m && typeof m.at === "string" ? m : null;
+  } catch {
+    return fs27.existsSync(file) ? { from: { version: "?", hash: "" }, to: { version: "?", hash: "" }, at: "" } : null;
+  }
+}
+var confirmRestart = (file) => fs27.rmSync(file, { force: true });
+function logTail(logFile, n = 5) {
+  try {
+    return fs27.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
+  } catch {
+    return [];
+  }
+}
+function restartFailure(file, logFile, live3, now = Date.now()) {
+  if (live3) return null;
+  const m = readRestartMark(file);
+  if (!m) return null;
+  const at = Date.parse(m.at);
+  if (Number.isFinite(at) && now - at < RESTART_STALE_MS) return null;
+  const ver = m.from.version === m.to.version ? m.to.version : `${m.from.version} -> ${m.to.version}`;
+  const tail2 = logTail(logFile);
+  return [
+    `self-update restart failed (${ver}): no dispatcher running after the restart; fix the code, then /sf:dispatcher:start`,
+    ...tail2
+  ];
+}
 function realDeps(opts2) {
   const repoRoot = path19.resolve(opts2.pluginRoot, "..", "..");
   return {
@@ -3917,6 +3960,8 @@ function realDeps(opts2) {
     },
     liveAgents: opts2.liveAgents,
     log: opts2.log,
+    restartPending: () => fs27.existsSync(opts2.restartFile),
+    markRestart: (info) => writeRestartMark(opts2.restartFile, info),
     restart: () => {
       opts2.releaseLock();
       const out = fs27.openSync(opts2.logFile, "a");
@@ -3935,6 +3980,7 @@ function realDeps(opts2) {
 // packages/sf/src/dispatch.ts
 var STOP = path20.join(STATE, "stop");
 var BEAT_FRESH_S = 90;
+var RESTART_FILE = path20.join(STATE, "restart.json");
 var errCode = (e) => e?.code;
 var errMessage6 = (e) => e instanceof Error ? e.message : String(e);
 function lockHolder() {
@@ -4007,6 +4053,8 @@ async function main() {
     const cfg = loadConfig2();
     const pe = readPassError();
     if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
+    const rf = restartFailure(RESTART_FILE, path20.join(STATE, "dispatcher.log"), h !== null);
+    if (rf) console.log(`ERROR: ${rf.join("\n  ")}`);
     for (const t of listTasks2()) {
       const w = readBuilder(t.name);
       const r = readRecord("reviewers", t.name);
@@ -4148,6 +4196,7 @@ async function main() {
           liveAgents,
           releaseLock: () => fs28.rmSync(LOCK, { force: true }),
           logFile: path20.join(STATE, "dispatcher.log"),
+          restartFile: RESTART_FILE,
           log
         })
       );
@@ -4162,6 +4211,7 @@ async function main() {
     if (updater && updater.step().hold) cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
     const o = guardedPass(() => pass(cfg, false), failures, cfg.dispatcher.max_pass_failures, log);
     failures = o.failures;
+    if (o.failures === 0) confirmRestart(RESTART_FILE);
     for (const l of o.lines) log(l);
     if (o.stop) process.exit(1);
     if (cmd === "once") break;

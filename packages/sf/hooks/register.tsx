@@ -1,12 +1,13 @@
 import { atom, read, update } from 'claude-code';
 import type { EngineInterface, Register } from 'claude-code';
 
-import type { DispatcherView } from '../types';
+import type { DetailView, DispatcherView, TaskViewState } from '../types';
 
 // A right sidebar that mirrors dist/watch.mjs. All data and actions come from
 // packages/sf/dist/view.mjs (run with node), the same module the terminal dashboard uses; this
 // file only draws. The session runs in the monorepo root or inside a factory folder (examples/factory).
 const PANE = 'dispatcher-status';
+const OVERLAY = 'task-view';
 // Where things are, in core's order (see locateFactory in @software-factory/core): the plugin root is
 // $CLAUDE_PLUGIN_ROOT, else the parent of this mod's own folder (hooks/); the factory folder is $FACTORY_CONTROL,
 // else the session folder when it holds config.yml and projects/, else none (the pane says so).
@@ -79,6 +80,10 @@ const empty: DispatcherView = {
 
 // Change the tag when DispatcherView's fields change.
 const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-9' });
+
+const noItem: TaskViewState = { open: false, kind: 'task', name: '', detail: null, error: '', gone: false };
+// Change the tag when TaskViewState's fields change.
+const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-1' });
 
 const COLOR: Record<string, string> = {
   doing: 'cyan',
@@ -218,6 +223,45 @@ async function poll($: EngineInterface) {
     /* keep the last reading */
   }
   await update($, view, () => next);
+  await loadItem($);
+}
+
+// Read the open task or project with view.mjs. A first failure shows the error; a failure after a good read means the item is gone.
+async function loadItem($: EngineInterface) {
+  const t = await read($, taskView);
+  if (!t.open) return;
+  let detail: DetailView = { error: 'no answer' };
+  try {
+    const ran = await runView($, [t.kind, t.name]);
+    detail = ran.exitCode === 0 ? JSON.parse(ran.stdout) : { error: headline(ran.stderr.trim()) };
+  } catch (error) {
+    detail = { error: String(error).slice(0, 200) };
+  }
+  await update($, taskView, (s) => {
+    if (!s.open || s.name !== t.name || s.kind !== t.kind) return s; // closed or switched meanwhile
+    if ('error' in detail) return { ...s, error: detail.error, gone: s.detail !== null };
+    return { ...s, detail, error: '', gone: false };
+  });
+}
+
+// Open the details overlay for a task or project; where no pane can be seated the press does nothing visible.
+async function openItem($: EngineInterface, kind: 'task' | 'project', name: string) {
+  await update($, taskView, () => ({ ...noItem, open: true, kind, name }));
+  let placed = false;
+  try {
+    const r = await $.ui.open({ id: OVERLAY, title: name, focus: true, closeOnEscape: true, rows: 30, columns: 80 });
+    placed = r.isPlaced;
+    if (!r.isPlaced) $.ui.log(`task overlay not opened: ${r.reason}`);
+  } catch (error) {
+    $.ui.log(`task overlay not opened: ${String(error).slice(0, 200)}`);
+  }
+  if (!placed) return update($, taskView, () => noItem);
+  await loadItem($);
+}
+
+async function closeItem($: EngineInterface) {
+  await update($, taskView, () => noItem);
+  await $.ui.close({ id: OVERLAY });
 }
 
 // Run a view.mjs action (pause, resume, start, stop) and show what it answered.
@@ -249,6 +293,44 @@ export const register: Register = (on) => {
     await $.ui.open({ id: PANE, title: 'factory', columns: WIDTH });
     void poll($);
     return { text: 'Dispatcher pane opened.' };
+  });
+
+  // The person's close (Escape) forgets the item too.
+  on('ui.close', async ($, e, next) => {
+    if (e.id === OVERLAY) await update($, taskView, () => noItem);
+    return next(e);
+  });
+
+  on('ui.render', { component: 'Pane', requestId: OVERLAY }, async ($, e) => {
+    const { Box, Text, Button, Markdown } = $.ui.resolve(e);
+    const t = await read($, taskView);
+    const d = t.detail;
+    const fm = d?.frontmatter ?? {};
+    const summary = [
+      fm.status && `status ${fm.status}`,
+      d?.project && `project ${d.project}`,
+      fm.review_verdict && `review ${fm.review_verdict}`,
+      fm.branch && `branch ${fm.branch}`,
+      fm.pr && `PR ${fm.pr}`,
+    ].filter(Boolean);
+    return (
+      <Box flexDirection="column">
+        <Box justifyContent="space-between">
+          <Text bold>{d?.title || d?.name || t.name}</Text>
+          <Button key="close" label="✕" plain onPress={() => closeItem($)} />
+        </Box>
+        {summary.length > 0 && <Text dimColor>{summary.join(' · ')}</Text>}
+        {t.gone && (
+          <Text color="yellow">
+            This {t.kind} no longer exists ({t.error}). Showing its last content.
+          </Text>
+        )}
+        {!t.gone && t.error !== '' && <Text color="red">{t.error}</Text>}
+        {d === null && t.error === '' && <Text dimColor>Loading…</Text>}
+        <Text> </Text>
+        {d !== null && <Markdown text={d.body} />}
+      </Box>
+    );
   });
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -423,7 +505,7 @@ export const register: Register = (on) => {
                     const label = `${pc.done}/${pc.total}`;
                     const lpad = Math.floor((barw - label.length) / 2);
                     const cells = (' '.repeat(lpad) + label).padEnd(barw);
-                    return (
+                    const row = (
                       <Text>
                         {bar} <Text color={si.color}>{si.icon}</Text> {(p.id || p.name).padEnd(idw)} {bar}{' '}
                         <Text color={prio.color}>{prio.icon}</Text> {bar}{' '}
@@ -442,6 +524,13 @@ export const register: Register = (on) => {
                         {bar} <Text dimColor>{fit(parts.join(' · '), c4).padEnd(c4)}</Text> {bar}
                       </Text>
                     );
+                    return p.id ? (
+                      <Button key={`project:${p.id}`} plain onPress={() => openItem($, 'project', p.id)}>
+                        {row}
+                      </Button>
+                    ) : (
+                      row
+                    );
                   })}
                   {line('└', '┴', '┘')}
                 </Box>
@@ -455,7 +544,7 @@ export const register: Register = (on) => {
           const wide = infow >= 32 && r.stats !== '' && r.status !== 'blocked' && r.status !== 'todo';
           const info = fit(wide ? `${r.info}${r.info ? ' · ' : ''}${r.stats}` : r.info, infow);
           return (
-            <Text>
+            <Button key={`task:${r.name}`} plain onPress={() => openItem($, 'task', r.name)}>
               <Text color={COLOR[r.stage] ?? 'gray'}>
                 {ICON[r.stage] ?? '○'} {r.stage.padEnd(7)}
               </Text>{' '}
@@ -463,7 +552,7 @@ export const register: Register = (on) => {
               <Text color={r.status === 'blocked' ? 'red' : undefined} dimColor={r.status !== 'blocked'}>
                 {infow >= 8 ? info : ''}
               </Text>
-            </Text>
+            </Button>
           );
         })}
         {visible.length > shown.length && <Text dimColor> +{visible.length - shown.length} more waiting</Text>}

@@ -44,7 +44,7 @@ test('every entry type is applied once, in order; a second pass adds nothing', (
   assert.match(once, /assumption: multi line/);
   assert.match(once, /## Result\n\ndid it/);
   assert.match(once, /\*\*nit\*\* `a.ts:3` tidy/);
-  assert.ok(once.indexOf('- ') < once.indexOf('one'));
+  assert.ok(once.indexOf('start') < once.indexOf('one'));
   assert.equal(consolidate(runs).applied, 0);
   assert.equal(fs.readFileSync(taskFile, 'utf8'), once);
 });
@@ -81,7 +81,6 @@ test('oversize and unknown entries are refused by the CLI and dropped when writt
       .map((e) => JSON.stringify(e))
       .join('\n') + '\n',
   );
-  void env;
   const r = consolidate({ r1: { role: 'builder' } });
   assert.deepEqual([r.applied, r.dropped], [1, 3]);
 });

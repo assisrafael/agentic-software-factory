@@ -402,7 +402,12 @@ export const readRecord = (kind: string, name: string): AgentRecord | null => {
     return null;
   }
 };
-export const removeRecord = (kind: string, name: string): void => fs.rmSync(recordFile(kind, name), { force: true });
+// Removes an agent's record. The task's journal is swept first, while the record still names the run, so the
+// entries of an agent that exited since the pass began are not lost (README, "Agent journal").
+export const removeRecord = (kind: string, name: string): void => {
+  if (AGENT_ROLES[kind]) consolidateTaskJournal(name, () => {});
+  fs.rmSync(recordFile(kind, name), { force: true });
+};
 export const listRecords = (kind: string): string[] => {
   try {
     return fs
@@ -477,32 +482,33 @@ export function consolidateJournals(say: Say): void {
   } catch {
     return;
   }
-  const tasks = new Map(listTasks().map((t) => [t.name, t]));
-  for (const f of names) {
-    const name = f.replace(/\.jsonl$/, '');
-    const t = tasks.get(name);
-    if (!t) continue; // no such task (a planner's project journal belongs to the planner CLI)
-    const runs: Record<string, RunInfo> = {};
-    for (const [kind, role] of Object.entries(AGENT_ROLES)) {
-      const r = readRecord(kind, name);
-      if (r && typeof r.run === 'string') runs[r.run] = { role, sha: typeof r.sha === 'string' ? r.sha : undefined };
+  for (const f of names) consolidateTaskJournal(f.replace(/\.jsonl$/, ''), say);
+}
+
+// One task's journal: applies its new lines using the runs recorded for it right now. Called by the pass and
+// before an agent record is removed or replaced (the final sweep of that run).
+export function consolidateTaskJournal(name: string, say: Say): void {
+  if (!fs.existsSync(journalFile(name))) return;
+  const t = listTasks().find((x) => x.name === name);
+  if (!t) return; // no such task (a planner's project journal belongs to the planner CLI)
+  const runs: Record<string, RunInfo> = {};
+  for (const [kind, role] of Object.entries(AGENT_ROLES)) {
+    const r = readRecord(kind, name);
+    if (r && typeof r.run === 'string') runs[r.run] = { role, sha: typeof r.sha === 'string' ? r.sha : undefined };
+  }
+  try {
+    const res = consolidateJournal({
+      taskFile: t.file,
+      journal: journalFile(name),
+      offsetFile: path.join(JOURNAL, `${name}.offset`),
+      runs,
+    });
+    if (res.applied) event('journal_applied', name, { entries: res.applied });
+    if (res.dropped) {
+      event('journal_dropped', name, { entries: res.dropped, reasons: res.reasons });
+      say(`${name}: dropped ${res.dropped} journal entr${res.dropped === 1 ? 'y' : 'ies'} (${res.reasons.join('; ')})`);
     }
-    try {
-      const res = consolidateJournal({
-        taskFile: t.file,
-        journal: path.join(JOURNAL, f),
-        offsetFile: path.join(JOURNAL, `${name}.offset`),
-        runs,
-      });
-      if (res.applied) event('journal_applied', name, { entries: res.applied });
-      if (res.dropped) {
-        event('journal_dropped', name, { entries: res.dropped, reasons: res.reasons });
-        say(
-          `${name}: dropped ${res.dropped} journal entr${res.dropped === 1 ? 'y' : 'ies'} (${res.reasons.join('; ')})`,
-        );
-      }
-    } catch (e) {
-      say(`${name}: could not apply the journal: ${errMessage(e)}`);
-    }
+  } catch (e) {
+    say(`${name}: could not apply the journal: ${errMessage(e)}`);
   }
 }

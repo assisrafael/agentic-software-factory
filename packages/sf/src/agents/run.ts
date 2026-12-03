@@ -6,7 +6,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { STATE, LOGS, recordFile, removeRecord, event, procStart, AGENT_ROLES, journalFile } from '../lib.ts';
+import {
+  STATE,
+  LOGS,
+  recordFile,
+  removeRecord,
+  event,
+  procStart,
+  AGENT_ROLES,
+  journalFile,
+  consolidateTaskJournal,
+} from '../lib.ts';
 import type { AgentRecord, Task } from '../lib.ts';
 import { agentExits } from '../wake.ts';
 import type { Config } from '@software-factory/core';
@@ -98,6 +108,7 @@ export function spawnClaude({
   child.stdin?.on('error', () => {});
   child.stdin?.end(prompt);
   child.unref();
+  if (role) consolidateTaskJournal(name, () => {}); // a replaced record's unread entries first
   fs.writeFileSync(
     recordFile(kind, name),
     JSON.stringify({

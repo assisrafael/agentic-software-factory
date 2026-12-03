@@ -1,9 +1,9 @@
 // packages/sf/src/agents/scout.ts
-import fs7 from "node:fs";
+import fs8 from "node:fs";
 
 // packages/sf/src/lib.ts
-import fs5 from "node:fs";
-import path5 from "node:path";
+import fs6 from "node:fs";
+import path6 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // packages/core/src/config/parse.ts
@@ -377,24 +377,204 @@ function locate(o) {
   return { pluginRoot: locatePluginRoot(o), factory, workspaceRoot: locateWorkspace(factory, o.env) };
 }
 
+// packages/sf/src/journal.ts
+import fs5 from "node:fs";
+import path5 from "node:path";
+var ROLES = ["builder", "reviewer", "resolver", "planner"];
+var isRole = (s) => ROLES.includes(String(s));
+var MAX_LINE_BYTES = 4096;
+var MAX_TEXT = 2e3;
+var MAX_REF = 300;
+var SEVERITIES = ["must-fix", "nit", "info"];
+var VERDICTS = ["approved", "changes_requested"];
+var ENTRY_TYPES = {
+  log: { required: ["text"], optional: [] },
+  assumption: { required: ["text"], optional: [] },
+  finding: { required: ["severity", "text"], optional: ["file", "line"] },
+  verdict: { required: ["verdict", "sha"], optional: [] },
+  result: { required: ["summary"], optional: ["pr"] },
+  blocked: { required: ["reason"], optional: [] }
+};
+var FIELD_KIND = {
+  text: "text",
+  summary: "text",
+  reason: "text",
+  file: "ref",
+  pr: "ref",
+  sha: "ref",
+  line: "line",
+  severity: "severity",
+  verdict: "verdict"
+};
+var ENVELOPE = ["type", "ts", "run", "role"];
+var ROLE_VERBS = {
+  builder: ["log", "assumption", "result", "blocked"],
+  reviewer: ["log", "finding", "verdict"],
+  resolver: ["log", "assumption"],
+  planner: ["log", "assumption"]
+};
+function validateEntry(e) {
+  if (!e || typeof e !== "object" || Array.isArray(e)) return "not an object";
+  const o = e;
+  const spec = typeof o.type === "string" ? ENTRY_TYPES[o.type] : void 0;
+  if (!spec) return `unknown entry type ${JSON.stringify(o.type)}`;
+  for (const k of ["ts", "run"]) if (typeof o[k] !== "string" || !o[k]) return `missing ${k}`;
+  if (!isRole(o.role)) return "missing or unknown role";
+  for (const k of Object.keys(o))
+    if (!ENVELOPE.includes(k) && !spec.required.includes(k) && !spec.optional.includes(k))
+      return `unknown field ${k} for ${o.type}`;
+  for (const k of spec.required) if (o[k] === void 0 || o[k] === "") return `${o.type} needs ${k}`;
+  for (const k of [...spec.required, ...spec.optional]) {
+    const v = o[k];
+    if (v === void 0) continue;
+    switch (FIELD_KIND[k]) {
+      case "text":
+        if (typeof v !== "string" || v.length > MAX_TEXT) return `${k} is not text of at most ${MAX_TEXT} characters`;
+        break;
+      case "ref":
+        if (typeof v !== "string" || v.length > MAX_REF) return `${k} is not text of at most ${MAX_REF} characters`;
+        break;
+      case "line":
+        if (!Number.isInteger(v) || v < 1 || v > 1e7) return "line is not a positive integer";
+        break;
+      case "severity":
+        if (!SEVERITIES.includes(v)) return `severity must be ${SEVERITIES.join("|")}`;
+        break;
+      case "verdict":
+        if (!VERDICTS.includes(v)) return `verdict must be ${VERDICTS.join("|")}`;
+        break;
+    }
+  }
+  return null;
+}
+var oneLine = (s) => s.replace(/\s+/g, " ").trim();
+function setSectionText(text, heading, body) {
+  const idx = text.search(new RegExp(`^## ${heading}[ \\t]*$`, "m"));
+  if (idx === -1) return `${text.trimEnd()}
+
+## ${heading}
+
+${body}
+`;
+  const rest = text.slice(idx + 1);
+  const m = rest.search(/\n## /);
+  const end = m === -1 ? text.length : idx + 1 + m;
+  return `${text.slice(0, idx)}## ${heading}
+
+${body}
+${end < text.length ? "\n" : ""}${text.slice(end).replace(/^\n+/, "")}`;
+}
+function toOps(e) {
+  const s = (k) => String(e[k]);
+  switch (e.type) {
+    case "log":
+      return [{ log: oneLine(s("text")) }];
+    case "assumption":
+      return [{ log: `assumption: ${oneLine(s("text"))}` }];
+    case "finding": {
+      const where = e.file ? ` \`${s("file")}${e.line ? `:${s("line")}` : ""}\`` : "";
+      return [{ review: `- **${s("severity")}**${where} ${oneLine(s("text"))}` }];
+    }
+    case "verdict":
+      return [
+        { set: { review_verdict: s("verdict"), reviewed_sha: s("sha"), updated: ts() } },
+        { review: `**Verdict: ${s("verdict")}** (${s("sha").slice(0, 7)})` }
+      ];
+    case "result":
+      return [
+        { edit: (t) => setSectionText(t, "Result", s("summary").trim() + (e.pr ? `
+
+PR: ${s("pr")}` : "")) },
+        ...e.pr ? [{ set: { pr: s("pr") } }] : []
+      ];
+    default:
+      return [{ set: { status: "blocked", updated: ts() } }, { log: `blocked: ${oneLine(s("reason"))}` }];
+  }
+}
+function readOffset(file) {
+  try {
+    const n = Number(fs5.readFileSync(file, "utf8").trim());
+    return Number.isInteger(n) && n >= 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+function consolidateJournal(o) {
+  const out = { applied: 0, dropped: 0, reasons: [] };
+  let buf;
+  try {
+    buf = fs5.readFileSync(o.journal);
+  } catch {
+    return out;
+  }
+  const start = readOffset(o.offsetFile);
+  const end = buf.lastIndexOf(10) + 1;
+  if (end <= start) return out;
+  const ops = [];
+  const drop = (why) => {
+    out.dropped++;
+    if (!out.reasons.includes(why)) out.reasons.push(why);
+  };
+  for (const raw of buf.subarray(start, end).toString("utf8").split("\n")) {
+    if (!raw.trim()) continue;
+    if (Buffer.byteLength(raw) > MAX_LINE_BYTES) {
+      drop("oversize entry");
+      continue;
+    }
+    let e;
+    try {
+      e = JSON.parse(raw);
+    } catch {
+      drop("not valid JSON");
+      continue;
+    }
+    const bad = validateEntry(e);
+    if (bad) {
+      drop(bad);
+      continue;
+    }
+    const entry = e;
+    const run = o.runs[entry.run];
+    if (!run) drop(`${entry.type} from run ${entry.run}, which the dispatcher did not start for this task`);
+    else if (run.role !== entry.role) drop(`${entry.type} claims role ${entry.role}, the run was a ${run.role}`);
+    else if (!ROLE_VERBS[run.role].includes(entry.type)) drop(`${run.role} may not write ${entry.type}`);
+    else if (entry.type === "verdict" && (!run.sha || entry.sha !== run.sha))
+      drop(`verdict for ${String(entry.sha).slice(0, 7)}, the reviewer was started on ${(run.sha ?? "?").slice(0, 7)}`);
+    else {
+      ops.push(...toOps(entry));
+      out.applied++;
+    }
+  }
+  if (out.dropped)
+    ops.push({
+      log: `journal: dropped ${out.dropped} entr${out.dropped === 1 ? "y" : "ies"} (${out.reasons.join("; ")})`
+    });
+  if (ops.length) updateTask(o.taskFile, ops);
+  const tmp = `${o.offsetFile}.${process.pid}.tmp`;
+  fs5.mkdirSync(path5.dirname(o.offsetFile), { recursive: true });
+  fs5.writeFileSync(tmp, String(end));
+  fs5.renameSync(tmp, o.offsetFile);
+  return out;
+}
+
 // packages/sf/src/lib.ts
-var LOC = locate({ bundleDir: path5.dirname(fileURLToPath(import.meta.url)) });
+var LOC = locate({ bundleDir: path6.dirname(fileURLToPath(import.meta.url)) });
 var ROOT = LOC.pluginRoot;
-var WORKSPACE = LOC.workspaceRoot ?? path5.dirname(LOC.factory);
+var WORKSPACE = LOC.workspaceRoot ?? path6.dirname(LOC.factory);
 var CONTROL = LOC.factory;
-var TASKS_DIR = path5.join(CONTROL, "tasks");
-var PROJECTS_DIR = path5.join(CONTROL, "projects");
-var CONFIG_FILE = path5.join(CONTROL, "config.yml");
-var STATE = path5.join(CONTROL, ".dispatcher");
-configureTaskWriter({ lockFile: path5.join(STATE, "writer.lock") });
-var BUILDERS = path5.join(STATE, "builders");
-var LOGS = path5.join(STATE, "logs");
-var LOCK = path5.join(STATE, "lock");
-var BEAT = path5.join(STATE, "heartbeat");
-var EVENTS = path5.join(STATE, "events.jsonl");
-var ELIGIBLE = path5.join(STATE, "eligible.json");
-var JOURNAL = path5.join(STATE, "journal");
-var METRICS_MD = path5.join(STATE, "metrics.md");
+var TASKS_DIR = path6.join(CONTROL, "tasks");
+var PROJECTS_DIR = path6.join(CONTROL, "projects");
+var CONFIG_FILE = path6.join(CONTROL, "config.yml");
+var STATE = path6.join(CONTROL, ".dispatcher");
+configureTaskWriter({ lockFile: path6.join(STATE, "writer.lock") });
+var BUILDERS = path6.join(STATE, "builders");
+var LOGS = path6.join(STATE, "logs");
+var LOCK = path6.join(STATE, "lock");
+var BEAT = path6.join(STATE, "heartbeat");
+var EVENTS = path6.join(STATE, "events.jsonl");
+var ELIGIBLE = path6.join(STATE, "eligible.json");
+var JOURNAL = path6.join(STATE, "journal");
+var METRICS_MD = path6.join(STATE, "metrics.md");
 function repoOf(t, workspace = WORKSPACE) {
   const ref = t.fm.repo;
   if (!ref) return void 0;
@@ -403,26 +583,27 @@ function repoOf(t, workspace = WORKSPACE) {
 }
 function event(type, task, data = {}) {
   try {
-    fs5.mkdirSync(STATE, { recursive: true });
+    fs6.mkdirSync(STATE, { recursive: true });
     const t = Date.now();
-    fs5.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + "\n");
+    fs6.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + "\n");
   } catch {
   }
 }
 var ctx = { control: CONTROL };
 var listTasks2 = () => listTasks(ctx);
 function setFields2(file, fields) {
-  if (fields.status && path5.basename(file) !== "project.md") {
-    const before = (fs5.readFileSync(file, "utf8").match(/^status:\s*(.*)$/m) || [])[1];
+  if (fields.status && path6.basename(file) !== "project.md") {
+    const before = (fs6.readFileSync(file, "utf8").match(/^status:\s*(.*)$/m) || [])[1];
     if (fields.status !== before)
-      event("status", path5.basename(file, ".md"), { from: before ?? null, to: fields.status });
+      event("status", path6.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
   setFields(file, fields);
 }
 var appendLog2 = appendLog;
+var errMessage = (e) => e instanceof Error ? e.message : String(e);
 var procStart = (pid, procRoot = "/proc") => {
   try {
-    const stat = fs5.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    const stat = fs6.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
     const n = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
     return Number.isFinite(n) ? n : null;
   } catch {
@@ -437,7 +618,7 @@ var isAlive = (who, procRoot = "/proc") => {
     return false;
   }
   try {
-    const stat = fs5.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    const stat = fs6.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
     if (stat[stat.lastIndexOf(")") + 2] === "Z") return false;
     if (typeof who !== "number" && typeof who.pstart === "number") {
       const now = procStart(pid, procRoot);
@@ -448,18 +629,22 @@ var isAlive = (who, procRoot = "/proc") => {
     return true;
   }
 };
-var recordFile = (kind, name) => path5.join(STATE, kind, `${name}.json`);
+var recordFile = (kind, name) => path6.join(STATE, kind, `${name}.json`);
 var readRecord = (kind, name) => {
   try {
-    return JSON.parse(fs5.readFileSync(recordFile(kind, name), "utf8"));
+    return JSON.parse(fs6.readFileSync(recordFile(kind, name), "utf8"));
   } catch {
     return null;
   }
 };
-var removeRecord = (kind, name) => fs5.rmSync(recordFile(kind, name), { force: true });
+var removeRecord = (kind, name) => {
+  if (AGENT_ROLES[kind]) consolidateTaskJournal(name, () => {
+  });
+  fs6.rmSync(recordFile(kind, name), { force: true });
+};
 var listRecords = (kind) => {
   try {
-    return fs5.readdirSync(path5.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+    return fs6.readdirSync(path6.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
   } catch {
     return [];
   }
@@ -470,14 +655,39 @@ var AGENT_ROLES = {
   resolvers: "resolver",
   planners: "planner"
 };
-var journalFile = (task) => path5.join(JOURNAL, `${task}.jsonl`);
+var journalFile = (task) => path6.join(JOURNAL, `${task}.jsonl`);
+function consolidateTaskJournal(name, say) {
+  if (!fs6.existsSync(journalFile(name))) return;
+  const t = listTasks2().find((x) => x.name === name);
+  if (!t) return;
+  const runs = {};
+  for (const [kind, role] of Object.entries(AGENT_ROLES)) {
+    const r = readRecord(kind, name);
+    if (r && typeof r.run === "string") runs[r.run] = { role, sha: typeof r.sha === "string" ? r.sha : void 0 };
+  }
+  try {
+    const res = consolidateJournal({
+      taskFile: t.file,
+      journal: journalFile(name),
+      offsetFile: path6.join(JOURNAL, `${name}.offset`),
+      runs
+    });
+    if (res.applied) event("journal_applied", name, { entries: res.applied });
+    if (res.dropped) {
+      event("journal_dropped", name, { entries: res.dropped, reasons: res.reasons });
+      say(`${name}: dropped ${res.dropped} journal entr${res.dropped === 1 ? "y" : "ies"} (${res.reasons.join("; ")})`);
+    }
+  } catch (e) {
+    say(`${name}: could not apply the journal: ${errMessage(e)}`);
+  }
+}
 
 // packages/sf/src/overlap.ts
 var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
 
 // packages/sf/src/agents/run.ts
-import fs6 from "node:fs";
-import path6 from "node:path";
+import fs7 from "node:fs";
+import path7 from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
@@ -499,12 +709,12 @@ function spawnClaude({
   meta = {},
   onError
 }) {
-  fs6.mkdirSync(path6.join(STATE, kind), { recursive: true });
-  fs6.mkdirSync(LOGS, { recursive: true });
-  const logPath = path6.join(LOGS, logName);
+  fs7.mkdirSync(path7.join(STATE, kind), { recursive: true });
+  fs7.mkdirSync(LOGS, { recursive: true });
+  const logPath = path7.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
-  const err = fs6.openSync(logPath, "a");
-  const out = fs6.openSync(outPath, "w");
+  const err = fs7.openSync(logPath, "a");
+  const out = fs7.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   for (const d of addDirs) args.push("--add-dir", d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
@@ -524,7 +734,9 @@ function spawnClaude({
   });
   child.stdin?.end(prompt);
   child.unref();
-  fs6.writeFileSync(
+  if (role) consolidateTaskJournal(name, () => {
+  });
+  fs7.writeFileSync(
     recordFile(kind, name),
     JSON.stringify({
       pid: child.pid,
@@ -541,7 +753,7 @@ function spawnClaude({
 }
 function readUsage(outPath) {
   try {
-    const d = JSON.parse(fs6.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs7.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
     return {
@@ -562,7 +774,7 @@ function readUsage(outPath) {
 function endRun(kind, name, rec, extra = {}) {
   let ended = Date.now();
   try {
-    if (rec.out) ended = Math.min(ended, fs6.statSync(rec.out).mtimeMs);
+    if (rec.out) ended = Math.min(ended, fs7.statSync(rec.out).mtimeMs);
   } catch {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
@@ -576,21 +788,21 @@ function endRun(kind, name, rec, extra = {}) {
 }
 function keepFailedOutput(outPath) {
   try {
-    if (!fs6.statSync(outPath).size) return null;
+    if (!fs7.statSync(outPath).size) return null;
     const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
-    fs6.copyFileSync(outPath, dest);
+    fs7.copyFileSync(outPath, dest);
     return dest;
   } catch {
     return null;
   }
 }
-var LIMIT_FILE = path6.join(STATE, "limit");
+var LIMIT_FILE = path7.join(STATE, "limit");
 var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
 var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
   let o;
   try {
-    const raw = fs6.readFileSync(outPath, "utf8");
+    const raw = fs7.readFileSync(outPath, "utf8");
     if (!raw.trim()) return { kind: "crash", message: "no output" };
     const d = JSON.parse(raw);
     o = Array.isArray(d) ? d[d.length - 1] : d;
@@ -624,25 +836,25 @@ function resetAt(msg, now = Date.now()) {
 function holdForLimit(msg) {
   const until = resetAt(msg);
   try {
-    fs6.mkdirSync(STATE, { recursive: true });
-    fs6.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
+    fs7.mkdirSync(STATE, { recursive: true });
+    fs7.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
   } catch {
   }
   return until;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path6.join(STATE, "breaker.json");
+var BREAKER_FILE = path7.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
-    return JSON.parse(fs6.readFileSync(BREAKER_FILE, "utf8"));
+    return JSON.parse(fs7.readFileSync(BREAKER_FILE, "utf8"));
   } catch {
     return { failures: 0 };
   }
 };
 var writeBreaker = (b) => {
   try {
-    fs6.mkdirSync(STATE, { recursive: true });
-    fs6.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+    fs7.mkdirSync(STATE, { recursive: true });
+    fs7.writeFileSync(BREAKER_FILE, JSON.stringify(b));
   } catch {
   }
 };
@@ -712,7 +924,7 @@ function parseTouches(text) {
 }
 function answerOf(outPath) {
   try {
-    const d = JSON.parse(fs7.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs8.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return o.result;
   } catch {

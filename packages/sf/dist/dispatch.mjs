@@ -1136,7 +1136,11 @@ var readRecord = (kind, name) => {
     return null;
   }
 };
-var removeRecord = (kind, name) => fs10.rmSync(recordFile(kind, name), { force: true });
+var removeRecord = (kind, name) => {
+  if (AGENT_ROLES[kind]) consolidateTaskJournal(name, () => {
+  });
+  fs10.rmSync(recordFile(kind, name), { force: true });
+};
 var listRecords = (kind) => {
   try {
     return fs10.readdirSync(path9.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
@@ -1186,33 +1190,31 @@ function consolidateJournals(say) {
   } catch {
     return;
   }
-  const tasks = new Map(listTasks2().map((t) => [t.name, t]));
-  for (const f of names2) {
-    const name = f.replace(/\.jsonl$/, "");
-    const t = tasks.get(name);
-    if (!t) continue;
-    const runs = {};
-    for (const [kind, role] of Object.entries(AGENT_ROLES)) {
-      const r = readRecord(kind, name);
-      if (r && typeof r.run === "string") runs[r.run] = { role, sha: typeof r.sha === "string" ? r.sha : void 0 };
+  for (const f of names2) consolidateTaskJournal(f.replace(/\.jsonl$/, ""), say);
+}
+function consolidateTaskJournal(name, say) {
+  if (!fs10.existsSync(journalFile(name))) return;
+  const t = listTasks2().find((x) => x.name === name);
+  if (!t) return;
+  const runs = {};
+  for (const [kind, role] of Object.entries(AGENT_ROLES)) {
+    const r = readRecord(kind, name);
+    if (r && typeof r.run === "string") runs[r.run] = { role, sha: typeof r.sha === "string" ? r.sha : void 0 };
+  }
+  try {
+    const res = consolidateJournal({
+      taskFile: t.file,
+      journal: journalFile(name),
+      offsetFile: path9.join(JOURNAL, `${name}.offset`),
+      runs
+    });
+    if (res.applied) event("journal_applied", name, { entries: res.applied });
+    if (res.dropped) {
+      event("journal_dropped", name, { entries: res.dropped, reasons: res.reasons });
+      say(`${name}: dropped ${res.dropped} journal entr${res.dropped === 1 ? "y" : "ies"} (${res.reasons.join("; ")})`);
     }
-    try {
-      const res = consolidateJournal({
-        taskFile: t.file,
-        journal: path9.join(JOURNAL, f),
-        offsetFile: path9.join(JOURNAL, `${name}.offset`),
-        runs
-      });
-      if (res.applied) event("journal_applied", name, { entries: res.applied });
-      if (res.dropped) {
-        event("journal_dropped", name, { entries: res.dropped, reasons: res.reasons });
-        say(
-          `${name}: dropped ${res.dropped} journal entr${res.dropped === 1 ? "y" : "ies"} (${res.reasons.join("; ")})`
-        );
-      }
-    } catch (e) {
-      say(`${name}: could not apply the journal: ${errMessage(e)}`);
-    }
+  } catch (e) {
+    say(`${name}: could not apply the journal: ${errMessage(e)}`);
   }
 }
 
@@ -1340,6 +1342,8 @@ function spawnClaude({
   });
   child.stdin?.end(prompt);
   child.unref();
+  if (role) consolidateTaskJournal(name, () => {
+  });
   fs13.writeFileSync(
     recordFile(kind, name),
     JSON.stringify({

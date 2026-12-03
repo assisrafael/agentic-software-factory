@@ -581,6 +581,44 @@ var init_passerror = __esm({
   }
 });
 
+// packages/sf/src/selfupdate.ts
+import fs9 from "node:fs";
+function readRestartMark(file) {
+  try {
+    const m = JSON.parse(fs9.readFileSync(file, "utf8"));
+    return m && typeof m.at === "string" ? m : null;
+  } catch {
+    return fs9.existsSync(file) ? { from: { version: "?", hash: "" }, to: { version: "?", hash: "" }, at: "" } : null;
+  }
+}
+function logTail(logFile, n = 5) {
+  try {
+    return fs9.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
+  } catch {
+    return [];
+  }
+}
+function restartFailure(file, logFile, live, now = Date.now()) {
+  if (live) return null;
+  const m = readRestartMark(file);
+  if (!m) return null;
+  const at = Date.parse(m.at);
+  if (Number.isFinite(at) && now - at < RESTART_STALE_MS) return null;
+  const ver = m.from.version === m.to.version ? m.to.version : `${m.from.version} -> ${m.to.version}`;
+  const tail = logTail(logFile).map((l) => l.replace(/[\x00-\x1f\x7f]/g, ""));
+  return [
+    `self-update restart failed (${ver}): no dispatcher running after the restart; fix the code, then /sf:dispatcher:start`,
+    ...tail
+  ];
+}
+var RESTART_STALE_MS;
+var init_selfupdate = __esm({
+  "packages/sf/src/selfupdate.ts"() {
+    "use strict";
+    RESTART_STALE_MS = 2 * 6e4;
+  }
+});
+
 // packages/sf/src/human.ts
 import path8 from "node:path";
 var isHuman, CHECKS, CHECK_RESULTS;
@@ -609,7 +647,7 @@ __export(view_exports, {
   startDispatcher: () => startDispatcher,
   taskDetail: () => taskDetail
 });
-import fs9 from "node:fs";
+import fs10 from "node:fs";
 import path9 from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -701,7 +739,7 @@ function buildView(now = Date.now()) {
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
     let mtime = 0;
     try {
-      mtime = fs9.statSync(t.file).mtimeMs;
+      mtime = fs10.statSync(t.file).mtimeMs;
     } catch {
     }
     const m = by.get(t.name);
@@ -755,7 +793,7 @@ function buildView(now = Date.now()) {
       workSeconds: m ? m.work / 1e3 : 0
     };
   }).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
-  const logTail = readText(LOG).split("\n").filter((l) => l.trim()).slice(-7).map(clean);
+  const logTail2 = readText(LOG).split("\n").filter((l) => l.trim()).slice(-7).map(clean);
   const attention = [...humanLines];
   const notes = [];
   for (const r of rows) {
@@ -780,6 +818,8 @@ function buildView(now = Date.now()) {
   if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
   const passError = readPassError();
   if (passError) attention.unshift(passErrorLine(passError));
+  const restartFailed = restartFailure(path9.join(STATE, "restart.json"), LOG, running, now);
+  if (restartFailed) attention.unshift(clean(restartFailed.join(" | ")));
   if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
   else if (!running && active > 0) attention.push("dispatcher is not running, work is waiting");
   const n = (s) => rows.filter((r) => r.status === s).length;
@@ -843,7 +883,7 @@ function buildView(now = Date.now()) {
     rows,
     attention,
     notes,
-    logTail,
+    logTail: logTail2,
     totals: total.turns > 0 ? `total ${total.turns}t \xB7 ${kf(total.in)} in / ${kf(total.out)} out \xB7 ${Math.floor(total.work / 6e4)}m work` : ""
   };
 }
@@ -851,8 +891,8 @@ function detail(kind, name, title, project, file) {
   let text;
   let mtime = 0;
   try {
-    text = fs9.readFileSync(file, "utf8");
-    mtime = fs9.statSync(file).mtimeMs;
+    text = fs10.readFileSync(file, "utf8");
+    mtime = fs10.statSync(file).mtimeMs;
   } catch {
     return { error: `cannot read ${kind} "${name}"` };
   }
@@ -903,28 +943,28 @@ function setPaused(paused) {
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
   if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
     return `could not find dispatcher.paused in ${CONFIG_FILE}`;
-  fs9.writeFileSync(file, out);
+  fs10.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
 function requestStop() {
   const v = buildView();
   if (!v.running) return "dispatcher is not running";
-  fs9.mkdirSync(STATE, { recursive: true });
-  fs9.writeFileSync(STOP, String(Date.now()));
+  fs10.mkdirSync(STATE, { recursive: true });
+  fs10.writeFileSync(STOP, String(Date.now()));
   return "stop requested (within 15 s); running agents keep going";
 }
 function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs9.statSync(path9.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs10.statSync(path9.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
-  fs9.mkdirSync(STATE, { recursive: true });
-  const out = fs9.openSync(LOG, "a");
+  fs10.mkdirSync(STATE, { recursive: true });
+  const out = fs10.openSync(LOG, "a");
   const here = path9.dirname(fileURLToPath3(import.meta.url));
-  const dispatcher = [path9.join(here, "dispatch.mjs"), path9.join(here, "dispatch.ts")].find((f) => fs9.existsSync(f)) ?? path9.join(here, "dispatch.mjs");
+  const dispatcher = [path9.join(here, "dispatch.mjs"), path9.join(here, "dispatch.ts")].find((f) => fs10.existsSync(f)) ?? path9.join(here, "dispatch.mjs");
   const child = spawn(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,
@@ -942,6 +982,7 @@ var init_view = __esm({
     init_overlap();
     init_run();
     init_passerror();
+    init_selfupdate();
     init_human();
     STOP = path9.join(STATE, "stop");
     LOG = path9.join(STATE, "dispatcher.log");
@@ -964,7 +1005,7 @@ var init_view = __esm({
     fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
     readText = (f) => {
       try {
-        return fs9.readFileSync(f, "utf8");
+        return fs10.readFileSync(f, "utf8");
       } catch {
         return "";
       }

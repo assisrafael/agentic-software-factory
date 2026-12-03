@@ -5,7 +5,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { STATE, LOGS, recordFile, removeRecord, event, procStart } from '../lib.ts';
+import { randomUUID } from 'node:crypto';
+import { STATE, LOGS, recordFile, removeRecord, event, procStart, AGENT_ROLES, journalFile } from '../lib.ts';
 import type { AgentRecord, Task } from '../lib.ts';
 import { agentExits } from '../wake.ts';
 import type { Config } from '@software-factory/core';
@@ -82,7 +83,13 @@ export function spawnClaude({
     args.push('--allowedTools', cfg.workers.allowed_tools.join(','));
   if (model) args.push('--model', String(model));
   if (effort) args.push('--effort', String(effort));
-  const child = spawn(cfg.workers.claude_command, args, { cwd, detached: true, stdio: ['pipe', out, err] });
+  // The journal binding: the agent's role CLI takes its task from here, never from an argument.
+  const role = AGENT_ROLES[kind];
+  const run = randomUUID();
+  const env = role
+    ? { ...process.env, FACTORY_TASK: name, FACTORY_ROLE: role, FACTORY_RUN: run, FACTORY_JOURNAL: journalFile(name) }
+    : process.env;
+  const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ['pipe', out, err] });
   child.on('error', (e: Error) => {
     removeRecord(kind, name);
     onError(e);
@@ -100,6 +107,7 @@ export function spawnClaude({
       log: logPath,
       out: outPath,
       cwd,
+      ...(role ? { run } : {}),
       ...meta,
     }),
   );

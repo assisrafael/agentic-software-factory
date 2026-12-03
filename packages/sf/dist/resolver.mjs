@@ -494,6 +494,7 @@ var LOCK = path5.join(STATE, "lock");
 var BEAT = path5.join(STATE, "heartbeat");
 var EVENTS = path5.join(STATE, "events.jsonl");
 var ELIGIBLE = path5.join(STATE, "eligible.json");
+var JOURNAL = path5.join(STATE, "journal");
 var METRICS_MD = path5.join(STATE, "metrics.md");
 function repoOf(t, workspace = WORKSPACE) {
   const ref = t.fm.repo;
@@ -618,6 +619,13 @@ var listRecords = (kind) => {
     return [];
   }
 };
+var AGENT_ROLES = {
+  builders: "builder",
+  reviewers: "reviewer",
+  resolvers: "resolver",
+  planners: "planner"
+};
+var journalFile = (task) => path5.join(JOURNAL, `${task}.jsonl`);
 
 // packages/sf/src/agents/rules.ts
 import fs7 from "node:fs";
@@ -640,6 +648,7 @@ function rulesLines(scope = "the rules", control = CONTROL, root = ROOT) {
 import fs8 from "node:fs";
 import path7 from "node:path";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 
 // packages/sf/src/wake.ts
 import { EventEmitter } from "node:events";
@@ -671,7 +680,10 @@ function spawnClaude({
     args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
   if (model) args.push("--model", String(model));
   if (effort) args.push("--effort", String(effort));
-  const child = spawn(cfg.workers.claude_command, args, { cwd, detached: true, stdio: ["pipe", out, err] });
+  const role = AGENT_ROLES[kind];
+  const run2 = randomUUID();
+  const env = role ? { ...process.env, FACTORY_TASK: name, FACTORY_ROLE: role, FACTORY_RUN: run2, FACTORY_JOURNAL: journalFile(name) } : process.env;
+  const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });
   child.on("error", (e) => {
     removeRecord(kind, name);
     onError(e);
@@ -690,6 +702,7 @@ function spawnClaude({
       log: logPath,
       out: outPath,
       cwd,
+      ...role ? { run: run2 } : {},
       ...meta
     })
   );

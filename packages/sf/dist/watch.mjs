@@ -418,15 +418,24 @@ var init_src = __esm({
   }
 });
 
+// packages/sf/src/journal.ts
+var init_journal = __esm({
+  "packages/sf/src/journal.ts"() {
+    "use strict";
+    init_src();
+  }
+});
+
 // packages/sf/src/lib.ts
 import fs6 from "node:fs";
 import path5 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, procStart, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts;
+var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, procStart, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts;
 var init_lib = __esm({
   "packages/sf/src/lib.ts"() {
     "use strict";
     init_src();
+    init_journal();
     init_src();
     init_src();
     LOC = locate({ bundleDir: path5.dirname(fileURLToPath2(import.meta.url)) });
@@ -444,6 +453,7 @@ var init_lib = __esm({
     BEAT = path5.join(STATE, "heartbeat");
     EVENTS = path5.join(STATE, "events.jsonl");
     ELIGIBLE = path5.join(STATE, "eligible.json");
+    JOURNAL = path5.join(STATE, "journal");
     METRICS_MD = path5.join(STATE, "metrics.md");
     loadConfig2 = () => loadConfig(CONFIG_FILE);
     ctx = { control: CONTROL };

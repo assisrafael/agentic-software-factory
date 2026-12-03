@@ -263,6 +263,21 @@ Only needed with `merge.mode: manual`, for tasks marked `merge: manual`, or when
 
 All engine and CLI writes to task and `project.md` files go through one module (`updateTask` in `packages/core/src/tasks/write.ts`; `setFields` and `appendLog` are thin wrappers). Each change takes the short-lived `.dispatcher/writer.lock` (pid, start time, host; a dead pid or a lock older than 30 s is taken over; a live holder is waited for up to 5 s, then the write fails with a clear message), writes a temporary file in the same folder and renames it over the target, so readers never see a partial file and the mode is kept. If the file's mtime or size changed meanwhile (a person saved it), the change is redone, up to 3 times. Inside one process writes are synchronous, so they never interleave. A test fails when code outside the module writes a task file.
 
+## Agent journal
+
+An agent reports through an append-only journal bound to its own task, `.dispatcher/journal/<task>.jsonl` (outside the worktree, never committed). Only the dispatcher turns journal entries into changes of the task file. The dispatcher starts each builder, reviewer, resolver and planner with `FACTORY_TASK`, `FACTORY_ROLE`, `FACTORY_RUN` (a run id, also stored in the agent's record) and `FACTORY_JOURNAL`. The CLI (`dist/agent.mjs <role> <verb> [flags]`, built on `src/agent-cli.ts`) takes the task from those variables only: a `--task` argument is ignored. It refuses a verb outside the role's allow-list (`ROLE_VERBS` in `src/journal.ts`), validates and caps the entry (4 KB per line, 2000 characters per text), and appends one line with a timestamp and the run id. Long text: `--text -` reads stdin.
+
+| Verb | Fields | Roles | Applied as |
+|---|---|---|---|
+| `log` | `--text` | all | a line in `## Log` |
+| `assumption` | `--text` | all | a `assumption:` line in `## Log` |
+| `finding` | `--severity must-fix\|nit\|info --text [--file --line]` | reviewer | a line in `## Review` |
+| `verdict` | `--verdict approved\|changes_requested --sha` | reviewer | `review_verdict`, `reviewed_sha`, a line in `## Review` |
+| `result` | `--summary [--pr]` | builder | `## Result` (and `pr`) |
+| `blocked` | `--reason` | builder | `status: blocked` and a Log line |
+
+At the start of every pass (before finished agents are collected, so it is also the final sweep of an agent that exited or was killed) the dispatcher reads each journal from its stored byte offset (`<task>.offset`), validates the complete lines again and applies them through the write module. An entry is dropped, counted (event `journal_dropped`, a Log line) and never applied when it is malformed or oversize, has an unknown type or field, comes from a run the dispatcher did not start for this task, uses a verb outside its role, or is a `verdict` for another sha than the reviewer was started on. After a dispatcher stop, journals are consolidated on the next start. Not yet done: secret redaction of entry text (GOV-0009) and archiving finished tasks' journals (GOV-0008).
+
 ## Agents
 
 Every agent is a headless `claude -p` process started by the dispatcher, and each counts against `dispatcher.max_parallel_workers`:

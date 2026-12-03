@@ -2,7 +2,7 @@
 import { isUnavailable, reasonOf, unavailableMetrics } from './types.ts';
 import type { Metric, Report, Table } from './types.ts';
 
-const cell = (v: string | number | null) => (v === null ? '—' : String(v).replace(/\|/g, '\\|').replace(/\r?\n/g, ' '));
+const cell = (v: string | number | null) => (v === null ? '—' : String(v).replace(/[\\|]/g, '\\$&').replace(/\r?\n/g, ' '));
 
 function metricLine(m: Metric): string {
   if (isUnavailable(m)) return `- ${m.name}: unavailable (${reasonOf(m)})`;

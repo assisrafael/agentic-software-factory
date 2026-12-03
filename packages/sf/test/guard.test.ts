@@ -68,7 +68,7 @@ const setup = (fm: string, draft: boolean, labels: string[]) => {
   fs.writeFileSync(path.join(state, 'labels'), labels.map((l) => l + '\n').join(''));
   fs.writeFileSync(
     file,
-    `---\nrepo: ${repo}\nbranch: task/P-0001-t\npr: https://example/pr/1\n${fm}\n---\n\n# t\n\n## Log\n`,
+    `---\nrepo: ${repo}\nbranch: task/P-0001-t\npr: https://example/pr/1\n${fm}\n---\n\n# t\n\n## Log\n\n## Result\n\n## Review\n`,
   );
 };
 const run = () =>

@@ -2,6 +2,8 @@
 
 A pool of tasks and projects written in markdown and built by background Claude agents, scheduled by a plain, dependency-free Node dispatcher. It ships as one Claude Code plugin, `sf`. The factory improves itself: the `software-factory` project in the sample factory builds this repo.
 
+Reports on the factory's own delivery, cost, quality and review live in [`packages/meta`](packages/meta/README.md): `node packages/meta/dist/overview.mjs`.
+
 ## Install
 
 Requires Node.js 22.18 or newer (`engines.node`): the engine runs `.ts` sources through Node's built-in type stripping, which is on by default from 22.18. CI runs the tests and the smoke test on 22.18 and on the current release.

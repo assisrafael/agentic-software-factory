@@ -328,7 +328,10 @@ test('4. an open circuit breaker holds new agents; a good run (success) lifts it
   for (let i = 0; i < c.recovery.breaker_failures; i++) breakerFailure(c, 'boom');
   const out = dry(c);
   assert.ok(has(out, /circuit breaker open after repeated failures: no new agents/), out.join('\n'));
-  assert.ok(has(out, /P-0001-a: eligible, but circuit breaker [^\n]{0,80} holds new agents/));
+  assert.ok(
+    out.some((l) => l.includes('P-0001-a: eligible, but circuit breaker') && l.endsWith('holds new agents')),
+    out.join('\n'),
+  );
   breakerSuccess();
   assert.ok(has(dry(c), /P-0001-a: would start builder/));
 });

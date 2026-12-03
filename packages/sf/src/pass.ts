@@ -39,6 +39,7 @@ import { isHuman, collectHumanChecks } from './human.ts';
 import { mergeApproved } from './merge.ts';
 import { inflightFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
+import { enforceTokenBudgets } from './projects.ts';
 import { activeHold, breakerFailure, hhmm } from './agents/run.ts';
 
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -132,6 +133,9 @@ export function pass(cfg: Config, dry: boolean): string[] {
 
   // 2d'. planners that finished: check the tasks they wrote, pause the project for review
   collectPlanners(cfg, say, act);
+
+  // Projects that used up their token budget are paused before anything new starts.
+  enforceTokenBudgets(cfg, say, act);
 
   // A usage limit or an open circuit breaker holds every new agent, like `paused`.
   const hold = activeHold(cfg);
@@ -301,6 +305,6 @@ export function pass(cfg: Config, dry: boolean): string[] {
   }
   if (waiting.length) say(`${waiting.length} task(s) waiting on dependencies (see status)`);
 
-  act(() => writeMetricsFile());
+  act(() => writeMetricsFile(cfg.budget.default_max_tokens));
   return report;
 }

@@ -65,6 +65,7 @@ var init_defaults = __esm({
         ignore: ["**/dist/**"]
       },
       ci: { max_rounds: 3 },
+      budget: { default_max_tokens: null },
       reviewer: {
         enabled: true,
         max_parallel_reviewers: 2,
@@ -750,6 +751,45 @@ var init_overlap = __esm({
   }
 });
 
+// packages/sf/src/budget.ts
+import fs8 from "node:fs";
+function projectTokens() {
+  const owner = /* @__PURE__ */ new Map();
+  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const p of listProjects2()) owner.set(p.name, p.id);
+  const used = /* @__PURE__ */ new Map();
+  let lines = [];
+  try {
+    lines = fs8.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean);
+  } catch {
+    return used;
+  }
+  for (const l of lines) {
+    let e;
+    try {
+      e = JSON.parse(l);
+    } catch {
+      continue;
+    }
+    const id = e.task ? owner.get(e.task) : void 0;
+    if (id && e.usage) used.set(id, (used.get(id) ?? 0) + budgetTokens(e.usage));
+  }
+  return used;
+}
+function projectLimit(p, defaultMax) {
+  const v = p.fm.max_tokens ?? defaultMax;
+  const n = Number(v);
+  return v != null && v !== "" && Number.isFinite(n) && n > 0 ? n : null;
+}
+var budgetTokens;
+var init_budget = __esm({
+  "packages/sf/src/budget.ts"() {
+    "use strict";
+    init_lib();
+    budgetTokens = (u) => u ? (u.in || 0) + (u.out || 0) : 0;
+  }
+});
+
 // packages/sf/src/agents/guard.ts
 var init_guard = __esm({
   "packages/sf/src/agents/guard.ts"() {
@@ -770,13 +810,13 @@ var init_wake = __esm({
 });
 
 // packages/sf/src/agents/run.ts
-import fs8 from "node:fs";
+import fs9 from "node:fs";
 import path7 from "node:path";
 function limitHold() {
   try {
-    const h = JSON.parse(fs8.readFileSync(LIMIT_FILE, "utf8"));
+    const h = JSON.parse(fs9.readFileSync(LIMIT_FILE, "utf8"));
     if (Date.now() < h.until) return h;
-    fs8.rmSync(LIMIT_FILE, { force: true });
+    fs9.rmSync(LIMIT_FILE, { force: true });
   } catch {
   }
   return null;
@@ -806,15 +846,15 @@ var init_run = __esm({
     BREAKER_FILE = path7.join(STATE, "breaker.json");
     readBreaker = () => {
       try {
-        return JSON.parse(fs8.readFileSync(BREAKER_FILE, "utf8"));
+        return JSON.parse(fs9.readFileSync(BREAKER_FILE, "utf8"));
       } catch {
         return { failures: 0 };
       }
     };
     writeBreaker = (b) => {
       try {
-        fs8.mkdirSync(STATE, { recursive: true });
-        fs8.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+        fs9.mkdirSync(STATE, { recursive: true });
+        fs9.writeFileSync(BREAKER_FILE, JSON.stringify(b));
       } catch {
       }
     };
@@ -822,11 +862,11 @@ var init_run = __esm({
 });
 
 // packages/sf/src/passerror.ts
-import fs9 from "node:fs";
+import fs10 from "node:fs";
 import path8 from "node:path";
 function readPassError(file = ERROR_FILE) {
   try {
-    const e = JSON.parse(fs9.readFileSync(file, "utf8"));
+    const e = JSON.parse(fs10.readFileSync(file, "utf8"));
     return typeof e?.count === "number" ? e : null;
   } catch {
     return null;
@@ -843,18 +883,18 @@ var init_passerror = __esm({
 });
 
 // packages/sf/src/selfupdate.ts
-import fs10 from "node:fs";
+import fs11 from "node:fs";
 function readRestartMark(file) {
   try {
-    const m = JSON.parse(fs10.readFileSync(file, "utf8"));
+    const m = JSON.parse(fs11.readFileSync(file, "utf8"));
     return m && typeof m.at === "string" ? m : null;
   } catch {
-    return fs10.existsSync(file) ? { from: { version: "?", hash: "" }, to: { version: "?", hash: "" }, at: "" } : null;
+    return fs11.existsSync(file) ? { from: { version: "?", hash: "" }, to: { version: "?", hash: "" }, at: "" } : null;
   }
 }
 function logTail(logFile, n = 5) {
   try {
-    return fs10.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
+    return fs11.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
   } catch {
     return [];
   }
@@ -919,7 +959,7 @@ __export(view_exports, {
   startDispatcher: () => startDispatcher,
   taskDetail: () => taskDetail
 });
-import fs11 from "node:fs";
+import fs12 from "node:fs";
 import path10 from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -1011,7 +1051,7 @@ function buildView(now = Date.now()) {
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
     let mtime = 0;
     try {
-      mtime = fs11.statSync(t.file).mtimeMs;
+      mtime = fs12.statSync(t.file).mtimeMs;
     } catch {
     }
     const m = by.get(t.name);
@@ -1124,6 +1164,15 @@ function buildView(now = Date.now()) {
     if (p.status === "active" && p.counts.total > 0 && p.counts.done === p.counts.total)
       attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
   }
+  const spent = projectTokens();
+  for (const p of listProjects2()) {
+    const limit = projectLimit(p, cfg.budget.default_max_tokens);
+    const n2 = spent.get(p.id) ?? 0;
+    if (p.status === "paused" && limit != null && n2 >= limit)
+      attention.push(
+        `${clean(p.name)} paused: token budget reached (${n2} of ${limit}); raise max_tokens in its project.md, then /sf:project:resume ${clean(p.id)}`
+      );
+  }
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length)
     projects.push({
@@ -1166,8 +1215,8 @@ function detail(kind, name, title, project, file) {
   let text;
   let mtime = 0;
   try {
-    text = fs11.readFileSync(file, "utf8");
-    mtime = fs11.statSync(file).mtimeMs;
+    text = fs12.readFileSync(file, "utf8");
+    mtime = fs12.statSync(file).mtimeMs;
   } catch {
     return { error: `cannot read ${kind} "${name}"` };
   }
@@ -1234,7 +1283,7 @@ function setPaused(paused) {
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
   if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
     return `could not find dispatcher.paused in ${CONFIG_FILE}`;
-  fs11.writeFileSync(file, out);
+  fs12.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
 function markDone(ref) {
@@ -1252,22 +1301,22 @@ function markDone(ref) {
 function requestStop() {
   const v = buildView();
   if (!v.running) return "dispatcher is not running";
-  fs11.mkdirSync(STATE, { recursive: true });
-  fs11.writeFileSync(STOP, String(Date.now()));
+  fs12.mkdirSync(STATE, { recursive: true });
+  fs12.writeFileSync(STOP, String(Date.now()));
   return "stop requested (within 15 s); running agents keep going";
 }
 function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs11.statSync(path10.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs12.statSync(path10.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
-  fs11.mkdirSync(STATE, { recursive: true });
-  const out = fs11.openSync(LOG, "a");
+  fs12.mkdirSync(STATE, { recursive: true });
+  const out = fs12.openSync(LOG, "a");
   const here = path10.dirname(fileURLToPath3(import.meta.url));
-  const dispatcher = [path10.join(here, "dispatch.mjs"), path10.join(here, "dispatch.ts")].find((f) => fs11.existsSync(f)) ?? path10.join(here, "dispatch.mjs");
+  const dispatcher = [path10.join(here, "dispatch.mjs"), path10.join(here, "dispatch.ts")].find((f) => fs12.existsSync(f)) ?? path10.join(here, "dispatch.mjs");
   const child = spawn(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,
@@ -1283,6 +1332,7 @@ var init_view = __esm({
     init_src();
     init_lib();
     init_overlap();
+    init_budget();
     init_run();
     init_passerror();
     init_selfupdate();
@@ -1308,7 +1358,7 @@ var init_view = __esm({
     fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
     readText = (f) => {
       try {
-        return fs11.readFileSync(f, "utf8");
+        return fs12.readFileSync(f, "utf8");
       } catch {
         return "";
       }

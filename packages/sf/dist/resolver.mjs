@@ -55,6 +55,7 @@ var DEFAULTS = {
     ignore: ["**/dist/**"]
   },
   ci: { max_rounds: 3 },
+  budget: { default_max_tokens: null },
   reviewer: {
     enabled: true,
     max_parallel_reviewers: 2,

@@ -36,6 +36,7 @@ import {
 import type { Task, Project } from './lib.ts';
 import type { Config, Priority } from '@software-factory/core';
 import { overlapMode } from './overlap.ts';
+import { projectTokens, projectLimit } from './budget.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
 import { restartFailure } from './selfupdate.ts';
@@ -355,6 +356,15 @@ export function buildView(now = Date.now()) {
   for (const p of projects) {
     if (p.status === 'active' && p.counts.total > 0 && p.counts.done === p.counts.total)
       attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
+  }
+  const spent = projectTokens();
+  for (const p of listProjects()) {
+    const limit = projectLimit(p, cfg.budget.default_max_tokens);
+    const n = spent.get(p.id) ?? 0;
+    if (p.status === 'paused' && limit != null && n >= limit)
+      attention.push(
+        `${clean(p.name)} paused: token budget reached (${n} of ${limit}); raise max_tokens in its project.md, then /sf:project:resume ${clean(p.id)}`,
+      );
   }
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length)

@@ -1,13 +1,85 @@
 #!/usr/bin/env node
 
 // packages/sf/src/metrics.ts
-import fs3 from "node:fs";
+import fs5 from "node:fs";
 import path5 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/sf/src/lib.ts
 import path3 from "node:path";
 import { fileURLToPath } from "node:url";
+
+// packages/core/src/config/defaults.ts
+var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+var DEFAULTS = {
+  dispatcher: {
+    poll_interval_minutes: 1,
+    max_parallel_workers: 3,
+    stale_doing_hours: 2,
+    paused: false,
+    command_timeout_seconds: 120,
+    max_pass_failures: 10,
+    exit_when_idle: false
+  },
+  git: { branch_prefix: "task/", worktree_dir: ".worktrees", open_pr: true, draft_pr: false, base_branch: null },
+  recovery: { enabled: true, max_retries: 3, backoff_minutes: 10, breaker_failures: 3, breaker_minutes: 30 },
+  merge: {
+    mode: "auto",
+    rereview: "overlap",
+    rereview_paths: ["packages/*/src/**"],
+    max_attempts: 3,
+    max_conflict_rounds: 5,
+    pr_label: "approved",
+    pr_label_hold: "do-not-merge",
+    pr_label_human: "needs-human-merge",
+    protected_paths: [
+      ".github/**",
+      ".githooks/**",
+      "package.json",
+      "pnpm-lock.yaml",
+      "**/CODEOWNERS",
+      ".oxlintrc.json"
+    ],
+    pr_method: "squash"
+  },
+  feedback: { authors: "collaborators" },
+  human: { check_timeout_seconds: 20 },
+  planner: { model: null, effort: null, max_minutes: 20 },
+  resolver: { model: null, effort: null, max_minutes: 20 },
+  scheduler: {
+    overlap: "serialize",
+    scout: true,
+    max_parallel_scouts: 2,
+    scout_minutes: 5,
+    scout_model: null,
+    scout_effort: null,
+    ignore: ["**/dist/**"]
+  },
+  ci: { max_rounds: 3 },
+  budget: { default_max_tokens: null },
+  reviewer: {
+    enabled: true,
+    max_parallel_reviewers: 2,
+    max_rework_rounds: 2,
+    max_review_minutes: 30,
+    run_checks: true,
+    model: null,
+    effort: null
+  },
+  workers: {
+    run_tests: true,
+    on_ambiguity: "assume",
+    max_task_hours: 4,
+    claude_command: "claude",
+    model: null,
+    effort: null,
+    permission_mode: "auto",
+    allowed_tools: null
+  }
+};
+
+// packages/core/src/config/load.ts
+import fs from "node:fs";
 
 // packages/core/src/config/parse.ts
 function stripComment(line) {
@@ -53,6 +125,48 @@ function parseScalar(v) {
   return v;
 }
 
+// packages/core/src/config/load.ts
+function loadConfig(configFile) {
+  const cfg = structuredClone(DEFAULTS);
+  let text = "";
+  try {
+    text = fs.readFileSync(configFile, "utf8");
+  } catch {
+    return cfg;
+  }
+  const sections = cfg;
+  let section = null;
+  for (const raw of text.split("\n")) {
+    const line = stripComment(raw).replace(/\s+$/, "");
+    if (!line.trim()) continue;
+    const m = line.match(/^(\s*)([A-Za-z0-9_]+):\s*(.*)$/);
+    if (!m) continue;
+    const indent = m[1];
+    const key = m[2];
+    const value = m[3];
+    if (indent.length === 0 && value === "") {
+      section = key;
+      sections[section] ??= {};
+      continue;
+    }
+    if (section && indent.length > 0) sections[section][key] = parseScalar(value);
+  }
+  cfg.warnings = [];
+  for (const [sec, key] of [
+    ["workers", "effort"],
+    ["reviewer", "effort"],
+    ["planner", "effort"]
+  ]) {
+    const target = cfg[sec];
+    const v = target[key];
+    if (v != null && !EFFORTS.includes(String(v))) {
+      cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
+      target[key] = null;
+    }
+  }
+  return cfg;
+}
+
 // packages/core/src/tasks/frontmatter.ts
 var FM = /^---\n([\s\S]*?)\n---/;
 function parseFrontmatter(text) {
@@ -76,7 +190,7 @@ function configureTaskWriter(o) {
 }
 
 // packages/core/src/tasks/files.ts
-import fs from "node:fs";
+import fs2 from "node:fs";
 import path from "node:path";
 
 // packages/core/src/tasks/types.ts
@@ -85,16 +199,16 @@ var PRIORITIES = ["low", "medium", "high", "critical"];
 // packages/core/src/tasks/files.ts
 var projectsDir = (ctx2) => path.join(ctx2.control, "projects");
 var tasksDir = (ctx2) => path.join(ctx2.control, "tasks");
-var mdFiles = (dir) => fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
+var mdFiles = (dir) => fs2.existsSync(dir) ? fs2.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
 function listProjects(ctx2) {
   const root = projectsDir(ctx2);
-  if (!fs.existsSync(root)) return [];
+  if (!fs2.existsSync(root)) return [];
   const out = [];
-  for (const d of fs.readdirSync(root).sort()) {
+  for (const d of fs2.readdirSync(root).sort()) {
     const dir = path.join(root, d);
     const file = path.join(dir, "project.md");
-    if (!fs.existsSync(file)) continue;
-    const text = fs.readFileSync(file, "utf8");
+    if (!fs2.existsSync(file)) continue;
+    const text = fs2.readFileSync(file, "utf8");
     const fm = parseFrontmatter(text);
     const priority = String(fm.priority);
     out.push({
@@ -111,7 +225,7 @@ function listProjects(ctx2) {
   return out;
 }
 function readTask(full, project = null) {
-  const text = fs.readFileSync(full, "utf8");
+  const text = fs2.readFileSync(full, "utf8");
   const file = path.basename(full);
   return {
     name: file.replace(/\.md$/, ""),
@@ -133,9 +247,9 @@ function listTasks(ctx2) {
 }
 
 // packages/core/src/locations/index.ts
-import fs2 from "node:fs";
+import fs3 from "node:fs";
 import path2 from "node:path";
-var isFactoryFolder = (d) => fs2.existsSync(path2.join(d, "config.yml")) && fs2.existsSync(path2.join(d, "projects"));
+var isFactoryFolder = (d) => fs3.existsSync(path2.join(d, "config.yml")) && fs3.existsSync(path2.join(d, "projects"));
 function locatePluginRoot(o) {
   const env = o.env ?? process.env;
   return env.CLAUDE_PLUGIN_ROOT ? path2.resolve(env.CLAUDE_PLUGIN_ROOT) : path2.resolve(o.bundleDir, "..");
@@ -147,15 +261,15 @@ function locateFactory(o) {
   if (env.FACTORY_CONTROL) return path2.resolve(env.FACTORY_CONTROL);
   if (isFactoryFolder(cwd)) return cwd;
   const sibling = path2.join(root, "..", "factory-control");
-  if (fs2.existsSync(sibling)) return path2.resolve(sibling);
+  if (fs3.existsSync(sibling)) return path2.resolve(sibling);
   const sample = path2.join(root, "..", "..", "examples", "factory");
-  if (fs2.existsSync(sample)) return path2.resolve(sample);
+  if (fs3.existsSync(sample)) return path2.resolve(sample);
   return root;
 }
 function locateWorkspace(factory, env = process.env) {
   if (env.FACTORY_WORKSPACE) return path2.resolve(env.FACTORY_WORKSPACE);
   for (let d = path2.resolve(factory); ; d = path2.dirname(d)) {
-    if (fs2.existsSync(path2.join(d, ".repos"))) return d;
+    if (fs3.existsSync(path2.join(d, ".repos"))) return d;
     if (path2.dirname(d) === d) return null;
   }
 }
@@ -196,6 +310,7 @@ var EVENTS = path3.join(STATE, "events.jsonl");
 var ELIGIBLE = path3.join(STATE, "eligible.json");
 var JOURNAL = path3.join(STATE, "journal");
 var METRICS_MD = path3.join(STATE, "metrics.md");
+var loadConfig2 = () => loadConfig(CONFIG_FILE);
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
 var listTasks2 = () => listTasks(ctx);
@@ -207,10 +322,42 @@ var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "
 var CHECKS = path4.join(STATE, "human-checks.json");
 var CHECK_RESULTS = path4.join(STATE, "human-check-results.json");
 
+// packages/sf/src/budget.ts
+import fs4 from "node:fs";
+var budgetTokens = (u) => u ? (u.in || 0) + (u.out || 0) : 0;
+function projectTokens() {
+  const owner = /* @__PURE__ */ new Map();
+  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const p of listProjects2()) owner.set(p.name, p.id);
+  const used = /* @__PURE__ */ new Map();
+  let lines = [];
+  try {
+    lines = fs4.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean);
+  } catch {
+    return used;
+  }
+  for (const l of lines) {
+    let e;
+    try {
+      e = JSON.parse(l);
+    } catch {
+      continue;
+    }
+    const id = e.task ? owner.get(e.task) : void 0;
+    if (id && e.usage) used.set(id, (used.get(id) ?? 0) + budgetTokens(e.usage));
+  }
+  return used;
+}
+function projectLimit(p, defaultMax) {
+  const v = p.fm.max_tokens ?? defaultMax;
+  const n = Number(v);
+  return v != null && v !== "" && Number.isFinite(n) && n > 0 ? n : null;
+}
+
 // packages/sf/src/metrics.ts
 var readEvents = () => {
   try {
-    return fs3.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    return fs5.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   } catch {
     return [];
   }
@@ -302,7 +449,7 @@ function compute() {
   };
   return { rows, summary, events };
 }
-function render({ rows, summary: s }) {
+function render({ rows, summary: s }, budgets = []) {
   const out = [];
   out.push(`# factory metrics`, "");
   out.push(
@@ -337,6 +484,15 @@ function render({ rows, summary: s }) {
       );
     }
   }
+  const budgeted = budgets.filter((b) => b.used > 0 || b.limit != null);
+  if (budgeted.length) {
+    out.push("", "## Token budget by project", "", "| project | tokens used | budget | share |", "|---|---|---|---|");
+    for (const b of budgeted)
+      out.push(
+        `| ${b.project} | ${kfmt(b.used)} | ${b.limit == null ? "unlimited" : kfmt(b.limit)} | ${b.limit == null ? "-" : `${Math.round(b.used / b.limit * 100)}%`} |`
+      );
+    out.push("", "Tokens count input + output of the project's agent runs; cache reads and writes are excluded.");
+  }
   out.push("", "## Summary", "");
   out.push(
     `- First-pass approval (done tasks with no rework): ${s.first_pass_rate == null ? "-" : `${Math.round(s.first_pass_rate * 100)}%`}`
@@ -367,12 +523,16 @@ function renderTsv({ rows }) {
     ].join("	")
   ).join("\n") + "\n";
 }
-function writeMetricsFile() {
+function budgetRows(defaultMax) {
+  const used = projectTokens();
+  return listProjects2().map((p) => ({ project: p.id, used: used.get(p.id) ?? 0, limit: projectLimit(p, defaultMax) }));
+}
+function writeMetricsFile(defaultMax = null) {
   try {
-    fs3.mkdirSync(STATE, { recursive: true });
+    fs5.mkdirSync(STATE, { recursive: true });
     const data = compute();
-    fs3.writeFileSync(METRICS_MD, render(data));
-    fs3.writeFileSync(path5.join(STATE, "metrics.tsv"), renderTsv(data));
+    fs5.writeFileSync(METRICS_MD, render(data, budgetRows(defaultMax)));
+    fs5.writeFileSync(path5.join(STATE, "metrics.tsv"), renderTsv(data));
   } catch {
   }
 }
@@ -392,9 +552,10 @@ if (process.argv[1] === fileURLToPath2(import.meta.url)) {
   const data = compute();
   if (arg === "--json") console.log(JSON.stringify({ summary: data.summary, tasks: data.rows }, null, 2));
   else if (arg) process.stdout.write(timeline(arg, data.events));
-  else process.stdout.write(render(data));
+  else process.stdout.write(render(data, budgetRows(loadConfig2().budget.default_max_tokens)));
 }
 export {
+  budgetRows,
   compute,
   render,
   renderTsv,

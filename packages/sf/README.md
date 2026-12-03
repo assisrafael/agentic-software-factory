@@ -79,6 +79,7 @@ projects/todo-app-poc/            # folder = the project's name, lowercase kebab
 - **id:** 2 to 6 capital letters, unique, fixed for the project's life. Task files are named `<ID>-NNNN-<slug>.md`, counted within the project. The branch is `task/<task name>`. Projects span repos: each task keeps its own `repo`.
 - **status:** `draft`, `planning`, `active`, `paused`, `done` or `cancelled`. Only an `active` project gets new agents (builders, scouts, reviewers, resolvers, merges). `draft` and `planning` belong to the planning flow below.
 - **priority:** `low | medium | high | critical`. Higher is picked first; equal priority goes to the oldest task. An ad hoc task may set its own `priority:` (default `medium`).
+- **max_tokens:** optional token budget (default `budget.default_max_tokens` in `config.yml`, null = unlimited): the sum of input+output tokens of the project's agent runs, cache reads excluded. When it is reached the dispatcher pauses the project (running agents finish), writes a History line and lists it under NEEDS YOU; raise `max_tokens`, then `project resume`. Resuming without raising it pauses the project again on the next pass.
 - **depends_on** takes a task's full name or its id alone (`TODO-0001`), also across projects. A task whose dependency is `cancelled` becomes `blocked` (`blocked_dep:` names it) and returns to `todo` by itself once its `depends_on` no longer names that task.
 
 Commands (`node dist/dispatch.mjs ...`):
@@ -231,7 +232,7 @@ node dist/metrics.mjs <task>      # one task's timeline
 node dist/metrics.mjs --json      # the same numbers as JSON
 ```
 
-Per task: lead time (eligible to done), queue wait, builder and reviewer time, runs, rework rounds, conflicts, turns, tokens (input includes cache reads and writes) and size. The summary adds the first-pass approval rate, averages and token totals. The dispatcher rewrites `.dispatcher/metrics.md` (the report) and `.dispatcher/metrics.tsv` (what the dashboard reads) after every pass, so you can read the report on the host without node: `cat ~/ai-workspace/software-factory-poc/factory-control/.dispatcher/metrics.md`. Tasks that ran before metrics existed have no history.
+Per task: lead time (eligible to done), queue wait, builder and reviewer time, runs, rework rounds, conflicts, turns, tokens (input includes cache reads and writes) and size. The summary adds the first-pass approval rate, averages and token totals. The dispatcher rewrites `.dispatcher/metrics.md` (the report) and `.dispatcher/metrics.tsv` (what the dashboard reads) after every pass, so you can read the report on the host without node: `cat ~/ai-workspace/software-factory-poc/factory-control/.dispatcher/metrics.md`. `metrics.md` also has a **Token budget by project** table: tokens used, the limit and its share. Tasks that ran before metrics existed have no history.
 
 ## Dashboard
 

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Folds the dist rebuilt by `pre-merge-commit` into the merge commit (see there).
+# `git commit --amend` refuses while the merge state still exists, so replace HEAD with plumbing.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+git diff --cached --quiet -- packages/sf/dist && exit 0
+# only when dist is the only staged change
+[ -z "$(git diff --cached --name-only | grep -v '^packages/sf/dist/')" ] || exit 0
+parents=$(git rev-list --parents -n 1 HEAD | cut -d' ' -f2- | sed 's/[0-9a-f]\{40,\}/-p &/g')
+[ -n "$parents" ] || exit 0
+GIT_AUTHOR_NAME=$(git log -1 --format=%an) GIT_AUTHOR_EMAIL=$(git log -1 --format=%ae) GIT_AUTHOR_DATE=$(git log -1 --format=%aI) \
+  new=$(git log -1 --format=%B | git commit-tree "$(git write-tree)" $parents) || exit 1
+git update-ref -m "post-merge: add rebuilt dist" HEAD "$new"

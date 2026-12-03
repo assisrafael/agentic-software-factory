@@ -1,0 +1,5 @@
+#!/bin/sh
+# `pre-commit` does not run for the automatic commit of a clean merge: same rebuild here,
+# so a failing build aborts the merge. Git ignores index changes made by this hook when it
+# creates the merge commit, so the rebuilt dist stays staged and `post-merge` amends it in.
+exec "$(dirname "$0")/pre-commit"

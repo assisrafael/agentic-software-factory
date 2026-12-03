@@ -1,0 +1,8 @@
+# Human-only paths: changes here need a review from the owner.
+/.github/ @assisrafael
+/.githooks/ @assisrafael
+/package.json @assisrafael
+/pnpm-lock.yaml @assisrafael
+/packages/sf/src/ @assisrafael
+/packages/core/src/ @assisrafael
+/docs/ @assisrafael

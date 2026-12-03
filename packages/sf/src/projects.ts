@@ -8,7 +8,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import {
   PROJECTS_DIR,
   PROJECT_STATUSES,
@@ -26,6 +25,7 @@ import {
   isAlive,
   WORKSPACE,
   worktreeOf,
+  run,
 } from './lib.ts';
 import type { Project, Task } from './lib.ts';
 import { endRun } from './agents/run.ts';
@@ -101,11 +101,9 @@ export function cancelTask(ref: string | undefined): string {
   const worktree = repo ? worktreeOf(t) : undefined;
   if (pr) {
     try {
-      execFileSync(
-        'gh',
-        ['pr', 'close', String(pr), '--delete-branch', '--comment', 'Task cancelled in the factory.'],
-        { cwd: repo || undefined, stdio: 'pipe' },
-      );
+      run('gh', ['pr', 'close', String(pr), '--delete-branch', '--comment', 'Task cancelled in the factory.'], {
+        cwd: repo || undefined,
+      });
       notes.push('closed the PR');
     } catch (e) {
       notes.push(`could not close the PR (${String(errStderr(e) || errMessage(e)).split('\n')[0]})`);

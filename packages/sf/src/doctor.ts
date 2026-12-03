@@ -1,0 +1,181 @@
+// `dispatch doctor`: one line per check (ok / warn / fail) about what the factory runs with.
+// Pure over its inputs where it can be; the command runner is real (tests put fake `gh`/`git` on PATH).
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { planMigration } from '@software-factory/core';
+
+export type Level = 'ok' | 'warn' | 'fail';
+export interface Check {
+  name: string;
+  level: Level;
+  message: string;
+}
+export interface DispatcherState {
+  running: boolean;
+  pid?: number;
+  lockFile: boolean; // a lock file exists (stale when nothing runs)
+  passError: string | null;
+  restartFailure: string[] | null;
+  restartFile: boolean;
+}
+export interface DoctorInput {
+  nodeVersion: string; // process.versions.node
+  engines: string | null; // semver range from package.json, e.g. ">=22.18.0"
+  claudeCommand: string;
+  configWarnings: string[];
+  configError?: string | null;
+  control: string;
+  workspace: string;
+  dispatcher: DispatcherState;
+  cwd?: string;
+}
+
+interface Out {
+  status: number | null;
+  out: string;
+  missing: boolean;
+}
+function sh(cmd: string, args: string[], cwd?: string): Out {
+  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout: 20000 });
+  const missing = (r.error as { code?: string } | undefined)?.code === 'ENOENT';
+  return { status: r.status, out: `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim(), missing };
+}
+
+// ">=a.b.c" only (what `engines` uses here); anything else is not checked.
+export function satisfies(version: string, range: string): boolean | null {
+  const m = range.trim().match(/^>=\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?$/);
+  if (!m) return null;
+  const want = [m[1], m[2] ?? '0', m[3] ?? '0'].map(Number);
+  const have = version.split('.').map((x) => Number(x) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((have[i] ?? 0) !== want[i]!) return (have[i] ?? 0) > want[i]!;
+  }
+  return true;
+}
+
+export function tokenKind(token: string | null): 'classic' | 'fine-grained' | 'oauth' | 'other' {
+  if (!token) return 'other';
+  if (token.startsWith('github_pat_')) return 'fine-grained';
+  if (token.startsWith('ghp_')) return 'classic';
+  if (token.startsWith('gho_') || token.startsWith('ghu_')) return 'oauth';
+  return 'other';
+}
+
+const RECOMMEND = 'use a fine-grained token limited to the factory repos with contents and pull requests only';
+
+export function checkGhAuth(out: Out): Check {
+  const name = 'gh auth';
+  if (out.missing) return { name, level: 'fail', message: 'gh is not installed' };
+  if (out.status !== 0)
+    return { name, level: 'fail', message: 'not logged in (gh auth status failed); run `gh auth login`' };
+  const account = out.out.match(/account\s+(\S+)/)?.[1] ?? 'unknown account';
+  const token = out.out.match(/Token:\s*(\S+)/)?.[1] ?? null;
+  const scopes = (out.out.match(/Token scopes:\s*(.*)/)?.[1] ?? '').match(/[\w:.-]+/g) ?? [];
+  const kind = tokenKind(token);
+  const who = `${account}, ${kind} token`;
+  const risky = scopes.filter((s) => s.startsWith('admin:') || s === 'delete_repo');
+  if (risky.length) return { name, level: 'warn', message: `${who} with scopes ${risky.join(', ')}; ${RECOMMEND}` };
+  if (kind === 'classic') return { name, level: 'warn', message: `${who}; ${RECOMMEND}` };
+  return { name, level: 'ok', message: who };
+}
+
+export function doctor(i: DoctorInput): Check[] {
+  const checks: Check[] = [];
+  const add = (name: string, level: Level, message: string) => checks.push({ name, level, message });
+
+  // node
+  const sat = i.engines ? satisfies(i.nodeVersion, i.engines) : null;
+  if (sat === false) add('node', 'fail', `v${i.nodeVersion} does not satisfy engines ${i.engines}`);
+  else add('node', 'ok', `v${i.nodeVersion}${i.engines ? ` (engines ${i.engines})` : ''}`);
+
+  // tools
+  for (const [tool, args] of [
+    ['git', ['--version']],
+    ['pnpm', ['--version']],
+    [i.claudeCommand, ['--version']],
+  ] as const) {
+    const label = tool === i.claudeCommand ? `claude_command (${tool})` : tool;
+    const r = sh(tool, [...args]);
+    if (r.missing) add(label, 'fail', 'not found on PATH');
+    else add(label, 'ok', r.out.split('\n')[0] || 'present');
+  }
+  const gh = sh('gh', ['--version']);
+  if (gh.missing) add('gh', 'fail', 'not found on PATH');
+  else add('gh', 'ok', gh.out.split('\n')[0] || 'present');
+  if (!gh.missing) checks.push(checkGhAuth(sh('gh', ['auth', 'status'])));
+
+  // git identity
+  const name = sh('git', ['config', 'user.name']);
+  const email = sh('git', ['config', 'user.email']);
+  const n = name.status === 0 ? name.out.trim() : '';
+  const e = email.status === 0 ? email.out.trim() : '';
+  if (!n || !e)
+    add('git identity', 'fail', `${[!n && 'user.name', !e && 'user.email'].filter(Boolean).join(' and ')} not set`);
+  else add('git identity', 'ok', `${n} <${e}>`);
+
+  // factory format version
+  try {
+    const plan = planMigration(i.control);
+    if (plan.changes.length || plan.from !== plan.to)
+      add(
+        'factory format',
+        'warn',
+        `version ${plan.from}, current ${plan.to}; run /sf:factory:migrate (${plan.changes.length} file(s) change)`,
+      );
+    else add('factory format', 'ok', `version ${plan.from} is current`);
+  } catch (err) {
+    add('factory format', 'fail', err instanceof Error ? err.message : String(err));
+  }
+
+  // config
+  if (i.configError) add('config.yml', 'fail', i.configError);
+  else if (i.configWarnings.length) add('config.yml', 'warn', i.configWarnings.join('; '));
+  else add('config.yml', 'ok', 'parses with no warnings');
+
+  // dispatcher
+  const d = i.dispatcher;
+  add('dispatcher', 'ok', d.running ? `running (pid ${d.pid})` : 'not running');
+  if (!d.running && d.lockFile)
+    add('dispatcher lock', 'warn', 'stale lock file of a dead dispatcher; /sf:dispatcher:start clears it');
+  if (d.passError) add('dispatcher error', 'fail', d.passError);
+  if (d.restartFailure) add('dispatcher restart', 'fail', d.restartFailure[0] ?? 'self-update restart failed');
+  else if (d.restartFile)
+    add('dispatcher restart', 'warn', 'a restart marker is present (restart in progress or unconfirmed)');
+
+  // repos
+  const reposDir = path.join(i.workspace, '.repos');
+  let repos: string[] = [];
+  try {
+    repos = fs.readdirSync(reposDir).sort();
+  } catch {
+    /* no .repos */
+  }
+  for (const r of repos) {
+    const dir = path.join(reposDir, r);
+    if (!fs.existsSync(path.join(dir, '.githooks'))) continue;
+    const hp = sh('git', ['-C', dir, 'config', '--get', 'core.hooksPath']);
+    const val = hp.status === 0 ? hp.out.trim() : '';
+    if (val === '.githooks') add(`repo ${r}`, 'ok', 'core.hooksPath is .githooks');
+    else
+      add(
+        `repo ${r}`,
+        'warn',
+        `has .githooks but core.hooksPath is ${val || 'unset'}; run \`git -C ${dir} config core.hooksPath .githooks\``,
+      );
+  }
+  return checks;
+}
+
+export function formatChecks(checks: Check[]): string {
+  return checks.map((c) => `${c.level.padEnd(4)}  ${c.name}: ${c.message}`).join('\n');
+}
+export const exitCode = (checks: Check[]): number => (checks.some((c) => c.level === 'fail') ? 1 : 0);
+export function engineRange(pluginRoot: string): string | null {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(pluginRoot, 'package.json'), 'utf8')).engines?.node ?? null;
+  } catch {
+    return null;
+  }
+}

@@ -6,6 +6,7 @@
 // Usage: node src/dispatch.ts [run|once|dry-run|status|stop]
 //        node src/dispatch.ts init [folder]      scaffold a factory folder (idempotent, never overwrites)
 //        node src/dispatch.ts migrate [--dry-run]  upgrade the factory folder to the current format
+//        node src/dispatch.ts doctor [--json]    check tools, credentials, config and dispatcher state; exit 1 on a fail
 //        node src/dispatch.ts cancel <task>
 //        node src/dispatch.ts task done <task>   close a human task (assignee: human)
 //        node src/dispatch.ts resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
@@ -44,6 +45,7 @@ import { resolveNow } from './merge.ts';
 import { doneHumanTask } from './human.ts';
 import { overlapMode } from './overlap.ts';
 import { initFactory } from './init.ts';
+import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
 import { cloneRepo } from '@software-factory/core';
 import { createUpdater, realDeps, confirmRestart, restartFailure } from './selfupdate.ts';
 
@@ -197,6 +199,45 @@ async function main(): Promise<void> {
     }
     return;
   }
+  if (cmd === 'doctor') {
+    const args = process.argv.slice(3);
+    if (args.some((a) => a !== '--json')) {
+      console.error('usage: dispatch.mjs doctor [--json]');
+      process.exit(2);
+    }
+    let cfg: ReturnType<typeof loadConfig> | null = null;
+    let configError: string | null = null;
+    try {
+      cfg = loadConfig();
+    } catch (e) {
+      configError = errMessage(e);
+    }
+    const h = lockHolder();
+    const checks = doctor({
+      nodeVersion: process.versions.node,
+      engines: engineRange(ROOT),
+      claudeCommand: cfg?.workers.claude_command || 'claude',
+      configWarnings: cfg?.warnings ?? [],
+      configError,
+      control: CONTROL,
+      workspace: WORKSPACE,
+      dispatcher: {
+        running: h !== null,
+        pid: h?.pid,
+        lockFile: fs.existsSync(LOCK),
+        passError: (() => {
+          const pe = readPassError();
+          return pe ? passErrorLine(pe) : null;
+        })(),
+        restartFailure: restartFailure(RESTART_FILE, path.join(STATE, 'dispatcher.log'), h !== null),
+        restartFile: fs.existsSync(RESTART_FILE),
+      },
+    });
+    console.log(
+      args.includes('--json') ? JSON.stringify({ ok: exitCode(checks) === 0, checks }, null, 2) : formatChecks(checks),
+    );
+    process.exit(exitCode(checks));
+  }
   if (cmd === 'repo') {
     try {
       if (process.argv[3] !== 'clone' || !process.argv[4])
@@ -277,7 +318,7 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd !== 'run' && cmd !== 'once') {
-    console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|repo|cancel|task|project]');
+    console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|repo|cancel|task|project]');
     process.exit(2);
   }
   acquireLock();

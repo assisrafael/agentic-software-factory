@@ -273,6 +273,21 @@ test('green CI and an approved tip merge', () => {
   assert.match(ghCalls(), /pr merge/);
 });
 
+test('an approved PR lands while the main checkout is dirty and on another branch; the local base stays best-effort', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  rollup(check('SUCCESS'));
+  sh(w.repo, 'merge', '-q', 'origin/main');
+  sh(w.repo, 'checkout', '-q', '-b', 'other');
+  fs.writeFileSync(path.join(w.repo, 'g.txt'), 'dirty\n');
+  const said = run(cfg({ mode: 'auto' }));
+  assert.match(ghCalls(), /pr merge/);
+  assert.equal(task(w.name).fm.status, 'done');
+  assert.ok(!said.some((m) => m.includes('waiting to merge')), said.join('\n'));
+  assert.match(fs.readFileSync(w.file, 'utf8'), /merged into main on GitHub; the local main could not be updated/);
+});
+
 test('a CI result for another commit is ignored', () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';

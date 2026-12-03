@@ -1,8 +1,7 @@
 // CI signals of a pull request, read by the dispatcher itself (no agent): classify `statusCheckRollup`,
 // rerun failed jobs once, and write the `source: ci` entry for `## Review` when a red PR goes back to the builder.
 
-import { execFileSync } from 'node:child_process';
-import { ts } from './lib.ts';
+import { run, ts } from './lib.ts';
 
 export type Failure = { name: string; workflow: string; url: string; runId: string };
 export type Ci = { state: 'green' | 'pending' | 'red'; failed: Failure[] };
@@ -49,12 +48,7 @@ export function classifyChecks(rollup: any[] | null | undefined): Ci {
 }
 
 const gh = (repo: string, ...a: string[]): string =>
-  execFileSync('gh', a, {
-    cwd: repo,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  run('gh', a, { cwd: repo, maxBuffer: 64 * 1024 * 1024, long: a[0] === 'run' });
 
 export function readView(repo: string, pr: string | number): PrView {
   return JSON.parse(

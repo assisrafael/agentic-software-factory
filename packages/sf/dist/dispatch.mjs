@@ -8,7 +8,13 @@ import path18 from "node:path";
 // packages/core/src/config/defaults.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 var DEFAULTS = {
-  dispatcher: { poll_interval_minutes: 1, max_parallel_workers: 3, stale_doing_hours: 2, paused: false },
+  dispatcher: {
+    poll_interval_minutes: 1,
+    max_parallel_workers: 3,
+    stale_doing_hours: 2,
+    paused: false,
+    command_timeout_seconds: 120
+  },
   git: { branch_prefix: "task/", worktree_dir: ".worktrees", open_pr: true, draft_pr: false, base_branch: null },
   recovery: { enabled: true, max_retries: 3, backoff_minutes: 10, breaker_failures: 3, breaker_minutes: 30 },
   merge: {
@@ -620,12 +626,32 @@ function setFields2(file, fields) {
 var appendLog2 = appendLog;
 var errMessage = (e) => e instanceof Error ? e.message : String(e);
 var errStderr = (e) => String(e?.stderr ?? "");
+var LONG_FACTOR = 3;
+function commandTimeoutMs(long = false) {
+  let s = 120;
+  try {
+    s = loadConfig2().dispatcher.command_timeout_seconds;
+  } catch {
+  }
+  if (!(s > 0)) s = 120;
+  return Math.round(s * 1e3 * (long ? LONG_FACTOR : 1));
+}
+function run(cmd, args, opts = {}) {
+  return execFileSync2(cmd, args, {
+    cwd: opts.cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", opts.stderr ?? "pipe"],
+    timeout: commandTimeoutMs(opts.long),
+    killSignal: "SIGKILL",
+    ...opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}
+  });
+}
 function git(repo, ...args) {
-  return execFileSync2("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
 }
 function setApprovedLabel(repo, pr, label, on = true) {
   if (!label || !pr) return "";
-  const gh3 = (...a) => execFileSync2("gh", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const gh3 = (...a) => run("gh", a, { cwd: repo }).trim();
   try {
     if (on) {
       try {
@@ -641,7 +667,7 @@ function setApprovedLabel(repo, pr, label, on = true) {
 }
 function setHoldState(repo, pr, label, hold, seen) {
   const errs = [];
-  const gh3 = (...a) => execFileSync2("gh", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const gh3 = (...a) => run("gh", a, { cwd: repo }).trim();
   const attempt = (what, f) => {
     try {
       f();
@@ -782,7 +808,6 @@ var agentsReady = () => AGENT_KINDS.some(
 
 // packages/sf/src/pass.ts
 import fs23 from "node:fs";
-import { execFileSync as execFileSync6 } from "node:child_process";
 
 // packages/sf/src/agents/builder.ts
 import fs13 from "node:fs";
@@ -2092,10 +2117,8 @@ function doneHumanTask(ref) {
 
 // packages/sf/src/merge.ts
 import fs21 from "node:fs";
-import { execFileSync as execFileSync5 } from "node:child_process";
 
 // packages/sf/src/ci.ts
-import { execFileSync as execFileSync3 } from "node:child_process";
 var BAD_CONCLUSIONS = /* @__PURE__ */ new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"]);
 var BAD_STATES = /* @__PURE__ */ new Set(["FAILURE", "ERROR"]);
 function classifyChecks(rollup) {
@@ -2103,12 +2126,12 @@ function classifyChecks(rollup) {
   let pending = false;
   for (const c of rollup ?? []) {
     const url = String(c.detailsUrl ?? c.targetUrl ?? "");
-    const run = url.match(/\/actions\/runs\/(\d+)/)?.[1] ?? "";
+    const run2 = url.match(/\/actions\/runs\/(\d+)/)?.[1] ?? "";
     const fail = () => failed.push({
       name: String(c.name ?? c.context ?? "check"),
       workflow: String(c.workflowName ?? ""),
       url,
-      runId: run
+      runId: run2
     });
     if (c.__typename === "StatusContext" || c.state !== void 0 && c.status === void 0) {
       const s = String(c.state ?? "").toUpperCase();
@@ -2121,12 +2144,7 @@ function classifyChecks(rollup) {
   }
   return { state: pending ? "pending" : failed.length ? "red" : "green", failed };
 }
-var gh = (repo, ...a) => execFileSync3("gh", a, {
-  cwd: repo,
-  encoding: "utf8",
-  stdio: ["ignore", "pipe", "pipe"],
-  maxBuffer: 64 * 1024 * 1024
-});
+var gh = (repo, ...a) => run("gh", a, { cwd: repo, maxBuffer: 64 * 1024 * 1024, long: a[0] === "run" });
 function readView(repo, pr) {
   return JSON.parse(
     gh(
@@ -2188,7 +2206,6 @@ function ciEntry(repo, pr, ci, round) {
 
 // packages/sf/src/feedback.ts
 import fs20 from "node:fs";
-import { execFileSync as execFileSync4 } from "node:child_process";
 var num2 = (v) => Number(v) || 0;
 var errMessage2 = (e) => e instanceof Error ? e.message : String(e);
 var MARKER = "<!-- sf-factory -->";
@@ -2261,7 +2278,7 @@ ${entry}
 ${entry}
 ${text.slice(end)}`);
 }
-var gh2 = (repo, ...a) => execFileSync4("gh", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+var gh2 = (repo, ...a) => run("gh", a, { cwd: repo });
 var pages = (out) => {
   const v = JSON.parse(out);
   return Array.isArray(v) ? v.flat() : [];
@@ -2500,7 +2517,7 @@ var live2 = (kind, name) => {
   return !!r && isAlive(r.pid);
 };
 function landPr(t, cfg, repo, branch, base) {
-  const gh3 = (...a) => execFileSync5("gh", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const gh3 = (...a) => run("gh", a, { cwd: repo, long: a[1] === "merge" }).trim();
   const label = cfg.merge.pr_label;
   git(repo, "push", "origin", branch);
   const labelErr = setApprovedLabel(repo, t.fm.pr, label, true);
@@ -3146,9 +3163,8 @@ function pass(cfg, dry) {
     if (t.fm.pr) {
       let state = null;
       try {
-        state = execFileSync6("gh", ["pr", "view", String(t.fm.pr), "--json", "state", "-q", ".state"], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"]
+        state = run("gh", ["pr", "view", String(t.fm.pr), "--json", "state", "-q", ".state"], {
+          stderr: "ignore"
         }).trim();
       } catch {
       }
@@ -3346,7 +3362,6 @@ function pass(cfg, dry) {
 // packages/sf/src/projects.ts
 import fs24 from "node:fs";
 import path15 from "node:path";
-import { execFileSync as execFileSync7 } from "node:child_process";
 var FINISHED = ["done", "cancelled"];
 var ID_RE = /^[A-Z]{2,6}$/;
 var errMessage5 = (e) => e instanceof Error ? e.message : String(e);
@@ -3403,11 +3418,9 @@ function cancelTask(ref) {
   const worktree = repo ? worktreeOf(t) : void 0;
   if (pr) {
     try {
-      execFileSync7(
-        "gh",
-        ["pr", "close", String(pr), "--delete-branch", "--comment", "Task cancelled in the factory."],
-        { cwd: repo || void 0, stdio: "pipe" }
-      );
+      run("gh", ["pr", "close", String(pr), "--delete-branch", "--comment", "Task cancelled in the factory."], {
+        cwd: repo || void 0
+      });
       notes.push("closed the PR");
     } catch (e) {
       notes.push(`could not close the PR (${String(errStderr3(e) || errMessage5(e)).split("\n")[0]})`);
@@ -3627,7 +3640,7 @@ function initFactory(folder, pluginRoot, env = process.env, repos = []) {
 import fs26 from "node:fs";
 import path17 from "node:path";
 import crypto from "node:crypto";
-import { execFileSync as execFileSync8, spawn as spawn2 } from "node:child_process";
+import { execFileSync as execFileSync3, spawn as spawn2 } from "node:child_process";
 function createUpdater(deps) {
   const start = deps.read();
   let restarted = false;
@@ -3713,7 +3726,7 @@ function realDeps(opts) {
     srcStamp: () => sourcesStamp(opts.pluginRoot),
     canBuild: () => fs26.existsSync(path17.join(opts.pluginRoot, "build.mjs")) && fs26.existsSync(path17.join(repoRoot, "node_modules", ".bin", "esbuild")),
     build: () => {
-      execFileSync8("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });
+      execFileSync3("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });
     },
     liveAgents: opts.liveAgents,
     log: opts.log,

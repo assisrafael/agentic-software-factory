@@ -126,6 +126,8 @@ node dist/metrics.mjs            # metrics report (see "Metrics")
 node dist/watch.mjs [seconds]      # live dashboard for a terminal sidebar (see "Dashboard")
 ```
 
+Every `git` and `gh` call the engine makes goes through one helper (`run` in `src/lib.ts`) that kills the call after `dispatcher.command_timeout_seconds` (default 120; `git push`, `gh pr merge` and `gh run view --log-failed` get 3x as much). A timeout is an ordinary failure of that call: the caller's existing `catch` logs it once (a merge in progress is aborted), so a stalled network or credential prompt cannot freeze the single-threaded dispatcher.
+
 Each pass re-reads `config.yml` and then:
 
 1. **Finished builders:** a `doing` task whose builder process has exited without setting a final status becomes `blocked`; a builder running longer than `workers.max_task_hours` is stopped and the task becomes `blocked`.

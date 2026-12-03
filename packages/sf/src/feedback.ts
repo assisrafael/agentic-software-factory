@@ -3,7 +3,6 @@
 // it counts, write it into `## Review` (source: human), withdraw the approval and send the task back.
 
 import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import type { Config } from '@software-factory/core';
 import type { Act, Say, Task } from './lib.ts';
 import {
@@ -18,6 +17,7 @@ import {
   isAlive,
   git,
   repoOf,
+  run,
 } from './lib.ts';
 
 const num = (v: unknown): number => Number(v) || 0;
@@ -130,8 +130,7 @@ export function appendReview(file: string, entry: string): void {
   fs.writeFileSync(file, `${text.slice(0, end).replace(/\s+$/, '')}\n\n${entry}\n${text.slice(end)}`);
 }
 
-const gh = (repo: string, ...a: string[]): string =>
-  execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const gh = (repo: string, ...a: string[]): string => run('gh', a, { cwd: repo });
 
 // `--paginate --slurp` wraps the pages in one outer array; flatten it into a single list.
 const pages = (out: string): any[] => {

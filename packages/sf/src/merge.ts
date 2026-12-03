@@ -8,7 +8,6 @@
 //   4. fast-forward the base branch to the task branch and mark the task done.
 
 import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { startResolver } from './agents/resolver.ts';
 import { classifyChecks, readView, rerunFailed, ciEntry } from './ci.ts';
 import type { Ci, PrView } from './ci.ts';
@@ -34,6 +33,7 @@ import {
   setHoldState,
   repoOf,
   worktreeOf,
+  run,
 } from './lib.ts';
 
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -49,8 +49,7 @@ const live = (kind: string, name: string): boolean => {
 // Land a task that has a pull request: push the reviewed tip, make sure the PR carries the approved label (the reviewer
 // puts it there; a repository can require it), merge it on GitHub, then bring the local base up to date.
 function landPr(t: Task, cfg: Config, repo: string, branch: string, base: string): void {
-  const gh = (...a: string[]) =>
-    execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const gh = (...a: string[]) => run('gh', a, { cwd: repo, long: a[1] === 'merge' }).trim();
   const label = cfg.merge.pr_label;
   git(repo, 'push', 'origin', branch);
   // the reviewer already labeled the PR when it approved; this is a safety net if that failed

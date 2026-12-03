@@ -11,7 +11,13 @@ import { fileURLToPath } from "node:url";
 // packages/core/src/config/defaults.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 var DEFAULTS = {
-  dispatcher: { poll_interval_minutes: 1, max_parallel_workers: 3, stale_doing_hours: 2, paused: false },
+  dispatcher: {
+    poll_interval_minutes: 1,
+    max_parallel_workers: 3,
+    stale_doing_hours: 2,
+    paused: false,
+    command_timeout_seconds: 120
+  },
   git: { branch_prefix: "task/", worktree_dir: ".worktrees", open_pr: true, draft_pr: false, base_branch: null },
   recovery: { enabled: true, max_retries: 3, backoff_minutes: 10, breaker_failures: 3, breaker_minutes: 30 },
   merge: {
@@ -369,12 +375,32 @@ var listTasks2 = () => listTasks(ctx);
 var appendLog2 = appendLog;
 var errMessage = (e) => e instanceof Error ? e.message : String(e);
 var errStderr = (e) => String(e?.stderr ?? "");
+var LONG_FACTOR = 3;
+function commandTimeoutMs(long = false) {
+  let s = 120;
+  try {
+    s = loadConfig2().dispatcher.command_timeout_seconds;
+  } catch {
+  }
+  if (!(s > 0)) s = 120;
+  return Math.round(s * 1e3 * (long ? LONG_FACTOR : 1));
+}
+function run(cmd, args, opts = {}) {
+  return execFileSync(cmd, args, {
+    cwd: opts.cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", opts.stderr ?? "pipe"],
+    timeout: commandTimeoutMs(opts.long),
+    killSignal: "SIGKILL",
+    ...opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}
+  });
+}
 function git(repo, ...args) {
-  return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
 }
 function setApprovedLabel(repo, pr, label, on = true) {
   if (!label || !pr) return "";
-  const gh = (...a) => execFileSync("gh", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const gh = (...a) => run("gh", a, { cwd: repo }).trim();
   try {
     if (on) {
       try {

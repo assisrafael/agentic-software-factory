@@ -148,7 +148,7 @@ function readPr(repo: string, pr: string): { reviews: PrReview[]; inline: PrInli
 const live = (t: Task): boolean =>
   ['builders', 'reviewers', 'resolvers'].some((k) => {
     const r = readRecord(k, t.name);
-    return !!r && isAlive(r.pid);
+    return !!r && isAlive(r);
   });
 
 const prNumber = (pr: string): string => String(pr).replace(/^.*\//, '');

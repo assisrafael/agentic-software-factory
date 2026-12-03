@@ -575,15 +575,30 @@ var gitOk = (repo, ...args) => {
     return false;
   }
 };
-var isAlive = (pid) => {
+var procStart = (pid, procRoot = "/proc") => {
+  try {
+    const stat = fs6.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    const n = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+};
+var isAlive = (who, procRoot = "/proc") => {
+  const pid = typeof who === "number" ? who : who.pid;
   try {
     process.kill(pid, 0);
   } catch {
     return false;
   }
   try {
-    const stat = fs6.readFileSync(`/proc/${pid}/stat`, "utf8");
-    return stat[stat.lastIndexOf(")") + 2] !== "Z";
+    const stat = fs6.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    if (stat[stat.lastIndexOf(")") + 2] === "Z") return false;
+    if (typeof who !== "number" && typeof who.pstart === "number") {
+      const now = procStart(pid, procRoot);
+      if (now !== null && now !== who.pstart) return false;
+    }
+    return true;
   } catch {
     return true;
   }
@@ -669,7 +684,15 @@ function spawnClaude({
   child.unref();
   fs8.writeFileSync(
     recordFile(kind, name),
-    JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta })
+    JSON.stringify({
+      pid: child.pid,
+      started: Date.now(),
+      pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
+      log: logPath,
+      out: outPath,
+      cwd,
+      ...meta
+    })
   );
   return logPath;
 }
@@ -862,7 +885,7 @@ function collectReviews(cfg, say, act) {
       continue;
     }
     let timedOut = false;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       if (Date.now() - rec.started <= cfg.reviewer.max_review_minutes * 6e4) continue;
       timedOut = true;
       act(() => {
@@ -966,7 +989,7 @@ function startReviews(cfg, say, act, dry, budget) {
   if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
   const live = listRecords(KIND).filter((n) => {
     const r = readRecord(KIND, n);
-    return r && isAlive(r.pid);
+    return r && isAlive(r);
   }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
   for (const t of listTasks2()) {

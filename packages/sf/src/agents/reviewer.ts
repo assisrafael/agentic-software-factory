@@ -119,7 +119,7 @@ export function collectReviews(cfg: Config, say: Say, act: Act): void {
       continue;
     }
     let timedOut = false;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       if (Date.now() - rec.started <= cfg.reviewer.max_review_minutes * 60e3) continue;
       timedOut = true;
       act(() => {
@@ -229,7 +229,7 @@ export function startReviews(cfg: Config, say: Say, act: Act, dry: boolean, budg
   if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
   const live = listRecords(KIND).filter((n) => {
     const r = readRecord(KIND, n);
-    return r && isAlive(r.pid);
+    return r && isAlive(r);
   }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
   for (const t of listTasks()) {

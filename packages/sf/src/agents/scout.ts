@@ -41,14 +41,14 @@ export const needsScout = (t: Task, cfg: Config): boolean =>
 export const liveScouts = (): number =>
   listRecords(KIND).filter((n) => {
     const r = readRecord(KIND, n);
-    return r && isAlive(r.pid);
+    return r && isAlive(r);
   }).length;
 
 // True when a scout has finished and its answer is waiting to be collected.
 export const scoutsReady = (): boolean =>
   listRecords(KIND).some((n) => {
     const r = readRecord(KIND, n);
-    return r && !isAlive(r.pid);
+    return r && !isAlive(r);
   });
 
 function scoutPrompt(task: Task): string {
@@ -126,7 +126,7 @@ export function collectScouts(cfg: Config, say: (msg: string) => void, act: (fn:
       continue;
     }
     let timedOut = false;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       if (Date.now() - rec.started <= cfg.scheduler.scout_minutes * 60e3) continue;
       timedOut = true;
       act(() => {

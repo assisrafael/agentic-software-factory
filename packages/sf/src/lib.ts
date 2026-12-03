@@ -32,6 +32,7 @@ export interface Budget {
 export interface AgentRecord {
   pid: number;
   started: number;
+  pstart?: number; // process start time in clock ticks, to tell a recycled pid
   out?: string;
   log?: string;
   sha?: string;
@@ -354,17 +355,38 @@ export function finish(t: Task, cfg: Config, why: string): void {
 
 // ---------------------------------------------------------------- claude processes
 
+// Start time of a process in clock ticks (field 22 of /proc/<pid>/stat), or null where
+// /proc is unavailable. The comm field may contain spaces and parentheses, so fields are
+// counted from the last ")".
+export const procStart = (pid: number, procRoot = '/proc'): number | null => {
+  try {
+    const stat = fs.readFileSync(`${procRoot}/${pid}/stat`, 'utf8');
+    const n = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+};
+
 // A finished child whose parent is gone becomes a zombie when PID 1 does not reap
 // it (as in claude-box), and kill(pid, 0) still succeeds for a zombie. Check /proc.
-export const isAlive = (pid: number): boolean => {
+// A recycled pid (after a restart or reboot) is another process: when the record carries
+// the start time (`pstart`), a different start time means the agent is gone.
+export const isAlive = (who: number | { pid: number; pstart?: unknown }, procRoot = '/proc'): boolean => {
+  const pid = typeof who === 'number' ? who : who.pid;
   try {
     process.kill(pid, 0);
   } catch {
     return false;
   }
   try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-    return stat[stat.lastIndexOf(')') + 2] !== 'Z';
+    const stat = fs.readFileSync(`${procRoot}/${pid}/stat`, 'utf8');
+    if (stat[stat.lastIndexOf(')') + 2] === 'Z') return false;
+    if (typeof who !== 'number' && typeof who.pstart === 'number') {
+      const now = procStart(pid, procRoot);
+      if (now !== null && now !== who.pstart) return false;
+    }
+    return true;
   } catch {
     return true;
   }
@@ -400,7 +422,7 @@ export const liveAgentCounts = (): Record<string, number> =>
       k,
       listRecords(k).filter((name) => {
         const r = readRecord(k, name);
-        return r && isAlive(r.pid);
+        return r && isAlive(r);
       }).length,
     ]),
   );
@@ -427,6 +449,6 @@ export const agentsReady = (): boolean =>
   AGENT_KINDS.some((k) =>
     listRecords(k).some((n) => {
       const r = readRecord(k, n);
-      return r && !isAlive(r.pid);
+      return r && !isAlive(r);
     }),
   );

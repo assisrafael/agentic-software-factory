@@ -147,10 +147,10 @@ async function main(): Promise<void> {
     for (const t of listTasks()) {
       const w = readBuilder(t.name);
       const r = readRecord('reviewers', t.name);
-      let note = w ? (isAlive(w.pid) ? `  [building, pid ${w.pid}]` : '  [builder ended]') : '';
+      let note = w ? (isAlive(w) ? `  [building, pid ${w.pid}]` : '  [builder ended]') : '';
       if (t.fm.status === 'review')
         note =
-          r && isAlive(r.pid)
+          r && isAlive(r)
             ? `  [reviewing, pid ${r.pid}]`
             : t.fm.review_verdict
               ? `  [review: ${t.fm.review_verdict}]`

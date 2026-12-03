@@ -7,13 +7,46 @@ import type { DispatcherView } from '../types';
 // packages/sf/dist/view.mjs (run with node), the same module the terminal dashboard uses; this
 // file only draws. The session runs in the monorepo root or inside a factory folder (examples/factory).
 const PANE = 'dispatcher-status';
-const VIEWS = ['packages/sf/dist/view.mjs', '../../packages/sf/dist/view.mjs'] as const;
-let VIEW: string = VIEWS[0];
-// The first candidate that exists from the session's folder; VIEWS[0] when none does.
-async function findView($: EngineInterface) {
-  for (const v of VIEWS) if (await $.fs.exists(v)) return (VIEW = v);
-  return (VIEW = VIEWS[0]);
+// Where things are, in core's order (see locateFactory in @software-factory/core): the plugin root is
+// $CLAUDE_PLUGIN_ROOT, else the parent of this mod's own folder (hooks/); the factory folder is $FACTORY_CONTROL,
+// else the session folder when it holds config.yml and projects/, else none (the pane says so).
+let VIEW = 'dist/view.mjs';
+let FACTORY = '';
+let found: 'ok' | 'no-view' | 'no-factory' = 'no-view';
+const own = () => {
+  try {
+    return decodeURIComponent(new URL('..', import.meta.url).pathname).replace(/\/$/, '');
+  } catch {
+    return '';
+  }
+};
+async function envVar($: EngineInterface, name: string) {
+  try {
+    const r = await $.process.run(['printenv', name], { timeoutMs: 3000 });
+    return r.exitCode === 0 ? r.stdout.trim() : '';
+  } catch {
+    return '';
+  }
 }
+async function locate($: EngineInterface) {
+  const root = (await envVar($, 'CLAUDE_PLUGIN_ROOT')) || own();
+  VIEW = root ? `${root}/dist/view.mjs` : 'dist/view.mjs';
+  FACTORY = await envVar($, 'FACTORY_CONTROL');
+  if (!FACTORY) {
+    let cwd = '';
+    try {
+      cwd = (await $.process.run(['pwd'], { timeoutMs: 3000 })).stdout.trim();
+    } catch {
+      /* none */
+    }
+    if (cwd && (await $.fs.exists(`${cwd}/config.yml`)) && (await $.fs.exists(`${cwd}/projects`))) FACTORY = cwd;
+  }
+  found = !(await $.fs.exists(VIEW)) ? 'no-view' : FACTORY ? 'ok' : 'no-factory';
+  return found;
+}
+// Run a view.mjs command with the factory folder passed in its environment.
+const runView = ($: EngineInterface, args: string[], timeoutMs = 10000) =>
+  $.process.run(['env', `FACTORY_CONTROL=${FACTORY}`, 'node', VIEW, ...args], { timeoutMs });
 const EVERY_MS = 3000;
 const WIDTH = 46;
 const NEXT = 5; // tasks listed after the ones in progress
@@ -123,13 +156,26 @@ async function logFailure($: EngineInterface, err: string) {
   if (head === lastLogged) return;
   lastLogged = head;
   try {
-    await $.process.run(['node', VIEW.replace(/view\.mjs$/, 'errorlog.mjs'), 'sidebar', err.slice(0, 20000)], {
-      timeoutMs: 5000,
-    });
+    await $.process.run(
+      [
+        'env',
+        `FACTORY_CONTROL=${FACTORY}`,
+        'node',
+        VIEW.replace(/view\.mjs$/, 'errorlog.mjs'),
+        'sidebar',
+        err.slice(0, 20000),
+      ],
+      { timeoutMs: 5000 },
+    );
   } catch {
     /* logging must never break the poll */
   }
 }
+
+const noneText = () =>
+  found === 'no-factory'
+    ? 'No factory here: set FACTORY_CONTROL or start in a folder with config.yml and projects/.'
+    : `No ${VIEW} (build the sf plugin).`;
 
 async function poll($: EngineInterface) {
   const keep = await read($, view);
@@ -141,10 +187,10 @@ async function poll($: EngineInterface) {
     showDone: keep.showDone,
   };
   try {
-    if (!(await $.fs.exists(await findView($)))) {
+    if ((await locate($)) !== 'ok') {
       next = { ...next, state: 'none' };
     } else {
-      const ran = await $.process.run(['node', VIEW, 'json'], { timeoutMs: 10000 });
+      const ran = await runView($, ['json']);
       if (ran.exitCode !== 0) {
         const err = ran.stderr.trim();
         next = { ...next, state: 'error', message: headline(err) };
@@ -160,7 +206,7 @@ async function poll($: EngineInterface) {
     next = {
       ...keep,
       limits: next.limits,
-      stale: next.state === 'none' ? `no ${VIEWS[0]}` : next.message || 'poll failed',
+      stale: next.state === 'none' ? noneText() : next.message || 'poll failed',
     };
   try {
     const u = await $.session.usage();
@@ -176,7 +222,7 @@ async function poll($: EngineInterface) {
 
 // Run a view.mjs action (pause, resume, start, stop) and show what it answered.
 async function act($: EngineInterface, action: string, confirm: DispatcherView['confirm'] = '') {
-  const ran = await $.process.run(['node', VIEW, action], { timeoutMs: 10000 });
+  const ran = await runView($, [action]);
   let notice = ran.stderr.trim().slice(0, 120);
   try {
     notice = JSON.parse(ran.stdout).message;
@@ -208,7 +254,7 @@ export const register: Register = (on) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e);
     const v = await read($, view);
-    if (v.state === 'none') return <Text dimColor>No {VIEWS[0]} in this folder.</Text>;
+    if (v.state === 'none') return <Text dimColor>{noneText()}</Text>;
     if (v.state === 'error') return <Text color="red">Status failed: {v.message}</Text>;
 
     const cols = Math.max(24, e.props.bodyColumns ?? WIDTH);

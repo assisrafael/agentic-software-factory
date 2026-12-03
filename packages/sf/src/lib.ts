@@ -283,6 +283,28 @@ export function syncBaseFromRemote(repo: string, cfg: Config): string | null {
   }
 }
 
+// The commit a new task branch starts from: `origin/<base>` when the remote exists and is strictly ahead of the
+// local base (the local sync may have failed on a dirty checkout), else the local base. Fetches first; a fetch
+// failure is returned as `warn` (the caller logs it once) and the local base is used.
+export function startPoint(repo: string, cfg: Config, base: string): { ref: string; warn?: string } {
+  if (!gitOk(repo, 'remote', 'get-url', 'origin')) return { ref: base };
+  let warn: string | undefined;
+  try {
+    git(repo, 'fetch', 'origin', base);
+  } catch (e) {
+    warn = `could not fetch origin/${base} (${String(errMessage(e)).split('\n')[0]}); started from local ${base}`;
+  }
+  const remote = `refs/remotes/origin/${base}`;
+  if (
+    !warn &&
+    gitOk(repo, 'rev-parse', '--verify', remote) &&
+    git(repo, 'rev-parse', remote) !== git(repo, 'rev-parse', base) &&
+    gitOk(repo, 'merge-base', '--is-ancestor', base, remote)
+  )
+    return { ref: remote };
+  return { ref: base, ...(warn ? { warn } : {}) };
+}
+
 export function baseBranch(repo: string, cfg: Config): string {
   if (cfg.git.base_branch) return cfg.git.base_branch;
   try {

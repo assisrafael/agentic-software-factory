@@ -850,6 +850,19 @@ function syncBaseFromRemote(repo, cfg) {
     return String(errMessage(e)).split("\n")[0];
   }
 }
+function startPoint(repo, cfg, base) {
+  if (!gitOk(repo, "remote", "get-url", "origin")) return { ref: base };
+  let warn;
+  try {
+    git(repo, "fetch", "origin", base);
+  } catch (e) {
+    warn = `could not fetch origin/${base} (${String(errMessage(e)).split("\n")[0]}); started from local ${base}`;
+  }
+  const remote = `refs/remotes/origin/${base}`;
+  if (!warn && gitOk(repo, "rev-parse", "--verify", remote) && git(repo, "rev-parse", remote) !== git(repo, "rev-parse", base) && gitOk(repo, "merge-base", "--is-ancestor", base, remote))
+    return { ref: remote };
+  return { ref: base, ...warn ? { warn } : {} };
+}
 function baseBranch(repo, cfg) {
   if (cfg.git.base_branch) return cfg.git.base_branch;
   try {
@@ -1290,6 +1303,7 @@ function startBuilder(task, cfg) {
   };
   let cwd = ROOT;
   let wt = null;
+  let warn;
   const repo = repoOf(task);
   if (repo) {
     if (!fs13.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
@@ -1299,18 +1313,25 @@ function startBuilder(task, cfg) {
     const branch = plan.branch;
     wt = plan.wt;
     const branchExists = gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`);
+    let from = base;
     if (!fs13.existsSync(wt)) {
       fs13.mkdirSync(path11.dirname(wt), { recursive: true });
       if (branchExists) git(repo, "worktree", "add", wt, branch);
-      else git(repo, "worktree", "add", "-b", branch, wt, base);
+      else {
+        const sp = startPoint(repo, cfg, base);
+        from = sp.ref;
+        warn = sp.warn;
+        git(repo, "worktree", "add", "-b", branch, wt, from);
+      }
     }
     fields.branch = branch;
-    if (!branchExists || !task.fm.base_sha) fields.base_sha = git(repo, "rev-parse", base);
+    if (!branchExists || !task.fm.base_sha) fields.base_sha = git(repo, "rev-parse", from);
     cwd = wt;
     task.fm = { ...task.fm, ...fields };
   }
   task.resuming = resuming;
   setFields2(task.file, fields);
+  if (warn) appendLog2(task.file, `dispatcher: ${warn}`);
   appendLog2(task.file, `dispatcher ${resuming ? "resumed" : "started"} builder${wt ? " in <worktree>" : ""}`);
   spawnClaude({
     kind: "builders",

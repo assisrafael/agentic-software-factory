@@ -720,6 +720,7 @@ function startReviews(cfg, say, act, dry, budget) {
     const branch = String(t.fm.branch);
     if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     if (readRecord(KIND, t.name) || readRecord("resolvers", t.name)) continue;
+    if (t.fm.pr && (t.fm.ci_state === "pending" || t.fm.ci_state === "red")) continue;
     const tip = git(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha === tip) {
       if (t.fm.review_verdict === "sent_back") {

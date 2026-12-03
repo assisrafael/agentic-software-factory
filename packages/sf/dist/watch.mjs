@@ -43,6 +43,7 @@ var init_defaults = __esm({
         scout_model: null,
         scout_effort: null
       },
+      ci: { max_rounds: 3 },
       reviewer: {
         enabled: true,
         max_parallel_reviewers: 2,

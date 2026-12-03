@@ -17,11 +17,21 @@ fs.writeFileSync(
   '---\nid: P\nstatus: active\npriority: medium\n---\n# p\n',
 );
 process.env.FACTORY_CONTROL = control;
-// fake gh: `pr view` answers with $FAKE_MERGEABLE (or fails), everything else is logged and succeeds
+// fake gh: `pr view` answers with JSON built from $FAKE_MERGEABLE (or fails), $FAKE_MSS, $FAKE_HEAD and $FAKE_ROLLUP;
+// `run view` answers a failed step and a log; everything else is logged and succeeds
 const ghLog = path.join(root, 'gh.log');
 fs.writeFileSync(
   path.join(bin, 'gh'),
-  `#!/bin/sh\necho "$@" >> ${ghLog}\nif [ "$1 $2" = "pr view" ]; then [ "$FAKE_MERGEABLE" = fail ] && { echo boom >&2; exit 1; }; echo "$FAKE_MERGEABLE"; fi\nexit 0\n`,
+  `#!/bin/sh
+echo "$@" >> ${ghLog}
+if [ "$1 $2" = "pr view" ]; then
+  [ "$FAKE_MERGEABLE" = fail ] && { echo boom >&2; exit 1; }
+  echo "{\\"mergeable\\":\\"$FAKE_MERGEABLE\\",\\"mergeStateStatus\\":\\"$FAKE_MSS\\",\\"headRefOid\\":\\"$FAKE_HEAD\\",\\"reviews\\":[],\\"comments\\":[],\\"statusCheckRollup\\":\${FAKE_ROLLUP:-[]}}"
+fi
+if [ "$1 $2 $4" = "run view --json" ]; then echo '{"jobs":[{"name":"test","conclusion":"failure","steps":[{"name":"Run tests","conclusion":"failure"}]}]}'; fi
+if [ "$1 $2 $4" = "run view --log-failed" ]; then printf 'line1\\nAssertionError: boom\\n'; fi
+exit 0
+`,
   { mode: 0o755 },
 );
 // fake claude: stays alive briefly so the resolver record is live
@@ -66,6 +76,9 @@ function world(opts: { conflict: boolean; verdict?: string; staleSha?: boolean; 
   sh(repo, 'commit', '-qam', 'base moves');
   sh(repo, 'push', '-q', 'origin', 'main');
   const tip = sh(repo, 'rev-parse', branch);
+  process.env.FAKE_HEAD = tip;
+  process.env.FAKE_MSS = '';
+  delete process.env.FAKE_ROLLUP;
   const file = path.join(control, 'projects/p/tasks', `${name}.md`);
   fs.writeFileSync(
     file,
@@ -104,7 +117,7 @@ test('CONFLICTING PR of an approved task starts a resolver (manual mode)', () =>
     /* gone */
   }
   assert.equal(task(w.name).fm.conflict_round, 1);
-  assert.match(fs.readFileSync(w.file, 'utf8'), /GitHub says CONFLICTING[\s\S]*started a resolver \(round 1/);
+  assert.match(fs.readFileSync(w.file, 'utf8'), /is conflicting \(GitHub says so\)[\s\S]*started a resolver \(round 1/);
   assert.ok(sh(w.wt, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'));
   removeRecord('resolvers', w.name);
 });
@@ -122,7 +135,7 @@ test('MERGEABLE and UNKNOWN do nothing', () => {
   }
 });
 
-test('not approved, or reviewed_sha differing from the tip, is skipped without asking gh', () => {
+test('not approved, or reviewed_sha differing from the tip, is not synced', () => {
   reset();
   process.env.FAKE_MERGEABLE = 'CONFLICTING';
   const a = world({ conflict: true, verdict: 'pending' });
@@ -130,7 +143,6 @@ test('not approved, or reviewed_sha differing from the tip, is skipped without a
   run();
   assert.equal(readRecord('resolvers', a.name), null);
   assert.equal(readRecord('resolvers', b.name), null);
-  assert.equal(ghCalls(), '');
 });
 
 test('a gh failure skips the task', () => {
@@ -185,3 +197,133 @@ function gitOk(wt: string) {
     return false;
   }
 }
+
+// ---- CI signals ----
+const check = (conclusion: string | null, status = 'COMPLETED') => ({
+  __typename: 'CheckRun',
+  name: 'test',
+  workflowName: 'ci',
+  status,
+  conclusion,
+  detailsUrl: 'https://github.com/o/r/actions/runs/123/job/9',
+});
+const rollup = (...c: object[]) => {
+  process.env.FAKE_ROLLUP = JSON.stringify(c);
+};
+const ciCfg = (n = 3) => {
+  const c = cfg();
+  c.ci.max_rounds = n;
+  return c;
+};
+
+test('CI red goes back to the builder with a source: ci entry, no approval, no label, no reviewer', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  rollup(check('FAILURE'));
+  run(ciCfg()); // first red at this tip: failed jobs are rerun
+  assert.match(ghCalls(), /run rerun 123 --failed/);
+  assert.equal(task(w.name).fm.status, 'review');
+  fs.writeFileSync(w.file, fs.readFileSync(w.file, 'utf8').replace(/ci_rerun_at: \d+/, 'ci_rerun_at: 1'));
+  run(ciCfg());
+  const t = task(w.name);
+  assert.equal(t.fm.status, 'todo');
+  assert.equal(t.fm.rework_reason, 'ci');
+  assert.equal(t.fm.review_verdict, 'sent_back');
+  assert.equal(t.fm.ci_round, 1);
+  assert.match(ghCalls(), /pr edit https:\/\/example\/pr\/\d+ --remove-label approved/);
+  const text = fs.readFileSync(w.file, 'utf8');
+  assert.match(text, /source: ci[\s\S]*step: Run tests[\s\S]*> AssertionError: boom/);
+});
+
+test('a failed check next to a running one waits: no rerun, no CI round, rerun budget kept', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  rollup(check('FAILURE'), check(null, 'IN_PROGRESS'));
+  run(ciCfg());
+  const t = task(w.name);
+  assert.equal(t.fm.status, 'review');
+  assert.equal(t.fm.ci_state, 'pending');
+  assert.equal(t.fm.ci_rerun_sha, undefined);
+  assert.equal(t.fm.ci_round, undefined);
+  assert.ok(!ghCalls().includes('run rerun'));
+});
+
+test('a pending CI waits: no merge, no review gate opened, nothing sent back', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  rollup(check(null, 'IN_PROGRESS'));
+  const said = run(cfg({ mode: 'auto' }));
+  assert.equal(task(w.name).fm.status, 'review');
+  assert.equal(task(w.name).fm.ci_state, 'pending');
+  assert.ok(said.some((m) => m.includes('pending')));
+  assert.ok(!ghCalls().includes('pr merge'));
+});
+
+test('green CI and an approved tip merge', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  rollup(check('SUCCESS'));
+  sh(w.repo, 'merge', '-q', 'origin/main');
+  run(cfg({ mode: 'auto' }));
+  assert.equal(task(w.name).fm.ci_state, 'green');
+  assert.match(ghCalls(), /pr merge/);
+});
+
+test('a CI result for another commit is ignored', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  rollup(check('FAILURE'));
+  process.env.FAKE_HEAD = 'deadbeef';
+  run(ciCfg());
+  assert.equal(task(w.name).fm.status, 'review');
+  assert.ok(!ghCalls().includes('run rerun'));
+  assert.equal(task(w.name).fm.ci_state, 'pending');
+});
+
+test('a flaky run that passes on rerun is not a rework round', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  rollup(check('FAILURE'));
+  run(ciCfg());
+  rollup(check('SUCCESS'));
+  run(ciCfg());
+  const t = task(w.name);
+  assert.equal(t.fm.status, 'review');
+  assert.ok(!t.fm.ci_round);
+  assert.equal(t.fm.ci_state, 'green');
+});
+
+test('behind the base: the base is merged cleanly and pushed, no agent', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  process.env.FAKE_MSS = 'BEHIND';
+  run();
+  const tip = sh(w.repo, 'rev-parse', w.branch);
+  assert.notEqual(tip, w.tip);
+  assert.equal(sh(w.repo, 'rev-parse', `origin/${w.branch}`), tip);
+  assert.equal(readRecord('resolvers', w.name), null);
+});
+
+test('the CI round limit blocks the task', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  rollup(check('FAILURE'));
+  fs.writeFileSync(
+    w.file,
+    fs
+      .readFileSync(w.file, 'utf8')
+      .replace('conflict_round: 0', `conflict_round: 0\nci_round: 3\nci_rerun_sha: ${w.tip}\nci_rerun_at: 1`),
+  );
+  run(ciCfg(3));
+  const t = task(w.name);
+  assert.equal(t.fm.status, 'blocked');
+  assert.match(fs.readFileSync(w.file, 'utf8'), /ci\.max_rounds = 3/);
+});

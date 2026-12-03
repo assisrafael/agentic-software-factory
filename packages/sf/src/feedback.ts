@@ -319,79 +319,88 @@ function closeThreads(say: Say, act: Act): void {
   }
 }
 
-// Runs each cycle after the conflict pass. Returns the names of the tasks it sent back or blocked.
-export function collectFeedback(cfg: Config, say: Say, act: Act): Set<string> {
-  const handled = new Set<string>();
-  for (const t of listTasks()) {
-    const repo = repoOf(t);
-    const pr = t.fm.pr as string | undefined;
-    if (t.fm.status !== 'review' || !runnable(t) || !repo || !pr || !fs.existsSync(repo)) continue;
-    if (live(t)) continue;
-    let data;
-    try {
-      data = readPr(repo, String(pr));
-    } catch (e) {
-      say(`${t.name}: could not read feedback on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
-      continue;
-    }
-    const since = String(t.fm.feedback_at || data.createdAt || '');
-    const fb = selectFeedback(data.reviews, data.inline, since);
-    if (!fb) continue;
-    handled.add(t.name);
-    const round = num(t.fm.rework_round);
-    const limit = cfg.reviewer.max_rework_rounds;
-    if (act.dry) {
-      say(
-        `${t.name}: ${fb.count} item(s) of human feedback on PR ${pr} -> would ${round >= limit ? 'block' : 'send back'}`,
-      );
-      continue;
-    }
-    act(() => {
-      appendReview(t.file, feedbackEntry(fb, round + 1, String(pr)));
-      const taken = replyTaken(
-        t,
-        repo,
-        String(pr),
-        fb,
-        round >= limit
-          ? 'Taken in, but the rework limit is reached, so a person has to look at this.'
-          : `Taken in: rework round ${round + 1} is queued; I will reply here when it is done.`,
-      );
-      const threads = [...new Set([...threadsOf(t), ...taken])];
-      const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-      if (err) appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
-      if (round >= limit) {
-        say(`${t.name}: human feedback on PR ${pr} after ${round} rework round(s) -> blocked`);
-        setFields(t.file, {
-          status: 'blocked',
-          review_verdict: 'changes_requested',
-          feedback_at: fb.at,
-          feedback_threads: threads,
-          updated: ts(),
-        });
-        appendLog(
-          t.file,
-          `human feedback on PR ${pr} (${fb.count} item(s), see ## Review), but the rework limit (reviewer.max_rework_rounds = ${limit}) is reached; needs a human`,
-        );
-        return;
-      }
-      say(`${t.name}: human feedback on PR ${pr} -> todo (rework round ${round + 1})`);
-      event('sent_back', t.name, { reason: 'human', round: round + 1 });
+// Human feedback for one task in `review` with a `pr`: when a person's review counts, send the task back (or block it).
+// Returns true when it did. The caller has checked that no agent runs for the task.
+export function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): boolean {
+  const repo = repoOf(t);
+  const pr = t.fm.pr as string | undefined;
+  if (t.fm.status !== 'review' || !runnable(t) || !repo || !pr || !fs.existsSync(repo)) return false;
+  let data;
+  try {
+    data = readPr(repo, String(pr));
+  } catch (e) {
+    say(`${t.name}: could not read feedback on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+    return false;
+  }
+  const since = String(t.fm.feedback_at || data.createdAt || '');
+  const fb = selectFeedback(data.reviews, data.inline, since);
+  if (!fb) return false;
+  const round = num(t.fm.rework_round);
+  const limit = cfg.reviewer.max_rework_rounds;
+  if (act.dry) {
+    say(
+      `${t.name}: ${fb.count} item(s) of human feedback on PR ${pr} -> would ${round >= limit ? 'block' : 'send back'}`,
+    );
+    return true;
+  }
+  act(() => {
+    appendReview(t.file, feedbackEntry(fb, round + 1, String(pr)));
+    const taken = replyTaken(
+      t,
+      repo,
+      String(pr),
+      fb,
+      round >= limit
+        ? 'Taken in, but the rework limit is reached, so a person has to look at this.'
+        : `Taken in: rework round ${round + 1} is queued; I will reply here when it is done.`,
+    );
+    const threads = [...new Set([...threadsOf(t), ...taken])];
+    const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+    if (err) appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
+    if (round >= limit) {
+      say(`${t.name}: human feedback on PR ${pr} after ${round} rework round(s) -> blocked`);
       setFields(t.file, {
-        status: 'todo',
-        review_verdict: 'sent_back',
-        rework_round: round + 1,
-        rework_reason: 'human',
+        status: 'blocked',
+        review_verdict: 'changes_requested',
         feedback_at: fb.at,
         feedback_threads: threads,
         updated: ts(),
       });
       appendLog(
         t.file,
-        `human feedback on PR ${pr} from ${[...new Set(fb.reviews.map((r) => r.author))].join(', ')} (${fb.count} item(s)), sent back for rework round ${round + 1} of ${limit}`,
+        `human feedback on PR ${pr} (${fb.count} item(s), see ## Review), but the rework limit (reviewer.max_rework_rounds = ${limit}) is reached; needs a human`,
       );
+      return;
+    }
+    say(`${t.name}: human feedback on PR ${pr} -> todo (rework round ${round + 1})`);
+    event('sent_back', t.name, { reason: 'human', round: round + 1 });
+    setFields(t.file, {
+      status: 'todo',
+      review_verdict: 'sent_back',
+      rework_round: round + 1,
+      rework_reason: 'human',
+      feedback_at: fb.at,
+      feedback_threads: threads,
+      updated: ts(),
     });
+    appendLog(
+      t.file,
+      `human feedback on PR ${pr} from ${[...new Set(fb.reviews.map((r) => r.author))].join(', ')} (${fb.count} item(s)), sent back for rework round ${round + 1} of ${limit}`,
+    );
+  });
+  return true;
+}
+
+// Standalone loop over every task in review (the dispatcher uses the unified pass in merge.ts instead).
+// Returns the names of the tasks it sent back or blocked.
+export function collectFeedback(cfg: Config, say: Say, act: Act): Set<string> {
+  const handled = new Set<string>();
+  for (const t of listTasks()) {
+    if (t.fm.status !== 'review' || !t.fm.pr || live(t)) continue;
+    if (feedbackFor(cfg, t, say, act)) handled.add(t.name);
   }
   closeThreads(say, act);
   return handled;
 }
+
+export { closeThreads, live as agentLive };

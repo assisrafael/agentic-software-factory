@@ -27,7 +27,7 @@ Values the engine reads or writes. Anything outside these lists is free text.
 |---|---|
 | `priority` | `low`, `medium`, `high`, `critical` |
 | `review_verdict` | `pending`, `approved`, `changes_requested`, `sent_back`, `failed` |
-| `rework_reason` | `review`, `human` |
+| `rework_reason` | `review`, `human`, `ci` |
 | `merge` (task, project, `merge.mode`) | `auto`, `manual` |
 | `overlap` (task, project, `scheduler.overlap`) | `serialize`, `off` |
 | `merge.rereview` | `overlap`, `always`, `never` |

@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { STATE, LOGS, recordFile, removeRecord, event } from '../lib.ts';
+import { STATE, LOGS, recordFile, removeRecord, event, procStart } from '../lib.ts';
 import type { AgentRecord, Task } from '../lib.ts';
 import { agentExits } from '../wake.ts';
 import type { Config } from '@software-factory/core';
@@ -93,7 +93,15 @@ export function spawnClaude({
   child.unref();
   fs.writeFileSync(
     recordFile(kind, name),
-    JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta }),
+    JSON.stringify({
+      pid: child.pid,
+      started: Date.now(),
+      pstart: child.pid ? (procStart(child.pid) ?? undefined) : undefined,
+      log: logPath,
+      out: outPath,
+      cwd,
+      ...meta,
+    }),
   );
   return logPath;
 }

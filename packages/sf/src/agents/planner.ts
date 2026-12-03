@@ -46,12 +46,12 @@ const taskFiles = (p: Project): string[] =>
 export const livePlanners = (): number =>
   listRecords(KIND).filter((n) => {
     const r = readRecord(KIND, n);
-    return r && isAlive(r.pid);
+    return r && isAlive(r);
   }).length;
 export const plannersReady = (): boolean =>
   listRecords(KIND).some((n) => {
     const r = readRecord(KIND, n);
-    return r && !isAlive(r.pid);
+    return r && !isAlive(r);
   });
 
 // Files that usually collide between tasks; the planner must declare `touches` for any task editing one.
@@ -162,7 +162,7 @@ export function collectPlanners(cfg: Config, say: (msg: string) => void, act: (f
       continue;
     }
     let timedOut = false;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       if (Date.now() - rec.started <= cfg.planner.max_minutes * 60e3) continue;
       timedOut = true;
       act(() => {

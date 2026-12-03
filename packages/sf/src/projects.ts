@@ -61,7 +61,7 @@ function stopAgents(t: Task, outcome: string): string[] {
   for (const kind of AGENT_KINDS) {
     const rec = readRecord(kind, t.name);
     if (!rec) continue;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       try {
         process.kill(-rec.pid, 'SIGTERM');
       } catch {
@@ -89,7 +89,7 @@ function stopAgents(t: Task, outcome: string): string[] {
 const liveAgentsOf = (t: Task): string[] =>
   AGENT_KINDS.filter((k) => {
     const r = readRecord(k, t.name);
-    return r && isAlive(r.pid);
+    return r && isAlive(r);
   }).map((k) => k.replace(/s$/, ''));
 
 export function cancelTask(ref: string | undefined): string {

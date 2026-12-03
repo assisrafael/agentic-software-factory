@@ -916,15 +916,30 @@ function finish(t, cfg, why) {
     }
   }
 }
-var isAlive = (pid) => {
+var procStart = (pid, procRoot = "/proc") => {
+  try {
+    const stat = fs9.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    const n = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+};
+var isAlive = (who, procRoot = "/proc") => {
+  const pid = typeof who === "number" ? who : who.pid;
   try {
     process.kill(pid, 0);
   } catch {
     return false;
   }
   try {
-    const stat = fs9.readFileSync(`/proc/${pid}/stat`, "utf8");
-    return stat[stat.lastIndexOf(")") + 2] !== "Z";
+    const stat = fs9.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    if (stat[stat.lastIndexOf(")") + 2] === "Z") return false;
+    if (typeof who !== "number" && typeof who.pstart === "number") {
+      const now = procStart(pid, procRoot);
+      if (now !== null && now !== who.pstart) return false;
+    }
+    return true;
   } catch {
     return true;
   }
@@ -951,7 +966,7 @@ var liveAgentCounts = () => Object.fromEntries(
     k,
     listRecords(k).filter((name) => {
       const r = readRecord(k, name);
-      return r && isAlive(r.pid);
+      return r && isAlive(r);
     }).length
   ])
 );
@@ -970,7 +985,7 @@ function migrateState() {
 var agentsReady = () => AGENT_KINDS.some(
   (k) => listRecords(k).some((n) => {
     const r = readRecord(k, n);
-    return r && !isAlive(r.pid);
+    return r && !isAlive(r);
   })
 );
 
@@ -1096,7 +1111,15 @@ function spawnClaude({
   child.unref();
   fs12.writeFileSync(
     recordFile(kind, name),
-    JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta })
+    JSON.stringify({
+      pid: child.pid,
+      started: Date.now(),
+      pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
+      log: logPath,
+      out: outPath,
+      cwd,
+      ...meta
+    })
   );
   return logPath;
 }
@@ -1368,7 +1391,7 @@ function collectBuilders(tasks, cfg, say, act) {
   for (const t of tasks) {
     if (t.fm.status !== "doing") {
       const w0 = readBuilder(t.name);
-      if (w0 && !isAlive(w0.pid))
+      if (w0 && !isAlive(w0))
         act(() => {
           endRun("builders", t.name, w0, { outcome: t.fm.status });
           if (Number(t.fm.retries) > 0 && t.fm.status === "review") setFields2(t.file, { retries: 0 });
@@ -1377,7 +1400,7 @@ function collectBuilders(tasks, cfg, say, act) {
     }
     const w = readBuilder(t.name);
     if (w) {
-      if (isAlive(w.pid)) {
+      if (isAlive(w)) {
         if (Date.now() - w.started > cfg.workers.max_task_hours * 36e5) {
           say(`${t.name}: builder exceeded ${cfg.workers.max_task_hours}h, stopping it`);
           act(() => {
@@ -1575,7 +1598,7 @@ function collectReviews(cfg, say, act) {
       continue;
     }
     let timedOut = false;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       if (Date.now() - rec.started <= cfg.reviewer.max_review_minutes * 6e4) continue;
       timedOut = true;
       act(() => {
@@ -1679,7 +1702,7 @@ function startReviews(cfg, say, act, dry, budget) {
   if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
   const live3 = listRecords(KIND).filter((n) => {
     const r = readRecord(KIND, n);
-    return r && isAlive(r.pid);
+    return r && isAlive(r);
   }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live3);
   for (const t of listTasks2()) {
@@ -1801,7 +1824,7 @@ function collectResolvers(cfg, say, act) {
       continue;
     }
     let timedOut = false;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       if (Date.now() - rec.started <= cfg.resolver.max_minutes * 6e4) continue;
       timedOut = true;
       act(() => {
@@ -1958,7 +1981,7 @@ var hasTouches = (t) => Array.isArray(t.fm.touches) ? t.fm.touches.length > 0 : 
 var needsScout = (t, cfg) => cfg.scheduler.scout && overlapMode(t, cfg) !== "off" && t.fm.status === "todo" && !!t.fm.repo && !t.fm.branch && !hasTouches(t) && t.fm.scouted !== true;
 var liveScouts = () => listRecords(KIND3).filter((n) => {
   const r = readRecord(KIND3, n);
-  return r && isAlive(r.pid);
+  return r && isAlive(r);
 }).length;
 function scoutPrompt(task) {
   return [
@@ -2026,7 +2049,7 @@ function collectScouts(cfg, say, act) {
       continue;
     }
     let timedOut = false;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       if (Date.now() - rec.started <= cfg.scheduler.scout_minutes * 6e4) continue;
       timedOut = true;
       act(() => {
@@ -2159,7 +2182,7 @@ function collectPlanners(cfg, say, act) {
       continue;
     }
     let timedOut = false;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       if (Date.now() - rec.started <= cfg.planner.max_minutes * 6e4) continue;
       timedOut = true;
       act(() => {
@@ -2458,7 +2481,7 @@ function readPr(repo, pr) {
 }
 var live = (t) => ["builders", "reviewers", "resolvers"].some((k) => {
   const r = readRecord(k, t.name);
-  return !!r && isAlive(r.pid);
+  return !!r && isAlive(r);
 });
 var prNumber = (pr) => String(pr).replace(/^.*\//, "");
 var threadsOf = (t) => (Array.isArray(t.fm.feedback_threads) ? t.fm.feedback_threads.map(String) : []).filter(Boolean);
@@ -2675,7 +2698,7 @@ var num3 = (v) => Number(v) || 0;
 var names = (out) => out.split("\n").filter(Boolean);
 var live2 = (kind, name) => {
   const r = readRecord(kind, name);
-  return !!r && isAlive(r.pid);
+  return !!r && isAlive(r);
 };
 function landPr(t, cfg, repo, branch, base) {
   const gh3 = (...a) => run("gh", a, { cwd: repo, long: a[1] === "merge" }).trim();
@@ -3577,7 +3600,7 @@ function stopAgents(t, outcome) {
   for (const kind of AGENT_KINDS) {
     const rec = readRecord(kind, t.name);
     if (!rec) continue;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       try {
         process.kill(-rec.pid, "SIGTERM");
       } catch {
@@ -3601,7 +3624,7 @@ function stopAgents(t, outcome) {
 }
 var liveAgentsOf = (t) => AGENT_KINDS.filter((k) => {
   const r = readRecord(k, t.name);
-  return r && isAlive(r.pid);
+  return r && isAlive(r);
 }).map((k) => k.replace(/s$/, ""));
 function cancelTask(ref) {
   const t = findTask2(String(ref));
@@ -4067,9 +4090,9 @@ async function main() {
     for (const t of listTasks2()) {
       const w = readBuilder(t.name);
       const r = readRecord("reviewers", t.name);
-      let note = w ? isAlive(w.pid) ? `  [building, pid ${w.pid}]` : "  [builder ended]" : "";
+      let note = w ? isAlive(w) ? `  [building, pid ${w.pid}]` : "  [builder ended]" : "";
       if (t.fm.status === "review")
-        note = r && isAlive(r.pid) ? `  [reviewing, pid ${r.pid}]` : t.fm.review_verdict ? `  [review: ${t.fm.review_verdict}]` : "  [awaiting review]";
+        note = r && isAlive(r) ? `  [reviewing, pid ${r.pid}]` : t.fm.review_verdict ? `  [review: ${t.fm.review_verdict}]` : "  [awaiting review]";
       if (t.fm.status === "review" && readRecord("resolvers", t.name)) note = "  [resolving conflicts]";
       else if (t.fm.status === "todo" && Number(t.fm.rework_round) > 0) note = `  [rework ${t.fm.rework_round}]`;
       if (overlapMode(t, cfg) === "off" && (t.fm.overlap != null || t.project?.fm.overlap != null))

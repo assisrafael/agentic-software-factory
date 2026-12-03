@@ -309,15 +309,30 @@ var loadConfig2 = () => loadConfig(CONFIG_FILE);
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
 var listTasks2 = () => listTasks(ctx);
-var isAlive = (pid) => {
+var procStart = (pid, procRoot = "/proc") => {
+  try {
+    const stat = fs5.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    const n = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+};
+var isAlive = (who, procRoot = "/proc") => {
+  const pid = typeof who === "number" ? who : who.pid;
   try {
     process.kill(pid, 0);
   } catch {
     return false;
   }
   try {
-    const stat = fs5.readFileSync(`/proc/${pid}/stat`, "utf8");
-    return stat[stat.lastIndexOf(")") + 2] !== "Z";
+    const stat = fs5.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    if (stat[stat.lastIndexOf(")") + 2] === "Z") return false;
+    if (typeof who !== "number" && typeof who.pstart === "number") {
+      const now = procStart(pid, procRoot);
+      if (now !== null && now !== who.pstart) return false;
+    }
+    return true;
   } catch {
     return true;
   }
@@ -343,7 +358,7 @@ var liveAgentCounts = () => Object.fromEntries(
     k,
     listRecords(k).filter((name) => {
       const r = readRecord(k, name);
-      return r && isAlive(r.pid);
+      return r && isAlive(r);
     }).length
   ])
 );
@@ -496,7 +511,7 @@ function metricsByTask() {
 }
 function planningFor(name, now) {
   const r = readRecord("planners", name);
-  return r && r.started && isAlive(r.pid) ? age(Math.floor((now - r.started) / 1e3)) : "";
+  return r && r.started && isAlive(r) ? age(Math.floor((now - r.started) / 1e3)) : "";
 }
 var mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
 function describe(t, now, mtime, cfg) {
@@ -589,7 +604,7 @@ function buildView(now = Date.now()) {
       const seen = prStates[t.name];
       if (seen && seen.state === "CONFLICTING" && seen.sha === t.fm.reviewed_sha && now - seen.at < 6e5) {
         const rec = readRecord("resolvers", t.name);
-        conflict = rec && isAlive(rec.pid) ? "resolving" : "conflicts";
+        conflict = rec && isAlive(rec) ? "resolving" : "conflicts";
         info = conflict === "resolving" ? "\u26A0 conflicts \xB7 resolver running" : "\u26A0 conflicts with the base";
       }
     }

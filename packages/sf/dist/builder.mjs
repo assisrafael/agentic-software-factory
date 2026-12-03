@@ -507,15 +507,30 @@ function baseBranch(repo, cfg) {
   for (const b of ["main", "master"]) if (gitOk(repo, "rev-parse", "--verify", `refs/heads/${b}`)) return b;
   return git(repo, "rev-parse", "--abbrev-ref", "HEAD");
 }
-var isAlive = (pid) => {
+var procStart = (pid, procRoot = "/proc") => {
+  try {
+    const stat = fs5.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    const n = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+};
+var isAlive = (who, procRoot = "/proc") => {
+  const pid = typeof who === "number" ? who : who.pid;
   try {
     process.kill(pid, 0);
   } catch {
     return false;
   }
   try {
-    const stat = fs5.readFileSync(`/proc/${pid}/stat`, "utf8");
-    return stat[stat.lastIndexOf(")") + 2] !== "Z";
+    const stat = fs5.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    if (stat[stat.lastIndexOf(")") + 2] === "Z") return false;
+    if (typeof who !== "number" && typeof who.pstart === "number") {
+      const now = procStart(pid, procRoot);
+      if (now !== null && now !== who.pstart) return false;
+    }
+    return true;
   } catch {
     return true;
   }
@@ -594,7 +609,15 @@ function spawnClaude({
   child.unref();
   fs7.writeFileSync(
     recordFile(kind, name),
-    JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta })
+    JSON.stringify({
+      pid: child.pid,
+      started: Date.now(),
+      pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
+      log: logPath,
+      out: outPath,
+      cwd,
+      ...meta
+    })
   );
   return logPath;
 }
@@ -844,7 +867,7 @@ function collectBuilders(tasks, cfg, say, act) {
   for (const t of tasks) {
     if (t.fm.status !== "doing") {
       const w0 = readBuilder(t.name);
-      if (w0 && !isAlive(w0.pid))
+      if (w0 && !isAlive(w0))
         act(() => {
           endRun("builders", t.name, w0, { outcome: t.fm.status });
           if (Number(t.fm.retries) > 0 && t.fm.status === "review") setFields2(t.file, { retries: 0 });
@@ -853,7 +876,7 @@ function collectBuilders(tasks, cfg, say, act) {
     }
     const w = readBuilder(t.name);
     if (w) {
-      if (isAlive(w.pid)) {
+      if (isAlive(w)) {
         if (Date.now() - w.started > cfg.workers.max_task_hours * 36e5) {
           say(`${t.name}: builder exceeded ${cfg.workers.max_task_hours}h, stopping it`);
           act(() => {

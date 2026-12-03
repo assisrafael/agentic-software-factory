@@ -41,6 +41,7 @@ export interface Config {
     scout_minutes: number;
     scout_model: Nullable<string>;
     scout_effort: Nullable<string>;
+    ignore: string[];
   };
   reviewer: {
     enabled: boolean;

@@ -26,6 +26,7 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     scout_minutes: 5,
     scout_model: null,
     scout_effort: null,
+    ignore: ['**/dist/**'],
   },
   ci: { max_rounds: 3 },
   reviewer: {

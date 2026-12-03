@@ -65,8 +65,54 @@ function changedFiles(t: Task, cfg: Config): Set<string> {
   return out;
 }
 
+// A glob (`**/` = any directories, `**` = anything, `*` = within one segment) as a RegExp.
+export function globRe(g: string): RegExp {
+  let re = '';
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i] as string;
+    if (c === '*') {
+      if (g[i + 1] === '*') {
+        i++;
+        if (g[i + 1] === '/') {
+          i++;
+          re += '(?:.*/)?';
+        } else re += '.*';
+      } else re += '[^/]*';
+    } else if (c === '?') re += '[^/]';
+    else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${re}$`);
+}
+
+// Which of these paths does the repo mark `linguist-generated`? Asked to git itself, one call.
+function markedGenerated(t: Task, paths: string[]): Set<string> {
+  const out = new Set<string>();
+  const { worktree } = t.fm as Record<string, string | undefined>;
+  const dir = worktree && fs.existsSync(worktree) ? worktree : repoOf(t);
+  if (!paths.length || !dir || !fs.existsSync(dir)) return out;
+  try {
+    const parts = git(dir, 'check-attr', '-z', 'linguist-generated', '--', ...paths).split('\0');
+    for (let i = 0; i + 2 < parts.length; i += 3)
+      if (!['unspecified', 'unset', 'false'].includes(parts[i + 2] as string)) out.add(parts[i] as string);
+  } catch {
+    /* no attributes: nothing marked */
+  }
+  return out;
+}
+
+// Footprint entries that are generated files: matched by `scheduler.ignore` or `linguist-generated`.
+export function dropGenerated(t: Task, cfg: Config, entries: string[]): string[] {
+  const res = (cfg.scheduler.ignore ?? []).map(globRe);
+  const byConfig = (e: string) => res.some((r) => r.test(e) || r.test(e.endsWith('/') ? e : `${e}/`));
+  const rest = entries.filter((e) => !byConfig(e));
+  // a directory entry is probed through a file inside it; a glob entry is not checked
+  const probe = (e: string) => (e.endsWith('/') ? `${e}x` : e);
+  const marked = markedGenerated(t, rest.filter((e) => !isGlob(e)).map(probe));
+  return rest.filter((e) => isGlob(e) || !marked.has(probe(e)));
+}
+
 export function footprint(t: Task, cfg: Config): string[] {
-  return [...new Set([...asList(t.fm.touches), ...changedFiles(t, cfg)])];
+  return dropGenerated(t, cfg, [...new Set([...asList(t.fm.touches), ...changedFiles(t, cfg)])]);
 }
 
 // A task is gated when it is about to start fresh work. Rework after a review

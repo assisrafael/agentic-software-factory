@@ -41,6 +41,7 @@ scheduler:
   scout_minutes: 5              # a scout that runs longer is stopped; the task is scheduled without a footprint
   scout_model: null             # null = reviewer.model; scout_effort: null = low
   scout_effort: null
+  ignore: ['**/dist/**']        # globs of generated files that never count toward a task's footprint; files marked `linguist-generated` in .gitattributes are always ignored too
 
 planner:
   model: null                   # project planner model (writes task files from an approved project.md); null = workers.model

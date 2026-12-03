@@ -2629,7 +2629,6 @@ function feedbackFor(cfg, t, say, act) {
 var errMessage3 = (e) => e instanceof Error ? e.message : String(e);
 var errStderr2 = (e) => String(e?.stderr ?? "");
 var num3 = (v) => Number(v) || 0;
-var sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 var names = (out) => out.split("\n").filter(Boolean);
 var live2 = (kind, name) => {
   const r = readRecord(kind, name);
@@ -2977,22 +2976,20 @@ function mergeApproved(cfg, say, act, budget) {
     if (t.fm.reviewed_sha !== tip) continue;
     if (live2("reviewers", t.name) || live2("builders", t.name) || live2("resolvers", t.name)) continue;
     const base = baseBranch(repo, cfg);
-    const current = git(repo, "rev-parse", "--abbrev-ref", "HEAD");
-    if (current !== base) {
-      say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} is on ${current}, not ${base}`);
-      continue;
-    }
-    let dirty = git(repo, "status", "--porcelain");
-    for (let i = 0; dirty && i < 3 && !act.dry; i++) {
-      sleepSync(2e3);
-      dirty = git(repo, "status", "--porcelain");
-    }
-    if (dirty) {
-      const files = dirty.split("\n").slice(0, 3).map((l) => l.trim()).join(", ");
-      say(
-        `${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files}${dirty.split("\n").length > 3 ? ", ..." : ""})`
-      );
-      continue;
+    if (!t.fm.pr) {
+      const current = git(repo, "rev-parse", "--abbrev-ref", "HEAD");
+      if (current !== base) {
+        say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} is on ${current}, not ${base}`);
+        continue;
+      }
+      const dirty = git(repo, "status", "--porcelain");
+      if (dirty) {
+        const files = dirty.split("\n").slice(0, 3).map((l) => l.trim()).join(", ");
+        say(
+          `${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files}${dirty.split("\n").length > 3 ? ", ..." : ""})`
+        );
+        continue;
+      }
     }
     if (num3(t.fm.merge_attempts) >= cfg.merge.max_attempts) {
       say(`${t.name}: merge failed ${t.fm.merge_attempts} times -> blocked`);

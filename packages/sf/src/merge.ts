@@ -39,7 +39,6 @@ import {
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const errStderr = (e: unknown): string => String((e as { stderr?: unknown } | null)?.stderr ?? '');
 const num = (v: unknown): number => Number(v) || 0;
-const sleepSync = (ms: number): unknown => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const names = (out: string): string[] => out.split('\n').filter(Boolean);
 const live = (kind: string, name: string): boolean => {
   const r = readRecord(kind, name);
@@ -445,27 +444,26 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
     if (live('reviewers', t.name) || live('builders', t.name) || live('resolvers', t.name)) continue;
 
     const base = baseBranch(repo, cfg);
-    const current = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
-    if (current !== base) {
-      say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} is on ${current}, not ${base}`);
-      continue;
-    }
-    // A dirty-looking checkout has cleared itself before (right after our own merge): look again a few times.
-    let dirty = git(repo, 'status', '--porcelain');
-    for (let i = 0; dirty && i < 3 && !act.dry; i++) {
-      sleepSync(2000);
-      dirty = git(repo, 'status', '--porcelain');
-    }
-    if (dirty) {
-      const files = dirty
-        .split('\n')
-        .slice(0, 3)
-        .map((l) => l.trim())
-        .join(', ');
-      say(
-        `${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files}${dirty.split('\n').length > 3 ? ', ...' : ''})`,
-      );
-      continue;
+    // A PR is merged on GitHub, so the main checkout may be on any branch and dirty (the dispatcher's own task files make it
+    // so). Only the local fast-forward of a task without a PR needs the base branch checked out and clean.
+    if (!t.fm.pr) {
+      const current = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
+      if (current !== base) {
+        say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} is on ${current}, not ${base}`);
+        continue;
+      }
+      const dirty = git(repo, 'status', '--porcelain');
+      if (dirty) {
+        const files = dirty
+          .split('\n')
+          .slice(0, 3)
+          .map((l) => l.trim())
+          .join(', ');
+        say(
+          `${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files}${dirty.split('\n').length > 3 ? ', ...' : ''})`,
+        );
+        continue;
+      }
     }
     if (num(t.fm.merge_attempts) >= cfg.merge.max_attempts) {
       say(`${t.name}: merge failed ${t.fm.merge_attempts} times -> blocked`);

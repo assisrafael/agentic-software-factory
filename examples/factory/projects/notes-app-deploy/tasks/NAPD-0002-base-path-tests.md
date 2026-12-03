@@ -1,13 +1,12 @@
 ---
 status: done
 pr: https://github.com/assisrafael/notes-app/pull/32
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NAPD-0001]
 touches: [src/pwa/]
 started: 2026-12-02 09:27
 updated: 2026-12-02 09:30
 branch: task/NAPD-0002-base-path-tests
-worktree: /root/workspace/.repos/.worktrees/NAPD-0002-base-path-tests
 base_sha: e215ee1da12e638a866bca0796a42aedf549b772
 review_verdict: approved
 reviewed_sha: 8a3d143851cf72d809ad9ad98cb832be105fcd6c
@@ -30,7 +29,7 @@ Automated tests and a verified manual run prove the production build works from 
 
 ## Log
 
-- 2026-12-02 09:27 dispatcher started builder in /root/workspace/.repos/.worktrees/NAPD-0002-base-path-tests
+- 2026-12-02 09:27 dispatcher started builder in <worktree>
 - 2026-12-02 09:35 added src/pwa/base-path.test.ts (sub-path and default builds); typecheck, lint, npm test (157 tests) pass; mutation check (start_url -> "/") makes the new test fail
 - 2026-12-02 09:38 manual check: built with APP_BASE=/notes-app/ into a notes-app/ dir and ran `vite preview` with the same base: /notes-app/, sw.js, manifest and all asset URLs return 200 under /notes-app/, / redirects to /notes-app/. No browser exists in this environment, so SW registration, note creation and reload persistence were NOT exercised in a real browser; the built bundle was asserted to register /notes-app/sw.js with scope /notes-app/ and App tests cover persistence in jsdom
 - 2026-12-02 09:40 PR opened: https://github.com/assisrafael/notes-app/pull/32
@@ -38,7 +37,7 @@ Automated tests and a verified manual run prove the production build works from 
 - 2026-12-02 09:30 review approved (round 1), waiting for your merge
 - 2026-12-02 09:30 PR https://github.com/assisrafael/notes-app/pull/32 labeled approved and merged into main on GitHub
 - 2026-12-02 09:30 done: PR merged by the dispatcher
-- 2026-12-02 09:31 removed worktree /root/workspace/.repos/.worktrees/NAPD-0002-base-path-tests
+- 2026-12-02 09:31 removed worktree <worktree>
 
 ## Result
 

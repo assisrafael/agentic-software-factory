@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace
+repo: .
 depends_on: [SF-0007]
 touches: [packages/sf/src/agents/builder.mjs, packages/sf/src/agents/reviewer.mjs, packages/sf/src/agents/resolver.mjs, packages/sf/src/agents/builder.ts, packages/sf/src/agents/reviewer.ts, packages/sf/src/agents/resolver.ts]
 started: 2026-12-02 10:51
 updated: 2026-12-02 11:11
 pr: https://github.com/assisrafael/agentic-software-factory/pull/13
 branch: task/SF-0010-ts-builder-reviewer-resolver
-worktree: /root/.worktrees/SF-0010-ts-builder-reviewer-resolver
 base_sha: c0757963bea9add1662398f0f0c6df4e0a7b16d7
 review_verdict: approved
 reviewed_sha: dede22076e4bedf9a4f36b748b814279d0aff975
@@ -27,7 +26,7 @@ Convert the three modules, keep behavior and prompts. Unit-test the pure parts (
 
 ## Log
 
-- 2026-12-02 10:51 dispatcher started builder in /root/.worktrees/SF-0010-ts-builder-reviewer-resolver
+- 2026-12-02 10:51 dispatcher started builder in <worktree>
 - 2026-12-02 10:53 builder: converted builder/reviewer/resolver to TypeScript, added test/agents.test.ts, rebuilt dist; typecheck, test, build pass. Assumption: AgentRecord in lib.ts now declares started/out/log/sha/tip. PR opened.
 - 2026-12-02 10:53 dispatcher started reviewer for 120639d
 - 2026-12-02 10:53 review approved (round 1), waiting for your merge
@@ -39,9 +38,9 @@ Convert the three modules, keep behavior and prompts. Unit-test the pure parts (
 - 2026-12-02 11:02 dispatcher started reviewer for dede220
 - 2026-12-02 11:02 review approved (round 1), waiting for your merge
 - 2026-12-02 11:02 PR https://github.com/assisrafael/agentic-software-factory/pull/13 labeled approved
-- 2026-12-02 11:11 PR merged, but the local base branch could not be updated: Command failed: git -C /root/workspace merge --ff-only origin/main
+- 2026-12-02 11:11 PR merged, but the local base branch could not be updated: Command failed: git -C . merge --ff-only origin/main
 - 2026-12-02 11:11 done: PR merged
-- 2026-12-02 11:11 removed worktree /root/.worktrees/SF-0010-ts-builder-reviewer-resolver
+- 2026-12-02 11:11 removed worktree <worktree>
 
 ## Review
 

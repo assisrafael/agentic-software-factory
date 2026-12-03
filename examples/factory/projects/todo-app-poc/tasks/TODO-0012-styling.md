@@ -1,6 +1,6 @@
 ---
 status: done
-repo: /root/workspace/.repos/todo-app
+repo: todo-app
 depends_on: [TODO-0003-layout-and-htmx, TODO-0005-list-and-add]
 touches: [public/styles.css, src/views/TodoList.tsx, src/views/TodoItem.tsx, src/views/Layout.tsx]
 scouted: true
@@ -8,7 +8,6 @@ updated: 2026-12-02 01:15
 pr: https://github.com/assisrafael/todo-app/pull/6
 started: 2026-12-02 01:08
 branch: task/TODO-0012-styling
-worktree: /root/workspace/.worktrees/TODO-0012-styling
 base_sha: 1c3a2124dcd93bea62ddee324fbd4358bec1b31d
 review_verdict: approved
 reviewed_sha: 206dc1c9d7b951f16c264d35f1d5bb41d8c2003d
@@ -32,14 +31,14 @@ A clean, readable, responsive look using plain CSS only (no framework).
 ## Log
 - 2026-12-02 01:08 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 01:08 scout guessed touches: public/styles.css, src/views/TodoList.tsx, src/views/TodoItem.tsx, src/views/Layout.tsx
-- 2026-12-02 01:08 dispatcher started builder in /root/workspace/.worktrees/TODO-0012-styling
+- 2026-12-02 01:08 dispatcher started builder in <worktree>
 
 - 2026-12-02 01:15 builder: styled public/styles.css (light/dark, 360px responsive); no filters/counter/error markup on branch so styled likely selectors (.filters, nav a.selected, .counter, .error); tests+typecheck pass; PR #6 opened
 - 2026-12-02 01:10 dispatcher started reviewer for 206dc1c
 - 2026-12-02 01:15 review approved (round 1), waiting for your merge
 - 2026-12-02 01:15 PR https://github.com/assisrafael/todo-app/pull/6 labeled approved and merged into main on GitHub
 - 2026-12-02 01:15 done: PR merged by the dispatcher
-- 2026-12-02 01:15 removed worktree /root/workspace/.worktrees/TODO-0012-styling
+- 2026-12-02 01:15 removed worktree <worktree>
 
 ## Result
 Styled with plain CSS in public/styles.css. PR: https://github.com/assisrafael/todo-app/pull/6

@@ -1,13 +1,12 @@
 ---
 status: done
 pr: https://github.com/assisrafael/agentic-software-factory/pull/19
-repo: /root/workspace
+repo: .
 depends_on: [SF-0011]
 touches: [packages/sf/src/pass.ts, packages/sf/src/overlap.ts, packages/sf/src/view.ts, packages/sf/README.md, packages/sf/config.example.yml, packages/sf/types/index.d.ts]
 started: 2026-12-02 11:26
 updated: 2026-12-02 11:34
 branch: task/SF-0051-overlap-override
-worktree: /root/.worktrees/SF-0051-overlap-override
 base_sha: 46add90f9cf3e98a46840e15e85af2d75b8592ed
 review_verdict: approved
 reviewed_sha: 4f825635b76bebe3ff038e0c36b81f2361efb6c1
@@ -32,14 +31,14 @@ A task or a project can switch overlap serialization off for itself, as `merge:`
 
 ## Log
 
-- 2026-12-02 11:26 dispatcher started builder in /root/.worktrees/SF-0051-overlap-override
+- 2026-12-02 11:26 dispatcher started builder in <worktree>
 - 2026-12-02 11:45 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/19
 - 2026-12-02 11:45 assumption: `view.ts` in touches is `view.mjs`; unknown overlap values serialize like the global setting; `overlap off` shown in the sidebar only when set on the task or project
 - 2026-12-02 11:27 dispatcher started reviewer for 4f82563
 - 2026-12-02 11:28 review approved (round 1), waiting for your merge
 - 2026-12-02 11:28 PR https://github.com/assisrafael/agentic-software-factory/pull/19 labeled approved
 - 2026-12-02 11:34 done: PR merged
-- 2026-12-02 11:34 removed worktree /root/.worktrees/SF-0051-overlap-override
+- 2026-12-02 11:34 removed worktree <worktree>
 
 ## Review
 

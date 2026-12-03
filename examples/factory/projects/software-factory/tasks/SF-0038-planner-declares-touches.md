@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace
+repo: .
 depends_on: [SF-0009]
 touches: [packages/sf/src/agents/planner.mjs, packages/sf/src/agents/planner.ts]
 started: 2026-12-02 11:17
 updated: 2026-12-02 11:20
 pr: https://github.com/assisrafael/agentic-software-factory/pull/15
 branch: task/SF-0038-planner-declares-touches
-worktree: /root/.worktrees/SF-0038-planner-declares-touches
 base_sha: 807fd17aba8a2a57162ea904fc7aa7b9c896f515
 review_verdict: approved
 reviewed_sha: 26d6ddecbb64d9edf5aa45d00ee4f5e37388d7aa
@@ -30,7 +29,7 @@ Retro: the NOTE plan left `touches` off tasks that shared `package.json` and a t
 <!-- Everything below is written by agents -->
 
 ## Log
-- 2026-12-02 11:17 dispatcher started builder in /root/.worktrees/SF-0038-planner-declares-touches
+- 2026-12-02 11:17 dispatcher started builder in <worktree>
 
 - 2026-12-02 11:40 assumption: planner is still planner.mjs (no planner.ts), so edited that
 - 2026-12-02 11:40 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/15
@@ -44,9 +43,9 @@ Retro: the NOTE plan left `touches` off tasks that shared `package.json` and a t
 - 2026-12-02 11:19 dispatcher started reviewer for 26d6dde
 - 2026-12-02 11:19 review approved (round 1), waiting for your merge
 - 2026-12-02 11:19 PR https://github.com/assisrafael/agentic-software-factory/pull/15 labeled approved
-- 2026-12-02 11:20 PR merged, but the local base branch could not be updated: Command failed: git -C /root/workspace merge --ff-only origin/main
+- 2026-12-02 11:20 PR merged, but the local base branch could not be updated: Command failed: git -C . merge --ff-only origin/main
 - 2026-12-02 11:20 done: PR merged
-- 2026-12-02 11:20 removed worktree /root/.worktrees/SF-0038-planner-declares-touches
+- 2026-12-02 11:20 removed worktree <worktree>
 
 ## Result
 Planner prompt lists the usual collision files and requires `touches` on tasks editing them; prefer-split line added; test in packages/sf/test/planner.test.ts; dist rebuilt.

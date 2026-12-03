@@ -1,12 +1,11 @@
 ---
 status: done
-repo: /root/workspace
+repo: .
 depends_on: [SF-0006]
 touches: [packages/sf/src/agents/run.mjs, packages/sf/src/agents/run.ts]
 started: 2026-12-02 10:46
 updated: 2026-12-02 10:50
 branch: task/SF-0007-ts-agent-runner
-worktree: /root/.worktrees/SF-0007-ts-agent-runner
 pr: https://github.com/assisrafael/agentic-software-factory/pull/9
 base_sha: 5d65043cce4c6b74097fb717c49e639785063881
 review_verdict: approved
@@ -27,14 +26,14 @@ Convert `agents/run.mjs` to `run.ts`. Unit-test `classifyRun`, `retryable`, `bac
 
 ## Log
 
-- 2026-12-02 10:46 dispatcher started builder in /root/.worktrees/SF-0007-ts-agent-runner
+- 2026-12-02 10:46 dispatcher started builder in <worktree>
 - 2026-12-02 10:47 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/9
 - 2026-12-02 10:47 assumption: spawnClaude not unit-tested (spawns a process); typecheck, test (35 pass) and build pass, dist committed
 - 2026-12-02 10:47 dispatcher started reviewer for 7ab3b23
 - 2026-12-02 10:47 review approved (round 1), waiting for your merge
 - 2026-12-02 10:47 PR https://github.com/assisrafael/agentic-software-factory/pull/9 labeled approved
 - 2026-12-02 10:50 done: PR merged
-- 2026-12-02 10:50 removed worktree /root/.worktrees/SF-0007-ts-agent-runner
+- 2026-12-02 10:50 removed worktree <worktree>
 
 ## Review
 

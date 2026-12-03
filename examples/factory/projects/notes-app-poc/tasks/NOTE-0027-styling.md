@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0016, NOTE-0018, NOTE-0021, NOTE-0024]
 touches: [src/App.svelte, src/app.css]
 started: 2026-12-02 06:41
 updated: 2026-12-02 06:51
 pr: https://github.com/assisrafael/notes-app/pull/27
 branch: task/NOTE-0027-styling
-worktree: /root/workspace/.repos/.worktrees/NOTE-0027-styling
 base_sha: 8c05ff2f8fdbf448b43ce7bda000aec7587ab8e8
 review_verdict: approved
 reviewed_sha: 747f9bf5d05978d30e4883a481177331b1a55629
@@ -27,7 +26,7 @@ Global styles (src/app.css) and component styles: consistent spacing, typography
 
 ## Log
 
-- 2026-12-02 06:41 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0027-styling
+- 2026-12-02 06:41 dispatcher started builder in <worktree>
 - 2026-12-02 07:05 assumption: breakpoints 64rem (editor drops below) and 40rem (single stacked column); colors via CSS variables in app.css
 - 2026-12-02 07:08 layout check: no browser available, so verified by reading the grid/media-query CSS (1280px: 3 columns; 360px: stacked, editor panes stacked, wrapping toolbar), not rendered. Tests (135), typecheck, lint, build pass
 - 2026-12-02 07:10 PR opened: https://github.com/assisrafael/notes-app/pull/27
@@ -35,7 +34,7 @@ Global styles (src/app.css) and component styles: consistent spacing, typography
 - 2026-12-02 06:51 review approved (round 1), waiting for your merge
 - 2026-12-02 06:51 PR https://github.com/assisrafael/notes-app/pull/27 labeled approved and merged into main on GitHub
 - 2026-12-02 06:51 done: PR merged by the dispatcher
-- 2026-12-02 06:51 removed worktree /root/workspace/.repos/.worktrees/NOTE-0027-styling
+- 2026-12-02 06:51 removed worktree <worktree>
 
 ## Review
 

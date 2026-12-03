@@ -1,6 +1,6 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0014]
 touches: [src/lib/components/FolderTree.svelte, src/lib/components/FolderTree.test.ts, src/lib/components/FolderTreeNode.svelte, src/lib/stores/folders.ts, src/lib/stores/notes.ts, src/lib/stores/notes.test.ts, src/lib/storage/folders.ts, src/App.svelte, src/App.test.ts, src/app.css]
 scouted: true
@@ -8,7 +8,6 @@ updated: 2026-12-02 06:10
 pr: https://github.com/assisrafael/notes-app/pull/23
 started: 2026-12-02 05:59
 branch: task/NOTE-0015-folder-manage-ui
-worktree: /root/workspace/.repos/.worktrees/NOTE-0015-folder-manage-ui
 base_sha: 1a655649d14aefd1f773504b01bb5197c6659d39
 review_verdict: approved
 reviewed_sha: 478659bd441da110ec13482230b7e792858a4d34
@@ -30,7 +29,7 @@ Extend FolderTree (rename inline or via prompt, move via a parent picker or equi
 
 - 2026-12-02 05:49 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 05:49 scout guessed touches: src/lib/components/FolderTree.svelte, src/lib/components/FolderTree.test.ts, src/lib/components/FolderTreeNode.svelte, src/lib/stores/folders.ts, src/lib/stores/notes.ts, src/lib/stores/notes.test.ts, src/lib/storage/folders.ts, src/App.svelte, src/App.test.ts, src/app.css
-- 2026-12-02 05:59 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0015-folder-manage-ui
+- 2026-12-02 05:59 dispatcher started builder in <worktree>
 - 2026-12-02 06:05 assumption: manage controls (rename, move picker, delete) act on the selected folder; move picker lists all folders so cycle errors surface
 - 2026-12-02 06:05 assumption: deleting the selected folder resets the filter to All notes; folders and notes are reloaded
 - 2026-12-02 06:05 npm test, typecheck, lint and format:check pass; PR opened: https://github.com/assisrafael/notes-app/pull/23
@@ -38,7 +37,7 @@ Extend FolderTree (rename inline or via prompt, move via a parent picker or equi
 - 2026-12-02 06:10 review approved (round 1), waiting for your merge
 - 2026-12-02 06:10 PR https://github.com/assisrafael/notes-app/pull/23 labeled approved and merged into main on GitHub
 - 2026-12-02 06:10 done: PR merged by the dispatcher
-- 2026-12-02 06:10 removed worktree /root/workspace/.repos/.worktrees/NOTE-0015-folder-manage-ui
+- 2026-12-02 06:10 removed worktree <worktree>
 
 ## Review
 

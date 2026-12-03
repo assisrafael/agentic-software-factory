@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0005, NOTE-0006, NOTE-0007]
 touches: [src/lib/backup/export.ts, src/lib/backup/export.test.ts, src/lib/backup/, src/lib/storage/notes.ts, src/lib/storage/folders.ts, src/lib/storage/types.ts]
 scouted: true
 updated: 2026-12-02 05:27
 started: 2026-12-02 05:17
 branch: task/NOTE-0022-export-backup
-worktree: /root/workspace/.repos/.worktrees/NOTE-0022-export-backup
 base_sha: 9da567dbc4c2a1a1ee5a05e763db2889b41a46cc
 pr: https://github.com/assisrafael/notes-app/pull/16
 review_verdict: approved
@@ -30,7 +29,7 @@ src/lib/backup/export.ts: `exportData()` reads all notes and folders from the re
 
 - 2026-12-02 05:17 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 05:17 scout guessed touches: src/lib/backup/export.ts, src/lib/backup/export.test.ts, src/lib/backup/, src/lib/storage/notes.ts, src/lib/storage/folders.ts, src/lib/storage/types.ts
-- 2026-12-02 05:17 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0022-export-backup
+- 2026-12-02 05:17 dispatcher started builder in <worktree>
 - 2026-12-02 05:20 assumption: format `notes-app-backup` v1, ISO exportedAt, includes both flat folders and nested folderTree
 - 2026-12-02 05:20 npm test, typecheck and lint pass; PR opened: https://github.com/assisrafael/notes-app/pull/16
 - 2026-12-02 05:22 dispatcher started reviewer for 323613d
@@ -38,7 +37,7 @@ src/lib/backup/export.ts: `exportData()` reads all notes and folders from the re
 - 2026-12-02 05:27 synced with main cleanly; no file changed on both sides, so the approval carries over
 - 2026-12-02 05:27 PR https://github.com/assisrafael/notes-app/pull/16 labeled approved and merged into main on GitHub
 - 2026-12-02 05:27 done: PR merged by the dispatcher
-- 2026-12-02 05:27 removed worktree /root/workspace/.repos/.worktrees/NOTE-0022-export-backup
+- 2026-12-02 05:27 removed worktree <worktree>
 
 ## Result
 Added `src/lib/backup/export.ts` (`exportData`, `exportFileName`, `createExportFile`) with tests. PR: https://github.com/assisrafael/notes-app/pull/16

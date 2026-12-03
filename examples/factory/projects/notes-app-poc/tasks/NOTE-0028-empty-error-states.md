@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0027]
 touches: [src/App.svelte]
 started: 2026-12-02 06:51
 updated: 2026-12-02 07:01
 pr: https://github.com/assisrafael/notes-app/pull/28
 branch: task/NOTE-0028-empty-error-states
-worktree: /root/workspace/.repos/.worktrees/NOTE-0028-empty-error-states
 base_sha: b35d583f0d0444669fcd09a960d9dd020f964152
 review_verdict: approved
 reviewed_sha: 6a23b6f13a25e4dbf2f700b18db6bdf6afa89ef3
@@ -27,7 +26,7 @@ Add empty states (no notes, no notes in a folder, no tag or search results, noth
 
 ## Log
 
-- 2026-12-02 06:51 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0028-empty-error-states
+- 2026-12-02 06:51 dispatcher started builder in <worktree>
 - 2026-12-02 06:58 assumption: empty-state precedence is search > tag > folder > no notes; nothing-selected hint already existed and is now tested
 - 2026-12-02 06:58 assumption: storage errors show in a shared dismissible banner (stores/errors.ts, ErrorBanner); backup and folder-tree keep their inline errors
 - 2026-12-02 07:00 PR opened: https://github.com/assisrafael/notes-app/pull/28; npm test, typecheck, lint pass
@@ -35,7 +34,7 @@ Add empty states (no notes, no notes in a folder, no tag or search results, noth
 - 2026-12-02 07:01 review approved (round 1), waiting for your merge
 - 2026-12-02 07:01 PR https://github.com/assisrafael/notes-app/pull/28 labeled approved and merged into main on GitHub
 - 2026-12-02 07:01 done: PR merged by the dispatcher
-- 2026-12-02 07:01 removed worktree /root/workspace/.repos/.worktrees/NOTE-0028-empty-error-states
+- 2026-12-02 07:01 removed worktree <worktree>
 
 ## Result
 Empty states and a storage error banner added; component tests in src/lib/components/EmptyStates.test.ts. PR: https://github.com/assisrafael/notes-app/pull/28

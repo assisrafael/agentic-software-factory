@@ -1,13 +1,12 @@
 ---
 status: done
 pr: https://github.com/assisrafael/agentic-software-factory/pull/6
-repo: /root/workspace
+repo: .
 depends_on: [SF-0002]
 touches: [packages/core/src/, packages/sf/src/lib.mjs]
 started: 2026-12-02 10:12
 updated: 2026-12-02 10:37
 branch: task/SF-0004-core-config
-worktree: /root/.worktrees/SF-0004-core-config
 base_sha: a74aea202eb4e712cd1b02e6f98e8410b2e61c2e
 review_verdict: approved
 reviewed_sha: 927e57c3873e76f5a4ef4dc5d1c1bbd22ee1b47a
@@ -30,7 +29,7 @@ Move `stripComment`, `splitList`, `parseScalar`, `DEFAULTS`, `EFFORTS`, `loadCon
 
 ## Log
 
-- 2026-12-02 09:47 dispatcher started builder in /root/.worktrees/SF-0004-core-config
+- 2026-12-02 09:47 dispatcher started builder in <worktree>
 - 2026-12-02 09:55 merged origin/main into the branch (SF-0002 core scaffold was merged upstream but missing from the base_sha)
 - 2026-12-02 10:03 assumption: `pnpm build` is still a placeholder (SF-0003 not done), so there is no dist/ to rebuild or commit; left for SF-0003
 - 2026-12-02 10:03 assumption: lib.mjs stays .mjs and imports core's TS source via the workspace link (Node type stripping); loadConfig is wrapped to bind CONFIG_FILE
@@ -39,14 +38,14 @@ Move `stripComment`, `splitList`, `parseScalar`, `DEFAULTS`, `EFFORTS`, `loadCon
 - 2026-12-02 09:48 reviewer hit the usage limit (You've hit your 5-hour limit · resets 10:10am (UTC)); new agents wait until 10:11 UTC
 - 2026-12-02 10:11 dispatcher started reviewer for 0d5d368
 - 2026-12-02 10:12 review requested changes, sent back for rework round 1 of 2
-- 2026-12-02 10:12 dispatcher started builder in /root/.worktrees/SF-0004-core-config
+- 2026-12-02 10:12 dispatcher started builder in <worktree>
 
 - 2026-12-02 10:20 rework round 1: set DEFAULTS poll_interval_minutes back to 1 and added a test against config.example.yml; typecheck and tests (11) pass
 - 2026-12-02 10:12 dispatcher started reviewer for 927e57c
 - 2026-12-02 10:13 review approved (round 2), waiting for your merge
 - 2026-12-02 10:13 PR https://github.com/assisrafael/agentic-software-factory/pull/6 labeled approved
 - 2026-12-02 10:37 done: PR merged
-- 2026-12-02 10:37 removed worktree /root/.worktrees/SF-0004-core-config
+- 2026-12-02 10:37 removed worktree <worktree>
 
 ## Result
 Config parsing, DEFAULTS, EFFORTS, validation and a typed `Config` now live in `packages/core/src/config`; `lib.mjs` re-exports them. `pnpm typecheck` and `pnpm test` (10 tests) pass; `dispatch.mjs dry-run` behaves as before. The `dist/` criterion is unmet because the bundle step (SF-0003) does not exist yet.

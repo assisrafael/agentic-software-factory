@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0008, NOTE-0009, NOTE-0010]
 touches: [src/App.svelte]
 started: 2026-12-02 05:11
 updated: 2026-12-02 05:22
 pr: https://github.com/assisrafael/notes-app/pull/15
 branch: task/NOTE-0012-note-editor-preview
-worktree: /root/workspace/.repos/.worktrees/NOTE-0012-note-editor-preview
 base_sha: 29e1a6424babee16aa12ddec6d7b7a9dece5f6ff
 review_verdict: approved
 reviewed_sha: 31e30abe43f7499c4c71d684c7a94c41d417c671
@@ -28,9 +27,9 @@ src/lib/components/NoteEditor.svelte mounted in the editor area: a title input a
 
 ## Log
 
-- 2026-12-02 03:01 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0012-note-editor-preview
+- 2026-12-02 03:01 dispatcher started builder in <worktree>
 - 2026-12-02 03:06 builder hit the usage limit (You've hit your 5-hour limit · resets 5:10am (UTC)); back to todo, new agents wait until 05:11 UTC
-- 2026-12-02 05:11 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0012-note-editor-preview
+- 2026-12-02 05:11 dispatcher started builder in <worktree>
 - 2026-12-02 05:20 assumption: debounce 400 ms; pending edit is flushed on note switch/unmount; hint text "Select a note to edit it."
 - 2026-12-02 05:20 PR opened: https://github.com/assisrafael/notes-app/pull/15; npm test, typecheck, lint pass
 - 2026-12-02 05:17 dispatcher started reviewer for 9e9be5b
@@ -38,7 +37,7 @@ src/lib/components/NoteEditor.svelte mounted in the editor area: a title input a
 - 2026-12-02 05:22 synced with main cleanly; no file changed on both sides, so the approval carries over
 - 2026-12-02 05:22 PR https://github.com/assisrafael/notes-app/pull/15 labeled approved and merged into main on GitHub
 - 2026-12-02 05:22 done: PR merged by the dispatcher
-- 2026-12-02 05:22 removed worktree /root/workspace/.repos/.worktrees/NOTE-0012-note-editor-preview
+- 2026-12-02 05:22 removed worktree <worktree>
 
 ## Result
 Added NoteEditor and NoteEditorForm (title, markdown textarea, sanitized live preview, debounced save), mounted in App.svelte, with component tests. PR: https://github.com/assisrafael/notes-app/pull/15

@@ -1,12 +1,11 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0011, NOTE-0017, NOTE-0020]
 touches: [src/App.svelte]
 started: 2026-12-02 06:10
 updated: 2026-12-02 06:20
 branch: task/NOTE-0021-search-ui
-worktree: /root/workspace/.repos/.worktrees/NOTE-0021-search-ui
 base_sha: cb4d3b94459814b1221edbfc427ed784823e8f08
 pr: https://github.com/assisrafael/notes-app/pull/24
 review_verdict: approved
@@ -27,7 +26,7 @@ src/lib/components/SearchBox.svelte in the toolbar area: typing filters the note
 
 ## Log
 
-- 2026-12-02 06:10 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0021-search-ui
+- 2026-12-02 06:10 dispatcher started builder in <worktree>
 - 2026-12-02 06:11 assumption: search combines (AND) with folder and tag filters, implemented in the store's visibleNotes; blank query shows the normal list
 - 2026-12-02 06:12 npm test (129), typecheck and lint pass; PR opened: https://github.com/assisrafael/notes-app/pull/24
 - 2026-12-02 06:15 dispatcher started reviewer for d90a33a
@@ -44,4 +43,4 @@ Acceptance criteria: met. `SearchBox.test.ts` covers ranked order, a tag match, 
 - 2026-12-02 06:20 review approved (round 1), waiting for your merge
 - 2026-12-02 06:20 PR https://github.com/assisrafael/notes-app/pull/24 labeled approved and merged into main on GitHub
 - 2026-12-02 06:20 done: PR merged by the dispatcher
-- 2026-12-02 06:20 removed worktree /root/workspace/.repos/.worktrees/NOTE-0021-search-ui
+- 2026-12-02 06:20 removed worktree <worktree>

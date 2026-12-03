@@ -1,6 +1,6 @@
 ---
 status: done
-repo: /root/workspace/.repos/todo-app
+repo: todo-app
 depends_on: []
 touches: [package.json, package-lock.json, tsconfig.json, src/app.ts, src/index.ts, src/, .gitignore, README.md]
 scouted: true
@@ -8,7 +8,6 @@ updated: 2026-12-02 00:28
 pr: https://github.com/assisrafael/todo-app/pull/1
 started: 2026-12-02 00:18
 branch: task/TODO-0001-scaffold
-worktree: /root/workspace/.worktrees/TODO-0001-scaffold
 base_sha: e8e2728bdf3341469ba3d86f61644797dd63e9a1
 review_verdict: approved
 reviewed_sha: 8b3dae1f45983f1546ce3d0c85f4c49b8c68920d
@@ -36,7 +35,7 @@ A runnable TypeScript project with Hono serving a placeholder page, ready for th
 ## Log
 - 2026-12-02 00:18 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 00:18 scout guessed touches: package.json, package-lock.json, tsconfig.json, src/app.ts, src/index.ts, src/, .gitignore, README.md
-- 2026-12-02 00:18 dispatcher started builder in /root/workspace/.worktrees/TODO-0001-scaffold
+- 2026-12-02 00:18 dispatcher started builder in <worktree>
 
 - 2026-12-02 00:25 assumption: Deps is an empty placeholder type; NodeNext resolution so imports use .js
 - 2026-12-02 00:25 PR opened: https://github.com/assisrafael/todo-app/pull/1
@@ -44,7 +43,7 @@ A runnable TypeScript project with Hono serving a placeholder page, ready for th
 - 2026-12-02 00:28 review approved (round 1), waiting for your merge
 - 2026-12-02 00:28 PR https://github.com/assisrafael/todo-app/pull/1 labeled approved and merged into main on GitHub
 - 2026-12-02 00:28 done: PR merged by the dispatcher
-- 2026-12-02 00:28 removed worktree /root/workspace/.worktrees/TODO-0001-scaffold
+- 2026-12-02 00:28 removed worktree <worktree>
 
 ## Result
 Scaffold done: typecheck and build pass, GET / serves the placeholder. PR #1.

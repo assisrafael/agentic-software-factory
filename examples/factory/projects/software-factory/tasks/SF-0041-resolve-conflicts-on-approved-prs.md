@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace
+repo: .
 depends_on: []
 touches: [packages/sf/src/merge.mjs, packages/sf/src/lib.mjs, packages/sf/src/agents/resolver.mjs, packages/sf/test/]
 started: 2026-12-02 10:46
 updated: 2026-12-02 10:51
 pr: https://github.com/assisrafael/agentic-software-factory/pull/10
 branch: task/SF-0041-resolve-conflicts-on-approved-prs
-worktree: /root/.worktrees/SF-0041-resolve-conflicts-on-approved-prs
 base_sha: 5d65043cce4c6b74097fb717c49e639785063881
 review_verdict: approved
 reviewed_sha: 9684292ddb7de789350cd705f39a9de4bc01d11f
@@ -37,7 +36,7 @@ Add a conflict pass that runs for every merge mode:
 
 ## Log
 
-- 2026-12-02 10:46 dispatcher started builder in /root/.worktrees/SF-0041-resolve-conflicts-on-approved-prs
+- 2026-12-02 10:46 dispatcher started builder in <worktree>
 - 2026-12-02 10:47 conflict pass added (resolvePrConflicts in merge.mjs, runs before the auto-merge loop, which skips tasks it handled); tests in test/pr-conflicts.test.ts, dist rebuilt, README updated; pnpm test/typecheck pass, dry-run/status work
 - 2026-12-02 10:47 assumption: gh failures go to the dispatcher log once per task per pass, not the task log
 - 2026-12-02 10:47 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/10
@@ -45,7 +44,7 @@ Add a conflict pass that runs for every merge mode:
 - 2026-12-02 10:48 review approved (round 1), waiting for your merge
 - 2026-12-02 10:48 PR https://github.com/assisrafael/agentic-software-factory/pull/10 labeled approved
 - 2026-12-02 10:51 done: PR merged
-- 2026-12-02 10:51 removed worktree /root/.worktrees/SF-0041-resolve-conflicts-on-approved-prs
+- 2026-12-02 10:51 removed worktree <worktree>
 
 ## Review
 

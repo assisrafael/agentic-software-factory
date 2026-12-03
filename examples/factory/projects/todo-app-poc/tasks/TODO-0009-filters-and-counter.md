@@ -1,14 +1,13 @@
 ---
 status: done
 pr: https://github.com/assisrafael/todo-app/pull/11
-repo: /root/workspace/.repos/todo-app
+repo: todo-app
 depends_on: [TODO-0005-list-and-add]
 touches: [src/app.tsx, src/db.ts, src/views/TodoList.tsx, src/views/TodoItem.tsx, src/views/Layout.tsx, src/views/, public/styles.css, test/app.test.ts, test/db.test.ts, test/helpers.ts, README.md]
 scouted: true
 updated: 2026-12-02 01:52
 started: 2026-12-02 01:41
 branch: task/TODO-0009-filters-and-counter
-worktree: /root/workspace/.worktrees/TODO-0009-filters-and-counter
 base_sha: afde881e2b556a2ecfa0a50d186000027c9086a1
 review_verdict: approved
 reviewed_sha: 1959b88fcb4a364906e1ccb4c20c17d6a243519c
@@ -32,13 +31,13 @@ Filter links (All / Active / Completed) and an "N items left" counter.
 ## Log
 - 2026-12-02 01:08 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 01:08 scout guessed touches: src/app.tsx, src/db.ts, src/views/TodoList.tsx, src/views/TodoItem.tsx, src/views/Layout.tsx, src/views/, public/styles.css, test/app.test.ts, test/db.test.ts, test/helpers.ts, README.md
-- 2026-12-02 01:41 dispatcher started builder in /root/workspace/.worktrees/TODO-0009-filters-and-counter
+- 2026-12-02 01:41 dispatcher started builder in <worktree>
 - 2026-12-02 02:10 builder: implemented filters + OOB counter; tests, typecheck, lint, format pass; PR opened. Assumptions: filter requests return list fragment + OOB nav/counter; unknown filter = all; items added/toggled in a filtered view aren't re-filtered until next filter click; DELETE now returns OOB counter.
 - 2026-12-02 01:47 dispatcher started reviewer for 1959b88
 - 2026-12-02 01:52 review approved (round 1), waiting for your merge
 - 2026-12-02 01:52 PR https://github.com/assisrafael/todo-app/pull/11 labeled approved and merged into main on GitHub
 - 2026-12-02 01:52 done: PR merged by the dispatcher
-- 2026-12-02 01:52 removed worktree /root/workspace/.worktrees/TODO-0009-filters-and-counter
+- 2026-12-02 01:52 removed worktree <worktree>
 
 ## Result
 PR https://github.com/assisrafael/todo-app/pull/11

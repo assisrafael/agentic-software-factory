@@ -1,14 +1,13 @@
 ---
 status: done
 pr: https://github.com/assisrafael/todo-app/pull/14
-repo: /root/workspace/.repos/todo-app
+repo: todo-app
 depends_on: [TODO-0004-test-setup, TODO-0010-bulk-actions, TODO-0011-validation-and-errors]
 touches: [test/app.test.ts, test/helpers.ts, test/db.test.ts, test/routes.test.ts, test/, package.json]
 scouted: true
 updated: 2026-12-02 05:17
 started: 2026-12-02 02:55
 branch: task/TODO-0013-route-tests
-worktree: /root/workspace/.repos/.worktrees/TODO-0013-route-tests
 base_sha: 82c2308c73d9130d51504171072f1c3950a488eb
 review_verdict: approved
 reviewed_sha: 59328bed6767b96c5aefa4a4fef2c93d310cb642
@@ -32,7 +31,7 @@ Automated tests covering every HTTP route.
 ## Log
 - 2026-12-02 02:55 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 02:55 scout guessed touches: test/app.test.ts, test/helpers.ts, test/db.test.ts, test/routes.test.ts, test/, package.json
-- 2026-12-02 02:55 dispatcher started builder in /root/workspace/.repos/.worktrees/TODO-0013-route-tests
+- 2026-12-02 02:55 dispatcher started builder in <worktree>
 - 2026-12-02 03:00 assumption: test/app.test.ts already covers most routes (39 tests), so I added test/routes.test.ts with only the missing cases instead of duplicating
 - 2026-12-02 03:05 PR opened: https://github.com/assisrafael/todo-app/pull/14
 - 2026-12-02 03:01 dispatcher started reviewer for 59328be
@@ -41,7 +40,7 @@ Automated tests covering every HTTP route.
 - 2026-12-02 05:16 review approved (round 1), waiting for your merge
 - 2026-12-02 05:17 PR https://github.com/assisrafael/todo-app/pull/14 labeled approved and merged into main on GitHub
 - 2026-12-02 05:17 done: PR merged by the dispatcher
-- 2026-12-02 05:17 removed worktree /root/workspace/.repos/.worktrees/TODO-0013-route-tests
+- 2026-12-02 05:17 removed worktree <worktree>
 
 ## Result
 Added test/routes.test.ts (6 tests): empty-db home, 404s for unknown/non-numeric ids on all id routes, 422 on missing title (POST/PUT), bulk actions on empty db, edit/cancel/save round trip. `npm test` (45 pass), lint, typecheck and format:check pass. PR: https://github.com/assisrafael/todo-app/pull/14

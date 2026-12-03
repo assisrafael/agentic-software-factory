@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace
+repo: .
 depends_on: [SF-0007]
 touches: [packages/sf/src/agents/scout.mjs, packages/sf/src/agents/planner.mjs, packages/sf/src/agents/scout.ts, packages/sf/src/agents/planner.ts]
 started: 2026-12-02 10:50
 updated: 2026-12-02 11:14
 pr: https://github.com/assisrafael/agentic-software-factory/pull/12
 branch: task/SF-0009-ts-scout-planner
-worktree: /root/.worktrees/SF-0009-ts-scout-planner
 base_sha: f7b822c0ce87ebbfb72424d3b2a0e69952b370a8
 review_verdict: approved
 reviewed_sha: 6f6c37dd8898a9ecb0984e162bab55b62992ca46
@@ -27,7 +26,7 @@ Convert both. Keep behavior; the planner prompt is unchanged. Unit-test the pure
 
 ## Log
 
-- 2026-12-02 10:50 dispatcher started builder in /root/.worktrees/SF-0009-ts-scout-planner
+- 2026-12-02 10:50 dispatcher started builder in <worktree>
 - 2026-12-02 11:10 converted scout and planner to TypeScript, added tests, rebuilt dist (dist/watch.mjs also changed: it was stale vs src); PR opened, typecheck/test/build pass
 - 2026-12-02 10:51 dispatcher started reviewer for ad55a42
 - 2026-12-02 10:52 review approved (round 1), waiting for your merge
@@ -47,9 +46,9 @@ Convert both. Keep behavior; the planner prompt is unchanged. Unit-test the pure
 - 2026-12-02 11:13 dispatcher started reviewer for 6f6c37d
 - 2026-12-02 11:13 review approved (round 1), waiting for your merge
 - 2026-12-02 11:13 PR https://github.com/assisrafael/agentic-software-factory/pull/12 labeled approved
-- 2026-12-02 11:14 PR merged, but the local base branch could not be updated: Command failed: git -C /root/workspace merge --ff-only origin/main
+- 2026-12-02 11:14 PR merged, but the local base branch could not be updated: Command failed: git -C . merge --ff-only origin/main
 - 2026-12-02 11:14 done: PR merged
-- 2026-12-02 11:14 removed worktree /root/.worktrees/SF-0009-ts-scout-planner
+- 2026-12-02 11:14 removed worktree <worktree>
 
 ## Review
 

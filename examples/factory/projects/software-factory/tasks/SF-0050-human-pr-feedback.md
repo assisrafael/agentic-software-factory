@@ -1,18 +1,18 @@
 ---
-status: review
+status: done
 pr: https://github.com/assisrafael/agentic-software-factory/pull/22
-repo: /root/workspace
+repo: .
 depends_on: [SF-0010]
 touches: [packages/sf/src/agents/reviewer.ts, packages/sf/src/pass.ts, packages/sf/src/view.ts, packages/sf/README.md, packages/sf/types/index.d.ts]
 started: 2026-12-02 15:13
-updated: 2026-12-02 15:14
+updated: 2026-12-02 16:14
 branch: task/SF-0050-human-pr-feedback
-worktree: /root/.worktrees/SF-0050-human-pr-feedback
 base_sha: 8b483051faca3c4a27769326a7c3aeb114920a17
 review_verdict: approved
-reviewed_sha: d39a3b43d322f8fa61afe3543b63489c24d3fe7a
+reviewed_sha: 908744a39fc9f0bd3f5166b01a5a47d8c78081f3
 rework_round: 1
 rework_reason: review
+conflict_round: 1
 ---
 
 # Handle human review feedback on a task's pull request
@@ -36,18 +36,29 @@ Today nothing reads GitHub reviews or comments; only the factory's own reviewer 
 
 ## Log
 
-- 2026-12-02 11:34 dispatcher started builder in /root/.worktrees/SF-0050-human-pr-feedback
+- 2026-12-02 11:34 dispatcher started builder in <worktree>
 - 2026-12-02 11:35 builder hit the usage limit (You've hit your 5-hour limit · resets 3:10pm (UTC)); back to todo, new agents wait until 15:11 UTC
-- 2026-12-02 15:11 dispatcher started builder in /root/.worktrees/SF-0050-human-pr-feedback
+- 2026-12-02 15:11 dispatcher started builder in <worktree>
 - 2026-12-02 15:12 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/22; typecheck, 86 tests and build pass
 - 2026-12-02 15:12 assumption: factory account from `gh api user`; feedback_at defaults to the PR's createdAt; plain issue comments outside a review are ignored; `✎ feedback` shows on todo rows with rework_reason human
 - 2026-12-02 15:12 dispatcher started reviewer for f04e633
 - 2026-12-02 15:13 review requested changes, sent back for rework round 1 of 2
-- 2026-12-02 15:13 dispatcher started builder in /root/.worktrees/SF-0050-human-pr-feedback
+- 2026-12-02 15:13 dispatcher started builder in <worktree>
 - 2026-12-02 15:30 rework 1: reviews and inline comments now both read via REST (numeric ids join), --paginate --slurp flattened, test stub uses realistic shapes; pushed d39a3b4. Not done: the `touches` nit (frontmatter field outside what a builder may edit)
 - 2026-12-02 15:14 dispatcher started reviewer for d39a3b4
 - 2026-12-02 15:14 review approved (round 2), waiting for your merge
 - 2026-12-02 15:14 PR https://github.com/assisrafael/agentic-software-factory/pull/22 labeled approved
+- 2026-12-02 16:12 PR https://github.com/assisrafael/agentic-software-factory/pull/22 has merge conflicts with main (GitHub says CONFLICTING); merging origin/main into the branch
+- 2026-12-02 16:12 merging the base branch conflicted in packages/sf/dist/dispatch.mjs; started a resolver (round 1 of 5)
+
+- 2026-12-02 resolver: only packages/sf/dist/dispatch.mjs conflicted (generated bundle); src had merged cleanly, so regenerated dist with `pnpm build` from the merged sources; typecheck and 96 tests pass
+- 2026-12-02 16:12 conflicts resolved at 908744a; the new tip gets a new review
+- 2026-12-02 16:12 pushed task/SF-0050-human-pr-feedback to PR https://github.com/assisrafael/agentic-software-factory/pull/22
+- 2026-12-02 16:12 dispatcher started reviewer for 908744a
+- 2026-12-02 16:13 review approved (round 2), waiting for your merge
+- 2026-12-02 16:13 PR https://github.com/assisrafael/agentic-software-factory/pull/22 labeled approved
+- 2026-12-02 16:14 done: PR merged
+- 2026-12-02 16:14 removed worktree <worktree>
 
 ## Review
 
@@ -69,4 +80,14 @@ Checks: `pnpm typecheck`, `pnpm test` (86/86 pass) and `pnpm build` pass; `git s
 - nit `packages/sf/README.md` (Human feedback section): says `gh pr view <pr> --json reviews,comments,commits,createdAt`, but the code only reads `createdAt` from `gh pr view` and takes reviews from `gh api .../reviews`. Update the sentence.
 - nit `packages/sf/src/feedback.ts:56`: `selfLogin` is cached for the process, not per repo; fine for one account.
 - nit Task `touches` still lists `reviewer.ts`, `view.ts` and `types/index.d.ts`; the change edits `agents/builder.ts`, `view.mjs` and adds `feedback.ts`.
+- nit No test covers the `✎ feedback · rework N queued` sidebar text.
+
+### Round 2 (2026-12-02 16:12) - approved
+
+Checks at 908744a: `pnpm typecheck` ok, `pnpm test` 96/96 pass, `pnpm build` ok; `git status` clean afterwards, so `dist/` is current.
+
+- Round 1 must-fixes remain resolved (REST reviews join numeric ids, `--paginate --slurp` flattened). Changes since d39a3b4 are only the merge of origin/main (wake.ts, watch, dist); no scope issue.
+- nit `packages/sf/README.md` (Human feedback section): still says `gh pr view <pr> --json reviews,comments,commits,createdAt`; the code reads only `createdAt` from `gh pr view` and takes reviews via `gh api .../reviews`. Update the sentence.
+- nit `packages/sf/src/feedback.ts`: `selfLogin` is cached per process, not per repo; fine for one account.
+- nit Task `touches` lists `reviewer.ts`, `view.ts`, `types/index.d.ts`; the change edits `agents/builder.ts`, `view.mjs` and adds `feedback.ts`.
 - nit No test covers the `✎ feedback · rework N queued` sidebar text.

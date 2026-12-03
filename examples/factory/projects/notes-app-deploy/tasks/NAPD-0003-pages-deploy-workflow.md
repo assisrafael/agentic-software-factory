@@ -1,13 +1,12 @@
 ---
 status: done
 pr: https://github.com/assisrafael/notes-app/pull/33
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NAPD-0001]
 touches: [.github/workflows/deploy.yml]
 started: 2026-12-02 09:27
 updated: 2026-12-02 10:13
 branch: task/NAPD-0003-pages-deploy-workflow
-worktree: /root/workspace/.repos/.worktrees/NAPD-0003-pages-deploy-workflow
 base_sha: e215ee1da12e638a866bca0796a42aedf549b772
 review_verdict: approved
 reviewed_sha: 45c6d37d2e444b0baa35f287b73b8ed72f17eda7
@@ -34,7 +33,7 @@ Every push to `main` runs typecheck, lint and tests, builds for `/notes-app/`, a
 
 ## Log
 
-- 2026-12-02 09:27 dispatcher started builder in /root/workspace/.repos/.worktrees/NAPD-0003-pages-deploy-workflow
+- 2026-12-02 09:27 dispatcher started builder in <worktree>
 - 2026-12-02 09:38 assumption: Node 22 LTS with npm cache; actions checkout@v4, setup-node@v4, configure-pages@v5, upload-pages-artifact@v3, deploy-pages@v4
 - 2026-12-02 09:39 workflow committed on branch (checks pass: lint, format:check, typecheck, tests; YAML parses; actionlint unavailable)
 - 2026-12-02 09:40 blocked: push rejected, the GitHub token lacks the `workflow` scope needed to create/update `.github/workflows/*`. Needs a token with `workflow` scope (or a human pushing the branch), then open the PR and set status review.
@@ -60,4 +59,4 @@ Findings:
 - 2026-12-02 10:12 synced with main cleanly; no file changed on both sides, so the approval carries over
 - 2026-12-02 10:13 PR https://github.com/assisrafael/notes-app/pull/33 (approved) merged into main on GitHub
 - 2026-12-02 10:13 done: PR merged by the dispatcher
-- 2026-12-02 10:13 removed worktree /root/workspace/.repos/.worktrees/NAPD-0003-pages-deploy-workflow
+- 2026-12-02 10:13 removed worktree <worktree>

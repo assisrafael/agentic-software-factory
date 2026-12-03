@@ -1,14 +1,13 @@
 ---
 status: done
 pr: https://github.com/assisrafael/notes-app/pull/29
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0026, NOTE-0028]
 touches: [src/App.test.ts, src/App.svelte, src/test/, src/test/flows.test.ts, src/App.flows.test.ts, src/lib/components/, src/lib/stores/, package.json, vite.config.ts]
 scouted: true
 updated: 2026-12-02 07:11
 started: 2026-12-02 07:01
 branch: task/NOTE-0029-component-tests
-worktree: /root/workspace/.repos/.worktrees/NOTE-0029-component-tests
 base_sha: b9b453907575c8ed8aa9712f54e8d10570a1f12e
 review_verdict: approved
 reviewed_sha: 43c4eedd1e5eec5c279b45623b53aea9979c573b
@@ -30,7 +29,7 @@ Add integration-style component tests that render the whole App with fake-indexe
 
 - 2026-12-02 07:01 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 07:01 scout guessed touches: src/App.test.ts, src/App.svelte, src/test/, src/test/flows.test.ts, src/App.flows.test.ts, src/lib/components/, src/lib/stores/, package.json, vite.config.ts
-- 2026-12-02 07:01 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0029-component-tests
+- 2026-12-02 07:01 dispatcher started builder in <worktree>
 - 2026-12-02 07:09 assumption: only App-level flows added in src/App.flows.test.ts; per-component tests left as is
 - 2026-12-02 07:09 assumption: import is a merge by id, so the export/import test deletes the note before importing
 - 2026-12-02 07:10 PR opened: https://github.com/assisrafael/notes-app/pull/29; npm test, typecheck, lint pass
@@ -38,7 +37,7 @@ Add integration-style component tests that render the whole App with fake-indexe
 - 2026-12-02 07:11 review approved (round 1), waiting for your merge
 - 2026-12-02 07:11 PR https://github.com/assisrafael/notes-app/pull/29 labeled approved and merged into main on GitHub
 - 2026-12-02 07:11 done: PR merged by the dispatcher
-- 2026-12-02 07:11 removed worktree /root/workspace/.repos/.worktrees/NOTE-0029-component-tests
+- 2026-12-02 07:11 removed worktree <worktree>
 
 ## Result
 Added src/App.flows.test.ts (6 flow tests on the whole App with fake-indexeddb). PR: https://github.com/assisrafael/notes-app/pull/29

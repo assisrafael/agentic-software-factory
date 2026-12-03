@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0003]
 touches: [package.json, package-lock.json]
 started: 2026-12-02 01:41
 updated: 2026-12-02 01:52
 branch: task/NOTE-0008-markdown-renderer
 pr: https://github.com/assisrafael/notes-app/pull/5
-worktree: /root/workspace/.worktrees/NOTE-0008-markdown-renderer
 base_sha: 6fa6b92372725a77817b6a9f0bad911187e074d8
 review_verdict: approved
 reviewed_sha: 6867ed91694de9af8ea596d613758e2e2f1dba90
@@ -27,7 +26,7 @@ src/lib/markdown.ts exporting `renderMarkdown(src: string): string`: render with
 
 ## Log
 
-- 2026-12-02 01:41 dispatcher started builder in /root/workspace/.worktrees/NOTE-0008-markdown-renderer
+- 2026-12-02 01:41 dispatcher started builder in <worktree>
 - 2026-12-02 01:44 assumption: marked and dompurify added as runtime deps; DOMPurify runs on the browser/jsdom window
 - 2026-12-02 01:45 PR opened: https://github.com/assisrafael/notes-app/pull/5; test, typecheck, lint, format:check pass
 - 2026-12-02 01:46 dispatcher started reviewer for d9ba073
@@ -35,7 +34,7 @@ src/lib/markdown.ts exporting `renderMarkdown(src: string): string`: render with
 - 2026-12-02 01:52 synced with main cleanly; no file changed on both sides, so the approval carries over
 - 2026-12-02 01:52 PR https://github.com/assisrafael/notes-app/pull/5 labeled approved and merged into main on GitHub
 - 2026-12-02 01:52 done: PR merged by the dispatcher
-- 2026-12-02 01:52 removed worktree /root/workspace/.worktrees/NOTE-0008-markdown-renderer
+- 2026-12-02 01:52 removed worktree <worktree>
 
 ## Result
 src/lib/markdown.ts renderMarkdown (marked then DOMPurify) with 6 tests. PR: https://github.com/assisrafael/notes-app/pull/5

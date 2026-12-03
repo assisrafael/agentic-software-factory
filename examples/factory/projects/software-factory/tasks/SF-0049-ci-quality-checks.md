@@ -1,14 +1,13 @@
 ---
-status: blocked
+status: done
 priority: high
-repo: /root/workspace
+repo: .
 depends_on: [SF-0048]
 touches: [.github/workflows/ci.yml]
 started: 2026-12-02 11:23
-updated: 2026-12-02 11:24
+updated: 2026-12-02 16:38
 pr: https://github.com/assisrafael/agentic-software-factory/pull/18
 branch: task/SF-0049-ci-quality-checks
-worktree: /root/.worktrees/SF-0049-ci-quality-checks
 base_sha: 807fd17aba8a2a57162ea904fc7aa7b9c896f515
 review_verdict: approved
 reviewed_sha: 1b3c7c855668a631621823caba99629e82ef7421
@@ -30,18 +29,22 @@ Add `.github/workflows/ci.yml` using the commands that already exist: pnpm (vers
 
 ## Log
 
-- 2026-12-02 11:21 dispatcher started builder in /root/.worktrees/SF-0049-ci-quality-checks
+- 2026-12-02 11:21 dispatcher started builder in <worktree>
 - 2026-12-02 11:40 assumption: `pnpm lint` / `pnpm format:check` do not exist on main yet (SF-0048 in review); those steps fail until SF-0048 merges. actionlint unavailable; YAML parsed with PyYAML.
 - 2026-12-02 11:40 merged origin/main into the branch (dist was stale on the old base); typecheck, test, build:check pass locally. PR opened, status review.
 - 2026-12-02 11:22 dispatcher started reviewer for 54c162a
 - 2026-12-02 11:23 review requested changes, sent back for rework round 1 of 2
-- 2026-12-02 11:23 dispatcher started builder in /root/.worktrees/SF-0049-ci-quality-checks
+- 2026-12-02 11:23 dispatcher started builder in <worktree>
 
 - 2026-12-02 11:50 rework 1: Result section was already filled (branch protection steps). Lint/format:check scripts still come only from SF-0048 (approved, PR #14, unmerged); builders cannot edit depends_on, so the dispatcher/planner must add `depends_on: [SF-0048]` or merge SF-0048 first. Merged origin/main; typecheck, test, build:check pass.
 - 2026-12-02 11:23 dispatcher started reviewer for 1b3c7c8
 - 2026-12-02 11:24 review approved (round 2), waiting for your merge
 - 2026-12-02 11:24 PR https://github.com/assisrafael/agentic-software-factory/pull/18 labeled approved
 - 2026-12-02 11:24 paused by hand: no resolver or merge until the human puts it back to `review` (SF-0048 awaits the human PR comment feature; SF-0049 waits for SF-0048)
+- 2026-12-02 16:29 back in review by hand (the pause is over)
+- 2026-12-02 16:38 PR merged, but the local base branch could not be updated: Command failed: git -C . merge --ff-only origin/main
+- 2026-12-02 16:38 done: PR merged
+- 2026-12-02 16:38 removed worktree <worktree>
 
 ## Result
 PR https://github.com/assisrafael/agentic-software-factory/pull/18 adds `.github/workflows/ci.yml` (Lint, Format check, Typecheck, Test, Dist is up to date as separate steps). Merge SF-0048 first so lint and format:check exist.

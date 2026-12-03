@@ -1,13 +1,12 @@
 ---
 status: done
 pr: https://github.com/assisrafael/notes-app/pull/4
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0002, NOTE-0003]
 touches: [src/App.svelte]
 started: 2026-12-02 01:41
 updated: 2026-12-02 01:47
 branch: task/NOTE-0009-app-shell
-worktree: /root/workspace/.worktrees/NOTE-0009-app-shell
 base_sha: 6fa6b92372725a77817b6a9f0bad911187e074d8
 review_verdict: approved
 reviewed_sha: e67f653f39958951ffdf9ed8353fbbf30a273e80
@@ -27,7 +26,7 @@ Create the layout in src/App.svelte with named areas: toolbar, sidebar (folder t
 
 ## Log
 
-- 2026-12-02 01:41 dispatcher started builder in /root/workspace/.worktrees/NOTE-0009-app-shell
+- 2026-12-02 01:41 dispatcher started builder in <worktree>
 - 2026-12-02 01:43 Assumption: removed the `main` width rule from src/app.css (it would constrain the grid); areas identified by landmark roles + aria-labels.
 - 2026-12-02 01:43 PR opened: https://github.com/assisrafael/notes-app/pull/4
 - 2026-12-02 01:43 test, typecheck, lint and format:check pass; status set to review
@@ -42,4 +41,4 @@ Create the layout in src/App.svelte with named areas: toolbar, sidebar (folder t
 - 2026-12-02 01:47 review approved (round 1), waiting for your merge
 - 2026-12-02 01:47 PR https://github.com/assisrafael/notes-app/pull/4 labeled approved and merged into main on GitHub
 - 2026-12-02 01:47 done: PR merged by the dispatcher
-- 2026-12-02 01:47 removed worktree /root/workspace/.worktrees/NOTE-0009-app-shell
+- 2026-12-02 01:47 removed worktree <worktree>

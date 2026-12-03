@@ -1,6 +1,6 @@
 ---
 status: done
-repo: /root/workspace/.repos/notes-app
+repo: notes-app
 depends_on: [NOTE-0004]
 touches: [src/lib/storage/folders.ts, src/lib/storage/folders.test.ts, src/lib/storage/types.ts, src/lib/storage/db.ts]
 scouted: true
@@ -8,7 +8,6 @@ updated: 2026-12-02 02:46
 pr: https://github.com/assisrafael/notes-app/pull/9
 started: 2026-12-02 02:39
 branch: task/NOTE-0006-folders-repository
-worktree: /root/workspace/.repos/.worktrees/NOTE-0006-folders-repository
 base_sha: 161b72270602efc687c3411bceeb29feb0784ffd
 review_verdict: approved
 reviewed_sha: 29fb06bbbcf275f44f6d9c5e6768924b13285860
@@ -30,7 +29,7 @@ src/lib/storage/folders.ts: create (with optional parent), get, rename, move (ch
 
 - 2026-12-02 02:03 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 02:03 scout guessed touches: src/lib/storage/folders.ts, src/lib/storage/folders.test.ts, src/lib/storage/types.ts, src/lib/storage/db.ts
-- 2026-12-02 02:39 dispatcher started builder in /root/workspace/.repos/.worktrees/NOTE-0006-folders-repository
+- 2026-12-02 02:39 dispatcher started builder in <worktree>
 - 2026-12-02 02:45 assumption: deleting a folder removes its sub-folders; their notes move to the root (folderId null, updatedAt bumped) in one transaction, as the task specifies
 - 2026-12-02 02:45 assumption: create/move under a missing parent throws; get/rename/move/delete of a missing id return undefined/false; tree siblings sorted by name
 - 2026-12-02 02:45 npm test, typecheck, lint and prettier pass; PR opened: https://github.com/assisrafael/notes-app/pull/9
@@ -38,7 +37,7 @@ src/lib/storage/folders.ts: create (with optional parent), get, rename, move (ch
 - 2026-12-02 02:46 review approved (round 1), waiting for your merge
 - 2026-12-02 02:46 PR https://github.com/assisrafael/notes-app/pull/9 labeled approved and merged into main on GitHub
 - 2026-12-02 02:46 done: PR merged by the dispatcher
-- 2026-12-02 02:46 removed worktree /root/workspace/.repos/.worktrees/NOTE-0006-folders-repository
+- 2026-12-02 02:46 removed worktree <worktree>
 
 ## Review
 

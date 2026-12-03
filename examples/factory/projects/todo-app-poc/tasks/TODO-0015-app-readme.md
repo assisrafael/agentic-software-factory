@@ -1,13 +1,12 @@
 ---
 status: done
-repo: /root/workspace/.repos/todo-app
+repo: todo-app
 depends_on: [TODO-0013-route-tests, TODO-0014-lint-and-format]
 touches: [README.md]
 scouted: true
 updated: 2026-12-02 05:28
 started: 2026-12-02 05:17
 branch: task/TODO-0015-app-readme
-worktree: /root/workspace/.repos/.worktrees/TODO-0015-app-readme
 base_sha: 7f6499eeb3aac453f5bc43e6adb1b02fc473dceb
 pr: https://github.com/assisrafael/todo-app/pull/15
 review_verdict: approved
@@ -31,7 +30,7 @@ A useful README for demo-todo-app.
 ## Log
 - 2026-12-02 05:17 dispatcher started a scout to guess which files this task touches
 - 2026-12-02 05:17 scout guessed touches: README.md
-- 2026-12-02 05:17 dispatcher started builder in /root/workspace/.repos/.worktrees/TODO-0015-app-readme
+- 2026-12-02 05:17 dispatcher started builder in <worktree>
 - 2026-12-02 05:25 assumption: Node requirement documented as 22.5+ (node:sqlite), 24+ recommended; `build` only compiles to dist/, which `start` does not use
 - 2026-12-02 05:25 verified npm ci, typecheck, test (45 pass), lint, format:check, build; server run with PORT/DB_PATH answered on /, /static/htmx.min.js, POST /todos (started via `node --import tsx src/index.ts`, not `npm start` itself)
 - 2026-12-02 05:25 PR opened: https://github.com/assisrafael/todo-app/pull/15
@@ -39,7 +38,7 @@ A useful README for demo-todo-app.
 - 2026-12-02 05:27 review approved (round 1), waiting for your merge
 - 2026-12-02 05:28 PR https://github.com/assisrafael/todo-app/pull/15 labeled approved and merged into main on GitHub
 - 2026-12-02 05:28 done: PR merged by the dispatcher
-- 2026-12-02 05:28 removed worktree /root/workspace/.repos/.worktrees/TODO-0015-app-readme
+- 2026-12-02 05:28 removed worktree <worktree>
 
 ## Result
 README.md rewritten: description, stack, setup, scripts, env vars, structure, routes. PR: https://github.com/assisrafael/todo-app/pull/15

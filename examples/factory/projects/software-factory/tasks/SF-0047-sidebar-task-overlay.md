@@ -1,8 +1,15 @@
 ---
-status: todo
-repo: /root/workspace
+status: done
+pr: https://github.com/assisrafael/agentic-software-factory/pull/40
+repo: .
 depends_on: [SF-0046, SF-0043]
 touches: [packages/sf/hooks/register.tsx, packages/sf/types/index.d.ts]
+started: 2026-12-03 00:32
+updated: 2026-12-03 01:40
+branch: task/SF-0047-sidebar-task-overlay
+base_sha: 6e95f846f702191187dba480884e052296e7ac79
+review_verdict: approved
+reviewed_sha: 82f8f1e36ea386cc6581b20c1d027e906605187b
 ---
 
 # Sidebar: open a task or project in a details overlay
@@ -24,3 +31,29 @@ Use the mod API's panes: a second pane next to the sidebar, `$.ui.open({ id: 'ta
 - `claude plugin validate packages/sf` passes with no TypeScript errors, and a mod test (`claude plugin test packages/sf`, a `*.test.tsx` next to the hooks) covers: a click opening the overlay with the fetched content, the X closing it, an error from the view, a disappearing item.
 - With the overlay closed, the sidebar looks and behaves exactly as before.
 - The README's sidebar section mentions the overlay.
+
+## Log
+
+- 2026-12-03 00:32 dispatcher started builder in <worktree>
+- 2026-12-03 01:10 assumption: the pane window scrolls the content itself (SiteScroll), so no j/k paging or `line a-b of n` footer
+- 2026-12-03 01:10 assumption: the ad hoc pseudo-project row (no id) is not clickable
+- 2026-12-03 01:10 note: `claude plugin test packages/sf` reports the node:test files as "did not load" (as before); the 3 tests in hooks/register.test.tsx pass
+- 2026-12-03 01:10 PR opened: https://github.com/assisrafael/agentic-software-factory/pull/40
+- 2026-12-03 00:35 dispatcher started reviewer for 82f8f1e
+- 2026-12-03 00:36 review approved (round 1), waiting for your merge
+- 2026-12-03 00:36 PR https://github.com/assisrafael/agentic-software-factory/pull/40 labeled approved
+- 2026-12-03 01:40 done: PR merged
+- 2026-12-03 01:40 removed worktree <worktree>
+
+## Result
+Task and project rows open a `task-view` pane with the item's header, summary and markdown; ✕/Escape close it; it refreshes on the poll and reports errors or a vanished item. PR #40.
+
+## Review
+
+### Round 1 (2026-12-03 00:35) - approved
+
+Checks: `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` (142 pass), `pnpm build:check` all pass; the 3 mod tests in `hooks/register.test.tsx` cover click-open, ✕ close, view error and a vanished item.
+
+- nit: `packages/sf/hooks/register.test.tsx` has no test for a project row click or for the no-pane fallback (`isPlaced` false, `$.ui.log`); both paths are implemented in `register.tsx` (`openItem`).
+- nit: `packages/sf/hooks/register.tsx` `loadItem`: any failure after a good read marks the item "gone", including a transient view error (e.g. a failed spawn). The next successful poll recovers it, so it is harmless.
+- nit: the `Button` rows add no visible hover/focus cue; the task allows that only if the surface offers none, which the log does not state.

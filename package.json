@@ -12,6 +12,7 @@
     "typescript": "^7.0.2"
   },
   "scripts": {
+    "prepare": "[ \"$(git rev-parse --show-toplevel 2>/dev/null)\" = \"$PWD\" ] && git config core.hooksPath .githooks || true",
     "typecheck": "tsc -p packages/sf/tsconfig.json && tsc -p packages/core/tsconfig.json",
     "test": "node --test \"packages/*/src/**/*.test.ts\" \"packages/*/test/**/*.test.ts\"",
     "build": "node packages/sf/build.mjs",

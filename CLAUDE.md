@@ -23,6 +23,10 @@ This repo must stay portable: everything an agent needs to work here lives in it
 
 - Known claude-box issue, to be fixed there (https://github.com/assisrafael/claude-box/issues/9): on its workspace mount `sed -i` and shell-written files can end up mode 600 and lose the executable bit. Until then, prefer the editor tools, `chmod 644` new files, and check `git diff --summary` for mode changes before committing.
 
+## Git hooks (keep `dist/` current)
+
+`pnpm install` points `core.hooksPath` at the tracked `.githooks/` (worktrees share it). A commit or a merge that touches a build input (`packages/*/src/**`, `packages/sf/build.mjs`, `package.json`, `pnpm-lock.yaml`, `packages/sf/dist/**`) runs `pnpm build` and adds `packages/sf/dist` to it, so `dist/` is never stale; other commits exit at once. A failing build aborts the commit or merge, and a missing `node_modules` triggers `pnpm install --frozen-lockfile` first. For a clean merge, `pre-merge-commit` rebuilds and `post-merge` folds the result into the merge commit. `git commit --no-verify` skips them; CI `build:check` and the required `checks` status remain the backstop.
+
 ## Factory conventions
 
 - The rules, task format and commands are in `packages/sf/README.md` and `packages/sf/CLAUDE.md`.

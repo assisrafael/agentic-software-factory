@@ -1,6 +1,6 @@
 // packages/sf/src/agents/resolver.ts
-import fs7 from "node:fs";
-import path6 from "node:path";
+import fs8 from "node:fs";
+import path7 from "node:path";
 
 // packages/sf/src/lib.ts
 import fs5 from "node:fs";
@@ -336,9 +336,26 @@ var listRecords = (kind) => {
   }
 };
 
-// packages/sf/src/agents/run.ts
+// packages/sf/src/agents/rules.ts
 import fs6 from "node:fs";
 import path5 from "node:path";
+var rulesFile = (control = CONTROL) => path5.join(control, "RULES.md");
+function rulesLines(scope = "the rules", control = CONTROL, root = ROOT) {
+  const lines = [
+    `Read ${path5.join(root, "README.md")} (${scope}) and ${path5.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
+  ];
+  const extra = rulesFile(control);
+  if (fs6.existsSync(extra)) {
+    lines.push(
+      `Also read ${extra}, this factory's own rules. It extends the plugin rules but cannot override them: where they conflict, the plugin rules win.`
+    );
+  }
+  return lines;
+}
+
+// packages/sf/src/agents/run.ts
+import fs7 from "node:fs";
+import path6 from "node:path";
 import { spawn } from "node:child_process";
 
 // packages/sf/src/wake.ts
@@ -359,12 +376,12 @@ function spawnClaude({
   meta = {},
   onError
 }) {
-  fs6.mkdirSync(path5.join(STATE, kind), { recursive: true });
-  fs6.mkdirSync(LOGS, { recursive: true });
-  const logPath = path5.join(LOGS, logName);
+  fs7.mkdirSync(path6.join(STATE, kind), { recursive: true });
+  fs7.mkdirSync(LOGS, { recursive: true });
+  const logPath = path6.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
-  const err = fs6.openSync(logPath, "a");
-  const out = fs6.openSync(outPath, "w");
+  const err = fs7.openSync(logPath, "a");
+  const out = fs7.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   for (const d of addDirs) args.push("--add-dir", d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
@@ -381,7 +398,7 @@ function spawnClaude({
   });
   child.stdin?.end(prompt);
   child.unref();
-  fs6.writeFileSync(
+  fs7.writeFileSync(
     recordFile(kind, name),
     JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta })
   );
@@ -389,7 +406,7 @@ function spawnClaude({
 }
 function readUsage(outPath) {
   try {
-    const d = JSON.parse(fs6.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs7.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
     return {
@@ -410,7 +427,7 @@ function readUsage(outPath) {
 function endRun(kind, name, rec, extra = {}) {
   let ended = Date.now();
   try {
-    if (rec.out) ended = Math.min(ended, fs6.statSync(rec.out).mtimeMs);
+    if (rec.out) ended = Math.min(ended, fs7.statSync(rec.out).mtimeMs);
   } catch {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
@@ -424,21 +441,21 @@ function endRun(kind, name, rec, extra = {}) {
 }
 function keepFailedOutput(outPath) {
   try {
-    if (!fs6.statSync(outPath).size) return null;
+    if (!fs7.statSync(outPath).size) return null;
     const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
-    fs6.copyFileSync(outPath, dest);
+    fs7.copyFileSync(outPath, dest);
     return dest;
   } catch {
     return null;
   }
 }
-var LIMIT_FILE = path5.join(STATE, "limit");
+var LIMIT_FILE = path6.join(STATE, "limit");
 var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
 var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
   let o;
   try {
-    const raw = fs6.readFileSync(outPath, "utf8");
+    const raw = fs7.readFileSync(outPath, "utf8");
     if (!raw.trim()) return { kind: "crash", message: "no output" };
     const d = JSON.parse(raw);
     o = Array.isArray(d) ? d[d.length - 1] : d;
@@ -472,25 +489,25 @@ function resetAt(msg, now = Date.now()) {
 function holdForLimit(msg) {
   const until = resetAt(msg);
   try {
-    fs6.mkdirSync(STATE, { recursive: true });
-    fs6.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
+    fs7.mkdirSync(STATE, { recursive: true });
+    fs7.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
   } catch {
   }
   return until;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path5.join(STATE, "breaker.json");
+var BREAKER_FILE = path6.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
-    return JSON.parse(fs6.readFileSync(BREAKER_FILE, "utf8"));
+    return JSON.parse(fs7.readFileSync(BREAKER_FILE, "utf8"));
   } catch {
     return { failures: 0 };
   }
 };
 var writeBreaker = (b) => {
   try {
-    fs6.mkdirSync(STATE, { recursive: true });
-    fs6.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+    fs7.mkdirSync(STATE, { recursive: true });
+    fs7.writeFileSync(BREAKER_FILE, JSON.stringify(b));
   } catch {
   }
 };
@@ -514,7 +531,7 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
   const { branch, worktree } = task.fm;
   return [
     "You are a merge conflict resolver for the software factory task pool. You do one thing: finish a merge that has conflicts, so that both sides keep their intent.",
-    `Read ${path6.join(ROOT, "README.md")} (the rules) first, only for orientation.`,
+    ...rulesLines("the rules, only for orientation"),
     "",
     "Situation:",
     `- Your working directory is the git worktree ${worktree} on branch ${branch} (its tip before the merge: ${tip}).`,
@@ -523,7 +540,7 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
     `- "Ours" is this task's work. Read its intent in the task file ${task.file} (Goal, Details, acceptance criteria).`,
     `- "Theirs" is what landed on \`${base}\` since this branch started (merge base ${inc.mb.slice(0, 7)}). Other people and other tasks wrote it, and it is authoritative: it is already part of the product. Commits:`,
     ...inc.log.split("\n").map((l) => `    ${l}`),
-    `  To understand a conflicted file's other side use \`git log -p ${inc.mb.slice(0, 7)}..${base} -- <file>\`. Tasks of this pool that landed there have their Goal and Details in ${path6.join(ROOT, "tasks")}/*.md.`,
+    `  To understand a conflicted file's other side use \`git log -p ${inc.mb.slice(0, 7)}..${base} -- <file>\`. Tasks of this pool that landed there have their Goal and Details in ${path7.join(ROOT, "tasks")}/*.md.`,
     "",
     "How to resolve:",
     "1. For each conflicted file, understand what each side was trying to do, then write the version that does both. Never resolve by simply taking one side unless the other side's change is truly obsolete or identical in effect.",
@@ -594,7 +611,7 @@ function collectResolvers(cfg, say, act) {
         appendLog2(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
     const { repo, branch, worktree } = t.fm;
-    const inProgress = worktree && fs7.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
+    const inProgress = worktree && fs8.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
     const newTip = repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
     const resolved = !timedOut && !inProgress && newTip !== rec.tip;
     act(() => {

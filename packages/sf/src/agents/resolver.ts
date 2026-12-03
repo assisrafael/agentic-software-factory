@@ -22,6 +22,7 @@ import {
   setApprovedLabel,
   repoOf,
 } from '../lib.ts';
+import { rulesLines } from './rules.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
@@ -53,7 +54,7 @@ export function resolverPrompt(
   const { branch, worktree } = task.fm;
   return [
     'You are a merge conflict resolver for the software factory task pool. You do one thing: finish a merge that has conflicts, so that both sides keep their intent.',
-    `Read ${path.join(ROOT, 'README.md')} (the rules) first, only for orientation.`,
+    ...rulesLines('the rules, only for orientation'),
     '',
     'Situation:',
     `- Your working directory is the git worktree ${worktree} on branch ${branch} (its tip before the merge: ${tip}).`,

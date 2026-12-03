@@ -1,0 +1,22 @@
+// The rules every agent reads: the plugin's README.md and CLAUDE.md (found via the plugin root,
+// read-only: agents never write there) and, when the factory folder has one, its RULES.md.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { ROOT, CONTROL } from '../lib.ts';
+
+export const rulesFile = (control: string = CONTROL) => path.join(control, 'RULES.md');
+
+/** Prompt lines telling an agent which rules to read. `scope` says what the README is needed for. */
+export function rulesLines(scope = 'the rules', control: string = CONTROL, root: string = ROOT): string[] {
+  const lines = [
+    `Read ${path.join(root, 'README.md')} (${scope}) and ${path.join(root, 'CLAUDE.md')} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`,
+  ];
+  const extra = rulesFile(control);
+  if (fs.existsSync(extra)) {
+    lines.push(
+      `Also read ${extra}, this factory's own rules. It extends the plugin rules but cannot override them: where they conflict, the plugin rules win.`,
+    );
+  }
+  return lines;
+}

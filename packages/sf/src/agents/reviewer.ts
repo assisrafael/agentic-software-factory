@@ -22,6 +22,7 @@ import {
   setApprovedLabel,
   repoOf,
 } from '../lib.ts';
+import { rulesLines } from './rules.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import {
@@ -58,7 +59,8 @@ export function reviewPrompt(task: Task, cfg: Config, tip: string): string {
   const round = num(task.fm.rework_round) + 1;
   return [
     'You are a code reviewer for the software factory task pool.',
-    `Read ${path.join(ROOT, 'README.md')} (the rules) and ${CONFIG_FILE} (the settings) first.`,
+    ...rulesLines(),
+    `Read ${CONFIG_FILE} (the settings) first.`,
     `The task file is ${task.file}. The implementation is on branch ${task.fm.branch} (tip ${tip}), checked out in the git worktree ${task.fm.worktree}, which is your working directory. The branch started from ${task.fm.base_sha}; review everything in \`git diff ${task.fm.base_sha}..HEAD\`.`,
     `This is review round ${round}.`,
     '',

@@ -1,6 +1,6 @@
 // packages/sf/src/agents/builder.ts
-import fs6 from "node:fs";
-import path5 from "node:path";
+import fs7 from "node:fs";
+import path6 from "node:path";
 
 // packages/sf/src/lib.ts
 import fs4 from "node:fs";
@@ -221,9 +221,26 @@ var readRecord = (kind, name) => {
 };
 var removeRecord = (kind, name) => fs4.rmSync(recordFile(kind, name), { force: true });
 
-// packages/sf/src/agents/run.ts
+// packages/sf/src/agents/rules.ts
 import fs5 from "node:fs";
 import path4 from "node:path";
+var rulesFile = (control = CONTROL) => path4.join(control, "RULES.md");
+function rulesLines(scope = "the rules", control = CONTROL, root = ROOT) {
+  const lines = [
+    `Read ${path4.join(root, "README.md")} (${scope}) and ${path4.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
+  ];
+  const extra = rulesFile(control);
+  if (fs5.existsSync(extra)) {
+    lines.push(
+      `Also read ${extra}, this factory's own rules. It extends the plugin rules but cannot override them: where they conflict, the plugin rules win.`
+    );
+  }
+  return lines;
+}
+
+// packages/sf/src/agents/run.ts
+import fs6 from "node:fs";
+import path5 from "node:path";
 import { spawn } from "node:child_process";
 
 // packages/sf/src/wake.ts
@@ -244,12 +261,12 @@ function spawnClaude({
   meta = {},
   onError
 }) {
-  fs5.mkdirSync(path4.join(STATE, kind), { recursive: true });
-  fs5.mkdirSync(LOGS, { recursive: true });
-  const logPath = path4.join(LOGS, logName);
+  fs6.mkdirSync(path5.join(STATE, kind), { recursive: true });
+  fs6.mkdirSync(LOGS, { recursive: true });
+  const logPath = path5.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
-  const err = fs5.openSync(logPath, "a");
-  const out = fs5.openSync(outPath, "w");
+  const err = fs6.openSync(logPath, "a");
+  const out = fs6.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   for (const d of addDirs) args.push("--add-dir", d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
@@ -266,7 +283,7 @@ function spawnClaude({
   });
   child.stdin?.end(prompt);
   child.unref();
-  fs5.writeFileSync(
+  fs6.writeFileSync(
     recordFile(kind, name),
     JSON.stringify({ pid: child.pid, started: Date.now(), log: logPath, out: outPath, cwd, ...meta })
   );
@@ -274,7 +291,7 @@ function spawnClaude({
 }
 function readUsage(outPath) {
   try {
-    const d = JSON.parse(fs5.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs6.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
     return {
@@ -295,7 +312,7 @@ function readUsage(outPath) {
 function endRun(kind, name, rec, extra = {}) {
   let ended = Date.now();
   try {
-    if (rec.out) ended = Math.min(ended, fs5.statSync(rec.out).mtimeMs);
+    if (rec.out) ended = Math.min(ended, fs6.statSync(rec.out).mtimeMs);
   } catch {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
@@ -309,21 +326,21 @@ function endRun(kind, name, rec, extra = {}) {
 }
 function keepFailedOutput(outPath) {
   try {
-    if (!fs5.statSync(outPath).size) return null;
+    if (!fs6.statSync(outPath).size) return null;
     const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
-    fs5.copyFileSync(outPath, dest);
+    fs6.copyFileSync(outPath, dest);
     return dest;
   } catch {
     return null;
   }
 }
-var LIMIT_FILE = path4.join(STATE, "limit");
+var LIMIT_FILE = path5.join(STATE, "limit");
 var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
 var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
   let o;
   try {
-    const raw = fs5.readFileSync(outPath, "utf8");
+    const raw = fs6.readFileSync(outPath, "utf8");
     if (!raw.trim()) return { kind: "crash", message: "no output" };
     const d = JSON.parse(raw);
     o = Array.isArray(d) ? d[d.length - 1] : d;
@@ -360,25 +377,25 @@ function resetAt(msg, now = Date.now()) {
 function holdForLimit(msg) {
   const until = resetAt(msg);
   try {
-    fs5.mkdirSync(STATE, { recursive: true });
-    fs5.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
+    fs6.mkdirSync(STATE, { recursive: true });
+    fs6.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
   } catch {
   }
   return until;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path4.join(STATE, "breaker.json");
+var BREAKER_FILE = path5.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
-    return JSON.parse(fs5.readFileSync(BREAKER_FILE, "utf8"));
+    return JSON.parse(fs6.readFileSync(BREAKER_FILE, "utf8"));
   } catch {
     return { failures: 0 };
   }
 };
 var writeBreaker = (b) => {
   try {
-    fs5.mkdirSync(STATE, { recursive: true });
-    fs5.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+    fs6.mkdirSync(STATE, { recursive: true });
+    fs6.writeFileSync(BREAKER_FILE, JSON.stringify(b));
   } catch {
   }
 };
@@ -401,7 +418,8 @@ function workerPrompt(task, cfg, wt) {
   const repo = repoOf(task);
   const lines = [
     "You are a builder for the software factory task pool.",
-    `Read ${path5.join(ROOT, "README.md")} (the rules) and ${CONFIG_FILE} (the settings) first.`,
+    ...rulesLines(),
+    `Read ${CONFIG_FILE} (the settings) first.`,
     `Your task file is ${task.file}. Implement it according to its Goal, Details and acceptance criteria. Edit the task file only at that exact path. When the repo you work in is the monorepo that also holds the factory folder, the worktree contains a copy of the task file: never edit or commit that copy, because the dispatcher reads only the path above (a status or PR written into the copy is lost and pollutes the pull request).`,
     ""
   ];
@@ -446,7 +464,7 @@ function workerPrompt(task, cfg, wt) {
   return lines.join("\n");
 }
 function worktreePlan(workspace, cfg, name) {
-  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path5.resolve(workspace, cfg.git.worktree_dir, name) };
+  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path6.resolve(workspace, cfg.git.worktree_dir, name) };
 }
 function builderExitDecision(cls, cfg, t) {
   return retryable(cls) && retriesLeft(cfg, t) ? "retry" : "blocked";
@@ -464,15 +482,15 @@ function startBuilder(task, cfg) {
   let wt = null;
   const repo = repoOf(task);
   if (repo) {
-    if (!fs6.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
+    if (!fs7.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
       throw new Error(`repo is not a git repository: ${repo}`);
     const base = baseBranch(repo, cfg);
     const plan = worktreePlan(WORKSPACE, cfg, name);
     const branch = plan.branch;
     wt = plan.wt;
     const branchExists = gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`);
-    if (!fs6.existsSync(wt)) {
-      fs6.mkdirSync(path5.dirname(wt), { recursive: true });
+    if (!fs7.existsSync(wt)) {
+      fs7.mkdirSync(path6.dirname(wt), { recursive: true });
       if (branchExists) git(repo, "worktree", "add", wt, branch);
       else git(repo, "worktree", "add", "-b", branch, wt, base);
     }
@@ -587,7 +605,7 @@ function recoverFailures(tasks, cfg, say, act) {
   if (!cfg.recovery.enabled) return;
   const ranAt = (file) => {
     try {
-      return fs6.statSync(file).mtimeMs;
+      return fs7.statSync(file).mtimeMs;
     } catch {
       return 0;
     }
@@ -595,15 +613,15 @@ function recoverFailures(tasks, cfg, say, act) {
   const stamp = (t) => Date.parse(String(t.fm.updated ?? "").replace(" ", "T"));
   const untouched = (t, endedMs) => Number.isNaN(stamp(t)) || stamp(t) <= endedMs + 2 * 6e4;
   const lastLog = (t) => {
-    const l = fs6.readFileSync(t.file, "utf8").split("\n").filter((x) => x.startsWith("- "));
+    const l = fs7.readFileSync(t.file, "utf8").split("\n").filter((x) => x.startsWith("- "));
     return l[l.length - 1] ?? "";
   };
   for (const t of tasks) {
     const n = (Number(t.fm.retries) || 0) + 1;
     if (t.fm.status === "blocked") {
       if (readBuilder(t.name)) continue;
-      const out = path5.join(LOGS, `${t.name}.out.json`);
-      const cls = fs6.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
+      const out = path6.join(LOGS, `${t.name}.out.json`);
+      const cls = fs7.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const startFailure = /dispatcher could not start the task|builder failed to start/.test(lastLog(t));
       if (cls.kind === "limit" && untouched(t, ranAt(out))) {
         say(`${t.name}: was blocked by the usage limit -> todo`);
@@ -625,8 +643,8 @@ function recoverFailures(tasks, cfg, say, act) {
       }
     } else if (t.fm.status === "review" && t.fm.review_verdict === "failed") {
       if (readRecord("reviewers", t.name)) continue;
-      const out = path5.join(LOGS, `${t.name}.review.out.json`);
-      const cls = fs6.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
+      const out = path6.join(LOGS, `${t.name}.review.out.json`);
+      const cls = fs7.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const r = (Number(t.fm.review_retries) || 0) + 1;
       if (!(cls.kind === "limit" || retryable(cls) && retriesLeft(cfg, t, "review_retries")) || !untouched(t, ranAt(out)))
         continue;

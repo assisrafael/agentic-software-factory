@@ -369,6 +369,16 @@ var init_format = __esm({
   }
 });
 
+// packages/core/src/migrate.ts
+var init_migrate = __esm({
+  "packages/core/src/migrate.ts"() {
+    "use strict";
+    init_defaults();
+    init_parse();
+    init_format();
+  }
+});
+
 // packages/core/src/index.ts
 var init_src = __esm({
   "packages/core/src/index.ts"() {
@@ -378,6 +388,7 @@ var init_src = __esm({
     init_repos();
     init_locations();
     init_format();
+    init_migrate();
   }
 });
 

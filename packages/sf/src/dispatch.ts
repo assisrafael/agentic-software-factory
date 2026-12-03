@@ -5,6 +5,7 @@
 //
 // Usage: node src/dispatch.ts [run|once|dry-run|status|stop]
 //        node src/dispatch.ts init [folder]      scaffold a factory folder (idempotent, never overwrites)
+//        node src/dispatch.ts migrate [--dry-run]  upgrade the factory folder to the current format
 //        node src/dispatch.ts cancel <task>
 //        node src/dispatch.ts task done <task>   close a human task (assignee: human)
 //        node src/dispatch.ts resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
@@ -13,7 +14,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { formatProblem } from '@software-factory/core';
+import { formatProblem, migrateFactory } from '@software-factory/core';
 import {
   ROOT,
   CONTROL,
@@ -173,6 +174,19 @@ async function main(): Promise<void> {
     }
     return;
   }
+  if (cmd === 'migrate') {
+    try {
+      const args = process.argv.slice(3);
+      const dryRun = args.includes('--dry-run');
+      const bad = args.filter((a) => a !== '--dry-run');
+      if (bad.length) throw new Error('usage: dispatch.mjs migrate [--dry-run]');
+      console.log(migrateFactory(CONTROL, { dryRun }).join('\n'));
+    } catch (e) {
+      console.error(errMessage(e));
+      process.exit(2);
+    }
+    return;
+  }
   if (cmd === 'repo') {
     try {
       if (process.argv[3] !== 'clone' || !process.argv[4])
@@ -253,7 +267,7 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd !== 'run' && cmd !== 'once') {
-    console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|init|repo|cancel|task|project]');
+    console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|repo|cancel|task|project]');
     process.exit(2);
   }
   acquireLock();

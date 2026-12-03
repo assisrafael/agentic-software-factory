@@ -348,11 +348,26 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
   );
 }
 
-// The PR's head is an ancestor of the approved local tip: push the tip (never a force push). A failed push is logged once.
-function pushUnseenTip(t: Task, repo: string, branch: string, tip: string, v: PrView): void {
-  if (!v.headRefOid || !gitOk(repo, 'merge-base', '--is-ancestor', v.headRefOid, tip)) return;
-  if (pushTip(t, repo, branch)) return;
-  appendLog(t.file, `pushed ${branch}: GitHub had ${v.headRefOid.slice(0, 7)}, the approved tip is ${tip.slice(0, 7)}`);
+// A local tip GitHub does not have, approved or not (a review needs CI on the tip first, and CI cannot run on a commit
+// that was never pushed). The PR head an ancestor of the tip: push it (never a force push; a failed push is logged once
+// and retried next pass) and return the refreshed view. Not an ancestor (rewritten or diverged): push nothing, log once.
+function pushUnseenTip(t: Task, repo: string, branch: string, tip: string, v: PrView): PrView {
+  const head = v.headRefOid;
+  if (!head || head === tip) return v;
+  if (!gitOk(repo, 'merge-base', '--is-ancestor', head, tip)) {
+    appendLogOnce(
+      t.file,
+      `PR ${t.fm.pr} head ${head.slice(0, 7)} is not an ancestor of ${branch} (${tip.slice(0, 7)}); not pushed, needs a person`,
+    );
+    return v;
+  }
+  if (pushTip(t, repo, branch)) return v;
+  appendLog(t.file, `pushed ${branch}: GitHub had ${head.slice(0, 7)}, the tip is ${tip.slice(0, 7)}`);
+  try {
+    return readView(repo, String(t.fm.pr));
+  } catch {
+    return v;
+  }
 }
 
 // The PR signals pass, for every merge mode: one `gh pr view` per task in `review` with a PR and no agent running.
@@ -368,6 +383,7 @@ export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget): Set<
     if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
     if (live('reviewers', t.name) || live('builders', t.name) || live('resolvers', t.name)) continue;
     let v: PrView;
+    const tip = git(repo, 'rev-parse', branch);
     try {
       v = readView(repo, pr);
     } catch (e) {
@@ -381,7 +397,7 @@ export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget): Set<
       handled.add(t.name);
       continue;
     }
-    const tip = git(repo, 'rev-parse', branch);
+    if (!act.dry && !cfg.dispatcher.paused) v = pushUnseenTip(t, repo, branch, tip, v);
     const approved = t.fm.review_verdict === 'approved' && t.fm.reviewed_sha === tip;
     guardPr(t, cfg, repo, tip, v, act);
     if (approved) recordPrState(t.name, String(v.mergeable ?? ''), t.fm.reviewed_sha);
@@ -419,9 +435,6 @@ export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget): Set<
     mark(ci.state);
     if (ci.state === 'pending') {
       handled.add(t.name);
-      // An approved tip GitHub has never seen (a sync that was not pushed, or a failed push) is pushed here; CI then runs on it.
-      if (approved && v.headRefOid !== tip && !act.dry && !cfg.dispatcher.paused)
-        pushUnseenTip(t, repo, branch, tip, v);
       say(`${t.name}: CI on PR ${pr} is ${v.headRefOid === tip ? 'pending' : 'not for the current tip yet'}; waiting`);
       continue;
     }

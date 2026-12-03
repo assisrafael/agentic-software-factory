@@ -25,6 +25,7 @@ fs.writeFileSync(
   `#!/bin/sh
 echo "$@" >> ${ghLog}
 if [ "$1 $2" = "pr view" ]; then
+  [ -n "$FAKE_HEAD_REMOTE" ] && FAKE_HEAD=$(git -C "$FAKE_HEAD_REMOTE" rev-parse "$FAKE_HEAD_BRANCH" 2>/dev/null || echo "$FAKE_HEAD")
   [ "$FAKE_MERGEABLE" = fail ] && { echo boom >&2; exit 1; }
   echo "{\\"mergeable\\":\\"$FAKE_MERGEABLE\\",\\"mergeStateStatus\\":\\"$FAKE_MSS\\",\\"headRefOid\\":\\"$FAKE_HEAD\\",\\"reviews\\":[],\\"comments\\":[],\\"statusCheckRollup\\":\${FAKE_ROLLUP:-[]}}"
 fi
@@ -413,4 +414,81 @@ test('a failing push is logged once and is not a merge attempt', () => {
   assert.equal(task(w.name).fm.status, 'review');
   assert.ok(!task(w.name).fm.merge_attempts);
   assert.ok(!ghCalls().includes('pr merge'));
+});
+
+// RVW-0020: any local tip GitHub lacks is pushed before the pass waits for CI, approved or not
+const unseen = (verdict: string) => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false, verdict });
+  sh(w.repo, 'push', '-q', 'origin', `${w.tip}:refs/heads/${w.branch}`); // GitHub has the old tip
+  fs.writeFileSync(path.join(w.wt, 'more.txt'), 'x\n');
+  sh(w.wt, 'add', '.');
+  sh(w.wt, 'commit', '-qm', 'local only');
+  const tip = sh(w.repo, 'rev-parse', w.branch);
+  process.env.FAKE_HEAD = w.tip;
+  process.env.FAKE_HEAD_REMOTE = path.join(root, `origin${seq}`);
+  process.env.FAKE_HEAD_BRANCH = w.branch;
+  return { ...w, tip };
+};
+const done = () => {
+  delete process.env.FAKE_HEAD_REMOTE;
+  delete process.env.FAKE_HEAD_BRANCH;
+};
+
+test('an unapproved local tip ahead of the PR head is pushed, CI read for the new head, reviewer started', () => {
+  const w = unseen('');
+  green();
+  const c = cfg({ mode: 'auto' });
+  c.reviewer.enabled = true;
+  run(c);
+  done();
+  assert.equal(tipOnOrigin(w), w.tip);
+  assert.equal(task(w.name).fm.ci_state, 'green');
+  assert.match(fs.readFileSync(w.file, 'utf8'), /pushed task\/.*: GitHub had/);
+});
+
+test('SFM-0006 case: empty verdict, tip ahead: exactly one push and one Log line', () => {
+  const w = unseen('');
+  rollup(check(null, 'IN_PROGRESS'));
+  run(cfg({ mode: 'auto' }));
+  run(cfg({ mode: 'auto' }));
+  done();
+  assert.equal(tipOnOrigin(w), w.tip);
+  assert.equal(fs.readFileSync(w.file, 'utf8').match(/pushed task\//g)?.length, 1);
+});
+
+test('a diverged branch (PR head not an ancestor) is not pushed and is logged once', () => {
+  const w = unseen('');
+  // GitHub's head is a commit the local tip does not contain
+  const other = path.join(root, `other${seq}`);
+  execFileSync('git', ['clone', '-q', '-b', 'main', path.join(root, `origin${seq}`), other]);
+  sh(other, 'config', 'user.email', 'a@b.c');
+  sh(other, 'config', 'user.name', 'a');
+  fs.writeFileSync(path.join(other, 'z.txt'), 'z\n');
+  sh(other, 'add', '.');
+  sh(other, 'commit', '-qm', 'rewritten');
+  sh(other, 'push', '-q', '-f', 'origin', `HEAD:refs/heads/${w.branch}`);
+  const head = sh(other, 'rev-parse', 'HEAD');
+  sh(w.repo, 'fetch', '-q', 'origin');
+  for (let i = 0; i < 3; i++) run(cfg({ mode: 'auto' }));
+  done();
+  assert.equal(tipOnOrigin(w), head, 'nothing pushed');
+  assert.equal(fs.readFileSync(w.file, 'utf8').match(/is not an ancestor/g)?.length, 1);
+});
+
+test('a failing push logs one line, is not a merge attempt and is retried next pass', () => {
+  const w = unseen('');
+  green();
+  const real = sh(w.repo, 'remote', 'get-url', 'origin');
+  sh(w.repo, 'remote', 'set-url', 'origin', path.join(root, 'nowhere'));
+  for (let i = 0; i < 3; i++) run(cfg({ mode: 'auto' }));
+  const text = fs.readFileSync(w.file, 'utf8');
+  assert.equal(text.match(/could not push/g)?.length, 1, text);
+  assert.ok(!task(w.name).fm.merge_attempts);
+  assert.ok(!ghCalls().includes('pr merge'));
+  sh(w.repo, 'remote', 'set-url', 'origin', real);
+  run(cfg({ mode: 'auto' }));
+  done();
+  assert.equal(tipOnOrigin(w), w.tip, 'retried');
 });

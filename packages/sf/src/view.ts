@@ -36,7 +36,7 @@ import {
 import type { Task, Project } from './lib.ts';
 import type { Config, Priority } from '@software-factory/core';
 import { overlapMode } from './overlap.ts';
-import { projectTokens, projectLimit } from './metrics.ts';
+import { projectTokens, projectLimit } from './budget.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
 import { restartFailure } from './selfupdate.ts';

@@ -115,7 +115,7 @@ test('project status events are not listed as tasks', () => {
 });
 
 test('budget: tokens per project exclude cache reads; the limit comes from project.md or the default', async () => {
-  const { projectTokens, projectLimit } = await import('../src/metrics.ts');
+  const { projectTokens, projectLimit } = await import('../src/budget.ts');
   assert.equal(projectTokens().get('P'), 150 + 25 + 110);
   assert.equal(projectLimit({ fm: { max_tokens: 500 } }, 100), 500);
   assert.equal(projectLimit({ fm: {} }, 100), 100);

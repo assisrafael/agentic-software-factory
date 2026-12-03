@@ -31,7 +31,7 @@ import {
 } from './lib.ts';
 import type { Project, Task } from './lib.ts';
 import { endRun } from './agents/run.ts';
-import { projectTokens, projectLimit } from './metrics.ts';
+import { projectTokens, projectLimit } from './budget.ts';
 import type { Config } from '@software-factory/core';
 import type { Act, Say } from './lib.ts';
 import { cloneMissingRepos } from '@software-factory/core';

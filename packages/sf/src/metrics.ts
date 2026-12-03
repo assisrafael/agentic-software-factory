@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EVENTS, METRICS_MD, STATE, listProjects, listTasks, loadConfig } from './lib.ts';
 import { isHuman } from './human.ts';
+import { projectTokens, projectLimit } from './budget.ts';
 
 interface Usage {
   in: number;
@@ -116,30 +117,6 @@ const kfmt = (n: number): string =>
   n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 const sum = (a: (number | null | undefined)[]): number => a.reduce<number>((x, y) => x + (y || 0), 0);
 const avg = (a: number[]): number | null => (a.length ? sum(a) / a.length : null);
-
-// Tokens an agent run counts against a project's budget: input + output, cache reads and writes excluded.
-export const budgetTokens = (u: Usage | undefined): number => (u ? (u.in || 0) + (u.out || 0) : 0);
-
-// Budget tokens used per project (by project id), from every agent run recorded in events.jsonl:
-// builders, reviewers, resolvers and scouts (subject = task name) and planners (subject = project name).
-export function projectTokens(): Map<string, number> {
-  const owner = new Map<string, string>();
-  for (const t of listTasks()) if (t.project) owner.set(t.name, t.project.id);
-  for (const p of listProjects()) owner.set(p.name, p.id);
-  const used = new Map<string, number>();
-  for (const e of readEvents()) {
-    const id = owner.get(e.task);
-    if (id && e.usage) used.set(id, (used.get(id) ?? 0) + budgetTokens(e.usage));
-  }
-  return used;
-}
-
-// The token limit of a project: `max_tokens` in its project.md, else the config default; null = unlimited.
-export function projectLimit(p: { fm: Record<string, unknown> }, defaultMax: number | null): number | null {
-  const v = p.fm.max_tokens ?? defaultMax;
-  const n = Number(v);
-  return v != null && v !== '' && Number.isFinite(n) && n > 0 ? n : null;
-}
 
 export function compute(): Metrics {
   const events = readEvents();

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // packages/sf/src/metrics.ts
-import fs4 from "node:fs";
+import fs5 from "node:fs";
 import path5 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -322,10 +322,42 @@ var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "
 var CHECKS = path4.join(STATE, "human-checks.json");
 var CHECK_RESULTS = path4.join(STATE, "human-check-results.json");
 
+// packages/sf/src/budget.ts
+import fs4 from "node:fs";
+var budgetTokens = (u) => u ? (u.in || 0) + (u.out || 0) : 0;
+function projectTokens() {
+  const owner = /* @__PURE__ */ new Map();
+  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const p of listProjects2()) owner.set(p.name, p.id);
+  const used = /* @__PURE__ */ new Map();
+  let lines = [];
+  try {
+    lines = fs4.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean);
+  } catch {
+    return used;
+  }
+  for (const l of lines) {
+    let e;
+    try {
+      e = JSON.parse(l);
+    } catch {
+      continue;
+    }
+    const id = e.task ? owner.get(e.task) : void 0;
+    if (id && e.usage) used.set(id, (used.get(id) ?? 0) + budgetTokens(e.usage));
+  }
+  return used;
+}
+function projectLimit(p, defaultMax) {
+  const v = p.fm.max_tokens ?? defaultMax;
+  const n = Number(v);
+  return v != null && v !== "" && Number.isFinite(n) && n > 0 ? n : null;
+}
+
 // packages/sf/src/metrics.ts
 var readEvents = () => {
   try {
-    return fs4.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    return fs5.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   } catch {
     return [];
   }
@@ -341,23 +373,6 @@ var dur = (ms) => {
 var kfmt = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 var sum = (a) => a.reduce((x, y) => x + (y || 0), 0);
 var avg = (a) => a.length ? sum(a) / a.length : null;
-var budgetTokens = (u) => u ? (u.in || 0) + (u.out || 0) : 0;
-function projectTokens() {
-  const owner = /* @__PURE__ */ new Map();
-  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
-  for (const p of listProjects2()) owner.set(p.name, p.id);
-  const used = /* @__PURE__ */ new Map();
-  for (const e of readEvents()) {
-    const id = owner.get(e.task);
-    if (id && e.usage) used.set(id, (used.get(id) ?? 0) + budgetTokens(e.usage));
-  }
-  return used;
-}
-function projectLimit(p, defaultMax) {
-  const v = p.fm.max_tokens ?? defaultMax;
-  const n = Number(v);
-  return v != null && v !== "" && Number.isFinite(n) && n > 0 ? n : null;
-}
 function compute() {
   const events = readEvents();
   const all_ = listTasks2();
@@ -514,10 +529,10 @@ function budgetRows(defaultMax) {
 }
 function writeMetricsFile(defaultMax = null) {
   try {
-    fs4.mkdirSync(STATE, { recursive: true });
+    fs5.mkdirSync(STATE, { recursive: true });
     const data = compute();
-    fs4.writeFileSync(METRICS_MD, render(data, budgetRows(defaultMax)));
-    fs4.writeFileSync(path5.join(STATE, "metrics.tsv"), renderTsv(data));
+    fs5.writeFileSync(METRICS_MD, render(data, budgetRows(defaultMax)));
+    fs5.writeFileSync(path5.join(STATE, "metrics.tsv"), renderTsv(data));
   } catch {
   }
 }
@@ -541,10 +556,7 @@ if (process.argv[1] === fileURLToPath2(import.meta.url)) {
 }
 export {
   budgetRows,
-  budgetTokens,
   compute,
-  projectLimit,
-  projectTokens,
   render,
   renderTsv,
   writeMetricsFile

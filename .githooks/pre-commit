@@ -5,7 +5,7 @@
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
-git diff --cached --name-only | grep -Eq '^(packages/[^/]+/src/|packages/sf/build\.mjs$|package\.json$|pnpm-lock\.yaml$|packages/sf/dist/)' || exit 0
+git diff --cached --name-only | grep -Eq '^(packages/[^/]+/src/|packages/(sf|meta)/build\.mjs$|package\.json$|pnpm-lock\.yaml$|packages/(sf|meta)/dist/)' || exit 0
 
 if [ ! -d node_modules ]; then
   echo "githooks: node_modules is missing, running pnpm install --frozen-lockfile" >&2
@@ -19,4 +19,4 @@ pnpm build >&2 || {
   echo "githooks: pnpm build failed; fix it, or commit with --no-verify" >&2
   exit 1
 }
-git add packages/sf/dist
+git add packages/sf/dist packages/meta/dist

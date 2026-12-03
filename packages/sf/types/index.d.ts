@@ -32,6 +32,8 @@ export type DetailView =
       frontmatter: Record<string, string>
       body: string // markdown after the frontmatter, cut at 200 KB
       updated: number // file mtime, ms
+      canDone?: boolean // tasks: show DONE (open human task, dependencies done)
+      checkFailing?: string // tasks: output of a failing `check:`, '' = none
     }
   | { error: string }
 
@@ -91,6 +93,8 @@ export type TaskViewState = {
   error: string
   /** true once a read failed after one had worked: the item is gone */
   gone: boolean
+  /** the DONE button waits for a second press */
+  confirmDone: boolean
 }
 
 declare module 'claude-code' {

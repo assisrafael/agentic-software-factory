@@ -26,6 +26,7 @@ const { pass } = await import('../src/pass.ts');
 const { collectHumanChecks, doneHumanTask } = await import('../src/human.ts');
 const { listTasks, readTask } = await import('../src/lib.ts');
 const { compute, render } = await import('../src/metrics.ts');
+const { markDone, taskDetail } = await import('../src/view.ts');
 const { doneProject } = await import('../src/projects.ts');
 
 const cfg = () => {
@@ -182,4 +183,40 @@ test('a check does not run while its project is paused, and runs once it is acti
   collectHumanChecks(cfg(), () => {}, act);
   assert.equal(fs.existsSync(marker), true);
   assert.equal(status('P-0040-paused'), 'done');
+});
+
+test('sidebar DONE: view action and the data behind the button', () => {
+  const file = (n: string) => path.join(tasksDir, `${n}.md`);
+  write('P-0060-dep', 'status: todo');
+  write('P-0061-human', 'status: todo\nassignee: human\ndepends_on: [P-0060]\ncheck: exit 1');
+  write('P-0062-agent', 'status: todo');
+  write('P-0063-fin', 'status: done\nassignee: human');
+  fs.writeFileSync(
+    path.join(control, '.dispatcher/human-check-results.json'),
+    JSON.stringify({ 'P-0061-human': 'no token yet' }),
+  );
+  const d = (n: string) => taskDetail(n) as any;
+  // dependencies not done: no button, refused, file untouched
+  const before = fs.readFileSync(file('P-0061-human'), 'utf8');
+  assert.equal(d('P-0061-human').canDone, false);
+  assert.match(markDone('P-0061-human'), /not your turn/);
+  assert.equal(fs.readFileSync(file('P-0061-human'), 'utf8'), before);
+  // agent and finished tasks: no button, refused, untouched
+  for (const [n, re] of [
+    ['P-0062-agent', /not a human task/],
+    ['P-0063-fin', /already done/],
+  ] as const) {
+    const b = fs.readFileSync(file(n), 'utf8');
+    assert.equal(d(n).canDone, false);
+    assert.match(markDone(n), re);
+    assert.equal(fs.readFileSync(file(n), 'utf8'), b);
+  }
+  // dependencies done: button with the failing check's output
+  write('P-0060-dep', 'status: done');
+  assert.equal(d('P-0061-human').canDone, true);
+  assert.equal(d('P-0061-human').checkFailing, 'no token yet');
+  assert.match(markDone('P-0061-human'), /done/);
+  assert.equal(status('P-0061-human'), 'done');
+  assert.match(fs.readFileSync(file('P-0061-human'), 'utf8'), /done by the human/);
+  assert.equal(d('P-0061-human').canDone, false);
 });

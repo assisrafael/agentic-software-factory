@@ -81,9 +81,17 @@ const empty: DispatcherView = {
 // Change the tag when DispatcherView's fields change.
 const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-9' });
 
-const noItem: TaskViewState = { open: false, kind: 'task', name: '', detail: null, error: '', gone: false };
+const noItem: TaskViewState = {
+  open: false,
+  kind: 'task',
+  name: '',
+  detail: null,
+  error: '',
+  gone: false,
+  confirmDone: false,
+};
 // Change the tag when TaskViewState's fields change.
-const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-1' });
+const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-2' });
 
 const COLOR: Record<string, string> = {
   doing: 'cyan',
@@ -265,8 +273,8 @@ async function closeItem($: EngineInterface) {
 }
 
 // Run a view.mjs action (pause, resume, start, stop) and show what it answered.
-async function act($: EngineInterface, action: string, confirm: DispatcherView['confirm'] = '') {
-  const ran = await runView($, [action]);
+async function act($: EngineInterface, action: string, confirm: DispatcherView['confirm'] = '', arg?: string) {
+  const ran = await runView($, arg === undefined ? [action] : [action, arg]);
   let notice = ran.stderr.trim().slice(0, 120);
   try {
     notice = JSON.parse(ran.stdout).message;
@@ -327,6 +335,28 @@ export const register: Register = (on) => {
         )}
         {!t.gone && t.error !== '' && <Text color="red">{t.error}</Text>}
         {d === null && t.error === '' && <Text dimColor>Loading…</Text>}
+        {d?.kind === 'task' && d.canDone && (
+          <Box flexDirection="column">
+            {d.checkFailing ? <Text color="yellow">check failing: {d.checkFailing}</Text> : null}
+            {t.confirmDone ? (
+              <Button
+                key="done-confirm"
+                label={`Mark ${d.name} as done? Press to confirm`}
+                onPress={async () => {
+                  await update($, taskView, (s) => ({ ...s, confirmDone: false }));
+                  await act($, 'done', '', d.name);
+                  await loadItem($);
+                }}
+              />
+            ) : (
+              <Button
+                key="done"
+                label="DONE"
+                onPress={() => update($, taskView, (s) => ({ ...s, confirmDone: true }))}
+              />
+            )}
+          </Box>
+        )}
         <Text> </Text>
         {d !== null && <Markdown text={d.body} />}
       </Box>

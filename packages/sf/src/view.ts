@@ -4,6 +4,7 @@
 //   node src/view.ts json     the view as JSON
 //   node src/view.ts pause | resume | start | stop      -> { "message": "..." }
 //   node src/view.ts task <name | id prefix>             one task file, read-only -> DetailView or { "error" }
+//   node src/view.ts done <task>                        close a human task (the sidebar's DONE button) -> { "message" }
 //   node src/view.ts project <id | name>                 one project.md, the same shape
 //
 // Everything read from files is untrusted (agents write into them): control characters
@@ -38,7 +39,7 @@ import { overlapMode } from './overlap.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
 import { restartFailure } from './selfupdate.ts';
-import { isHuman, CHECK_RESULTS } from './human.ts';
+import { isHuman, CHECK_RESULTS, doneHumanTask } from './human.ts';
 
 const STOP = path.join(STATE, 'stop');
 const LOG = path.join(STATE, 'dispatcher.log');
@@ -408,6 +409,10 @@ type Detail =
       frontmatter: Record<string, string>;
       body: string;
       updated: number;
+      /** tasks only: the DONE button shows (an open human task whose dependencies are done) */
+      canDone?: boolean;
+      /** tasks only: the output line of a failing `check:`, '' when it passes or has none */
+      checkFailing?: string;
     }
   | { error: string };
 
@@ -458,7 +463,26 @@ export function taskDetail(query: unknown): Detail {
   if (!hits.length) return { error: `no task "${query}"` };
   if (hits.length > 1) return { error: `"${query}" is ambiguous: ${hits.map((t: Task) => t.name).join(', ')}` };
   const t = hits[0] as Task;
-  return detail('task', t.name, t.title, t.project ? t.project.id : '', t.file);
+  const d = detail('task', t.name, t.title, t.project ? t.project.id : '', t.file);
+  if ('error' in d) return d;
+  d.canDone = canMarkDone(t, tasks);
+  d.checkFailing = d.canDone ? failingCheck(t) : '';
+  return d;
+}
+
+// The person's turn: an open human task whose dependencies are all done (the NEEDS YOU condition).
+function canMarkDone(t: Task, tasks: Task[]): boolean {
+  return isHuman(t) && t.fm.status === 'todo' && depRefs(t).every((d) => resolveDep(tasks, d)?.fm.status === 'done');
+}
+
+function failingCheck(t: Task): string {
+  if (!t.fm.check) return '';
+  try {
+    const r = JSON.parse(readText(CHECK_RESULTS));
+    return t.name in r ? clean(r[t.name]) || 'failed' : '';
+  } catch {
+    return '';
+  }
 }
 
 // One project.md by id or folder name.
@@ -481,6 +505,20 @@ export function setPaused(paused: boolean): string {
     return `could not find dispatcher.paused in ${CONFIG_FILE}`;
   fs.writeFileSync(file, out);
   return paused ? 'paused: running agents finish, no new ones start' : 'resumed: new agents start on the next cycle';
+}
+
+// `done <task>`: the sidebar's DONE button. Same function as `dispatch task done`, plus the NEEDS YOU condition.
+export function markDone(ref: string | undefined): string {
+  const tasks = listTasks();
+  const t = tasks.find((x: Task) => x.name === ref);
+  if (!t) return `no task "${clean(ref ?? '')}"`;
+  try {
+    if (isHuman(t) && !['done', 'cancelled'].includes(String(t.fm.status)) && !canMarkDone(t, tasks))
+      return `${t.name} is not your turn yet: its dependencies are not done`;
+    return doneHumanTask(t.name);
+  } catch (e) {
+    return clean((e as Error).message);
+  }
 }
 
 export function requestStop(): string {
@@ -532,9 +570,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (cmd === 'json') console.log(JSON.stringify(buildView()));
   else if (cmd === 'task') console.log(JSON.stringify(taskDetail(process.argv[3])));
   else if (cmd === 'project') console.log(JSON.stringify(projectDetail(process.argv[3])));
+  else if (cmd === 'done') console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
-    console.error('usage: view [json|pause|resume|start|stop|task <name>|project <id or name>]');
+    console.error('usage: view [json|pause|resume|start|stop|task <name>|done <task>|project <id or name>]');
     process.exit(2);
   }
 }

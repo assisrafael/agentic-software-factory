@@ -2962,9 +2962,22 @@ function sendBackRed(t, cfg, ci, tip, say) {
   );
 }
 function pushUnseenTip(t, repo, branch, tip, v) {
-  if (!v.headRefOid || !gitOk(repo, "merge-base", "--is-ancestor", v.headRefOid, tip)) return;
-  if (pushTip(t, repo, branch)) return;
-  appendLog2(t.file, `pushed ${branch}: GitHub had ${v.headRefOid.slice(0, 7)}, the approved tip is ${tip.slice(0, 7)}`);
+  const head = v.headRefOid;
+  if (!head || head === tip) return v;
+  if (!gitOk(repo, "merge-base", "--is-ancestor", head, tip)) {
+    appendLogOnce2(
+      t.file,
+      `PR ${t.fm.pr} head ${head.slice(0, 7)} is not an ancestor of ${branch} (${tip.slice(0, 7)}); not pushed, needs a person`
+    );
+    return v;
+  }
+  if (pushTip(t, repo, branch)) return v;
+  appendLog2(t.file, `pushed ${branch}: GitHub had ${head.slice(0, 7)}, the tip is ${tip.slice(0, 7)}`);
+  try {
+    return readView(repo, String(t.fm.pr));
+  } catch {
+    return v;
+  }
 }
 function prSignals(cfg, say, act, budget) {
   const handled = /* @__PURE__ */ new Set();
@@ -2975,6 +2988,7 @@ function prSignals(cfg, say, act, budget) {
     if (!fs21.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     if (live2("reviewers", t.name) || live2("builders", t.name) || live2("resolvers", t.name)) continue;
     let v;
+    const tip = git(repo, "rev-parse", branch);
     try {
       v = readView(repo, pr);
     } catch (e) {
@@ -2984,7 +2998,7 @@ function prSignals(cfg, say, act, budget) {
       handled.add(t.name);
       continue;
     }
-    const tip = git(repo, "rev-parse", branch);
+    if (!act.dry && !cfg.dispatcher.paused) v = pushUnseenTip(t, repo, branch, tip, v);
     const approved = t.fm.review_verdict === "approved" && t.fm.reviewed_sha === tip;
     guardPr(t, cfg, repo, tip, v, act);
     if (approved) recordPrState(t.name, String(v.mergeable ?? ""), t.fm.reviewed_sha);
@@ -3016,8 +3030,6 @@ function prSignals(cfg, say, act, budget) {
     mark(ci.state);
     if (ci.state === "pending") {
       handled.add(t.name);
-      if (approved && v.headRefOid !== tip && !act.dry && !cfg.dispatcher.paused)
-        pushUnseenTip(t, repo, branch, tip, v);
       say(`${t.name}: CI on PR ${pr} is ${v.headRefOid === tip ? "pending" : "not for the current tip yet"}; waiting`);
       continue;
     }

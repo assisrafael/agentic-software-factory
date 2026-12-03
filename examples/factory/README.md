@@ -2,11 +2,11 @@
 
 A ready-to-run factory folder for the `sf` plugin (`packages/sf/`). It holds the factory's own improvement project (`software-factory`) and two finished proof-of-concept projects (`todo-app-poc`, `notes-app-poc`) plus one in progress (`notes-app-deploy`). Rules and task format: `packages/sf/README.md`.
 
-Nothing here depends on a machine: `repos:` and `repo:` values are GitHub URLs or names, resolved to `<workspace>/.repos/<name>`.
+The `repos:` values in the `project.md` files are GitHub URLs or names, resolved to `<workspace>/.repos/<name>`. The task files under `projects/*/tasks/` are dispatcher state: they still carry machine paths in `repo:`, `worktree:` and Log lines from the run that produced them, and are left as they are.
 
 ## Run it
 
-1. Install the plugin (`/plugin install sf --marketplace assisrafael/agentic-software-factory`) and run `pnpm install` in the repo root.
+1. Install the `sf` plugin (see `packages/sf/README.md`) and run `pnpm install` in the repo root.
 2. Clone the repos the projects build into `.repos/` (they are gitignored):
    ```
    git clone https://github.com/assisrafael/agentic-software-factory .repos/agentic-software-factory

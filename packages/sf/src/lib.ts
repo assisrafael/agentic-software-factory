@@ -12,6 +12,10 @@ import {
   findTask as coreFindTask,
   setFields as coreSetFields,
   appendLog as coreAppendLog,
+  appendLogOnce as coreAppendLogOnce,
+  configureTaskWriter,
+  updateTask as coreUpdateTask,
+  createTaskFile as coreCreateTaskFile,
   ts,
   resolveRepo,
   locate,
@@ -28,6 +32,7 @@ export interface Budget {
 export interface AgentRecord {
   pid: number;
   started: number;
+  pstart?: number; // process start time in clock ticks, to tell a recycled pid
   out?: string;
   log?: string;
   sha?: string;
@@ -35,7 +40,7 @@ export interface AgentRecord {
   [key: string]: unknown;
 }
 
-// The factory has three parts: this definition (rules, config, engine), a control folder
+// The factory has three parts: the plugin (rules, config template, engine), a factory folder
 // with the tasks and the dispatcher's runtime state, and the product repo the tasks
 // target. Where they are is decided in @software-factory/core (locate): CONTROL is $FACTORY_CONTROL, else the
 // current folder if it is a factory folder, else a sibling `factory-control/`, else the monorepo's `examples/factory/`, else ROOT.
@@ -47,6 +52,8 @@ export const TASKS_DIR = path.join(CONTROL, 'tasks'); // ad hoc tasks, too small
 export const PROJECTS_DIR = path.join(CONTROL, 'projects'); // projects/<name>/project.md + projects/<name>/tasks/
 export const CONFIG_FILE = path.join(CONTROL, 'config.yml'); // this factory's settings; config.example.yml in the definition is the template
 export const STATE = path.join(CONTROL, '.dispatcher');
+// Every task-file write takes this lock briefly, so the dispatcher and CLI commands never interleave.
+configureTaskWriter({ lockFile: path.join(STATE, 'writer.lock') });
 export const BUILDERS = path.join(STATE, 'builders');
 export const LOGS = path.join(STATE, 'logs');
 export const LOCK = path.join(STATE, 'lock');
@@ -152,6 +159,9 @@ export function setFields(file: string, fields: Record<string, Scalar | undefine
 }
 
 export const appendLog = coreAppendLog;
+export const appendLogOnce = coreAppendLogOnce;
+export const updateTask = coreUpdateTask;
+export const createTaskFile = coreCreateTaskFile;
 
 // ---------------------------------------------------------------- git
 
@@ -276,6 +286,28 @@ export function syncBaseFromRemote(repo: string, cfg: Config): string | null {
   }
 }
 
+// The commit a new task branch starts from: `origin/<base>` when the remote exists and is strictly ahead of the
+// local base (the local sync may have failed on a dirty checkout), else the local base. Fetches first; a fetch
+// failure is returned as `warn` (the caller logs it once) and the local base is used.
+export function startPoint(repo: string, cfg: Config, base: string): { ref: string; warn?: string } {
+  if (!gitOk(repo, 'remote', 'get-url', 'origin')) return { ref: base };
+  let warn: string | undefined;
+  try {
+    git(repo, 'fetch', 'origin', base);
+  } catch (e) {
+    warn = `could not fetch origin/${base} (${String(errMessage(e)).split('\n')[0]}); started from local ${base}`;
+  }
+  const remote = `refs/remotes/origin/${base}`;
+  if (
+    !warn &&
+    gitOk(repo, 'rev-parse', '--verify', remote) &&
+    git(repo, 'rev-parse', remote) !== git(repo, 'rev-parse', base) &&
+    gitOk(repo, 'merge-base', '--is-ancestor', base, remote)
+  )
+    return { ref: remote };
+  return { ref: base, ...(warn ? { warn } : {}) };
+}
+
 export function baseBranch(repo: string, cfg: Config): string {
   if (cfg.git.base_branch) return cfg.git.base_branch;
   try {
@@ -323,17 +355,38 @@ export function finish(t: Task, cfg: Config, why: string): void {
 
 // ---------------------------------------------------------------- claude processes
 
+// Start time of a process in clock ticks (field 22 of /proc/<pid>/stat), or null where
+// /proc is unavailable. The comm field may contain spaces and parentheses, so fields are
+// counted from the last ")".
+export const procStart = (pid: number, procRoot = '/proc'): number | null => {
+  try {
+    const stat = fs.readFileSync(`${procRoot}/${pid}/stat`, 'utf8');
+    const n = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+};
+
 // A finished child whose parent is gone becomes a zombie when PID 1 does not reap
 // it (as in claude-box), and kill(pid, 0) still succeeds for a zombie. Check /proc.
-export const isAlive = (pid: number): boolean => {
+// A recycled pid (after a restart or reboot) is another process: when the record carries
+// the start time (`pstart`), a different start time means the agent is gone.
+export const isAlive = (who: number | { pid: number; pstart?: unknown }, procRoot = '/proc'): boolean => {
+  const pid = typeof who === 'number' ? who : who.pid;
   try {
     process.kill(pid, 0);
   } catch {
     return false;
   }
   try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-    return stat[stat.lastIndexOf(')') + 2] !== 'Z';
+    const stat = fs.readFileSync(`${procRoot}/${pid}/stat`, 'utf8');
+    if (stat[stat.lastIndexOf(')') + 2] === 'Z') return false;
+    if (typeof who !== 'number' && typeof who.pstart === 'number') {
+      const now = procStart(pid, procRoot);
+      if (now !== null && now !== who.pstart) return false;
+    }
+    return true;
   } catch {
     return true;
   }
@@ -369,7 +422,7 @@ export const liveAgentCounts = (): Record<string, number> =>
       k,
       listRecords(k).filter((name) => {
         const r = readRecord(k, name);
-        return r && isAlive(r.pid);
+        return r && isAlive(r);
       }).length,
     ]),
   );
@@ -396,6 +449,6 @@ export const agentsReady = (): boolean =>
   AGENT_KINDS.some((k) =>
     listRecords(k).some((n) => {
       const r = readRecord(k, n);
-      return r && !isAlive(r.pid);
+      return r && !isAlive(r);
     }),
   );

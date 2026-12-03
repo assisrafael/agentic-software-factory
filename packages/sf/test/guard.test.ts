@@ -130,7 +130,7 @@ test('a failed gh call is logged in the task and does not block it', () => {
   assert.match(fs.readFileSync(file, 'utf8'), /do-not-merge guard: could not convert to draft: gh broke/);
   assert.equal(
     fs.readFileSync(file, 'utf8').split('do-not-merge guard:').length - 1,
-    2,
-    'each error logged once over two passes',
+    1,
+    'the errors of a pass are one line, logged once over two passes',
   );
 });

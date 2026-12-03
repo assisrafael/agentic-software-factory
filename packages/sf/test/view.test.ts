@@ -121,7 +121,7 @@ test('a ready human task is yours: stage, attention line first, check result; wa
   assert.equal(v.rows[0]?.name, 'DEMO-0010-pages');
   assert.equal(
     v.attention[0],
-    'DEMO-0010 needs you: Enable GitHub Pages · /sf:task:done DEMO-0010 · check failing: no pages yet',
+    'DEMO-0010 needs you: Enable GitHub Pages · /sf:task:done DEMO-0010 · check: test -f pages.txt · check failing: no pages yet',
   );
   assert.equal(v.attention.filter((a) => a.includes('needs you')).length, 1);
   write('projects/demo/tasks/DEMO-0010-pages.md', '---\nstatus: done\nassignee: human\n---\n\n# Enable GitHub Pages\n');

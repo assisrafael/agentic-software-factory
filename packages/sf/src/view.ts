@@ -36,6 +36,8 @@ import type { Task, Project } from './lib.ts';
 import type { Config, Priority } from '@software-factory/core';
 import { overlapMode } from './overlap.ts';
 import { activeHold, hhmm } from './agents/run.ts';
+import { readPassError, passErrorLine } from './passerror.ts';
+import { restartFailure } from './selfupdate.ts';
 import { isHuman, CHECK_RESULTS } from './human.ts';
 
 const STOP = path.join(STATE, 'stop');
@@ -122,7 +124,7 @@ function metricsByTask() {
 // How long the project's planner has been running, e.g. '3m', or '' when none is.
 function planningFor(name: string, now: number): string {
   const r = readRecord('planners', name);
-  return r && r.started && isAlive(r.pid) ? age(Math.floor((now - r.started) / 1000)) : '';
+  return r && r.started && isAlive(r) ? age(Math.floor((now - r.started) / 1000)) : '';
 }
 
 // The state of a task as one line (without the token stats, which the renderer adds when wide).
@@ -240,7 +242,7 @@ export function buildView(now = Date.now()) {
         const seen = prStates[t.name];
         if (seen && seen.state === 'CONFLICTING' && seen.sha === t.fm.reviewed_sha && now - seen.at < 600000) {
           const rec = readRecord('resolvers', t.name);
-          conflict = rec && isAlive(rec.pid) ? 'resolving' : 'conflicts';
+          conflict = rec && isAlive(rec) ? 'resolving' : 'conflicts';
           info = conflict === 'resolving' ? '⚠ conflicts · resolver running' : '⚠ conflicts with the base';
         }
       }
@@ -251,7 +253,7 @@ export function buildView(now = Date.now()) {
         const failing = t.fm.check && t.name in checkResults ? checkResults[t.name] : undefined;
         humanLines.push(
           clean(
-            `${id} needs you: ${t.title || t.name} · /sf:task:done ${id}${failing != null ? ` · check failing${failing ? `: ${failing}` : ''}` : ''}`,
+            `${id} needs you: ${t.title || t.name} · /sf:task:done ${id}${t.fm.check ? ` · check: ${String(t.fm.check)}` : ''}${failing != null ? ` · check failing${failing ? `: ${failing}` : ''}` : ''}`,
           ),
         );
         info = t.project && t.project.status === 'paused' ? 'project paused' : 'your turn';
@@ -309,6 +311,10 @@ export function buildView(now = Date.now()) {
   ).length;
   const hold = activeHold(cfg);
   if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
+  const passError = readPassError();
+  if (passError) attention.unshift(passErrorLine(passError));
+  const restartFailed = restartFailure(path.join(STATE, 'restart.json'), LOG, running, now);
+  if (restartFailed) attention.unshift(clean(restartFailed.join(' | ')));
   if (paused) attention.push('dispatcher is paused (dispatcher.paused in config.yml)');
   else if (!running && active > 0) attention.push('dispatcher is not running, work is waiting');
 

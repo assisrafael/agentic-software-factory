@@ -18,6 +18,8 @@ import {
   findTask,
   setFields,
   appendLog,
+  updateTask,
+  createTaskFile,
   git,
   gitOk,
   ts,
@@ -59,7 +61,7 @@ function stopAgents(t: Task, outcome: string): string[] {
   for (const kind of AGENT_KINDS) {
     const rec = readRecord(kind, t.name);
     if (!rec) continue;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       try {
         process.kill(-rec.pid, 'SIGTERM');
       } catch {
@@ -87,7 +89,7 @@ function stopAgents(t: Task, outcome: string): string[] {
 const liveAgentsOf = (t: Task): string[] =>
   AGENT_KINDS.filter((k) => {
     const r = readRecord(k, t.name);
-    return r && isAlive(r.pid);
+    return r && isAlive(r);
   }).map((k) => k.replace(/s$/, ''));
 
 export function cancelTask(ref: string | undefined): string {
@@ -131,10 +133,7 @@ export function cancelTask(ref: string | undefined): string {
 }
 
 function setProjectStatus(p: Project, status: string): void {
-  setFields(p.file, { status });
-  let text = fs.readFileSync(p.file, 'utf8').replace(/\s*$/, '\n');
-  if (!text.includes('\n## History')) text += '\n## History\n';
-  fs.writeFileSync(p.file, `${text}- ${ts()} status: ${status}\n`);
+  updateTask(p.file, [{ set: { status } }, { history: `status: ${status}` }]);
 }
 
 export function pauseProject(ref: string | undefined): string {
@@ -203,8 +202,7 @@ export function approveProject(ref: string | undefined): string {
   }
   if (String(p.fm.change) === 'draft') {
     const cloned = cloneProjectRepos(p);
-    setFields(p.file, { change: 'planning' });
-    fs.writeFileSync(p.file, `${fs.readFileSync(p.file, 'utf8').replace(/\s*$/, '\n')}- ${ts()} change approved\n`);
+    updateTask(p.file, [{ set: { change: 'planning' } }, { history: 'change approved' }]);
     return `${cloned}${p.name}: change approved; the planner will add tasks and the project is paused afterwards (project resume ${p.id}).`;
   }
   throw new Error(
@@ -230,7 +228,7 @@ export function newProject(
     throw new Error('a project with that name or id exists already');
   const dir = path.join(PROJECTS_DIR, name as string);
   fs.mkdirSync(path.join(dir, 'tasks'), { recursive: true });
-  fs.writeFileSync(
+  createTaskFile(
     path.join(dir, 'project.md'),
     `---\nid: ${id}\nstatus: ${draft ? 'draft' : 'active'}\npriority: ${priority}\n---\n\n# ${name}\n\n## Goal\nWhat should be true when this project is done.\n`,
   );

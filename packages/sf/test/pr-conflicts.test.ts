@@ -25,6 +25,7 @@ fs.writeFileSync(
   `#!/bin/sh
 echo "$@" >> ${ghLog}
 if [ "$1 $2" = "pr view" ]; then
+  [ -n "$FAKE_HEAD_REMOTE" ] && FAKE_HEAD=$(git -C "$FAKE_HEAD_REMOTE" rev-parse "$FAKE_HEAD_BRANCH" 2>/dev/null || echo "$FAKE_HEAD")
   [ "$FAKE_MERGEABLE" = fail ] && { echo boom >&2; exit 1; }
   echo "{\\"mergeable\\":\\"$FAKE_MERGEABLE\\",\\"mergeStateStatus\\":\\"$FAKE_MSS\\",\\"headRefOid\\":\\"$FAKE_HEAD\\",\\"reviews\\":[],\\"comments\\":[],\\"statusCheckRollup\\":\${FAKE_ROLLUP:-[]}}"
 fi
@@ -269,6 +270,10 @@ test('green CI and an approved tip merge', () => {
   rollup(check('SUCCESS'));
   sh(w.repo, 'merge', '-q', 'origin/main');
   run(cfg({ mode: 'auto' }));
+  // the base was behind: the synced tip is pushed and the merge waits for CI on it
+  assert.ok(!ghCalls().includes('pr merge'));
+  process.env.FAKE_HEAD = sh(w.repo, 'rev-parse', w.branch);
+  run(cfg({ mode: 'auto' }));
   assert.equal(task(w.name).fm.ci_state, 'green');
   assert.match(ghCalls(), /pr merge/);
 });
@@ -281,6 +286,8 @@ test('an approved PR lands while the main checkout is dirty and on another branc
   sh(w.repo, 'merge', '-q', 'origin/main');
   sh(w.repo, 'checkout', '-q', '-b', 'other');
   fs.writeFileSync(path.join(w.repo, 'g.txt'), 'dirty\n');
+  run(cfg({ mode: 'auto' }));
+  process.env.FAKE_HEAD = sh(w.repo, 'rev-parse', w.branch);
   const said = run(cfg({ mode: 'auto' }));
   assert.match(ghCalls(), /pr merge/);
   assert.equal(task(w.name).fm.status, 'done');
@@ -341,4 +348,147 @@ test('the CI round limit blocks the task', () => {
   const t = task(w.name);
   assert.equal(t.fm.status, 'blocked');
   assert.match(fs.readFileSync(w.file, 'utf8'), /ci\.max_rounds = 3/);
+});
+
+// RVW-0019: a synced tip must reach GitHub before it is re-reviewed
+const green = () => rollup(check('SUCCESS'));
+const tipOnOrigin = (w: { repo: string; branch: string }) => sh(w.repo, 'rev-parse', `origin/${w.branch}`);
+
+test('overlap sync: the new tip is pushed, re-reviewed, then merges once CI on that tip is green', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  // task and base both change f.txt (different lines, so the merge is clean but the file overlaps)
+  const w = world({ conflict: false });
+  fs.writeFileSync(path.join(w.wt, 'f.txt'), 'one\ntask\n');
+  sh(w.wt, 'commit', '-qam', 'task edits f');
+  sh(w.wt, 'push', '-q', 'origin', w.branch);
+  const oldTip = sh(w.repo, 'rev-parse', w.branch);
+  fs.writeFileSync(path.join(w.repo, 'f.txt'), 'base\none\n');
+  sh(w.repo, 'commit', '-qam', 'base edits f');
+  sh(w.repo, 'push', '-q', 'origin', 'main');
+  process.env.FAKE_HEAD = oldTip;
+  fs.writeFileSync(w.file, fs.readFileSync(w.file, 'utf8').replace(/reviewed_sha: \w+/, `reviewed_sha: ${oldTip}`));
+  green();
+  run(cfg({ mode: 'auto' }));
+  const synced = sh(w.repo, 'rev-parse', w.branch);
+  assert.notEqual(synced, oldTip);
+  assert.equal(tipOnOrigin(w), synced, 'the synced tip is on the remote');
+  assert.equal(task(w.name).fm.reviewed_sha, oldTip, 'needs a new review');
+  // the reviewer approves the new tip; GitHub now reports it as the head
+  fs.writeFileSync(w.file, fs.readFileSync(w.file, 'utf8').replace(/reviewed_sha: \w+/, `reviewed_sha: ${synced}`));
+  process.env.FAKE_HEAD = synced;
+  run(cfg({ mode: 'auto' }));
+  assert.equal(task(w.name).fm.status, 'done');
+  assert.match(ghCalls(), /pr merge/);
+});
+
+test('a stuck task (local tip ahead of the PR head, approved) is pushed by the pass', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  sh(w.repo, 'merge', '-q', 'origin/main'); // base is merged in already
+  sh(w.wt, 'merge', '-q', '--no-edit', 'main');
+  sh(w.wt, 'push', '-q', 'origin', w.branch); // remote has w.tip's descendant? start from the old tip instead
+  sh(w.repo, 'push', '-q', '-f', 'origin', `${w.tip}:refs/heads/${w.branch}`);
+  const tip = sh(w.repo, 'rev-parse', w.branch);
+  fs.writeFileSync(w.file, fs.readFileSync(w.file, 'utf8').replace(/reviewed_sha: \w+/, `reviewed_sha: ${tip}`));
+  process.env.FAKE_HEAD = w.tip; // GitHub still has the old tip
+  rollup(check(null, 'IN_PROGRESS'));
+  const said = run(cfg({ mode: 'auto' }));
+  assert.equal(tipOnOrigin(w), tip);
+  assert.ok(said.some((m) => m.includes('not for the current tip yet')));
+  assert.ok(!ghCalls().includes('pr merge'));
+  assert.match(fs.readFileSync(w.file, 'utf8'), /pushed task\/.*: GitHub had/);
+});
+
+test('a failing push is logged once and is not a merge attempt', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  green();
+  sh(w.repo, 'remote', 'set-url', 'origin', path.join(root, 'nowhere'));
+  for (let i = 0; i < 3; i++) run(cfg({ mode: 'auto' }));
+  const text = fs.readFileSync(w.file, 'utf8');
+  // once before and once after the clean-merge line of the first pass; later passes add nothing
+  assert.equal(text.match(/could not push/g)?.length, 2, text);
+  assert.equal(task(w.name).fm.status, 'review');
+  assert.ok(!task(w.name).fm.merge_attempts);
+  assert.ok(!ghCalls().includes('pr merge'));
+});
+
+// RVW-0020: any local tip GitHub lacks is pushed before the pass waits for CI, approved or not
+const unseen = (verdict: string) => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false, verdict });
+  sh(w.repo, 'push', '-q', 'origin', `${w.tip}:refs/heads/${w.branch}`); // GitHub has the old tip
+  fs.writeFileSync(path.join(w.wt, 'more.txt'), 'x\n');
+  sh(w.wt, 'add', '.');
+  sh(w.wt, 'commit', '-qm', 'local only');
+  const tip = sh(w.repo, 'rev-parse', w.branch);
+  process.env.FAKE_HEAD = w.tip;
+  process.env.FAKE_HEAD_REMOTE = path.join(root, `origin${seq}`);
+  process.env.FAKE_HEAD_BRANCH = w.branch;
+  return { ...w, tip };
+};
+const done = () => {
+  delete process.env.FAKE_HEAD_REMOTE;
+  delete process.env.FAKE_HEAD_BRANCH;
+};
+
+test('an unapproved local tip ahead of the PR head is pushed, CI read for the new head, reviewer started', () => {
+  const w = unseen('');
+  green();
+  const c = cfg({ mode: 'auto' });
+  c.reviewer.enabled = true;
+  run(c);
+  done();
+  assert.equal(tipOnOrigin(w), w.tip);
+  assert.equal(task(w.name).fm.ci_state, 'green');
+  assert.match(fs.readFileSync(w.file, 'utf8'), /pushed task\/.*: GitHub had/);
+});
+
+test('SFM-0006 case: empty verdict, tip ahead: exactly one push and one Log line', () => {
+  const w = unseen('');
+  rollup(check(null, 'IN_PROGRESS'));
+  run(cfg({ mode: 'auto' }));
+  run(cfg({ mode: 'auto' }));
+  done();
+  assert.equal(tipOnOrigin(w), w.tip);
+  assert.equal(fs.readFileSync(w.file, 'utf8').match(/pushed task\//g)?.length, 1);
+});
+
+test('a diverged branch (PR head not an ancestor) is not pushed and is logged once', () => {
+  const w = unseen('');
+  // GitHub's head is a commit the local tip does not contain
+  const other = path.join(root, `other${seq}`);
+  execFileSync('git', ['clone', '-q', '-b', 'main', path.join(root, `origin${seq}`), other]);
+  sh(other, 'config', 'user.email', 'a@b.c');
+  sh(other, 'config', 'user.name', 'a');
+  fs.writeFileSync(path.join(other, 'z.txt'), 'z\n');
+  sh(other, 'add', '.');
+  sh(other, 'commit', '-qm', 'rewritten');
+  sh(other, 'push', '-q', '-f', 'origin', `HEAD:refs/heads/${w.branch}`);
+  const head = sh(other, 'rev-parse', 'HEAD');
+  sh(w.repo, 'fetch', '-q', 'origin');
+  for (let i = 0; i < 3; i++) run(cfg({ mode: 'auto' }));
+  done();
+  assert.equal(tipOnOrigin(w), head, 'nothing pushed');
+  assert.equal(fs.readFileSync(w.file, 'utf8').match(/is not an ancestor/g)?.length, 1);
+});
+
+test('a failing push logs one line, is not a merge attempt and is retried next pass', () => {
+  const w = unseen('');
+  green();
+  const real = sh(w.repo, 'remote', 'get-url', 'origin');
+  sh(w.repo, 'remote', 'set-url', 'origin', path.join(root, 'nowhere'));
+  for (let i = 0; i < 3; i++) run(cfg({ mode: 'auto' }));
+  const text = fs.readFileSync(w.file, 'utf8');
+  assert.equal(text.match(/could not push/g)?.length, 1, text);
+  assert.ok(!task(w.name).fm.merge_attempts);
+  assert.ok(!ghCalls().includes('pr merge'));
+  sh(w.repo, 'remote', 'set-url', 'origin', real);
+  run(cfg({ mode: 'auto' }));
+  done();
+  assert.equal(tipOnOrigin(w), w.tip, 'retried');
 });

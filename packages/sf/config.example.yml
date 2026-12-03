@@ -8,6 +8,8 @@ dispatcher:
   stale_doing_hours: 2          # `doing` with no update and no live builder goes back to `todo`
   paused: false                 # true = dispatcher keeps running but starts no new agents
   command_timeout_seconds: 120  # every git and gh call the engine makes is killed after this many seconds (a timeout is an ordinary failure of that call); push, PR merge and CI-log calls get 3x as much
+  max_pass_failures: 10         # consecutive scheduling passes that may throw before the dispatcher stops (non-zero exit); until then the error shows under NEEDS YOU, and one good pass clears it
+  exit_when_idle: false         # false = the dispatcher keeps running with no open task (an idle pass costs no tokens and makes no git or gh calls) so a task added later starts at once; true = exit when nothing is left to do (one-shot runs: smoke tests, CI)
 
 git:
   branch_prefix: task/          # branch name = <prefix><task-filename>

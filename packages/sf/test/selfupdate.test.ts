@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createUpdater, readSnapshot, sourcesNewer, type Deps } from '../src/selfupdate.ts';
+import {
+  createUpdater,
+  readSnapshot,
+  sourcesNewer,
+  writeRestartMark,
+  confirmRestart,
+  restartFailure,
+  type Deps,
+} from '../src/selfupdate.ts';
 
 const mk = (over: Partial<Deps> & { snap: { version: string; hash: string } }) => {
   const calls = { restart: 0, build: 0, logs: [] as string[] };
@@ -16,6 +24,8 @@ const mk = (over: Partial<Deps> & { snap: { version: string; hash: string } }) =
     build: () => void calls.build++,
     liveAgents: () => 0,
     restart: () => void calls.restart++,
+    restartPending: () => false,
+    markRestart: () => {},
     log: (s) => void calls.logs.push(s),
     ...rest,
   };
@@ -131,4 +141,55 @@ test('readSnapshot reads the version and hashes dist; sourcesNewer compares mtim
   fs.utimesSync(path.join(root, 'src', 'x.ts'), old, old);
   fs.utimesSync(path.join(root, 'dist', 'x.mjs'), new Date(), new Date());
   assert.equal(sourcesNewer(root), false);
+});
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sf-restart-'));
+const snaps = { from: { version: '1', hash: 'a' }, to: { version: '2', hash: 'b' } };
+
+test('a restart marks restart.json first; confirming removes it', () => {
+  const dir = tmp();
+  const file = path.join(dir, 'restart.json');
+  const snap = { version: '1', hash: 'a' };
+  const { deps, calls } = mk({
+    snap,
+    restart: () => {
+      assert.ok(fs.existsSync(file), 'marked before the re-exec');
+      calls.restart++;
+    },
+    markRestart: (i) => writeRestartMark(file, i),
+  });
+  const u = createUpdater(deps);
+  snap.version = '2';
+  u.step();
+  assert.equal(calls.restart, 1);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).to.version, '2');
+  confirmRestart(file);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(restartFailure(file, path.join(dir, 'x.log'), false), null);
+});
+
+test('a failed restart is reported with the log tail, only once stale and with no live dispatcher', () => {
+  const dir = tmp();
+  const file = path.join(dir, 'restart.json');
+  const logFile = path.join(dir, 'dispatcher.log');
+  fs.writeFileSync(logFile, Array.from({ length: 8 }, (_, i) => `line ${i + 1}`).join('\n') + '\n');
+  const t0 = new Date('2026-12-03T10:00:00Z');
+  writeRestartMark(file, snaps, t0);
+  const at = (min: number) => t0.getTime() + min * 60e3;
+  assert.equal(restartFailure(file, logFile, false, at(1)), null, 'too fresh');
+  assert.equal(restartFailure(file, logFile, true, at(5)), null, 'a live dispatcher holds the lock');
+  const r = restartFailure(file, logFile, false, at(3))!;
+  assert.match(r[0]!, /restart failed \(1 -> 2\)/);
+  assert.deepEqual(r.slice(1), ['line 4', 'line 5', 'line 6', 'line 7', 'line 8']);
+});
+
+test('no second restart while the last one is unconfirmed', () => {
+  const snap = { version: '1', hash: 'a' };
+  const { deps, calls } = mk({ snap, restartPending: () => true });
+  const u = createUpdater(deps);
+  snap.version = '2';
+  assert.equal(u.step().hold, false);
+  u.step();
+  assert.equal(calls.restart, 0);
+  assert.equal(calls.logs.filter((l) => /not confirmed/.test(l)).length, 1);
 });

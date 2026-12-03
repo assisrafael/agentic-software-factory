@@ -35,6 +35,7 @@ import {
   liveAgents,
 } from './lib.ts';
 import { pass } from './pass.ts';
+import { guardedPass, readPassError, passErrorLine } from './passerror.ts';
 import { isPlanning } from './agents/planner.ts';
 import { sleepUntil } from './wake.ts';
 import { readBuilder } from './agents/builder.ts';
@@ -44,7 +45,7 @@ import { doneHumanTask } from './human.ts';
 import { overlapMode } from './overlap.ts';
 import { initFactory } from './init.ts';
 import { cloneRepo } from '@software-factory/core';
-import { createUpdater, realDeps } from './selfupdate.ts';
+import { createUpdater, realDeps, confirmRestart, restartFailure } from './selfupdate.ts';
 
 // ---------------------------------------------------------------- lock + commands
 
@@ -53,6 +54,7 @@ import { createUpdater, realDeps } from './selfupdate.ts';
 // pid decides, from anywhere else a fresh heartbeat does.
 const STOP = path.join(STATE, 'stop');
 const BEAT_FRESH_S = 90;
+const RESTART_FILE = path.join(STATE, 'restart.json');
 interface LockInfo {
   pid: number;
   started: number;
@@ -132,19 +134,25 @@ const cfgStamp = () => {
 const stillOpen = () =>
   listProjects().some(isPlanning) || listTasks().some((t) => ['todo', 'doing', 'review'].includes(String(t.fm.status)));
 
+import { exitWhenIdle } from './idle.ts';
+
 async function main(): Promise<void> {
   const cmd = process.argv[2] || 'run';
   if (cmd === 'status') {
     const h = lockHolder();
     console.log(h ? `dispatcher running (pid ${h.pid})` : 'dispatcher not running');
     const cfg = loadConfig();
+    const pe = readPassError();
+    if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
+    const rf = restartFailure(RESTART_FILE, path.join(STATE, 'dispatcher.log'), h !== null);
+    if (rf) console.log(`ERROR: ${rf.join('\n  ')}`);
     for (const t of listTasks()) {
       const w = readBuilder(t.name);
       const r = readRecord('reviewers', t.name);
-      let note = w ? (isAlive(w.pid) ? `  [building, pid ${w.pid}]` : '  [builder ended]') : '';
+      let note = w ? (isAlive(w) ? `  [building, pid ${w.pid}]` : '  [builder ended]') : '';
       if (t.fm.status === 'review')
         note =
-          r && isAlive(r.pid)
+          r && isAlive(r)
             ? `  [reviewing, pid ${r.pid}]`
             : t.fm.review_verdict
               ? `  [review: ${t.fm.review_verdict}]`
@@ -284,6 +292,7 @@ async function main(): Promise<void> {
           liveAgents,
           releaseLock: () => fs.rmSync(LOCK, { force: true }),
           logFile: path.join(STATE, 'dispatcher.log'),
+          restartFile: RESTART_FILE,
           log,
         }),
       );
@@ -291,26 +300,26 @@ async function main(): Promise<void> {
       log(`self-update disabled: ${errMessage(e)}`);
     }
   }
+  let failures = 0;
   for (;;) {
     beat();
     let cfg = loadConfig();
     // a new plugin version or dist/: drain (no new agents), then restart onto the new code
     if (updater && updater.step().hold) cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
-    let r: string[] = [];
-    try {
-      r = pass(cfg, false);
-    } catch (e) {
-      log(`pass failed: ${(e instanceof Error && e.stack) || errMessage(e)}`);
-    }
-    for (const l of r) log(l);
+    const o = guardedPass(() => pass(cfg, false), failures, cfg.dispatcher.max_pass_failures, log);
+    failures = o.failures;
+    // also runs for `once` and a dispatcher that did not just restart: removing a missing marker is harmless
+    if (o.failures === 0) confirmRestart(RESTART_FILE); // the new code got through a pass
+    for (const l of o.lines) log(l);
+    if (o.stop) process.exit(1);
     if (cmd === 'once') break;
     if (fs.existsSync(STOP)) {
       fs.rmSync(STOP, { force: true });
       log('stop requested; exiting');
       break;
     }
-    if (!stillOpen()) {
-      log('no todo, doing or review tasks left; exiting');
+    if (exitWhenIdle(cfg, stillOpen)) {
+      log('no todo, doing or review tasks left and dispatcher.exit_when_idle is set; exiting');
       break;
     }
     const stamp = cfgStamp(); // a config change (pause, resume, limits) is applied right away
@@ -327,4 +336,7 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+main().catch((e) => {
+  console.error(`dispatcher failed: ${(e instanceof Error && e.stack) || errMessage(e)}`);
+  process.exit(1);
+});

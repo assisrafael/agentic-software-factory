@@ -128,7 +128,7 @@ export function collectResolvers(cfg: Config, say: Say, act: Act): void {
       continue;
     }
     let timedOut = false;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       if (Date.now() - rec.started <= cfg.resolver.max_minutes * 60e3) continue;
       timedOut = true;
       act(() => {

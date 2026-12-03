@@ -1,0 +1,578 @@
+// packages/meta/src/commands/quality.ts
+import path2 from "node:path";
+import { fileURLToPath } from "node:url";
+
+// packages/core/src/locations/index.ts
+import fs from "node:fs";
+import path from "node:path";
+var isFactoryFolder = (d) => fs.existsSync(path.join(d, "config.yml")) && fs.existsSync(path.join(d, "projects"));
+function locatePluginRoot(o) {
+  const env = o.env ?? process.env;
+  return env.CLAUDE_PLUGIN_ROOT ? path.resolve(env.CLAUDE_PLUGIN_ROOT) : path.resolve(o.bundleDir, "..");
+}
+function locateFactory(o) {
+  const env = o.env ?? process.env;
+  const cwd = o.cwd ?? process.cwd();
+  const root = locatePluginRoot(o);
+  if (env.FACTORY_CONTROL) return path.resolve(env.FACTORY_CONTROL);
+  if (isFactoryFolder(cwd)) return cwd;
+  const sibling = path.join(root, "..", "factory-control");
+  if (fs.existsSync(sibling)) return path.resolve(sibling);
+  const sample = path.join(root, "..", "..", "examples", "factory");
+  if (fs.existsSync(sample)) return path.resolve(sample);
+  return root;
+}
+
+// packages/meta/src/report/args.ts
+var ArgError = class extends Error {
+};
+var common = [
+  { name: "json", description: "print the report as JSON", type: "boolean" },
+  { name: "help", description: "show this help", type: "boolean" },
+  {
+    name: "factory",
+    description: "factory folder (default: $FACTORY_CONTROL, else the resolved factory folder)",
+    type: "string"
+  }
+];
+function parseArgs(argv, specs2, o) {
+  const all = [...common, ...specs2];
+  const flags = {};
+  for (const s of specs2) if (s.default !== void 0) flags[s.name] = s.default;
+  const positionals = [];
+  let json = false;
+  let help = false;
+  let factory;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) {
+      positionals.push(arg);
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+    const spec = all.find((s) => s.name === name);
+    if (!spec) throw new ArgError(`unknown flag: --${name}`);
+    let value = eq === -1 ? void 0 : arg.slice(eq + 1);
+    if (spec.type === "boolean") {
+      if (value !== void 0) throw new ArgError(`--${name} takes no value`);
+    } else if (value === void 0) {
+      value = argv[++i];
+      if (value === void 0) throw new ArgError(`--${name} needs a value`);
+    }
+    let parsed = true;
+    if (spec.type === "string") parsed = value;
+    if (spec.type === "number") {
+      parsed = Number(value);
+      if (value.trim() === "" || !Number.isFinite(parsed))
+        throw new ArgError(`--${name} needs a number, got "${value}"`);
+    }
+    if (name === "json") json = true;
+    else if (name === "help") help = true;
+    else if (name === "factory") factory = parsed;
+    else flags[name] = parsed;
+  }
+  return {
+    json,
+    help,
+    factory: factory ? factory : locateFactory({ bundleDir: o.bundleDir, env: o.env, cwd: o.cwd }),
+    flags,
+    positionals
+  };
+}
+function helpText(command, summary, specs2) {
+  const rows = [...common, ...specs2].map((s) => {
+    const arg = s.type === "boolean" ? "" : s.type === "number" ? " <n>" : " <value>";
+    const def = s.default === void 0 ? "" : ` (default: ${s.default})`;
+    return [`  --${s.name}${arg}`, `${s.description}${def}`];
+  });
+  const width = Math.max(...rows.map(([a]) => a.length));
+  return [
+    `Usage: ${command} [flags]`,
+    "",
+    summary,
+    "",
+    "Flags:",
+    ...rows.map(([a, d]) => `${a.padEnd(width)}  ${d}`),
+    ""
+  ].join("\n");
+}
+
+// packages/meta/src/report/types.ts
+function unavailable(name, reason, unit) {
+  return unit === void 0 ? { name, value: null, unavailable: reason } : { name, value: null, unit, unavailable: reason };
+}
+function isUnavailable(m) {
+  return m.value === null;
+}
+function reasonOf(m) {
+  return m.unavailable ?? "no reason given";
+}
+function unavailableMetrics(r) {
+  const out = [];
+  for (const s of r.sections)
+    for (const m of s.metrics ?? []) if (isUnavailable(m)) out.push({ section: s.title, metric: m });
+  return out;
+}
+
+// packages/meta/src/report/json.ts
+function toJsonValue(r) {
+  return {
+    title: r.title,
+    notes: r.notes ?? [],
+    sections: r.sections.map((s) => ({
+      title: s.title,
+      metrics: (s.metrics ?? []).map((m) => ({
+        name: m.name,
+        value: m.value,
+        unit: m.unit ?? null,
+        unavailable: isUnavailable(m) ? reasonOf(m) : null
+      })),
+      tables: (s.tables ?? []).map((t2) => ({ title: t2.title ?? null, columns: t2.columns, rows: t2.rows })),
+      notes: s.notes ?? []
+    }))
+  };
+}
+function renderJson(r) {
+  return JSON.stringify(toJsonValue(r), null, 2) + "\n";
+}
+
+// packages/meta/src/report/markdown.ts
+var cell = (v) => v === null ? "\u2014" : String(v).replace(/[\\|]/g, "\\$&").replace(/\r?\n/g, " ");
+function metricLine(m) {
+  if (isUnavailable(m)) return `- ${m.name}: unavailable (${reasonOf(m)})`;
+  return `- ${m.name}: ${m.value}${m.unit ? ` ${m.unit}` : ""}`;
+}
+function tableLines(t2) {
+  const out = [];
+  if (t2.title) out.push(`**${t2.title}**`, "");
+  out.push(`| ${t2.columns.map(cell).join(" | ")} |`, `| ${t2.columns.map(() => "---").join(" | ")} |`);
+  for (const row of t2.rows) out.push(`| ${row.map(cell).join(" | ")} |`);
+  return out;
+}
+function renderMarkdown(r) {
+  const lines = [`# ${r.title}`, ""];
+  for (const n of r.notes ?? []) lines.push(`> ${n}`);
+  if (r.notes?.length) lines.push("");
+  for (const s of r.sections) {
+    lines.push(`## ${s.title}`, "");
+    if (s.metrics?.length) lines.push(...s.metrics.map(metricLine), "");
+    for (const t2 of s.tables ?? []) lines.push(...tableLines(t2), "");
+    for (const n of s.notes ?? []) lines.push(`> ${n}`);
+    if (s.notes?.length) lines.push("");
+  }
+  const missing = unavailableMetrics(r);
+  if (missing.length) {
+    lines.push("## Unavailable", "");
+    for (const { section, metric } of missing) lines.push(`- ${section} / ${metric.name}: ${reasonOf(metric)}`);
+    lines.push("");
+  }
+  return lines.join("\n").replace(/\n+$/, "\n");
+}
+
+// packages/meta/src/data/git/runner.ts
+import { execFile } from "node:child_process";
+var TIMEOUT_MS = 12e4;
+var GIT_READ = /* @__PURE__ */ new Set(["log", "show", "rev-parse", "rev-list", "remote"]);
+var GH_READ = /* @__PURE__ */ new Set(["pr", "run", "api"]);
+var GH_PR_READ = /* @__PURE__ */ new Set(["list", "view"]);
+function isReadOnly(cmd, args) {
+  if (cmd === "git") return GIT_READ.has(args[0] ?? "");
+  if (!GH_READ.has(args[0] ?? "")) return false;
+  if (args[0] === "pr") return GH_PR_READ.has(args[1] ?? "");
+  if (args[0] === "run") return args[1] === "list" || args[1] === "view";
+  return !args.some(
+    (a) => a === "-X" || a === "--method" || a === "-f" || a === "-F" || a === "--input" || a === "--field" || a === "--raw-field"
+  );
+}
+var defaultRunner = (cmd, args, opts) => new Promise((resolve) => {
+  if (!isReadOnly(cmd, args)) {
+    resolve({ ok: false, stdout: "", stderr: `refused non-read command: ${cmd} ${args[0]}`, code: "EREFUSED" });
+    return;
+  }
+  execFile(
+    cmd,
+    args,
+    { cwd: opts.cwd, timeout: TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" },
+    (err, stdout, stderr) => {
+      if (!err) resolve({ ok: true, stdout });
+      else {
+        const e = err;
+        resolve({
+          ok: false,
+          stdout: stdout ?? "",
+          stderr: e.killed ? `timed out after ${TIMEOUT_MS / 1e3}s` : stderr ?? "",
+          code: e.code ?? null
+        });
+      }
+    }
+  );
+});
+function reasonFor(cmd, r) {
+  const text = r.stderr.toLowerCase();
+  if (r.code === "ENOENT") return `${cmd} not found`;
+  if (text.includes("timed out")) return `${cmd} timed out`;
+  if (text.includes("rate limit")) return "rate limit exceeded";
+  if (/gh auth login|not logged in|authentication|gh_token/.test(text)) return "gh not authenticated";
+  if (/no git remotes|none of the git remotes|no such remote|not a github/.test(text)) return "no remote";
+  if (text.includes("not a git repository")) return "not a git repository";
+  const first = r.stderr.trim().split("\n")[0];
+  return `${cmd} failed (${r.code ?? "error"})${first ? `: ${first}` : ""}`;
+}
+async function run(runner, cmd, args, cwd) {
+  let r;
+  try {
+    r = await runner(cmd, args, { cwd });
+  } catch (e) {
+    r = { ok: false, stdout: "", stderr: String(e), code: e.code ?? null };
+  }
+  return r.ok ? { ok: true, data: r.stdout } : { ok: false, unavailable: reasonFor(cmd, r) };
+}
+
+// packages/meta/src/data/git/index.ts
+var REC = "";
+var FLD = "";
+var END = "";
+var LOG_FORMAT = `--format=${REC}%H${FLD}%cI${FLD}%P${FLD}%s${FLD}%b${END}`;
+function parseCommits(out) {
+  const commits = [];
+  for (const rec of out.split(REC)) {
+    if (!rec.trim()) continue;
+    const end = rec.indexOf(END);
+    const head = end < 0 ? rec : rec.slice(0, end);
+    const [sha = "", date = "", parents = "", subject = "", body = ""] = head.split(FLD);
+    const files = (end < 0 ? "" : rec.slice(end + 1)).split("\n").map((l) => l.trim()).filter(Boolean);
+    commits.push({
+      sha,
+      date,
+      subject,
+      body: body.trim(),
+      parents: parents.split(" ").filter(Boolean),
+      files
+    });
+  }
+  return commits;
+}
+async function readCommits(opts = {}) {
+  const args = ["log", "--first-parent", "--name-only", LOG_FORMAT];
+  if (opts.since) args.push(`--since=${opts.since}`);
+  args.push(opts.branch ?? "main");
+  const r = await run(opts.runner ?? defaultRunner, "git", args, opts.repo ?? process.cwd());
+  return r.ok ? { ok: true, data: parseCommits(r.data) } : r;
+}
+function taskIdFor(branch, title) {
+  const id = /^[A-Z][A-Z0-9]*-\d+/;
+  const b = branch.match(/^task\/(.+)$/)?.[1];
+  const fromBranch = b?.match(id)?.[0];
+  if (fromBranch) return fromBranch;
+  return title.match(/\b[A-Z][A-Z0-9]*-\d+\b/)?.[0] ?? null;
+}
+function parsePrs(json) {
+  const raw = JSON.parse(json);
+  return raw.map((p) => ({
+    number: p.number,
+    title: p.title,
+    mergeCommit: p.mergeCommit?.oid ?? null,
+    mergedAt: p.mergedAt,
+    branch: p.headRefName,
+    files: (p.files ?? []).map((f) => f.path),
+    body: p.body ?? "",
+    labels: (p.labels ?? []).map((l) => l.name),
+    taskId: taskIdFor(p.headRefName, p.title)
+  }));
+}
+async function readMergedPrs(opts = {}) {
+  const args = [
+    "pr",
+    "list",
+    "--state",
+    "merged",
+    "--limit",
+    "500",
+    "--json",
+    "number,title,mergeCommit,mergedAt,headRefName,files,body,labels"
+  ];
+  if (opts.since) args.push("--search", `merged:>=${opts.since.slice(0, 10)}`);
+  const r = await run(opts.runner ?? defaultRunner, "gh", args, opts.repo ?? process.cwd());
+  if (!r.ok) return r;
+  try {
+    return { ok: true, data: parsePrs(r.data) };
+  } catch {
+    return { ok: false, unavailable: "gh returned unparseable output" };
+  }
+}
+function parseRuns(json) {
+  return JSON.parse(json).map((x) => ({
+    headSha: x.headSha,
+    conclusion: x.conclusion || null,
+    createdAt: x.createdAt,
+    workflow: x.workflowName
+  }));
+}
+async function readCiRuns(opts = {}) {
+  const args = [
+    "run",
+    "list",
+    "--branch",
+    opts.branch ?? "main",
+    "--limit",
+    "500",
+    "--json",
+    "headSha,conclusion,createdAt,workflowName"
+  ];
+  if (opts.since) args.push("--created", `>=${opts.since.slice(0, 10)}`);
+  const r = await run(opts.runner ?? defaultRunner, "gh", args, opts.repo ?? process.cwd());
+  if (!r.ok) return r;
+  try {
+    return { ok: true, data: parseRuns(r.data) };
+  } catch {
+    return { ok: false, unavailable: "gh returned unparseable output" };
+  }
+}
+
+// packages/meta/src/quality/signals.ts
+var SIGNALS = ["revert", "shared-files", "fix-wording", "red-ci"];
+var DAY_MS = 864e5;
+var FIX_WORDING = /\b(fix(es|ed|ing)?|hotfix|regress(ion|ions|ed)?|bug ?fix)\b/i;
+var RED = /* @__PURE__ */ new Set(["failure", "timed_out", "startup_failure"]);
+var t = (d) => Date.parse(d);
+function prNumberOf(subject) {
+  const m = subject.match(/\(#(\d+)\)\s*$/) ?? subject.match(/^Merge pull request #(\d+)/);
+  return m ? Number(m[1]) : null;
+}
+var namesTask = (text, id) => new RegExp(`(?<![\\w-])${id}(?![\\w-])`).test(text);
+var sameSha = (a, b) => a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a));
+function buildRecords(input) {
+  const ghBySha = /* @__PURE__ */ new Map();
+  const ghByNumber = /* @__PURE__ */ new Map();
+  for (const p of input.prs ?? []) {
+    ghByNumber.set(p.number, p);
+    if (p.mergeCommit) ghBySha.set(p.mergeCommit, p);
+  }
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const c of input.commits) {
+    const number = prNumberOf(c.subject);
+    if (number === null || seen.has(number)) continue;
+    seen.add(number);
+    const gh = ghByNumber.get(number) ?? ghBySha.get(c.sha);
+    out.push({
+      number,
+      sha: c.sha,
+      date: c.date,
+      title: gh?.title ?? c.subject,
+      text: [c.subject, c.body, gh?.title, gh?.body].filter(Boolean).join("\n"),
+      files: gh?.files.length ? gh.files : c.files,
+      taskId: gh?.taskId ?? taskIdFor("", c.subject) ?? taskIdFor("", c.body)
+    });
+  }
+  return out.sort((a, b) => t(a.date) - t(b.date));
+}
+var shortSha = (s) => s.slice(0, 7);
+function revertEvidence(pr, later) {
+  const ev = [];
+  for (const c of later) {
+    const reverts = /^revert\b/i.test(c.subject) || /this reverts commit/i.test(c.body);
+    if (!reverts) continue;
+    const text = `${c.subject}
+${c.body}`;
+    const own = prNumberOf(c.subject);
+    const named = [...text.matchAll(/#(\d+)/g)].some((m) => Number(m[1]) === pr.number && Number(m[1]) !== own);
+    const bySha = [...c.body.matchAll(/reverts commit ([0-9a-f]{7,40})/gi)].some((m) => sameSha(m[1], pr.sha));
+    if (named || bySha) ev.push({ by: shortSha(c.sha), detail: c.subject });
+  }
+  return ev;
+}
+function fixEvidence(pr, later, laterPrs) {
+  const ev = [];
+  for (const c of later) {
+    const own = laterPrs.get(c.sha);
+    const text = own ? own.text : `${c.subject}
+${c.body}`;
+    if (!FIX_WORDING.test(text)) continue;
+    const ownNumber = own?.number ?? prNumberOf(c.subject);
+    const byNumber = [...text.matchAll(/#(\d+)/g)].some(
+      (m) => Number(m[1]) === pr.number && Number(m[1]) !== ownNumber
+    );
+    const byTask = pr.taskId !== null && namesTask(text, pr.taskId);
+    if (byNumber || byTask) ev.push({ by: own ? `#${own.number}` : shortSha(c.sha), detail: c.subject });
+  }
+  return ev;
+}
+function ciState(pr, runs, why) {
+  if (!runs) return { state: "skipped", reason: why ?? "CI runs unavailable" };
+  const mine = runs.filter((r) => sameSha(r.headSha, pr.sha) && t(r.createdAt) >= t(pr.date));
+  if (!mine.length) return { state: "skipped", reason: "no CI run found for the merge commit" };
+  const first = /* @__PURE__ */ new Map();
+  for (const r of [...mine].sort((a, b) => t(a.createdAt) - t(b.createdAt))) {
+    if (!first.has(r.workflow)) first.set(r.workflow, r);
+  }
+  const red = [...first.values()].filter((r) => r.conclusion !== null && RED.has(r.conclusion));
+  return red.length ? {
+    state: "flagged",
+    evidence: red.map((r) => ({ by: r.workflow, detail: `${r.conclusion} on ${shortSha(r.headSha)}` }))
+  } : { state: "clear" };
+}
+function computeFlags(input, opts) {
+  const records = buildRecords(input);
+  const bySha = new Map(records.map((r) => [r.sha, r]));
+  const commits = [...input.commits].sort((a, b) => t(a.date) - t(b.date));
+  const windowMs = opts.windowDays * DAY_MS;
+  return records.map((pr) => {
+    const when = t(pr.date);
+    const later = commits.filter((c) => t(c.date) > when && c.sha !== pr.sha);
+    const revert = revertEvidence(pr, later);
+    const fix = fixEvidence(pr, later, bySha);
+    let shared;
+    if (opts.now.getTime() - when < windowMs) {
+      shared = { state: "skipped", reason: `merged less than ${opts.windowDays} days ago` };
+    } else {
+      const mine = new Set(pr.files);
+      const ev = [];
+      for (const other of records) {
+        if (other.number === pr.number || t(other.date) <= when || t(other.date) - when > windowMs) continue;
+        const common2 = other.files.filter((f) => mine.has(f));
+        if (common2.length) ev.push({ by: `#${other.number}`, detail: common2.join(", ") });
+      }
+      shared = ev.length ? { state: "flagged", evidence: ev } : { state: "clear" };
+    }
+    return {
+      number: pr.number,
+      title: pr.title,
+      taskId: pr.taskId,
+      mergedAt: pr.date,
+      signals: {
+        revert: revert.length ? { state: "flagged", evidence: revert } : { state: "clear" },
+        "shared-files": shared,
+        "fix-wording": fix.length ? { state: "flagged", evidence: fix } : { state: "clear" },
+        "red-ci": ciState(pr, input.ciRuns, input.ciUnavailable)
+      }
+    };
+  });
+}
+
+// packages/meta/src/quality/report.ts
+var CAVEATS = {
+  revert: "Caveat: a revert can be deliberate (a feature pulled back for product reasons), not a sign of low quality.",
+  "shared-files": "Caveat: also catches normal follow-up work, shared hot files (lockfiles, indexes) and planned multi-step changes.",
+  "fix-wording": 'Caveat: matches words, not intent; "fix" in an unrelated title, or a PR that only mentions the number, is a false positive.',
+  "red-ci": "Caveat: red CI can come from a flaky test, an outage or an unrelated earlier break, not from this PR."
+};
+var TITLES = {
+  revert: "Signal 1: revert",
+  "shared-files": "Signal 2: shared files",
+  "fix-wording": "Signal 3: fix wording",
+  "red-ci": "Signal 4: red CI on main"
+};
+var pct = (n, d) => d === 0 ? 0 : Math.round(n / d * 1e3) / 10;
+function buildReport(flags, opts, sourceNotes = []) {
+  const sections = SIGNALS.map((id) => {
+    const evaluated = flags.filter((f) => f.signals[id].state !== "skipped");
+    const flagged = flags.filter((f) => f.signals[id].state === "flagged");
+    const skipped = flags.length - evaluated.length;
+    const reasons = [...new Set(flags.flatMap((f) => f.signals[id].state === "skipped" ? [f.signals[id]] : []))].map(
+      (s) => s.state === "skipped" ? s.reason : ""
+    );
+    const section = { title: TITLES[id], notes: [CAVEATS[id]] };
+    if (flags.length > 0 && evaluated.length === 0 && id === "red-ci") {
+      section.metrics = [
+        unavailable("Flagged PRs", reasons[0] ?? "unavailable"),
+        unavailable("Share of merged PRs", reasons[0] ?? "unavailable", "%")
+      ];
+      return section;
+    }
+    section.metrics = [
+      { name: "Flagged PRs", value: flagged.length },
+      { name: "Share of merged PRs", value: pct(flagged.length, evaluated.length), unit: "%" },
+      { name: "PRs evaluated", value: evaluated.length }
+    ];
+    if (skipped) {
+      section.notes.push(
+        `${skipped} PR(s) not evaluated and left out of the share: ${[...new Set(reasons)].join("; ")}.`
+      );
+    }
+    section.tables = [
+      {
+        title: "Flagged PRs",
+        columns: ["PR", "Task", "Title", "Linked by"],
+        rows: flagged.map((f) => {
+          const s = f.signals[id];
+          const ev = s.state === "flagged" ? s.evidence.map((e) => `${e.by} (${e.detail})`).join("; ") : "";
+          return [`#${f.number}`, f.taskId, f.title, ev];
+        })
+      }
+    ];
+    return section;
+  });
+  return {
+    title: "Quality after merge",
+    notes: [
+      `Window: ${opts.windowDays} days (used by the shared-files signal; PRs merged less than ${opts.windowDays} days ago are left out of that signal's rate).`,
+      `Merged PRs examined: ${flags.length}. The four signals are reported separately and never combined into one score.`,
+      ...sourceNotes
+    ],
+    sections
+  };
+}
+async function readQuality(opts) {
+  const commits = await readCommits(opts);
+  if (!commits.ok) return commits;
+  const prs = await readMergedPrs(opts);
+  const ci = await readCiRuns(opts);
+  const input = {
+    commits: commits.data,
+    prs: prs.ok ? prs.data : null,
+    prsUnavailable: prs.ok ? void 0 : prs.unavailable,
+    ciRuns: ci.ok ? ci.data : null,
+    ciUnavailable: ci.ok ? void 0 : ci.unavailable
+  };
+  const notes = [];
+  if (!prs.ok) notes.push(`gh unavailable (${prs.unavailable}): PRs are read from git history only.`);
+  if (!ci.ok) notes.push(`CI runs unavailable: ${ci.unavailable}.`);
+  return { ok: true, flags: computeFlags(input, opts), notes };
+}
+
+// packages/meta/src/commands/quality.ts
+var specs = [
+  {
+    name: "window-days",
+    description: "days after a merge in which a later PR touching the same files counts",
+    type: "number",
+    default: 14
+  }
+];
+async function main() {
+  const bundleDir = path2.dirname(fileURLToPath(import.meta.url));
+  let args;
+  try {
+    args = parseArgs(process.argv.slice(2), specs, { bundleDir });
+  } catch (e) {
+    if (!(e instanceof ArgError)) throw e;
+    console.error(e.message);
+    process.exit(2);
+  }
+  if (args.help) {
+    process.stdout.write(
+      helpText(
+        "quality.mjs",
+        "Per merged PR, signs it was not good enough: revert, shared files, fix wording, red CI.",
+        specs
+      )
+    );
+    return;
+  }
+  const windowDays = args.flags["window-days"];
+  if (windowDays < 0) {
+    console.error("--window-days must not be negative");
+    process.exit(2);
+  }
+  const opts = { windowDays, now: /* @__PURE__ */ new Date() };
+  const r = await readQuality(opts);
+  if (!r.ok) {
+    console.error(`quality: ${r.unavailable}`);
+    process.exit(1);
+  }
+  const report = buildReport(r.flags, opts, r.notes);
+  process.stdout.write(args.json ? renderJson(report) : renderMarkdown(report));
+}
+await main();

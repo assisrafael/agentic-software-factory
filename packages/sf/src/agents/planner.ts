@@ -13,6 +13,7 @@ import {
   CONTROL,
   ts,
   setFields,
+  updateTask,
   isAlive,
   readRecord,
   removeRecord,
@@ -45,12 +46,12 @@ const taskFiles = (p: Project): string[] =>
 export const livePlanners = (): number =>
   listRecords(KIND).filter((n) => {
     const r = readRecord(KIND, n);
-    return r && isAlive(r.pid);
+    return r && isAlive(r);
   }).length;
 export const plannersReady = (): boolean =>
   listRecords(KIND).some((n) => {
     const r = readRecord(KIND, n);
-    return r && !isAlive(r.pid);
+    return r && !isAlive(r);
   });
 
 // Files that usually collide between tasks; the planner must declare `touches` for any task editing one.
@@ -63,9 +64,7 @@ export const SHARED_FILES = [
 const SHARED_FILES_RULE = `every task that edits one of these files MUST list it in \`touches\`: ${SHARED_FILES.join('; ')}. Without \`touches\` the dispatcher cannot tell that tasks collide and they merge-conflict.`;
 
 function history(p: Project, line: string): void {
-  let text = fs.readFileSync(p.file, 'utf8').replace(/\s*$/, '\n');
-  if (!text.includes('\n## History')) text += '\n## History\n';
-  fs.writeFileSync(p.file, `${text}- ${ts()} ${line}\n`);
+  updateTask(p.file, [{ history: line }]);
 }
 
 export function plannerPrompt(p: Project, existing: string[]): string {
@@ -163,7 +162,7 @@ export function collectPlanners(cfg: Config, say: (msg: string) => void, act: (f
       continue;
     }
     let timedOut = false;
-    if (isAlive(rec.pid)) {
+    if (isAlive(rec)) {
       if (Date.now() - rec.started <= cfg.planner.max_minutes * 60e3) continue;
       timedOut = true;
       act(() => {

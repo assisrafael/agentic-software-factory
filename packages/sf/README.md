@@ -115,7 +115,7 @@ node dist/dispatch.mjs run       # loop until nothing is todo/doing/review
 node dist/dispatch.mjs once      # a single pass
 node dist/dispatch.mjs dry-run   # report what a pass would do, change nothing
 node dist/dispatch.mjs status    # dispatcher and task overview
-node dist/dispatch.mjs init [folder] [--repo <url>]...   # scaffold a factory folder (`/sf:factory:init`): config.yml, projects/, tasks/, RULES.md, .factory-version, .repos/, gitignore lines; idempotent, never overwrites
+node dist/dispatch.mjs init [folder] [--repo <url>]...   # scaffold a factory folder (`/sf:factory:init`): config.yml, projects/, tasks/, RULES.md, .factory-version, .repos/, gitignore lines; idempotent, never overwrites. The engine supports one format version (`.factory-version`; none = `0`): `run`, `once`, `dry-run` and `view` refuse any other and say to run `/sf:factory:migrate` (older) or update the plugin (newer); `status` still works
 node dist/dispatch.mjs repo clone <url|name>   # clone a GitHub URL into .repos/<name>; skipped when it exists (a bare name must already exist)
 node dist/dispatch.mjs resolve <task>   # merge the base into a task's branch now; a resolver handles conflicts
 node dist/dispatch.mjs stop      # stop the dispatcher (running builders keep going)

@@ -13,8 +13,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { formatProblem } from '@software-factory/core';
 import {
   ROOT,
+  CONTROL,
   CONFIG_FILE,
   STATE,
   BEAT,
@@ -510,6 +512,11 @@ export function startDispatcher(): string {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const cmd = process.argv[2] || 'json';
+  const problem = formatProblem(CONTROL);
+  if (problem) {
+    console.error(problem);
+    process.exit(1);
+  }
   const act: Record<string, () => string> = {
     pause: () => setPaused(true),
     resume: () => setPaused(false),

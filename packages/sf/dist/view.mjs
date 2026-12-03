@@ -1,13 +1,8 @@
 // packages/sf/src/view.ts
-import fs6 from "node:fs";
-import path6 from "node:path";
+import fs7 from "node:fs";
+import path7 from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-
-// packages/sf/src/lib.ts
-import fs4 from "node:fs";
-import path3 from "node:path";
-import { fileURLToPath } from "node:url";
 
 // packages/core/src/config/defaults.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -254,22 +249,44 @@ function locate(o) {
   return { pluginRoot: locatePluginRoot(o), factory, workspaceRoot: locateWorkspace(factory, o.env) };
 }
 
+// packages/core/src/format/index.ts
+import fs4 from "node:fs";
+import path3 from "node:path";
+var FORMAT_VERSION = 1;
+var FORMAT_FILE = ".factory-version";
+function readFormatVersion(factory) {
+  try {
+    const n = Number(fs4.readFileSync(path3.join(factory, FORMAT_FILE), "utf8").trim());
+    return Number.isInteger(n) && n >= 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+function formatProblem(factory, supported = FORMAT_VERSION) {
+  const found = readFormatVersion(factory);
+  if (found === supported) return null;
+  return found < supported ? `factory format version ${found} is not supported (this plugin supports version ${supported}): run /sf:factory:migrate` : `factory format version ${found} is newer than this plugin supports (version ${supported}): update the plugin`;
+}
+
 // packages/sf/src/lib.ts
-var LOC = locate({ bundleDir: path3.dirname(fileURLToPath(import.meta.url)) });
+import fs5 from "node:fs";
+import path4 from "node:path";
+import { fileURLToPath } from "node:url";
+var LOC = locate({ bundleDir: path4.dirname(fileURLToPath(import.meta.url)) });
 var ROOT = LOC.pluginRoot;
-var WORKSPACE = LOC.workspaceRoot ?? path3.dirname(LOC.factory);
+var WORKSPACE = LOC.workspaceRoot ?? path4.dirname(LOC.factory);
 var CONTROL = LOC.factory;
-var TASKS_DIR = path3.join(CONTROL, "tasks");
-var PROJECTS_DIR = path3.join(CONTROL, "projects");
-var CONFIG_FILE = path3.join(CONTROL, "config.yml");
-var STATE = path3.join(CONTROL, ".dispatcher");
-var BUILDERS = path3.join(STATE, "builders");
-var LOGS = path3.join(STATE, "logs");
-var LOCK = path3.join(STATE, "lock");
-var BEAT = path3.join(STATE, "heartbeat");
-var EVENTS = path3.join(STATE, "events.jsonl");
-var ELIGIBLE = path3.join(STATE, "eligible.json");
-var METRICS_MD = path3.join(STATE, "metrics.md");
+var TASKS_DIR = path4.join(CONTROL, "tasks");
+var PROJECTS_DIR = path4.join(CONTROL, "projects");
+var CONFIG_FILE = path4.join(CONTROL, "config.yml");
+var STATE = path4.join(CONTROL, ".dispatcher");
+var BUILDERS = path4.join(STATE, "builders");
+var LOGS = path4.join(STATE, "logs");
+var LOCK = path4.join(STATE, "lock");
+var BEAT = path4.join(STATE, "heartbeat");
+var EVENTS = path4.join(STATE, "events.jsonl");
+var ELIGIBLE = path4.join(STATE, "eligible.json");
+var METRICS_MD = path4.join(STATE, "metrics.md");
 var loadConfig2 = () => loadConfig(CONFIG_FILE);
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
@@ -281,23 +298,23 @@ var isAlive = (pid) => {
     return false;
   }
   try {
-    const stat = fs4.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const stat = fs5.readFileSync(`/proc/${pid}/stat`, "utf8");
     return stat[stat.lastIndexOf(")") + 2] !== "Z";
   } catch {
     return true;
   }
 };
-var recordFile = (kind, name) => path3.join(STATE, kind, `${name}.json`);
+var recordFile = (kind, name) => path4.join(STATE, kind, `${name}.json`);
 var readRecord = (kind, name) => {
   try {
-    return JSON.parse(fs4.readFileSync(recordFile(kind, name), "utf8"));
+    return JSON.parse(fs5.readFileSync(recordFile(kind, name), "utf8"));
   } catch {
     return null;
   }
 };
 var listRecords = (kind) => {
   try {
-    return fs4.readdirSync(path3.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+    return fs5.readdirSync(path4.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
   } catch {
     return [];
   }
@@ -317,37 +334,37 @@ var liveAgentCounts = () => Object.fromEntries(
 var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
 
 // packages/sf/src/agents/run.ts
-import fs5 from "node:fs";
-import path4 from "node:path";
+import fs6 from "node:fs";
+import path5 from "node:path";
 
 // packages/sf/src/wake.ts
 import { EventEmitter } from "node:events";
 var agentExits = new EventEmitter();
 
 // packages/sf/src/agents/run.ts
-var LIMIT_FILE = path4.join(STATE, "limit");
+var LIMIT_FILE = path5.join(STATE, "limit");
 function limitHold() {
   try {
-    const h = JSON.parse(fs5.readFileSync(LIMIT_FILE, "utf8"));
+    const h = JSON.parse(fs6.readFileSync(LIMIT_FILE, "utf8"));
     if (Date.now() < h.until) return h;
-    fs5.rmSync(LIMIT_FILE, { force: true });
+    fs6.rmSync(LIMIT_FILE, { force: true });
   } catch {
   }
   return null;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path4.join(STATE, "breaker.json");
+var BREAKER_FILE = path5.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
-    return JSON.parse(fs5.readFileSync(BREAKER_FILE, "utf8"));
+    return JSON.parse(fs6.readFileSync(BREAKER_FILE, "utf8"));
   } catch {
     return { failures: 0 };
   }
 };
 var writeBreaker = (b) => {
   try {
-    fs5.mkdirSync(STATE, { recursive: true });
-    fs5.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+    fs6.mkdirSync(STATE, { recursive: true });
+    fs6.writeFileSync(BREAKER_FILE, JSON.stringify(b));
   } catch {
   }
 };
@@ -366,14 +383,14 @@ function activeHold(cfg) {
 }
 
 // packages/sf/src/human.ts
-import path5 from "node:path";
+import path6 from "node:path";
 var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
-var CHECKS = path5.join(STATE, "human-checks.json");
-var CHECK_RESULTS = path5.join(STATE, "human-check-results.json");
+var CHECKS = path6.join(STATE, "human-checks.json");
+var CHECK_RESULTS = path6.join(STATE, "human-check-results.json");
 
 // packages/sf/src/view.ts
-var STOP = path6.join(STATE, "stop");
-var LOG = path6.join(STATE, "dispatcher.log");
+var STOP = path7.join(STATE, "stop");
+var LOG = path7.join(STATE, "dispatcher.log");
 var clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
 var short = (n) => (/^\d+/.exec(n) || [n])[0];
 var KIND = {
@@ -393,7 +410,7 @@ var kf = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round
 var fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
 var readText = (f) => {
   try {
-    return fs6.readFileSync(f, "utf8");
+    return fs7.readFileSync(f, "utf8");
   } catch {
     return "";
   }
@@ -401,7 +418,7 @@ var readText = (f) => {
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
   const total = { work: 0, turns: 0, in: 0, out: 0 };
-  for (const l of readText(path6.join(STATE, "metrics.tsv")).split("\n")) {
+  for (const l of readText(path7.join(STATE, "metrics.tsv")).split("\n")) {
     const f = l.split("	");
     if (f.length < 7) continue;
     const m = { work: Number(f[2]) + Number(f[3]), turns: Number(f[4]), in: Number(f[5]), out: Number(f[6]) };
@@ -462,7 +479,7 @@ function buildView(now = Date.now()) {
   const tasks = listTasks2();
   let prStates = {};
   try {
-    prStates = JSON.parse(readText(path6.join(STATE, "pr-state.json")));
+    prStates = JSON.parse(readText(path7.join(STATE, "pr-state.json")));
   } catch {
   }
   const status = new Map(tasks.map((t) => [t.name, t.fm.status]));
@@ -487,7 +504,7 @@ function buildView(now = Date.now()) {
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
     let mtime = 0;
     try {
-      mtime = fs6.statSync(t.file).mtimeMs;
+      mtime = fs7.statSync(t.file).mtimeMs;
     } catch {
     }
     const m = by.get(t.name);
@@ -637,8 +654,8 @@ function detail(kind, name, title, project, file) {
   let text;
   let mtime = 0;
   try {
-    text = fs6.readFileSync(file, "utf8");
-    mtime = fs6.statSync(file).mtimeMs;
+    text = fs7.readFileSync(file, "utf8");
+    mtime = fs7.statSync(file).mtimeMs;
   } catch {
     return { error: `cannot read ${kind} "${name}"` };
   }
@@ -690,28 +707,28 @@ function setPaused(paused) {
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
   if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
     return `could not find dispatcher.paused in ${CONFIG_FILE}`;
-  fs6.writeFileSync(file, out);
+  fs7.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
 function requestStop() {
   const v = buildView();
   if (!v.running) return "dispatcher is not running";
-  fs6.mkdirSync(STATE, { recursive: true });
-  fs6.writeFileSync(STOP, String(Date.now()));
+  fs7.mkdirSync(STATE, { recursive: true });
+  fs7.writeFileSync(STOP, String(Date.now()));
   return "stop requested (within 15 s); running agents keep going";
 }
 function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs6.statSync(path6.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs7.statSync(path7.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
-  fs6.mkdirSync(STATE, { recursive: true });
-  const out = fs6.openSync(LOG, "a");
-  const here = path6.dirname(fileURLToPath2(import.meta.url));
-  const dispatcher = [path6.join(here, "dispatch.mjs"), path6.join(here, "dispatch.ts")].find((f) => fs6.existsSync(f)) ?? path6.join(here, "dispatch.mjs");
+  fs7.mkdirSync(STATE, { recursive: true });
+  const out = fs7.openSync(LOG, "a");
+  const here = path7.dirname(fileURLToPath2(import.meta.url));
+  const dispatcher = [path7.join(here, "dispatch.mjs"), path7.join(here, "dispatch.ts")].find((f) => fs7.existsSync(f)) ?? path7.join(here, "dispatch.mjs");
   const child = spawn(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,
@@ -722,6 +739,11 @@ function startDispatcher() {
 }
 if (process.argv[1] === fileURLToPath2(import.meta.url)) {
   const cmd = process.argv[2] || "json";
+  const problem = formatProblem(CONTROL);
+  if (problem) {
+    console.error(problem);
+    process.exit(1);
+  }
   const act = {
     pause: () => setPaused(true),
     resume: () => setPaused(false),

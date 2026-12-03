@@ -13,8 +13,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { formatProblem } from '@software-factory/core';
 import {
   ROOT,
+  CONTROL,
   WORKSPACE,
   CONFIG_FILE,
   STATE,
@@ -239,6 +241,11 @@ async function main(): Promise<void> {
       `stop requested for the dispatcher (pid ${h.pid}${h.host === os.hostname() ? '' : `, in container ${h.host}`}); running agents keep going unless their container exits`,
     );
     return;
+  }
+  const problem = formatProblem(CONTROL);
+  if (problem) {
+    console.error(problem);
+    process.exit(1);
   }
   if (cmd === 'dry-run') {
     const r = pass(loadConfig(), true);

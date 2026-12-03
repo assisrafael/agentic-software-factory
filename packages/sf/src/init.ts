@@ -1,9 +1,8 @@
 // `dispatch.mjs init [folder]`: scaffold a factory folder. Non-interactive, idempotent, never overwrites.
 import fs from 'node:fs';
 import path from 'node:path';
-import { cloneRepo } from '@software-factory/core';
+import { cloneRepo, FORMAT_VERSION } from '@software-factory/core';
 
-export const FORMAT_VERSION = '1';
 export const GITIGNORE_LINES = ['.repos/', '.worktrees/', '.dispatcher/'];
 
 // $FACTORY_WORKSPACE, else the nearest folder holding `.repos/` walking up from the factory folder, else the folder itself.

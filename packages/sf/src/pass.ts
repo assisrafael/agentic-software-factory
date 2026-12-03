@@ -2,7 +2,6 @@
 // approved branches, then start reviewers, scouts and builders for what is ready.
 
 import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import type { Config } from '@software-factory/core';
 import type { Act, Say } from './lib.ts';
 import {
@@ -25,6 +24,7 @@ import {
   markEligible,
   repoOf,
   repoProblem,
+  run,
 } from './lib.ts';
 import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
 import { collectReviews, startReviews } from './agents/reviewer.ts';
@@ -61,9 +61,8 @@ export function pass(cfg: Config, dry: boolean): string[] {
     if (t.fm.pr) {
       let state = null;
       try {
-        state = execFileSync('gh', ['pr', 'view', String(t.fm.pr), '--json', 'state', '-q', '.state'], {
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'ignore'],
+        state = run('gh', ['pr', 'view', String(t.fm.pr), '--json', 'state', '-q', '.state'], {
+          stderr: 'ignore',
         }).trim();
       } catch {
         /* gh unavailable */

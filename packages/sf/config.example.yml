@@ -7,6 +7,7 @@ dispatcher:
   max_parallel_workers: 3       # max agents running at once, of any kind (builders, reviewers, scouts, resolvers), so the machine is not exhausted; resolvers and reviewers get slots before scouts and builders
   stale_doing_hours: 2          # `doing` with no update and no live builder goes back to `todo`
   paused: false                 # true = dispatcher keeps running but starts no new agents
+  command_timeout_seconds: 120  # every git and gh call the engine makes is killed after this many seconds (a timeout is an ordinary failure of that call); push, PR merge and CI-log calls get 3x as much
 
 git:
   branch_prefix: task/          # branch name = <prefix><task-filename>

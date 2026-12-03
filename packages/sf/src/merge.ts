@@ -8,7 +8,6 @@
 //   4. fast-forward the base branch to the task branch and mark the task done.
 
 import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { startResolver } from './agents/resolver.ts';
 import { classifyChecks, readView, rerunFailed, ciEntry } from './ci.ts';
 import type { Ci, PrView } from './ci.ts';
@@ -34,12 +33,12 @@ import {
   setHoldState,
   repoOf,
   worktreeOf,
+  run,
 } from './lib.ts';
 
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const errStderr = (e: unknown): string => String((e as { stderr?: unknown } | null)?.stderr ?? '');
 const num = (v: unknown): number => Number(v) || 0;
-const sleepSync = (ms: number): unknown => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const names = (out: string): string[] => out.split('\n').filter(Boolean);
 const live = (kind: string, name: string): boolean => {
   const r = readRecord(kind, name);
@@ -49,8 +48,7 @@ const live = (kind: string, name: string): boolean => {
 // Land a task that has a pull request: push the reviewed tip, make sure the PR carries the approved label (the reviewer
 // puts it there; a repository can require it), merge it on GitHub, then bring the local base up to date.
 function landPr(t: Task, cfg: Config, repo: string, branch: string, base: string): void {
-  const gh = (...a: string[]) =>
-    execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const gh = (...a: string[]) => run('gh', a, { cwd: repo, long: a[1] === 'merge' }).trim();
   const label = cfg.merge.pr_label;
   git(repo, 'push', 'origin', branch);
   // the reviewer already labeled the PR when it approved; this is a safety net if that failed
@@ -446,27 +444,26 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
     if (live('reviewers', t.name) || live('builders', t.name) || live('resolvers', t.name)) continue;
 
     const base = baseBranch(repo, cfg);
-    const current = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
-    if (current !== base) {
-      say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} is on ${current}, not ${base}`);
-      continue;
-    }
-    // A dirty-looking checkout has cleared itself before (right after our own merge): look again a few times.
-    let dirty = git(repo, 'status', '--porcelain');
-    for (let i = 0; dirty && i < 3 && !act.dry; i++) {
-      sleepSync(2000);
-      dirty = git(repo, 'status', '--porcelain');
-    }
-    if (dirty) {
-      const files = dirty
-        .split('\n')
-        .slice(0, 3)
-        .map((l) => l.trim())
-        .join(', ');
-      say(
-        `${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files}${dirty.split('\n').length > 3 ? ', ...' : ''})`,
-      );
-      continue;
+    // A PR is merged on GitHub, so the main checkout may be on any branch and dirty (the dispatcher's own task files make it
+    // so). Only the local fast-forward of a task without a PR needs the base branch checked out and clean.
+    if (!t.fm.pr) {
+      const current = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
+      if (current !== base) {
+        say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} is on ${current}, not ${base}`);
+        continue;
+      }
+      const dirty = git(repo, 'status', '--porcelain');
+      if (dirty) {
+        const files = dirty
+          .split('\n')
+          .slice(0, 3)
+          .map((l) => l.trim())
+          .join(', ');
+        say(
+          `${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files}${dirty.split('\n').length > 3 ? ', ...' : ''})`,
+        );
+        continue;
+      }
     }
     if (num(t.fm.merge_attempts) >= cfg.merge.max_attempts) {
       say(`${t.name}: merge failed ${t.fm.merge_attempts} times -> blocked`);

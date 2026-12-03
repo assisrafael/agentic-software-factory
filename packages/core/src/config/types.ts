@@ -6,6 +6,7 @@ export interface Config {
     max_parallel_workers: number;
     stale_doing_hours: number;
     paused: boolean;
+    command_timeout_seconds: number;
   };
   git: {
     branch_prefix: string;

@@ -158,8 +158,38 @@ export const appendLog = coreAppendLog;
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const errStderr = (e: unknown): string => String((e as { stderr?: unknown } | null)?.stderr ?? '');
 
+// Seconds a `git` or `gh` call may run before it is killed. A hung call (network stall, credential prompt) would
+// otherwise freeze the single-threaded dispatcher. `long` calls (push, PR merge, CI logs) get LONG_FACTOR times as much.
+export const LONG_FACTOR = 3;
+export function commandTimeoutMs(long = false): number {
+  let s = 120;
+  try {
+    s = loadConfig().dispatcher.command_timeout_seconds;
+  } catch {
+    /* unreadable config: keep the default */
+  }
+  if (!(s > 0)) s = 120;
+  return Math.round(s * 1000 * (long ? LONG_FACTOR : 1));
+}
+
+// The one way the engine runs `git` and `gh`: always with a timeout (a timeout throws like any failed call).
+export function run(
+  cmd: 'git' | 'gh',
+  args: string[],
+  opts: { cwd?: string; long?: boolean; maxBuffer?: number; stderr?: 'pipe' | 'ignore' } = {},
+): string {
+  return execFileSync(cmd, args, {
+    cwd: opts.cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', opts.stderr ?? 'pipe'],
+    timeout: commandTimeoutMs(opts.long),
+    killSignal: 'SIGKILL',
+    ...(opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),
+  });
+}
+
 export function git(repo: string, ...args: string[]): string {
-  return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  return run('git', ['-C', repo, ...args], { long: args[0] === 'push' }).trim();
 }
 // Put the "approved" label on a task's pull request, or take it off (`on` false). Used by the reviewer when it
 // approves (or sends the task back) and, as a safety net, by the merge. Returns '' or the error text; it never throws.
@@ -170,8 +200,7 @@ export function setApprovedLabel(
   on = true,
 ): string {
   if (!label || !pr) return '';
-  const gh = (...a: string[]) =>
-    execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const gh = (...a: string[]) => run('gh', a, { cwd: repo }).trim();
   try {
     if (on) {
       try {
@@ -198,8 +227,7 @@ export function setHoldState(
   seen: { isDraft?: boolean; labels?: { name: string }[] | null },
 ): string[] {
   const errs: string[] = [];
-  const gh = (...a: string[]) =>
-    execFileSync('gh', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const gh = (...a: string[]) => run('gh', a, { cwd: repo }).trim();
   const attempt = (what: string, f: () => void) => {
     try {
       f();

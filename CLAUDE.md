@@ -29,7 +29,7 @@ This repo must stay portable: everything an agent needs to work here lives in it
 
 ## CI security checks
 
-`.github/workflows/security.yml` has one `security` job with three named steps: gitleaks secret scan over the PR's commits, `pnpm audit --prod --audit-level high`, and GitHub's dependency review (pull requests only; needs the dependency graph enabled). Every action is pinned to a commit SHA. The job is not a required check yet: add `security` to the ruleset's required status checks to enforce it (see docs/GUARDRAILS.md gaps 7 and 8).
+`.github/workflows/security.yml` has one `security` job with three named steps: gitleaks secret scan over the PR's commits, `pnpm audit --prod --audit-level high`, and GitHub's dependency review (pull requests only; skipped until the dependency graph is enabled and the repository variable `DEPENDENCY_GRAPH_ENABLED` is set to `true`, otherwise the action errors). Every action is pinned to a commit SHA. The job is not a required check yet: add `security` to the ruleset's required status checks to enforce it (see docs/GUARDRAILS.md gaps 7 and 8).
 
 ## Factory conventions
 

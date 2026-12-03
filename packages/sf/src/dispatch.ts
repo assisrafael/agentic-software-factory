@@ -32,6 +32,7 @@ import {
   readRecord,
   agentsReady,
   AGENT_KINDS,
+  liveAgents,
 } from './lib.ts';
 import { pass } from './pass.ts';
 import { isPlanning } from './agents/planner.ts';
@@ -43,6 +44,7 @@ import { doneHumanTask } from './human.ts';
 import { overlapMode } from './overlap.ts';
 import { initFactory } from './init.ts';
 import { cloneRepo } from '@software-factory/core';
+import { createUpdater, realDeps } from './selfupdate.ts';
 
 // ---------------------------------------------------------------- lock + commands
 
@@ -273,9 +275,27 @@ async function main(): Promise<void> {
   acquireLock();
   migrateState();
   log(`dispatcher started (pid ${process.pid}, ${cmd})`);
+  let updater: ReturnType<typeof createUpdater> | null = null;
+  if (cmd === 'run') {
+    try {
+      updater = createUpdater(
+        realDeps({
+          pluginRoot: ROOT,
+          liveAgents,
+          releaseLock: () => fs.rmSync(LOCK, { force: true }),
+          logFile: path.join(STATE, 'dispatcher.log'),
+          log,
+        }),
+      );
+    } catch (e) {
+      log(`self-update disabled: ${errMessage(e)}`);
+    }
+  }
   for (;;) {
     beat();
-    const cfg = loadConfig();
+    let cfg = loadConfig();
+    // a new plugin version or dist/: drain (no new agents), then restart onto the new code
+    if (updater && updater.step().hold) cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
     let r: string[] = [];
     try {
       r = pass(cfg, false);

@@ -3580,7 +3580,7 @@ function createUpdater(deps) {
   const start = deps.read();
   let restarted = false;
   let waitLogged = false;
-  let failedKey = null;
+  let failedStamp = null;
   return {
     step() {
       if (restarted) return { hold: true };
@@ -3594,7 +3594,6 @@ function createUpdater(deps) {
         return { hold: false };
       }
       if (now.version === start.version && now.hash === start.hash) return { hold: false };
-      const key = `${now.version}:${now.hash}`;
       const live3 = deps.liveAgents();
       if (live3 > 0) {
         if (!waitLogged)
@@ -3604,16 +3603,14 @@ function createUpdater(deps) {
         waitLogged = true;
         return { hold: true };
       }
-      if (failedKey !== null) {
-        if (!deps.srcNewer()) return { hold: false };
-      }
       if (deps.srcNewer()) {
+        const stamp = deps.srcStamp();
+        if (failedStamp !== null && stamp === failedStamp) return { hold: false };
         if (!deps.canBuild()) {
-          if (failedKey !== key)
-            deps.log(
-              "self-update: sources are newer than dist/ but the build tooling is missing; staying on the old code"
-            );
-          failedKey = key;
+          deps.log(
+            "self-update: sources are newer than dist/ but the build tooling is missing; staying on the old code"
+          );
+          failedStamp = stamp;
           return { hold: false };
         }
         deps.log("self-update: no agent running; sources are newer than dist/, running pnpm build");
@@ -3623,7 +3620,7 @@ function createUpdater(deps) {
           deps.log(
             `self-update: build failed, the old dispatcher keeps running (${e.message.split("\n")[0]})`
           );
-          failedKey = key;
+          failedStamp = stamp;
           waitLogged = false;
           return { hold: false };
         }
@@ -3648,18 +3645,20 @@ function readSnapshot(pluginRoot) {
   return { version: String(meta.version ?? ""), hash: h.digest("hex") };
 }
 var newest = (files) => files.reduce((m, f) => Math.max(m, fs26.statSync(f).mtimeMs), 0);
-var oldest = (files) => files.reduce((m, f) => Math.min(m, fs26.statSync(f).mtimeMs), Infinity);
+var srcFiles = (pluginRoot) => walk(path17.join(pluginRoot, "src"), ".ts").filter((f) => !f.endsWith(".test.ts"));
+var sourcesStamp = (pluginRoot) => newest(srcFiles(pluginRoot));
 function sourcesNewer(pluginRoot) {
-  const src = walk(path17.join(pluginRoot, "src"), ".ts").filter((f) => !f.endsWith(".test.ts"));
+  const src = srcFiles(pluginRoot);
   const dist = walk(path17.join(pluginRoot, "dist"), ".mjs");
   if (!src.length || !dist.length) return false;
-  return newest(src) > oldest(dist);
+  return newest(src) > newest(dist);
 }
 function realDeps(opts) {
   const repoRoot = path17.resolve(opts.pluginRoot, "..", "..");
   return {
     read: () => readSnapshot(opts.pluginRoot),
     srcNewer: () => sourcesNewer(opts.pluginRoot),
+    srcStamp: () => sourcesStamp(opts.pluginRoot),
     canBuild: () => fs26.existsSync(path17.join(opts.pluginRoot, "build.mjs")) && fs26.existsSync(path17.join(repoRoot, "node_modules", ".bin", "esbuild")),
     build: () => {
       execFileSync8("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });

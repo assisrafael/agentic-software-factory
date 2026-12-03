@@ -11,6 +11,7 @@ const mk = (over: Partial<Deps> & { snap: { version: string; hash: string } }) =
   const deps: Deps = {
     read: () => ({ ...snap }),
     srcNewer: () => false,
+    srcStamp: () => 1,
     canBuild: () => true,
     build: () => void calls.build++,
     liveAgents: () => 0,
@@ -39,13 +40,12 @@ test('a version change drains, then restarts exactly once', () => {
 
 test('builds first when sources are newer; a failed build keeps the old process', () => {
   const snap = { version: '1', hash: 'a' };
-  let fail = true;
   const { deps, calls } = mk({
     snap,
     srcNewer: () => true,
     build: () => {
       calls.build++;
-      if (fail) throw new Error('boom');
+      throw new Error('boom');
     },
   });
   const u = createUpdater(deps);
@@ -53,10 +53,54 @@ test('builds first when sources are newer; a failed build keeps the old process'
   assert.equal(u.step().hold, false);
   assert.equal(calls.restart, 0);
   assert.ok(calls.logs.some((l) => /build failed/.test(l)));
-  fail = false;
+});
+
+test('after a failed build the next passes do not rebuild until the sources change', () => {
+  const snap = { version: '1', hash: 'a' };
+  let stamp = 1;
+  const { deps, calls } = mk({
+    snap,
+    srcNewer: () => true,
+    srcStamp: () => stamp,
+    build: () => {
+      calls.build++;
+      throw new Error('boom');
+    },
+  });
+  const u = createUpdater(deps);
+  snap.version = '2';
+  for (let i = 0; i < 3; i++) u.step();
+  assert.equal(calls.build, 1);
+  stamp = 2;
+  u.step();
   u.step();
   assert.equal(calls.build, 2);
+  assert.equal(calls.restart, 0);
+});
+
+test('after a failed build and a manual dist rebuild the updater restarts exactly once', () => {
+  const snap = { version: '1', hash: 'a' };
+  let newer = true;
+  const { deps, calls } = mk({
+    snap,
+    srcNewer: () => newer,
+    build: () => {
+      calls.build++;
+      throw new Error('boom');
+    },
+  });
+  const u = createUpdater(deps);
+  snap.hash = 'b';
+  u.step();
+  u.step();
+  assert.equal(calls.build, 1);
+  newer = false;
+  snap.hash = 'c';
+  assert.equal(u.step().hold, true);
+  u.step();
+  u.step();
   assert.equal(calls.restart, 1);
+  assert.equal(calls.build, 1);
 });
 
 test('without build tooling it logs and continues on the old code', () => {

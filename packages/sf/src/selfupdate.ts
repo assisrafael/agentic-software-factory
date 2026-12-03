@@ -16,6 +16,7 @@ export interface Snapshot {
 export interface Deps {
   read(): Snapshot;
   srcNewer(): boolean; // sources in src/ are newer than dist/
+  srcStamp(): number; // newest mtime in src/; changes when the sources change
   canBuild(): boolean;
   build(): void; // throws on failure
   liveAgents(): number;
@@ -32,7 +33,7 @@ export function createUpdater(deps: Deps): Updater {
   const start = deps.read();
   let restarted = false;
   let waitLogged = false;
-  let failedKey: string | null = null;
+  let failedStamp: number | null = null; // source stamp at the last failed or impossible build
   return {
     step() {
       if (restarted) return { hold: true };
@@ -46,7 +47,6 @@ export function createUpdater(deps: Deps): Updater {
         return { hold: false };
       }
       if (now.version === start.version && now.hash === start.hash) return { hold: false };
-      const key = `${now.version}:${now.hash}`;
       const live = deps.liveAgents();
       if (live > 0) {
         if (!waitLogged)
@@ -56,17 +56,15 @@ export function createUpdater(deps: Deps): Updater {
         waitLogged = true;
         return { hold: true };
       }
-      if (failedKey !== null) {
-        // a build failed earlier: try again only when the sources changed since
-        if (!deps.srcNewer()) return { hold: false };
-      }
       if (deps.srcNewer()) {
+        const stamp = deps.srcStamp();
+        // a build failed earlier: try again only when the sources changed since
+        if (failedStamp !== null && stamp === failedStamp) return { hold: false };
         if (!deps.canBuild()) {
-          if (failedKey !== key)
-            deps.log(
-              'self-update: sources are newer than dist/ but the build tooling is missing; staying on the old code',
-            );
-          failedKey = key;
+          deps.log(
+            'self-update: sources are newer than dist/ but the build tooling is missing; staying on the old code',
+          );
+          failedStamp = stamp;
           return { hold: false };
         }
         deps.log('self-update: no agent running; sources are newer than dist/, running pnpm build');
@@ -76,7 +74,7 @@ export function createUpdater(deps: Deps): Updater {
           deps.log(
             `self-update: build failed, the old dispatcher keeps running (${(e as Error).message.split('\n')[0]})`,
           );
-          failedKey = key;
+          failedStamp = stamp;
           waitLogged = false;
           return { hold: false };
         }
@@ -111,13 +109,17 @@ export function readSnapshot(pluginRoot: string): Snapshot {
 }
 
 const newest = (files: string[]): number => files.reduce((m, f) => Math.max(m, fs.statSync(f).mtimeMs), 0);
-const oldest = (files: string[]): number => files.reduce((m, f) => Math.min(m, fs.statSync(f).mtimeMs), Infinity);
+
+const srcFiles = (pluginRoot: string): string[] =>
+  walk(path.join(pluginRoot, 'src'), '.ts').filter((f) => !f.endsWith('.test.ts'));
+
+export const sourcesStamp = (pluginRoot: string): number => newest(srcFiles(pluginRoot));
 
 export function sourcesNewer(pluginRoot: string): boolean {
-  const src = walk(path.join(pluginRoot, 'src'), '.ts').filter((f) => !f.endsWith('.test.ts'));
+  const src = srcFiles(pluginRoot);
   const dist = walk(path.join(pluginRoot, 'dist'), '.mjs');
   if (!src.length || !dist.length) return false;
-  return newest(src) > oldest(dist);
+  return newest(src) > newest(dist);
 }
 
 export function realDeps(opts: {
@@ -131,6 +133,7 @@ export function realDeps(opts: {
   return {
     read: () => readSnapshot(opts.pluginRoot),
     srcNewer: () => sourcesNewer(opts.pluginRoot),
+    srcStamp: () => sourcesStamp(opts.pluginRoot),
     canBuild: () =>
       fs.existsSync(path.join(opts.pluginRoot, 'build.mjs')) &&
       fs.existsSync(path.join(repoRoot, 'node_modules', '.bin', 'esbuild')),

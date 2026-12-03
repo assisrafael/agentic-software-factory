@@ -143,7 +143,14 @@ var NAME_PART = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 var FORBIDDEN_SECTION = /^##?\s+(Log|Result|Review)\b/im;
 var TASK_NUM = /^[A-Za-z0-9]+-(\d{4})-/;
 function slugify(title) {
-  return title.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
+  const kebab = title.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  let start = 0;
+  let end = kebab.length;
+  while (start < end && kebab[start] === "-") start++;
+  while (end > start && kebab[end - 1] === "-") end--;
+  let out = kebab.slice(start, end).slice(0, 48);
+  while (out.endsWith("-")) out = out.slice(0, -1);
+  return out;
 }
 function nextTaskNumber(tasksDir2) {
   let max = 0;

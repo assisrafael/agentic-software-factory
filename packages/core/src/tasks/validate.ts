@@ -31,14 +31,18 @@ const TASK_NUM = /^[A-Za-z0-9]+-(\d{4})-/;
 
 /** Lowercase kebab-case of a title, at most 48 characters; empty when nothing usable is left. */
 export function slugify(title: string): string {
-  return title
+  const kebab = title
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48)
-    .replace(/-+$/, '');
+    .replace(/[^a-z0-9]+/g, '-');
+  let start = 0;
+  let end = kebab.length;
+  while (start < end && kebab[start] === '-') start++;
+  while (end > start && kebab[end - 1] === '-') end--;
+  let out = kebab.slice(start, end).slice(0, 48);
+  while (out.endsWith('-')) out = out.slice(0, -1);
+  return out;
 }
 
 /** The next number in a project: one more than the highest `<ID>-NNNN-` among its task files (1 when none). */

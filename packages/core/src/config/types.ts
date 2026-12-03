@@ -8,6 +8,7 @@ export interface Config {
     paused: boolean;
     command_timeout_seconds: number;
     max_pass_failures: number;
+    exit_when_idle: boolean;
   };
   git: {
     branch_prefix: string;

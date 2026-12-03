@@ -134,6 +134,8 @@ const cfgStamp = () => {
 const stillOpen = () =>
   listProjects().some(isPlanning) || listTasks().some((t) => ['todo', 'doing', 'review'].includes(String(t.fm.status)));
 
+import { exitWhenIdle } from './idle.ts';
+
 async function main(): Promise<void> {
   const cmd = process.argv[2] || 'run';
   if (cmd === 'status') {
@@ -316,8 +318,8 @@ async function main(): Promise<void> {
       log('stop requested; exiting');
       break;
     }
-    if (!stillOpen()) {
-      log('no todo, doing or review tasks left; exiting');
+    if (exitWhenIdle(cfg, stillOpen)) {
+      log('no todo, doing or review tasks left and dispatcher.exit_when_idle is set; exiting');
       break;
     }
     const stamp = cfgStamp(); // a config change (pause, resume, limits) is applied right away

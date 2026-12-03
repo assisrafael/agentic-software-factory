@@ -14,7 +14,8 @@ var DEFAULTS = {
     stale_doing_hours: 2,
     paused: false,
     command_timeout_seconds: 120,
-    max_pass_failures: 10
+    max_pass_failures: 10,
+    exit_when_idle: false
   },
   git: { branch_prefix: "task/", worktree_dir: ".worktrees", open_pr: true, draft_pr: false, base_branch: null },
   recovery: { enabled: true, max_retries: 3, backoff_minutes: 10, breaker_failures: 3, breaker_minutes: 30 },
@@ -4009,6 +4010,9 @@ function realDeps(opts2) {
   };
 }
 
+// packages/sf/src/idle.ts
+var exitWhenIdle = (cfg, open) => cfg.dispatcher.exit_when_idle === true && !open();
+
 // packages/sf/src/dispatch.ts
 var STOP = path20.join(STATE, "stop");
 var BEAT_FRESH_S = 90;
@@ -4252,8 +4256,8 @@ async function main() {
       log("stop requested; exiting");
       break;
     }
-    if (!stillOpen()) {
-      log("no todo, doing or review tasks left; exiting");
+    if (exitWhenIdle(cfg, stillOpen)) {
+      log("no todo, doing or review tasks left and dispatcher.exit_when_idle is set; exiting");
       break;
     }
     const stamp = cfgStamp();

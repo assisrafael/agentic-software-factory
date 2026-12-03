@@ -1,0 +1,244 @@
+// mergeApproved without pull requests (README, "Merging"): clean sync, conflict handoff, ff-only landing, re-review modes.
+// The PR paths are covered in pr-conflicts.test.ts.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { DEFAULTS } from '@software-factory/core';
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-merge-'));
+const control = path.join(root, 'control');
+const bin = path.join(root, 'bin');
+fs.mkdirSync(path.join(control, 'projects/p/tasks'), { recursive: true });
+fs.mkdirSync(bin);
+fs.writeFileSync(
+  path.join(control, 'projects/p/project.md'),
+  '---\nid: P\nstatus: active\npriority: medium\n---\n# p\n',
+);
+process.env.FACTORY_CONTROL = control;
+// fake claude: stays alive briefly so the resolver record is live
+fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
+
+const { mergeApproved } = await import('../src/merge.ts');
+const { listTasks, readRecord, removeRecord } = await import('../src/lib.ts');
+
+const sh = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8' }).trim();
+const cfg = (over: Record<string, unknown> = {}) => {
+  const c = structuredClone(DEFAULTS) as any;
+  c.merge.mode = 'auto';
+  c.workers.claude_command = path.join(bin, 'claude');
+  Object.assign(c.merge, over);
+  return c;
+};
+const run = (c = cfg(), budget = { left: 3 }, dry = false) => {
+  const said: string[] = [];
+  mergeApproved(
+    c,
+    (m: string) => said.push(m),
+    Object.assign((f: () => void) => f(), { dry }),
+    budget,
+  );
+  return said;
+};
+const task = (name: string) => listTasks().find((t) => t.name === name)!;
+const text = (name: string) => fs.readFileSync(task(name).file, 'utf8');
+
+// Base file has three lines; the task edits `taskLine`, the base moves `baseLine` (both 0-based, -1 = a new file instead).
+let seq = 0;
+function world(o: {
+  taskEdit?: 'f' | 'g' | 'f-conflict';
+  baseEdit?: 'none' | 'f-other' | 'f-conflict' | 'g';
+  fm?: string;
+}) {
+  const n = ++seq;
+  const name = `P-000${n}-t`;
+  const repo = path.join(root, `repo${n}`);
+  const wt = path.join(root, `wt${n}`);
+  fs.mkdirSync(repo);
+  sh(repo, 'init', '-q', '-b', 'main');
+  sh(repo, 'config', 'user.email', 'a@b.c');
+  sh(repo, 'config', 'user.name', 'a');
+  fs.writeFileSync(path.join(repo, 'f.txt'), '1\n2\n3\n4\n5\n6\n7\n8\n9\n');
+  fs.writeFileSync(path.join(repo, 'g.txt'), 'g\n');
+  sh(repo, 'add', '.');
+  sh(repo, 'commit', '-qm', 'init');
+  const branch = `task/${name}`;
+  sh(repo, 'worktree', 'add', '-q', '-b', branch, wt);
+  const edit = o.taskEdit ?? 'g';
+  if (edit === 'g') fs.writeFileSync(path.join(wt, 'h.txt'), 'task\n');
+  else if (edit === 'f') fs.writeFileSync(path.join(wt, 'f.txt'), 'T\n2\n3\n4\n5\n6\n7\n8\n9\n');
+  else fs.writeFileSync(path.join(wt, 'f.txt'), '1\n2\n3\n4\nTASK\n6\n7\n8\n9\n');
+  sh(wt, 'add', '.');
+  sh(wt, 'commit', '-qm', 'task');
+  const be = o.baseEdit ?? 'none';
+  if (be === 'g') fs.writeFileSync(path.join(repo, 'g.txt'), 'base\n');
+  if (be === 'f-other') fs.writeFileSync(path.join(repo, 'f.txt'), '1\n2\n3\n4\n5\n6\n7\n8\nB\n');
+  if (be === 'f-conflict') fs.writeFileSync(path.join(repo, 'f.txt'), '1\n2\n3\n4\nBASE\n6\n7\n8\n9\n');
+  if (be !== 'none') sh(repo, 'commit', '-qam', 'base moves');
+  const tip = sh(repo, 'rev-parse', branch);
+  const file = path.join(control, 'projects/p/tasks', `${name}.md`);
+  fs.writeFileSync(
+    file,
+    `---\nstatus: review\nrepo: ${repo}\nbranch: ${branch}\nworktree: ${wt}\nreview_verdict: approved\nreviewed_sha: ${tip}\n${o.fm ?? ''}\n---\n\n# t\n\n## Log\n`,
+  );
+  return { name, repo, wt, file, branch, tip };
+}
+const reset = () => {
+  const dir = path.join(control, 'projects/p/tasks');
+  for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f));
+};
+
+test('ff-only: a branch ahead of the base lands without a merge commit', () => {
+  reset();
+  const w = world({});
+  const out = run();
+  assert.ok(
+    out.some((m) => m.includes('merged into main -> done')),
+    out.join('\n'),
+  );
+  assert.equal(sh(w.repo, 'rev-parse', 'main'), w.tip);
+  assert.equal(task(w.name).fm.status, 'done');
+  assert.ok(!fs.existsSync(w.wt), 'worktree removed');
+  assert.equal(sh(w.repo, 'rev-list', '--merges', '--count', 'main'), '0');
+});
+
+test('clean sync, no file on both sides: approval carries over and the task lands in the same pass', () => {
+  reset();
+  const w = world({ baseEdit: 'g' });
+  run();
+  const t = task(w.name);
+  assert.equal(t.fm.status, 'done');
+  assert.notEqual(sh(w.repo, 'rev-parse', 'main'), w.tip, 'a merge commit landed');
+  assert.match(text(w.name), /no file changed on both sides, so the approval carries over/);
+});
+
+test('clean sync with a file changed on both sides (rereview: overlap) goes back to review', () => {
+  reset();
+  const w = world({ taskEdit: 'f', baseEdit: 'f-other' });
+  const mainBefore = sh(w.repo, 'rev-parse', 'main');
+  const out = run();
+  const t = task(w.name);
+  assert.equal(t.fm.status, 'review');
+  assert.equal(t.fm.reviewed_sha, w.tip, 'old approval stays on the old tip, so a reviewer will look again');
+  assert.notEqual(sh(w.repo, 'rev-parse', w.branch), w.tip, 'the base was merged into the branch');
+  assert.equal(sh(w.repo, 'rev-parse', 'main'), mainBefore, 'base untouched');
+  assert.ok(
+    out.some((m) => m.includes('f.txt changed on both sides -> needs a new review')),
+    out.join('\n'),
+  );
+});
+
+test('rereview: always sends even a no-overlap sync back for review', () => {
+  reset();
+  const w = world({ baseEdit: 'g' });
+  run(cfg({ rereview: 'always' }));
+  assert.equal(task(w.name).fm.status, 'review');
+  assert.equal(task(w.name).fm.reviewed_sha, w.tip);
+  assert.match(text(w.name), /re-review is required by merge\.rereview/);
+});
+
+test('rereview: never carries the approval over even with an overlap, and lands', () => {
+  reset();
+  const w = world({ taskEdit: 'f', baseEdit: 'f-other' });
+  run(cfg({ rereview: 'never' }));
+  assert.equal(task(w.name).fm.status, 'done');
+  assert.match(text(w.name), /approval carries over/);
+});
+
+test('conflict: the merge stays in progress and a resolver starts; the round is counted', () => {
+  reset();
+  const w = world({ taskEdit: 'f-conflict', baseEdit: 'f-conflict' });
+  const budget = { left: 3 };
+  const out = run(cfg(), budget);
+  const rec = readRecord('resolvers', w.name);
+  assert.ok(rec, 'resolver record');
+  try {
+    process.kill(-rec.pid, 'SIGTERM');
+  } catch {
+    /* gone */
+  }
+  removeRecord('resolvers', w.name);
+  assert.ok(
+    out.some((m) => m.includes('merge conflict in f.txt -> resolver (round 1)')),
+    out.join('\n'),
+  );
+  assert.equal(task(w.name).fm.conflict_round, 1);
+  assert.equal(budget.left, 2, 'the resolver took a slot');
+  assert.ok(sh(w.wt, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'));
+  assert.equal(task(w.name).fm.status, 'review');
+});
+
+test('conflict with no free agent slot aborts the merge and waits', () => {
+  reset();
+  const w = world({ taskEdit: 'f-conflict', baseEdit: 'f-conflict' });
+  const out = run(cfg(), { left: 0 });
+  assert.ok(
+    out.some((m) => m.includes('waiting for a free agent slot')),
+    out.join('\n'),
+  );
+  assert.equal(readRecord('resolvers', w.name), null);
+  assert.throws(() => sh(w.wt, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'));
+  assert.equal(task(w.name).fm.conflict_round, undefined);
+});
+
+test('conflict past merge.max_conflict_rounds blocks the task and aborts the merge', () => {
+  reset();
+  const w = world({ taskEdit: 'f-conflict', baseEdit: 'f-conflict', fm: 'conflict_round: 5' });
+  run();
+  assert.equal(task(w.name).fm.status, 'blocked');
+  assert.equal(readRecord('resolvers', w.name), null);
+  assert.throws(() => sh(w.wt, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'));
+});
+
+test('merge_attempts at merge.max_attempts blocks the task', () => {
+  reset();
+  const w = world({ fm: 'merge_attempts: 3' });
+  run();
+  assert.equal(task(w.name).fm.status, 'blocked');
+  assert.match(text(w.name), /could not fast-forward main after 3 attempts/);
+});
+
+test('not approved, stale reviewed_sha, manual mode and a task-level merge: manual are skipped', () => {
+  reset();
+  const a = world({ fm: 'review_verdict: changes_requested' });
+  const b = world({ fm: 'reviewed_sha: deadbeef' });
+  const c = world({ fm: 'merge: manual' });
+  const out = run();
+  for (const w of [a, b, c]) assert.equal(task(w.name).fm.status, 'review', w.name);
+  assert.deepEqual(out, []);
+  const d = world({});
+  run(cfg({ mode: 'manual' }));
+  assert.equal(task(d.name).fm.status, 'review');
+});
+
+test('a base checkout on another branch or with uncommitted changes waits', () => {
+  reset();
+  const a = world({});
+  sh(a.repo, 'checkout', '-q', '-b', 'other');
+  assert.ok(run().some((m) => m.includes('is on other, not main')));
+  assert.equal(task(a.name).fm.status, 'review');
+  reset();
+  const b = world({});
+  fs.writeFileSync(path.join(b.repo, 'g.txt'), 'dirty\n');
+  // a dry pass does not retry/sleep for a dirty checkout
+  const out = run(cfg(), { left: 3 }, true);
+  assert.ok(
+    out.some((m) => m.includes('has uncommitted changes (M g.txt)')),
+    out.join('\n'),
+  );
+  assert.equal(task(b.name).fm.status, 'review');
+});
+
+test('a dry run says what it would do and changes nothing', () => {
+  reset();
+  const w = world({ baseEdit: 'g' });
+  const out = run(cfg(), { left: 3 }, true);
+  assert.ok(
+    out.some((m) => m.includes('approved -> syncing with main and merging into main')),
+    out.join('\n'),
+  );
+  assert.equal(sh(w.repo, 'rev-parse', w.branch), w.tip);
+  assert.equal(task(w.name).fm.status, 'review');
+});

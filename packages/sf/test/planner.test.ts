@@ -22,7 +22,7 @@ test('prompt tells the planner to write human tasks for what agents cannot do', 
   assert.match(prompt, /GitHub Pages/);
   assert.match(prompt, /`assignee: human`/);
   assert.match(prompt, /numbered instruction list/);
-  assert.match(prompt, /`check:` frontmatter command that exits 0/);
+  assert.match(prompt, /`--check` command that exits 0/);
   assert.match(prompt, /gh api repos\/<owner>\/<repo>\/pages/);
   assert.match(prompt, /never give a human task a `repo`/);
   assert.match(prompt, /Do not invent human steps/);

@@ -1392,7 +1392,7 @@ async function sleepUntil(end, { beat: beat2, shouldWake, stepMs = 15e3, watch =
 }
 
 // packages/sf/src/agents/run.ts
-var ROLE_CLIS = ["builder", "reviewer", "resolver"];
+var ROLE_CLIS = ["builder", "reviewer", "resolver", "planner"];
 function roleBin() {
   const dir = path11.join(STATE, "bin");
   fs13.mkdirSync(dir, { recursive: true });
@@ -1444,6 +1444,7 @@ function spawnClaude({
     FACTORY_ROLE: role,
     FACTORY_RUN: run2,
     FACTORY_JOURNAL: journalFile(name),
+    FACTORY_CONTROL: CONTROL,
     PATH: `${roleBin()}${path11.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
   const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });
@@ -2461,7 +2462,6 @@ function history(p, line) {
   updateTask2(p.file, [{ history: line }]);
 }
 function plannerPrompt(p, existing) {
-  const dir = tasksDir2(p);
   return [
     "You are the planner of the software factory task pool. Your only job is to turn an approved project plan into task files.",
     ...rulesLines("the rules: task file format, statuses, depends_on, touches"),
@@ -2469,10 +2469,10 @@ function plannerPrompt(p, existing) {
     String(p.fm.change) === "planning" ? `This project already has tasks (${existing.length ? existing.join(", ") : "none"}). The plan has a section "## Change ..." marked as awaiting planning: write tasks only for that change, continuing the numbering, and never edit or delete an existing task file.` : `The project has no tasks yet: write the full set.`,
     `The target repositories are listed in the plan (and the frontmatter \`repos:\`). Read them (read-only) so the tasks fit the code that exists: structure, stack, conventions, tests.`,
     "",
-    "Write one markdown file per task into this folder, and nowhere else:",
-    `  ${dir}/`,
-    `Name: ${p.id}-NNNN-<slug>.md (4 digits, counted within the project${existing.length ? `, continue after ${existing[existing.length - 1]}` : ", starting at 0001"}; slug lowercase kebab-case).`,
-    'Format (README, "Task file format"): frontmatter with `status: todo`, `repo: <name of the repo the task changes: a folder name under .repos/, or . for the workspace root itself; never an absolute path>` (omit for research or writing tasks), `depends_on: [<task names or ids>]`, optionally `touches: [...]`; then `# Title`, `## Goal`, `## Details`, `## Acceptance criteria`. Do not write `## Log`, `## Result` or `## Review`.',
+    "Create every task with `sf-planner task add` (already on your PATH, bound to this project) and in no other way:",
+    '  sf-planner task add --title "<title>" [--repo <name|.>] [--depends-on <task,task>] [--touches <path,path>] [--assignee human] [--check "<cmd>"] --goal "<text>" --details "<text>" --acceptance "<text>"',
+    "For long text use `--body -` with a heredoc on stdin holding the sections `## Goal`, `## Details` and `## Acceptance criteria`. `--repo` is a folder name under .repos/ or `.` for the workspace root (omit it for research, writing and human tasks); `--depends-on` takes task names (or ids) of this project, or another project's task by name. The command builds the file name and number itself (" + (existing.length ? `continuing after ${existing[existing.length - 1]}` : "starting at 0001") + "), always writes `status: todo` and refuses a task that breaks a rule, naming the reason: fix the flags and run it again. Add tasks in dependency order, so a task's dependencies exist when you add it.",
+    'Also available: `sf-planner log "<one line>"` and `sf-planner assumption "<what you assumed>"`.',
     "",
     "Rules for good tasks:",
     "- Each task is one coherent change a builder can finish and a reviewer can check on its own, roughly 15 to 90 minutes of work. Split bigger ones, merge trivial ones.",
@@ -2481,11 +2481,10 @@ function plannerPrompt(p, existing) {
     "- Prefer splitting the work so independent tasks own separate files; a task that does not need a shared file should not edit it.",
     "- Details say what and why, with the constraints and decisions from the plan; leave the how to the builder unless the plan decided it. Acceptance criteria are checkable (a command that passes, a behavior to observe).",
     `- Do not invent scope: every task must trace to the plan's goal or milestones, and nothing in "Non-goals" may be planned.`,
-    "- Human steps: a step only a person can do (repository or organization settings, enabling a service such as GitHub Pages, secrets and tokens or their permissions, DNS, accounts, approvals) becomes its own task with `assignee: human`, placed before the work that needs it. Its Details are a clear numbered instruction list. When it can be tested from a shell, add a `check:` frontmatter command that exits 0 once the step is done (for example `check: gh api repos/<owner>/<repo>/pages`). Tasks that need the step list it in `depends_on`. Do not invent human steps the plan does not require, and never give a human task a `repo`.",
-    "- Never write `status: done`, `doing`, `review` or anything but `todo`.",
+    '- Human steps: a step only a person can do (repository or organization settings, enabling a service such as GitHub Pages, secrets and tokens or their permissions, DNS, accounts, approvals) becomes its own task with `assignee: human`, placed before the work that needs it. Its Details are a clear numbered instruction list. When it can be tested from a shell, add a `--check` command that exits 0 once the step is done (for example `--check "gh api repos/<owner>/<repo>/pages"`). Tasks that need the step list it in `depends_on`. Do not invent human steps the plan does not require, and never give a human task a `repo`.',
     "",
     "Rules:",
-    `- Allowed: read files in the repos, ${ROOT} and ${CONTROL}, and create task files in ${dir}/. Do not modify project.md or any other file, do not run git commands that change anything, do not create worktrees or branches.`,
+    `- Allowed: read files in the repos, ${ROOT} and ${CONTROL}, and create tasks with \`sf-planner task add\`. Do not write or edit any file yourself (not the tasks folder, not project.md), do not run git commands that change anything, do not create worktrees or branches.`,
     "- Your final message must be ONE line: how many tasks you wrote and the first and last file name. If the plan is too vague to plan, write no files and say what is missing in that line.",
     "- Do not use the asf plugin. Do not write memories."
   ].join("\n");

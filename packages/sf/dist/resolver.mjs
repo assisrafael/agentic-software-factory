@@ -903,7 +903,7 @@ import { EventEmitter } from "node:events";
 var agentExits = new EventEmitter();
 
 // packages/sf/src/agents/run.ts
-var ROLE_CLIS = ["builder", "reviewer", "resolver"];
+var ROLE_CLIS = ["builder", "reviewer", "resolver", "planner"];
 function roleBin() {
   const dir = path8.join(STATE, "bin");
   fs9.mkdirSync(dir, { recursive: true });
@@ -955,6 +955,7 @@ function spawnClaude({
     FACTORY_ROLE: role,
     FACTORY_RUN: run2,
     FACTORY_JOURNAL: journalFile(name),
+    FACTORY_CONTROL: CONTROL,
     PATH: `${roleBin()}${path8.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
   const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });

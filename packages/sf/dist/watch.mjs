@@ -457,6 +457,15 @@ var init_files = __esm({
   }
 });
 
+// packages/core/src/tasks/validate.ts
+var init_validate = __esm({
+  "packages/core/src/tasks/validate.ts"() {
+    "use strict";
+    init_write();
+    init_files();
+  }
+});
+
 // packages/core/src/tasks/index.ts
 var init_tasks = __esm({
   "packages/core/src/tasks/index.ts"() {
@@ -465,6 +474,7 @@ var init_tasks = __esm({
     init_write();
     init_files();
     init_types();
+    init_validate();
   }
 });
 

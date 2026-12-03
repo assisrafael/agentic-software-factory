@@ -24,3 +24,5 @@ export {
 } from './files.ts';
 export { PRIORITIES, PROJECT_STATUSES } from './types.ts';
 export type { FactoryContext, Frontmatter, Priority, Project, ProjectStatus, Task } from './types.ts';
+export { addTask, nextTaskNumber, slugify, validateNewTask } from './validate.ts';
+export type { NewTask, NewTaskInput } from './validate.ts';

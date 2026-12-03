@@ -753,6 +753,7 @@ var init_guard = __esm({
   "packages/sf/src/agents/guard.ts"() {
     "use strict";
     init_journal();
+    init_lib();
   }
 });
 

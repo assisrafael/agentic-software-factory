@@ -621,7 +621,7 @@ export function restoreAgentEdits(say: Say): void {
           .map((l) => l.split(':')[0] as string),
       ),
     ];
-    const agent = Object.values(AGENT_ROLES).find((_, i) => readRecord(Object.keys(AGENT_ROLES)[i] as string, name));
+    const agent = Object.entries(AGENT_ROLES).find(([kind]) => readRecord(kind, name))?.[1];
     const by = agent ? `a ${agent}` : 'an agent';
     coreUpdateTask(t.file, () => snap);
     coreAppendLog(

@@ -754,12 +754,11 @@ var CONTROL_PATHS = ["projects", "tasks", "config.yml", ".dispatcher"];
 var abs = (p) => `/${path7.resolve(p)}`;
 function denyRules(control, role) {
   const rules = [];
-  const tools = ["Edit", "Write", "NotebookEdit"];
   for (const p of CONTROL_PATHS) {
     const target = abs(path7.join(control, p));
-    for (const t of tools) rules.push(`${t}(${target})`, `${t}(${target}/**)`);
+    rules.push(`Edit(${target})`, `Edit(${target}/**)`);
   }
-  rules.push("Bash(*dispatch.mjs*)", "Bash(*/dist/*.mjs*)");
+  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path7.resolve(ROOT)}/dist/*)`);
   for (const r of ROLES) if (r !== role) rules.push(`Bash(sf-${r}:*)`, `Bash(sf-${r} *)`);
   return rules;
 }

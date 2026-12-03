@@ -53,15 +53,60 @@ test('the registry lists the verbs of each role', () => {
 
 test('deny rules cover the control folder, the engine and the other roles CLIs, not the own CLI', () => {
   const rules = denyRules(control, 'builder');
+  const abs = (p: string) => `/${path.join(control, p)}`;
   for (const p of ['projects', 'tasks', 'config.yml', '.dispatcher']) {
-    assert.ok(rules.includes(`Write(/${path.join(control, p)}/**`.replace(/\*\*$/, '**') + ')') || p === 'config.yml');
-    assert.ok(rules.includes(`Edit(/${path.join(control, p)})`));
+    assert.ok(rules.includes(`Edit(${abs(p)})`), p);
+    if (p !== 'config.yml') assert.ok(rules.includes(`Edit(${abs(p)}/**)`), p);
   }
-  assert.ok(rules.includes(`Edit(/${path.join(control, 'config.yml')})`));
-  assert.ok(rules.includes('Bash(*dispatch.mjs*)'));
+  // claude rejects Write(...) and NotebookEdit(...) deny rules: only Edit rules are emitted
+  assert.ok(!rules.some((r) => /^(Write|NotebookEdit)\(/.test(r)));
+  assert.ok(rules.includes('Bash(node *dispatch.mjs*)'));
   assert.ok(rules.includes('Bash(sf-reviewer *)') && rules.includes('Bash(sf-planner:*)'));
   assert.ok(!rules.some((r) => r.startsWith('Bash(sf-builder')));
   assert.ok(denyRules(control, null).includes('Bash(sf-builder *)')); // a scout has no CLI
+});
+
+// A minimal matcher for the rule forms used: `Tool(pattern)` with `*` as a wildcard, and for Edit a path that
+// is the directory itself or anything under it. Enough to show which commands and files a rule set reaches.
+const denied = (rules: string[], tool: string, target: string): boolean =>
+  rules.some((r) => {
+    const m = /^(\w+)\((.*)\)$/.exec(r);
+    if (!m || m[1] !== tool) return false;
+    const pat = m[2] as string;
+    if (tool === 'Edit') {
+      const base = pat.replace(/^\//, '').replace(/\/\*\*$/, '');
+      return target === base || target.startsWith(`${base}/`);
+    }
+    return new RegExp(`^${pat.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`).test(target);
+  });
+
+test('the rules reach another tasks file, project.md and the config, and the engine and other CLIs', () => {
+  const rules = denyRules(control, 'builder');
+  for (const f of [
+    path.join(control, 'projects', 'p', 'tasks', 'P-0999-other.md'),
+    path.join(control, 'projects', 'p', 'project.md'),
+    path.join(control, 'config.yml'),
+    path.join(control, '.dispatcher', 'x.json'),
+  ])
+    assert.ok(denied(rules, 'Edit', f), f);
+  assert.ok(!denied(rules, 'Edit', path.join(os.tmpdir(), 'elsewhere', 'file.ts')));
+  assert.ok(denied(rules, 'Bash', 'node /opt/sf/dist/dispatch.mjs --once'));
+  assert.ok(denied(rules, 'Bash', `node ${path.resolve(lib.ROOT)}/dist/view.mjs`));
+  assert.ok(denied(rules, 'Bash', 'sf-reviewer verdict approved'));
+  assert.ok(!denied(rules, 'Bash', 'sf-builder log "x"'));
+});
+
+test('git and file operations on dist files are not denied', () => {
+  const rules = denyRules(control, 'resolver');
+  for (const cmd of [
+    'git add packages/sf/dist/dispatch.mjs',
+    'git checkout --ours packages/sf/dist/dispatch.mjs',
+    'git diff packages/sf/dist/view.mjs',
+    'cat packages/sf/dist/dispatch.mjs',
+    'node packages/sf/dist/view.mjs',
+    'pnpm build',
+  ])
+    assert.ok(!denied(rules, 'Bash', cmd), cmd);
 });
 
 test('every agent is started with the deny rules', async () => {

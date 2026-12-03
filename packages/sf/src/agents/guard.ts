@@ -6,6 +6,7 @@
 
 import path from 'node:path';
 import { ROLES } from '../journal.ts';
+import { ROOT } from '../lib.ts';
 import type { Role } from '../journal.ts';
 
 /** Control-folder entries an agent never writes, relative to the factory folder. */
@@ -20,12 +21,14 @@ const abs = (p: string): string => `/${path.resolve(p)}`;
  */
 export function denyRules(control: string, role: Role | null): string[] {
   const rules: string[] = [];
-  const tools = ['Edit', 'Write', 'NotebookEdit'];
+  // Only Edit rules are valid for files: claude rejects Write(...) and NotebookEdit(...) deny rules ("only
+  // Edit(path) rules are") and one Edit rule covers every file-editing tool (verified with claude -p).
   for (const p of CONTROL_PATHS) {
     const target = abs(path.join(control, p));
-    for (const t of tools) rules.push(`${t}(${target})`, `${t}(${target}/**)`);
+    rules.push(`Edit(${target})`, `Edit(${target}/**)`);
   }
-  rules.push('Bash(*dispatch.mjs*)', 'Bash(*/dist/*.mjs*)');
+  // Running the engine, not mentioning its files: `git add packages/sf/dist/dispatch.mjs` or `cat` stay allowed.
+  rules.push('Bash(node *dispatch.mjs*)', `Bash(node ${path.resolve(ROOT)}/dist/*)`);
   for (const r of ROLES) if (r !== role) rules.push(`Bash(sf-${r}:*)`, `Bash(sf-${r} *)`);
   return rules;
 }

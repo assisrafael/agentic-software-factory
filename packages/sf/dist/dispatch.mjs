@@ -1330,7 +1330,7 @@ function restoreAgentEdits(say) {
         fmLines(now).filter((l) => !was.has(l)).map((l) => l.split(":")[0])
       )
     ];
-    const agent = Object.values(AGENT_ROLES).find((_, i) => readRecord(Object.keys(AGENT_ROLES)[i], name));
+    const agent = Object.entries(AGENT_ROLES).find(([kind]) => readRecord(kind, name))?.[1];
     const by = agent ? `a ${agent}` : "an agent";
     updateTask(t.file, () => snap);
     appendLog(
@@ -1379,12 +1379,11 @@ var CONTROL_PATHS = ["projects", "tasks", "config.yml", ".dispatcher"];
 var abs = (p) => `/${path11.resolve(p)}`;
 function denyRules(control, role) {
   const rules = [];
-  const tools = ["Edit", "Write", "NotebookEdit"];
   for (const p of CONTROL_PATHS) {
     const target = abs(path11.join(control, p));
-    for (const t of tools) rules.push(`${t}(${target})`, `${t}(${target}/**)`);
+    rules.push(`Edit(${target})`, `Edit(${target}/**)`);
   }
-  rules.push("Bash(*dispatch.mjs*)", "Bash(*/dist/*.mjs*)");
+  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path11.resolve(ROOT)}/dist/*)`);
   for (const r of ROLES) if (r !== role) rules.push(`Bash(sf-${r}:*)`, `Bash(sf-${r} *)`);
   return rules;
 }

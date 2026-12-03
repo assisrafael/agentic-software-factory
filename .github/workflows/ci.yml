@@ -44,3 +44,14 @@ jobs:
 
       - name: Dist is up to date
         run: pnpm build:check
+
+      # The Claude Code CLI is published on npm, so it installs in CI without credentials;
+      # `plugin validate` only reads manifests and needs no login.
+      - name: Validate plugin and marketplace
+        run: |
+          npm install --global @anthropic-ai/claude-code
+          claude plugin validate .
+          claude plugin validate packages/sf
+
+      - name: Smoke test (sample factory)
+        run: pnpm smoke

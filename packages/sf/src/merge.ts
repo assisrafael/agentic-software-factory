@@ -31,6 +31,7 @@ import {
   finish,
   event,
   setApprovedLabel,
+  setHoldState,
   repoOf,
 } from './lib.ts';
 
@@ -339,6 +340,7 @@ export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget): Set<
     }
     const tip = git(repo, 'rev-parse', branch);
     const approved = t.fm.review_verdict === 'approved' && t.fm.reviewed_sha === tip;
+    guardPr(t, cfg, repo, tip, v, act);
     if (approved) recordPrState(t.name, String(v.mergeable ?? ''), t.fm.reviewed_sha);
     const mark = (state: string): void => {
       if (t.fm.ci_state !== state && !act.dry) setFields(t.file, { ci_state: state });
@@ -381,8 +383,38 @@ export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget): Set<
     // 3. human feedback
     if ((v.reviews?.length || v.comments?.length) && feedbackFor(cfg, t, say, act)) handled.add(t.name);
   }
+  guardIdle(cfg, say, act);
   closeThreads(say, act);
   return handled;
+}
+
+// Do-not-merge guard: a PR whose tip is not approved, or whose task is blocked, is a draft with the hold label;
+// an approved tip makes it ready again. Acts only when the PR differs; a failed `gh` call is logged, never blocks.
+function guardPr(t: Task, cfg: Config, repo: string, tip: string, v: PrView, act: Act): void {
+  if (v.state && v.state !== 'OPEN') return;
+  const approved = t.fm.status !== 'blocked' && t.fm.review_verdict === 'approved' && t.fm.reviewed_sha === tip;
+  const draftOk = v.isDraft === !approved;
+  const label = cfg.merge.pr_label_hold;
+  const labelOk = !label || !!v.labels?.some((l) => l.name === label) === !approved;
+  if (draftOk && labelOk) return;
+  if (act.dry) return;
+  for (const e of setHoldState(repo, String(t.fm.pr), label, !approved, v))
+    appendLog(t.file, `PR ${t.fm.pr} do-not-merge guard: ${e}`);
+}
+
+// The guard for tasks the signals loop does not read: `todo` (rework) and `blocked` tasks with a PR.
+function guardIdle(cfg: Config, say: Say, act: Act): void {
+  for (const t of listTasks()) {
+    const { branch, pr } = t.fm as Record<string, string | undefined>;
+    const repo = repoOf(t);
+    if ((t.fm.status !== 'todo' && t.fm.status !== 'blocked') || !repo || !branch || !pr) continue;
+    if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
+    try {
+      guardPr(t, cfg, repo, git(repo, 'rev-parse', branch), readView(repo, pr), act);
+    } catch (e) {
+      say(`${t.name}: could not read PR ${pr} for the do-not-merge guard: ${String(errMessage(e)).split('\n')[0]}`);
+    }
+  }
 }
 
 export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): void {

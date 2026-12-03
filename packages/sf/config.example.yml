@@ -71,4 +71,5 @@ merge:
   max_attempts: 3               # failed fast-forwards (base moved) before the task is blocked
   max_conflict_rounds: 5        # resolver runs a task may need (one per conflicting merge) before it is `blocked`; not review rework
   pr_label: approved             # tasks with a PR: the reviewer adds this label to the PR when it approves (and removes it when it sends the task back); with merge.mode auto the dispatcher then merges the PR on GitHub
+  pr_label_hold: do-not-merge    # tasks with a PR the factory will not merge (blocked, in rework, or tip not approved): the dispatcher converts the PR to a draft and adds this label; an approved tip makes it ready and removes it; empty = no label, draft only
   pr_method: squash             # merge | squash | rebase: how `gh pr merge` lands the PR

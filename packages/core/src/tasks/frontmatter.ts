@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import { parseScalar, stripComment } from '../config/parse.ts';
 import type { Scalar } from '../config/parse.ts';
 import type { Frontmatter } from './types.ts';
@@ -22,20 +21,19 @@ export function parseFrontmatter(text: string): Frontmatter {
 export const fmtValue = (v: Scalar | undefined): string => (Array.isArray(v) ? `[${v.join(', ')}]` : String(v));
 
 /**
- * Updates frontmatter fields of a file in place. Unknown fields, comments and field order are kept;
+ * Returns `text` with frontmatter fields updated. Unknown fields, comments and field order are kept;
  * missing fields are appended; null/undefined values are skipped.
  */
-export function setFields(file: string, fields: Record<string, Scalar | undefined>): void {
-  const text = fs.readFileSync(file, 'utf8');
+export function setFieldsText(text: string, fields: Record<string, Scalar | undefined>): string {
   const m = text.match(FM);
-  if (!m) throw new Error(`no frontmatter in ${file}`);
+  if (!m) throw new Error('no frontmatter');
   let block = m[1] as string;
   for (const [k, v] of Object.entries(fields)) {
     if (v === null || v === undefined) continue;
     const re = new RegExp(`^${k}:.*$`, 'm');
     block = re.test(block) ? block.replace(re, () => `${k}: ${fmtValue(v)}`) : `${block}\n${k}: ${fmtValue(v)}`;
   }
-  fs.writeFileSync(file, `---\n${block}\n---${text.slice(m[0].length)}`);
+  return `---\n${block}\n---${text.slice(m[0].length)}`;
 }
 
 /** Local time as `YYYY-MM-DD HH:MM`, the stamp of `updated` and Log lines. */
@@ -44,17 +42,30 @@ export function ts(d: Date = new Date()): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/** Appends a timestamped one-line entry to the `## Log` section (created if missing). */
-export function appendLog(file: string, msg: string): void {
-  const text = fs.readFileSync(file, 'utf8');
+/** Returns `text` with a timestamped one-line entry appended to the `## Log` section (created if missing). */
+export function appendLogText(text: string, msg: string): string {
   const line = `- ${ts()} ${msg}`;
   const idx = text.indexOf('\n## Log');
-  if (idx === -1) {
-    fs.writeFileSync(file, `${text.replace(/\s+$/, '')}\n\n## Log\n\n${line}\n`);
-    return;
-  }
+  if (idx === -1) return `${text.replace(/\s+$/, '')}\n\n## Log\n\n${line}\n`;
   const next = text.indexOf('\n## ', idx + 1);
   const end = next === -1 ? text.length : next;
   const section = text.slice(idx, end).replace(/\s+$/, '');
-  fs.writeFileSync(file, `${text.slice(0, idx)}${section}\n${line}\n${text.slice(end)}`);
+  return `${text.slice(0, idx)}${section}\n${line}\n${text.slice(end)}`;
+}
+
+/** Returns `text` with `- <time> line` appended at the end, under `## History` (created if missing). */
+export function appendHistoryText(text: string, line: string): string {
+  let out = text.replace(/\s*$/, '\n');
+  if (!out.includes('\n## History')) out += '\n## History\n';
+  return `${out}- ${ts()} ${line}\n`;
+}
+
+/** Returns `text` with `entry` appended to the `## Review` section (created at the end if missing). */
+export function appendReviewText(text: string, entry: string): string {
+  const idx = text.search(/^## Review[ \t]*$/m);
+  if (idx === -1) return `${text.replace(/\s+$/, '')}\n\n## Review\n\n${entry}\n`;
+  const rest = text.slice(idx + 1);
+  const m = rest.search(/\n## /);
+  const end = m === -1 ? text.length : idx + 1 + m;
+  return `${text.slice(0, end).replace(/\s+$/, '')}\n\n${entry}\n${text.slice(end)}`;
 }

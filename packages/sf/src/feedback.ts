@@ -11,6 +11,7 @@ import {
   runnable,
   setFields,
   appendLog,
+  updateTask,
   setApprovedLabel,
   event,
   readRecord,
@@ -118,16 +119,7 @@ export function feedbackEntry(fb: Feedback, round: number, pr: string): string {
 
 // Appends `entry` to the `## Review` section (created at the end if missing).
 export function appendReview(file: string, entry: string): void {
-  const text = fs.readFileSync(file, 'utf8');
-  const idx = text.search(/^## Review[ \t]*$/m);
-  if (idx === -1) {
-    fs.writeFileSync(file, `${text.replace(/\s+$/, '')}\n\n## Review\n\n${entry}\n`);
-    return;
-  }
-  const rest = text.slice(idx + 1);
-  const m = rest.search(/\n## /);
-  const end = m === -1 ? text.length : idx + 1 + m;
-  fs.writeFileSync(file, `${text.slice(0, end).replace(/\s+$/, '')}\n\n${entry}\n${text.slice(end)}`);
+  updateTask(file, [{ review: entry }]);
 }
 
 const gh = (repo: string, ...a: string[]): string => run('gh', a, { cwd: repo });

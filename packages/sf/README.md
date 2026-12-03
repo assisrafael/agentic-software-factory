@@ -127,6 +127,8 @@ node dist/metrics.mjs            # metrics report (see "Metrics")
 node dist/watch.mjs [seconds]      # live dashboard for a terminal sidebar (see "Dashboard")
 ```
 
+A scheduling pass that throws is logged and retried on the next poll. The consecutive failures are counted in `.dispatcher/error.json` (`{ at, count, message }`), shown under NEEDS YOU (sidebar, watch view) and in `status`, and cleared by the first good pass. After `dispatcher.max_pass_failures` (default 10) in a row the dispatcher logs why and exits non-zero; an error before the loop starts also exits non-zero.
+
 Every `git` and `gh` call the engine makes goes through one helper (`run` in `src/lib.ts`) that kills the call after `dispatcher.command_timeout_seconds` (default 120; `git push`, `gh pr merge` and `gh run view --log-failed` get 3x as much). A timeout is an ordinary failure of that call: the caller's existing `catch` logs it once (a merge in progress is aborted), so a stalled network or credential prompt cannot freeze the single-threaded dispatcher.
 
 Each pass re-reads `config.yml` and then:

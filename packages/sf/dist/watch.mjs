@@ -710,7 +710,7 @@ function buildView(now = Date.now()) {
       const failing = t.fm.check && t.name in checkResults ? checkResults[t.name] : void 0;
       humanLines.push(
         clean(
-          `${id} needs you: ${t.title || t.name} \xB7 /sf:task:done ${id}${failing != null ? ` \xB7 check failing${failing ? `: ${failing}` : ""}` : ""}`
+          `${id} needs you: ${t.title || t.name} \xB7 /sf:task:done ${id}${t.fm.check ? ` \xB7 check: ${String(t.fm.check)}` : ""}${failing != null ? ` \xB7 check failing${failing ? `: ${failing}` : ""}` : ""}`
         )
       );
       info = t.project && t.project.status === "paused" ? "project paused" : "your turn";

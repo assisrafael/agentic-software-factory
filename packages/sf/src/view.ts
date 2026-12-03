@@ -251,7 +251,7 @@ export function buildView(now = Date.now()) {
         const failing = t.fm.check && t.name in checkResults ? checkResults[t.name] : undefined;
         humanLines.push(
           clean(
-            `${id} needs you: ${t.title || t.name} · /sf:task:done ${id}${failing != null ? ` · check failing${failing ? `: ${failing}` : ''}` : ''}`,
+            `${id} needs you: ${t.title || t.name} · /sf:task:done ${id}${t.fm.check ? ` · check: ${String(t.fm.check)}` : ''}${failing != null ? ` · check failing${failing ? `: ${failing}` : ''}` : ''}`,
           ),
         );
         info = t.project && t.project.status === 'paused' ? 'project paused' : 'your turn';

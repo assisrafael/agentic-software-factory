@@ -166,3 +166,20 @@ test('a todo task whose repo is missing becomes blocked with the fix in the Log'
   assert.match(fs.readFileSync(path.join(tasksDir, 'P-0009-missing.md'), 'utf8'), /\.repos\/nonexistent.*clone/);
   fs.rmSync(path.join(tasksDir, 'P-0009-missing.md'));
 });
+
+test('a check does not run while its project is paused, and runs once it is active', () => {
+  const pm = path.join(control, 'projects/p/project.md');
+  const active = fs.readFileSync(pm, 'utf8');
+  fs.writeFileSync(pm, active.replace('status: active', 'status: paused'));
+  const marker = path.join(root, 'check.ran');
+  write('P-0040-paused', `status: todo\nassignee: human\ncheck: touch ${marker}`);
+  const said: string[] = [];
+  collectHumanChecks(cfg(), (m) => said.push(m), act);
+  assert.equal(fs.existsSync(marker), false);
+  assert.equal(status('P-0040-paused'), 'todo');
+  assert.match(said.join('\n'), /P-0040-paused.*active|waits for its project/);
+  fs.writeFileSync(pm, active);
+  collectHumanChecks(cfg(), () => {}, act);
+  assert.equal(fs.existsSync(marker), true);
+  assert.equal(status('P-0040-paused'), 'done');
+});

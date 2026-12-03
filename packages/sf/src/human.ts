@@ -7,7 +7,19 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { Config } from '@software-factory/core';
 import type { Act, Say, Task } from './lib.ts';
-import { CONTROL, STATE, ts, listTasks, findTask, setFields, appendLog, event, depRefs, resolveDep } from './lib.ts';
+import {
+  CONTROL,
+  STATE,
+  ts,
+  runnable,
+  listTasks,
+  findTask,
+  setFields,
+  appendLog,
+  event,
+  depRefs,
+  resolveDep,
+} from './lib.ts';
 
 export const isHuman = (t: Task): boolean =>
   String(t.fm.assignee ?? 'agent')
@@ -72,9 +84,15 @@ export function collectHumanChecks(cfg: Config, say: Say, act: Act): void {
     /* none yet */
   }
   const failed: string[] = [];
+  const waiting: string[] = [];
   for (const t of tasks) {
     if (t.fm.status !== 'todo' || !isHuman(t) || !t.fm.check) continue;
     if (depRefs(t).some((d) => resolveDep(tasks, d)?.fm.status !== 'done')) continue;
+    if (!runnable(t)) {
+      // the planner wrote this command: it runs only once a person made the project active
+      waiting.push(t.name);
+      continue;
+    }
     if (Date.now() - (last[t.name] ?? 0) < MIN_INTERVAL_MS) continue;
     if (act.dry) {
       say(`${t.name}: would run its check`);
@@ -100,6 +118,7 @@ export function collectHumanChecks(cfg: Config, say: Say, act: Act): void {
       /* ignore */
     }
   }
+  if (waiting.length) say(`human check waits for its project to be active: ${waiting.join(', ')}`);
   if (failed.length) say(`human check not yet passing: ${failed.join('; ')}`);
 }
 

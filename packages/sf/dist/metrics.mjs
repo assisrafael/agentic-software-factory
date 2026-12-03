@@ -67,6 +67,14 @@ function parseFrontmatter(text) {
   return fm;
 }
 
+// packages/core/src/tasks/write.ts
+var opts = { lockFile: null, timeoutMs: 5e3, staleMs: 3e4 };
+function configureTaskWriter(o) {
+  if (o.lockFile !== void 0) opts.lockFile = o.lockFile;
+  if (o.timeoutMs !== void 0) opts.timeoutMs = o.timeoutMs;
+  if (o.staleMs !== void 0) opts.staleMs = o.staleMs;
+}
+
 // packages/core/src/tasks/files.ts
 import fs from "node:fs";
 import path from "node:path";
@@ -165,6 +173,7 @@ var TASKS_DIR = path3.join(CONTROL, "tasks");
 var PROJECTS_DIR = path3.join(CONTROL, "projects");
 var CONFIG_FILE = path3.join(CONTROL, "config.yml");
 var STATE = path3.join(CONTROL, ".dispatcher");
+configureTaskWriter({ lockFile: path3.join(STATE, "writer.lock") });
 var BUILDERS = path3.join(STATE, "builders");
 var LOGS = path3.join(STATE, "logs");
 var LOCK = path3.join(STATE, "lock");

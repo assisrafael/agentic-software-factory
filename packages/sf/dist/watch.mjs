@@ -206,6 +206,21 @@ var init_frontmatter = __esm({
   }
 });
 
+// packages/core/src/tasks/write.ts
+function configureTaskWriter(o) {
+  if (o.lockFile !== void 0) opts.lockFile = o.lockFile;
+  if (o.timeoutMs !== void 0) opts.timeoutMs = o.timeoutMs;
+  if (o.staleMs !== void 0) opts.staleMs = o.staleMs;
+}
+var opts;
+var init_write = __esm({
+  "packages/core/src/tasks/write.ts"() {
+    "use strict";
+    init_frontmatter();
+    opts = { lockFile: null, timeoutMs: 5e3, staleMs: 3e4 };
+  }
+});
+
 // packages/core/src/tasks/types.ts
 var PRIORITIES;
 var init_types = __esm({
@@ -285,6 +300,7 @@ var init_tasks = __esm({
   "packages/core/src/tasks/index.ts"() {
     "use strict";
     init_frontmatter();
+    init_write();
     init_files();
     init_types();
   }
@@ -419,6 +435,7 @@ var init_lib = __esm({
     PROJECTS_DIR = path5.join(CONTROL, "projects");
     CONFIG_FILE = path5.join(CONTROL, "config.yml");
     STATE = path5.join(CONTROL, ".dispatcher");
+    configureTaskWriter({ lockFile: path5.join(STATE, "writer.lock") });
     BUILDERS = path5.join(STATE, "builders");
     LOGS = path5.join(STATE, "logs");
     LOCK = path5.join(STATE, "lock");

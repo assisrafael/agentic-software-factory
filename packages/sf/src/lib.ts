@@ -12,6 +12,9 @@ import {
   findTask as coreFindTask,
   setFields as coreSetFields,
   appendLog as coreAppendLog,
+  configureTaskWriter,
+  updateTask as coreUpdateTask,
+  createTaskFile as coreCreateTaskFile,
   ts,
   resolveRepo,
   locate,
@@ -47,6 +50,8 @@ export const TASKS_DIR = path.join(CONTROL, 'tasks'); // ad hoc tasks, too small
 export const PROJECTS_DIR = path.join(CONTROL, 'projects'); // projects/<name>/project.md + projects/<name>/tasks/
 export const CONFIG_FILE = path.join(CONTROL, 'config.yml'); // this factory's settings; config.example.yml in the definition is the template
 export const STATE = path.join(CONTROL, '.dispatcher');
+// Every task-file write takes this lock briefly, so the dispatcher and CLI commands never interleave.
+configureTaskWriter({ lockFile: path.join(STATE, 'writer.lock') });
 export const BUILDERS = path.join(STATE, 'builders');
 export const LOGS = path.join(STATE, 'logs');
 export const LOCK = path.join(STATE, 'lock');
@@ -152,6 +157,8 @@ export function setFields(file: string, fields: Record<string, Scalar | undefine
 }
 
 export const appendLog = coreAppendLog;
+export const updateTask = coreUpdateTask;
+export const createTaskFile = coreCreateTaskFile;
 
 // ---------------------------------------------------------------- git
 

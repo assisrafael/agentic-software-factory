@@ -254,6 +254,10 @@ The same recovery picks up tasks that an older dispatcher, or a crash, already l
 
 Only needed with `merge.mode: manual`, for tasks marked `merge: manual`, or when you overrule the reviewer. When a task is `review` and `review_verdict: approved` (or you want to overrule the reviewer), and it has no PR, inspect `git log` and `git diff main..task/<name>` in the target repo, then merge it, e.g. `git merge --no-ff task/<name>`. The dispatcher marks the task `done` on its next pass. Resolve any merge conflicts yourself, or set the task back to `todo` with a note.
 
+## How task files are written
+
+All engine and CLI writes to task and `project.md` files go through one module (`updateTask` in `packages/core/src/tasks/write.ts`; `setFields` and `appendLog` are thin wrappers). Each change takes the short-lived `.dispatcher/writer.lock` (pid, start time, host; a dead pid or a lock older than 30 s is taken over; a live holder is waited for up to 5 s, then the write fails with a clear message), writes a temporary file in the same folder and renames it over the target, so readers never see a partial file and the mode is kept. If the file's mtime or size changed meanwhile (a person saved it), the change is redone, up to 3 times. Inside one process writes are synchronous, so they never interleave. A test fails when code outside the module writes a task file.
+
 ## Agents
 
 Every agent is a headless `claude -p` process started by the dispatcher, and each counts against `dispatcher.max_parallel_workers`:

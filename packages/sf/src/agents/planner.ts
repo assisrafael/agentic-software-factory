@@ -13,6 +13,7 @@ import {
   CONTROL,
   ts,
   setFields,
+  updateTask,
   isAlive,
   readRecord,
   removeRecord,
@@ -63,9 +64,7 @@ export const SHARED_FILES = [
 const SHARED_FILES_RULE = `every task that edits one of these files MUST list it in \`touches\`: ${SHARED_FILES.join('; ')}. Without \`touches\` the dispatcher cannot tell that tasks collide and they merge-conflict.`;
 
 function history(p: Project, line: string): void {
-  let text = fs.readFileSync(p.file, 'utf8').replace(/\s*$/, '\n');
-  if (!text.includes('\n## History')) text += '\n## History\n';
-  fs.writeFileSync(p.file, `${text}- ${ts()} ${line}\n`);
+  updateTask(p.file, [{ history: line }]);
 }
 
 export function plannerPrompt(p: Project, existing: string[]): string {

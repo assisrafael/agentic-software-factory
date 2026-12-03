@@ -21,6 +21,7 @@ import {
   event,
   setApprovedLabel,
   repoOf,
+  worktreeOf,
 } from '../lib.ts';
 import { rulesLines } from './rules.ts';
 import type { Task } from '../lib.ts';
@@ -51,7 +52,8 @@ export function resolverPrompt(
   tip: string,
   inc: { mb: string; log: string },
 ): string {
-  const { branch, worktree } = task.fm;
+  const { branch } = task.fm;
+  const worktree = worktreeOf(task, cfg);
   return [
     'You are a merge conflict resolver for the software factory task pool. You do one thing: finish a merge that has conflicts, so that both sides keep their intent.',
     ...rulesLines('the rules, only for orientation'),
@@ -84,7 +86,8 @@ export function resolverPrompt(
 }
 
 export function startResolver(task: Task, cfg: Config, files: string[]): void {
-  const { repo, branch, worktree } = task.fm as { repo: string; branch: string; worktree: string };
+  const { repo, branch } = task.fm as { repo: string; branch: string };
+  const worktree = worktreeOf(task, cfg);
   const base = baseBranch(repo, cfg);
   const tip = git(repo, 'rev-parse', branch);
   const inc = incoming(repo, base, branch);
@@ -141,7 +144,8 @@ export function collectResolvers(cfg: Config, say: Say, act: Act): void {
         const until = holdForLimit(limit);
         appendLog(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
-    const { repo, branch, worktree } = t.fm as Record<string, string | undefined>;
+    const { repo, branch } = t.fm as Record<string, string | undefined>;
+    const worktree = repo ? worktreeOf(t, cfg) : undefined;
     const inProgress =
       worktree && fs.existsSync(worktree) && gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD');
     const newTip =

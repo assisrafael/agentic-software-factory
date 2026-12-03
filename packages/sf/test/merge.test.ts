@@ -55,7 +55,7 @@ function world(o: {
   const n = ++seq;
   const name = `P-000${n}-t`;
   const repo = path.join(root, `repo${n}`);
-  const wt = path.join(root, `wt${n}`);
+  const wt = path.join(root, '.worktrees', name);
   fs.mkdirSync(repo);
   sh(repo, 'init', '-q', '-b', 'main');
   sh(repo, 'config', 'user.email', 'a@b.c');
@@ -81,7 +81,7 @@ function world(o: {
   const file = path.join(control, 'projects/p/tasks', `${name}.md`);
   fs.writeFileSync(
     file,
-    `---\nstatus: review\nrepo: ${repo}\nbranch: ${branch}\nworktree: ${wt}\nreview_verdict: approved\nreviewed_sha: ${tip}\n${o.fm ?? ''}\n---\n\n# t\n\n## Log\n`,
+    `---\nstatus: review\nrepo: ${repo}\nbranch: ${branch}\nreview_verdict: approved\nreviewed_sha: ${tip}\n${o.fm ?? ''}\n---\n\n# t\n\n## Log\n`,
   );
   return { name, repo, wt, file, branch, tip };
 }

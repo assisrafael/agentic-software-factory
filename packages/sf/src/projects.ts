@@ -25,6 +25,7 @@ import {
   readRecord,
   isAlive,
   WORKSPACE,
+  worktreeOf,
 } from './lib.ts';
 import type { Project, Task } from './lib.ts';
 import { endRun } from './agents/run.ts';
@@ -71,7 +72,7 @@ function stopAgents(t: Task, outcome: string): string[] {
       stopped.push(kind.replace(/s$/, ''));
     }
     endRun(kind, t.name, rec, { outcome });
-    const wt = t.fm.worktree as string | undefined;
+    const wt = t.fm.repo ? worktreeOf(t) : undefined;
     if (kind === 'resolvers' && wt && fs.existsSync(wt)) {
       try {
         git(wt, 'merge', '--abort');
@@ -96,7 +97,8 @@ export function cancelTask(ref: string | undefined): string {
   const notes: string[] = [];
   const stopped = stopAgents(t, 'cancelled');
   if (stopped.length) notes.push(`stopped ${stopped.join(', ')}`);
-  const { repo, worktree, branch, pr } = t.fm as Record<string, string | undefined>;
+  const { repo, branch, pr } = t.fm as Record<string, string | undefined>;
+  const worktree = repo ? worktreeOf(t) : undefined;
   if (pr) {
     try {
       execFileSync(

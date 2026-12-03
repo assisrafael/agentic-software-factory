@@ -82,7 +82,7 @@ export function plannerPrompt(p: Project, existing: string[]): string {
     'Write one markdown file per task into this folder, and nowhere else:',
     `  ${dir}/`,
     `Name: ${p.id}-NNNN-<slug>.md (4 digits, counted within the project${existing.length ? `, continue after ${existing[existing.length - 1]}` : ', starting at 0001'}; slug lowercase kebab-case).`,
-    'Format (README, "Task file format"): frontmatter with `status: todo`, `repo: <absolute path of the repo the task changes>` (omit for research or writing tasks), `depends_on: [<task names or ids>]`, optionally `touches: [...]`; then `# Title`, `## Goal`, `## Details`, `## Acceptance criteria`. Do not write `## Log`, `## Result` or `## Review`.',
+    'Format (README, "Task file format"): frontmatter with `status: todo`, `repo: <name of the repo the task changes: a folder name under .repos/, or . for the workspace root itself; never an absolute path>` (omit for research or writing tasks), `depends_on: [<task names or ids>]`, optionally `touches: [...]`; then `# Title`, `## Goal`, `## Details`, `## Acceptance criteria`. Do not write `## Log`, `## Result` or `## Review`.',
     '',
     'Rules for good tasks:',
     '- Each task is one coherent change a builder can finish and a reviewer can check on its own, roughly 15 to 90 minutes of work. Split bigger ones, merge trivial ones.',

@@ -281,6 +281,7 @@ function repoPathFor(ref, workspaceRoot) {
     if (!name || name === "." || name === "..") return null;
     return { path: path2.join(workspaceRoot, ".repos", name), kind: "url", name, url: value };
   }
+  if (value === ".") return { path: path2.resolve(workspaceRoot), kind: "path" };
   if (path2.isAbsolute(value)) return { path: path2.resolve(value), kind: "path" };
   if (/^[A-Za-z0-9._-]+\/*$/.test(value)) {
     const name = value.replace(/\/+$/, "");
@@ -568,6 +569,9 @@ function repoOf(t, workspace = WORKSPACE) {
   const r = resolveRepo(String(ref), workspace);
   return r.path || String(ref);
 }
+function worktreeOf(t, cfg = loadConfig2(), workspace = WORKSPACE) {
+  return path7.resolve(workspace, cfg.git.worktree_dir, t.name);
+}
 function repoProblem(t, workspace = WORKSPACE) {
   const ref = t.fm.repo;
   if (!ref) return null;
@@ -706,14 +710,14 @@ function finish(t, cfg, why) {
   event("done", t.name, { why, ...stats });
   setFields2(t.file, { status: "done", updated: ts() });
   appendLog2(t.file, `done: ${why}`);
-  const wt = t.fm.worktree;
   const repo = repoOf(t);
+  const wt = repo ? worktreeOf(t) : void 0;
   if (repo && wt && fs9.existsSync(wt)) {
     try {
       git(repo, "worktree", "remove", wt);
-      appendLog2(t.file, `removed worktree ${wt}`);
+      appendLog2(t.file, "removed worktree <worktree>");
     } catch (e) {
-      appendLog2(t.file, `could not remove worktree ${wt}: ${String(errMessage(e)).split("\n")[0]}`);
+      appendLog2(t.file, `could not remove worktree <worktree>: ${String(errMessage(e)).split("\n")[0]}`);
     }
   }
 }
@@ -1123,7 +1127,7 @@ function startBuilder(task, cfg) {
   const repo = repoOf(task);
   if (repo) {
     if (!fs13.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
-      throw new Error(`repo is not a git repository: ${repo}`);
+      throw new Error(`repo is not a git repository: ${String(task.fm.repo)}`);
     const base = baseBranch(repo, cfg);
     const plan = worktreePlan(WORKSPACE, cfg, name);
     const branch = plan.branch;
@@ -1135,14 +1139,13 @@ function startBuilder(task, cfg) {
       else git(repo, "worktree", "add", "-b", branch, wt, base);
     }
     fields.branch = branch;
-    fields.worktree = wt;
     if (!branchExists || !task.fm.base_sha) fields.base_sha = git(repo, "rev-parse", base);
     cwd = wt;
     task.fm = { ...task.fm, ...fields };
   }
   task.resuming = resuming;
   setFields2(task.file, fields);
-  appendLog2(task.file, `dispatcher ${resuming ? "resumed" : "started"} builder${wt ? ` in ${wt}` : ""}`);
+  appendLog2(task.file, `dispatcher ${resuming ? "resumed" : "started"} builder${wt ? " in <worktree>" : ""}`);
   spawnClaude({
     kind: "builders",
     name,
@@ -1318,7 +1321,7 @@ function reviewPrompt(task, cfg, tip) {
     "You are a code reviewer for the software factory task pool.",
     ...rulesLines(),
     `Read ${CONFIG_FILE} (the settings) first.`,
-    `The task file is ${task.file}. The implementation is on branch ${task.fm.branch} (tip ${tip}), checked out in the git worktree ${task.fm.worktree}, which is your working directory. The branch started from ${task.fm.base_sha}; review everything in \`git diff ${task.fm.base_sha}..HEAD\`.`,
+    `The task file is ${task.file}. The implementation is on branch ${task.fm.branch} (tip ${tip}), checked out in the git worktree ${worktreeOf(task, cfg)}, which is your working directory. The branch started from ${task.fm.base_sha}; review everything in \`git diff ${task.fm.base_sha}..HEAD\`.`,
     `This is review round ${round}.`,
     "",
     "Review against all of these:",
@@ -1336,8 +1339,9 @@ function reviewPrompt(task, cfg, tip) {
   ].join("\n");
 }
 function startReviewer(task, cfg) {
-  const { repo, branch, worktree } = task.fm;
-  if (!worktree || !fs14.existsSync(worktree)) throw new Error(`worktree missing: ${worktree}`);
+  const { repo, branch } = task.fm;
+  const worktree = worktreeOf(task, cfg);
+  if (!fs14.existsSync(worktree)) throw new Error("worktree missing: <worktree>");
   const tip = git(repo, "rev-parse", branch);
   setFields2(task.file, { review_verdict: "pending", updated: ts() });
   appendLog2(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
@@ -1527,7 +1531,8 @@ function incoming(repo, base, branch) {
   }
 }
 function resolverPrompt(task, cfg, base, files, tip, inc) {
-  const { branch, worktree } = task.fm;
+  const { branch } = task.fm;
+  const worktree = worktreeOf(task, cfg);
   return [
     "You are a merge conflict resolver for the software factory task pool. You do one thing: finish a merge that has conflicts, so that both sides keep their intent.",
     ...rulesLines("the rules, only for orientation"),
@@ -1557,7 +1562,8 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
   ].join("\n");
 }
 function startResolver(task, cfg, files) {
-  const { repo, branch, worktree } = task.fm;
+  const { repo, branch } = task.fm;
+  const worktree = worktreeOf(task, cfg);
   const base = baseBranch(repo, cfg);
   const tip = git(repo, "rev-parse", branch);
   const inc = incoming(repo, base, branch);
@@ -1608,7 +1614,8 @@ function collectResolvers(cfg, say, act) {
         const until = holdForLimit(limit);
         appendLog2(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
-    const { repo, branch, worktree } = t.fm;
+    const { repo, branch } = t.fm;
+    const worktree = repo ? worktreeOf(t, cfg) : void 0;
     const inProgress = worktree && fs15.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
     const newTip = repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
     const resolved = !timedOut && !inProgress && newTip !== rec.tip;
@@ -1668,8 +1675,9 @@ var firstOverlap = (as, bs) => {
   return null;
 };
 function changedFiles(t, cfg) {
-  const { branch, worktree } = t.fm;
+  const { branch } = t.fm;
   const repo = repoOf(t);
+  const worktree = worktreeOf(t, cfg);
   const out = /* @__PURE__ */ new Set();
   if (!repo || !branch || !fs16.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
     return out;
@@ -1851,7 +1859,7 @@ function plannerPrompt(p, existing) {
     "Write one markdown file per task into this folder, and nowhere else:",
     `  ${dir}/`,
     `Name: ${p.id}-NNNN-<slug>.md (4 digits, counted within the project${existing.length ? `, continue after ${existing[existing.length - 1]}` : ", starting at 0001"}; slug lowercase kebab-case).`,
-    'Format (README, "Task file format"): frontmatter with `status: todo`, `repo: <absolute path of the repo the task changes>` (omit for research or writing tasks), `depends_on: [<task names or ids>]`, optionally `touches: [...]`; then `# Title`, `## Goal`, `## Details`, `## Acceptance criteria`. Do not write `## Log`, `## Result` or `## Review`.',
+    'Format (README, "Task file format"): frontmatter with `status: todo`, `repo: <name of the repo the task changes: a folder name under .repos/, or . for the workspace root itself; never an absolute path>` (omit for research or writing tasks), `depends_on: [<task names or ids>]`, optionally `touches: [...]`; then `# Title`, `## Goal`, `## Details`, `## Acceptance criteria`. Do not write `## Log`, `## Result` or `## Review`.',
     "",
     "Rules for good tasks:",
     "- Each task is one coherent change a builder can finish and a reviewer can check on its own, roughly 15 to 90 minutes of work. Split bigger ones, merge trivial ones.",
@@ -2464,7 +2472,7 @@ function landPr(t, cfg, repo, branch, base) {
   finish(t, cfg, `PR merged by the dispatcher`);
 }
 function resolveConflict(t, cfg, files, say, budget) {
-  const worktree = t.fm.worktree;
+  const worktree = worktreeOf(t, cfg);
   const n = num3(t.fm.conflict_round);
   const list = files.join(", ") || "(see git)";
   if (n >= cfg.merge.max_conflict_rounds) {
@@ -2501,17 +2509,18 @@ function resolveNow(ref, cfg) {
   const tasks = listTasks2();
   const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
   if (!t) throw new Error(`no task "${ref}"`);
-  const { branch, worktree, pr } = t.fm;
+  const { branch, pr } = t.fm;
   const repo = repoOf(t);
+  const worktree = repo ? worktreeOf(t, cfg) : "";
   if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
   if (!repo || !branch || !worktree || !fs21.existsSync(worktree))
     throw new Error(`${t.name} has no worktree to merge in`);
   if (live2("resolvers", t.name)) throw new Error(`${t.name} already has a resolver running`);
   if (live2("reviewers", t.name)) throw new Error(`${t.name} is being reviewed; wait for the review to finish`);
   if (gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD"))
-    throw new Error(`${t.name} has a merge in progress in ${worktree}; finish or abort it first`);
+    throw new Error(`${t.name} has a merge in progress in <worktree>; finish or abort it first`);
   if (git(worktree, "status", "--porcelain", "--untracked-files=no"))
-    throw new Error(`${worktree} has uncommitted changes; commit or discard them first`);
+    throw new Error(`<worktree> has uncommitted changes; commit or discard them first`);
   const base = baseBranch(repo, cfg);
   try {
     git(worktree, "fetch", "origin", base);
@@ -2528,7 +2537,7 @@ function resolveNow(ref, cfg) {
         git(worktree, "merge", "--abort");
       } catch {
       }
-      throw new Error(`merging ${target} failed without conflicts; see git in ${worktree}`);
+      throw new Error(`merging ${target} failed without conflicts; see git in <worktree>`);
     }
     const n = num3(t.fm.conflict_round) + 1;
     setFields2(t.file, { conflict_round: n, updated: ts() });
@@ -2581,8 +2590,9 @@ function recordPrState(task, state, sha) {
   }
 }
 function syncPr(t, cfg, why, say, budget) {
-  const { branch, worktree, pr } = t.fm;
+  const { branch, pr } = t.fm;
   const repo = repoOf(t);
+  const worktree = worktreeOf(t, cfg);
   if (!worktree || !fs21.existsSync(worktree) || gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD") || git(worktree, "status", "--porcelain", "--untracked-files=no")) {
     say(`${t.name}: PR ${pr} is ${why}, but its worktree is missing, has a merge in progress or uncommitted changes`);
     return;
@@ -2780,8 +2790,9 @@ function mergeApproved(cfg, say, act, budget) {
   if (cfg.dispatcher.paused) return;
   for (const t of listTasks2()) {
     if (handled.has(t.name)) continue;
-    const { branch, worktree } = t.fm;
+    const { branch } = t.fm;
     const repo = repoOf(t);
+    const worktree = worktreeOf(t, cfg);
     if (t.fm.status !== "review" || !runnable(t) || !repo || !branch) continue;
     if (String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode) !== "auto") continue;
     if (t.fm.review_verdict !== "approved") continue;
@@ -2792,7 +2803,7 @@ function mergeApproved(cfg, say, act, budget) {
     const base = baseBranch(repo, cfg);
     const current = git(repo, "rev-parse", "--abbrev-ref", "HEAD");
     if (current !== base) {
-      say(`${t.name}: approved, waiting to merge: ${repo} is on ${current}, not ${base}`);
+      say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} is on ${current}, not ${base}`);
       continue;
     }
     let dirty = git(repo, "status", "--porcelain");
@@ -2803,7 +2814,7 @@ function mergeApproved(cfg, say, act, budget) {
     if (dirty) {
       const files = dirty.split("\n").slice(0, 3).map((l) => l.trim()).join(", ");
       say(
-        `${t.name}: approved, waiting to merge: ${repo} has uncommitted changes (${files}${dirty.split("\n").length > 3 ? ", ..." : ""})`
+        `${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files}${dirty.split("\n").length > 3 ? ", ..." : ""})`
       );
       continue;
     }
@@ -3327,7 +3338,7 @@ function stopAgents(t, outcome) {
       stopped.push(kind.replace(/s$/, ""));
     }
     endRun(kind, t.name, rec, { outcome });
-    const wt = t.fm.worktree;
+    const wt = t.fm.repo ? worktreeOf(t) : void 0;
     if (kind === "resolvers" && wt && fs24.existsSync(wt)) {
       try {
         git(wt, "merge", "--abort");
@@ -3348,7 +3359,8 @@ function cancelTask(ref) {
   const notes = [];
   const stopped = stopAgents(t, "cancelled");
   if (stopped.length) notes.push(`stopped ${stopped.join(", ")}`);
-  const { repo, worktree, branch, pr } = t.fm;
+  const { repo, branch, pr } = t.fm;
+  const worktree = repo ? worktreeOf(t) : void 0;
   if (pr) {
     try {
       execFileSync7(

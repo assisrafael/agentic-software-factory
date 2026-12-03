@@ -5,7 +5,7 @@
 // actually changed so far. A held task starts once the task it overlaps has landed.
 
 import fs from 'node:fs';
-import { git, gitOk, baseBranch, repoOf } from './lib.ts';
+import { git, gitOk, baseBranch, repoOf, worktreeOf } from './lib.ts';
 import type { Task } from './lib.ts';
 import type { Config, Scalar } from '@software-factory/core';
 
@@ -47,8 +47,9 @@ export const firstOverlap = (as: string[], bs: string[]): string | null => {
 
 // Files the task's branch and worktree have changed so far.
 function changedFiles(t: Task, cfg: Config): Set<string> {
-  const { branch, worktree } = t.fm as Record<string, string | undefined>;
+  const { branch } = t.fm as Record<string, string | undefined>;
   const repo = repoOf(t);
+  const worktree = worktreeOf(t, cfg);
   const out = new Set<string>();
   if (!repo || !branch || !fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))
     return out;

@@ -175,6 +175,7 @@ function repoPathFor(ref, workspaceRoot) {
     if (!name || name === "." || name === "..") return null;
     return { path: path2.join(workspaceRoot, ".repos", name), kind: "url", name, url: value };
   }
+  if (value === ".") return { path: path2.resolve(workspaceRoot), kind: "path" };
   if (path2.isAbsolute(value)) return { path: path2.resolve(value), kind: "path" };
   if (/^[A-Za-z0-9._-]+\/*$/.test(value)) {
     const name = value.replace(/\/+$/, "");

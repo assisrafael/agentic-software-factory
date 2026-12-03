@@ -12,7 +12,7 @@ const { reviewPrompt } = await import('../src/agents/reviewer.ts');
 const { loadConfig, ROOT } = await import('../src/lib.ts');
 
 const project = { id: 'TST', file: '/x/project.md', dir: '/x', fm: {} } as never;
-const task = { file: '/x/TST-0001-a.md', fm: { branch: 'b', base_sha: 's', worktree: '/w' } } as never;
+const task = { name: 'TST-0001-a', file: '/x/TST-0001-a.md', fm: { branch: 'b', base_sha: 's' } } as never;
 const cfg = loadConfig();
 const prompts = () => ({
   planner: plannerPrompt(project, []) as string,

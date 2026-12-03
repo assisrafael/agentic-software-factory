@@ -130,7 +130,7 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
   const repo = repoOf(task);
   if (repo) {
     if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--git-dir'))
-      throw new Error(`repo is not a git repository: ${repo}`);
+      throw new Error(`repo is not a git repository: ${String(task.fm.repo)}`);
     const base = baseBranch(repo, cfg);
     const plan = worktreePlan(WORKSPACE, cfg, name);
     const branch = plan.branch;
@@ -142,14 +142,13 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
       else git(repo, 'worktree', 'add', '-b', branch, wt, base);
     }
     fields.branch = branch;
-    fields.worktree = wt;
     if (!branchExists || !task.fm.base_sha) fields.base_sha = git(repo, 'rev-parse', base);
     cwd = wt;
     task.fm = { ...task.fm, ...fields }; // for the prompt
   }
   task.resuming = resuming;
   setFields(task.file, fields);
-  appendLog(task.file, `dispatcher ${resuming ? 'resumed' : 'started'} builder${wt ? ` in ${wt}` : ''}`);
+  appendLog(task.file, `dispatcher ${resuming ? 'resumed' : 'started'} builder${wt ? ' in <worktree>' : ''}`);
 
   spawnClaude({
     kind: 'builders',

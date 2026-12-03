@@ -78,3 +78,11 @@ test('invalid references', () => {
     assert.match(r.error ?? '', /invalid repo reference/);
   }
 });
+
+test('"." is the workspace root itself', () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-ws-'));
+  fs.mkdirSync(path.join(ws, '.git'));
+  const r = resolveRepo('.', ws);
+  assert.equal(r.path, ws);
+  assert.equal(r.ok, true);
+});

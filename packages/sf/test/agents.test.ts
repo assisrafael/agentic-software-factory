@@ -61,7 +61,7 @@ test('reviewOutcome: verdict handling', () => {
 
 test('reviewPrompt: round number and check mode', () => {
   const c = cfg();
-  const t = task({ branch: 'b', worktree: '/wt', base_sha: 'abc', rework_round: 1 });
+  const t = task({ branch: 'b', base_sha: 'abc', rework_round: 1 });
   assert.match(reviewPrompt(t, c, 'deadbeef'), /review round 2\./);
   assert.match(reviewPrompt(t, c, 'deadbeef'), /tip deadbeef/);
   c.reviewer.run_checks = false;
@@ -89,7 +89,7 @@ test('incoming + resolverPrompt against a temp git repo', () => {
   assert.match(inc.log, /Tester: landed on main/);
   assert.doesNotMatch(inc.log, /task work/);
   assert.deepEqual(incoming(repo, 'nope', 'task/x'), { mb: '?', log: '(unavailable)' });
-  const p = resolverPrompt(task({ branch: 'task/x', worktree: '/wt', repo }), cfg(), 'main', ['a.txt'], 'tip1', inc);
+  const p = resolverPrompt(task({ branch: 'task/x', repo }), cfg(), 'main', ['a.txt'], 'tip1', inc);
   assert.match(p, /Conflicted files: a\.txt\./);
   assert.match(p, /landed on main/);
 });

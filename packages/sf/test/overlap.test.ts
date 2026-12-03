@@ -101,3 +101,81 @@ test('an off task is not held, does not hold others, and is not listed in flight
   // unknown value behaves as serialize
   assert.notEqual(blockedBy(task('T-7', { repo: '/r', touches: ['src/a.ts'], overlap: 'bogus' }), inflight, c), null);
 });
+
+// --- generated files are ignored ---
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8' });
+
+// A repo with branches that each changed the given files; returns the tasks.
+function repoWith(attrs: string | null, branches: Record<string, string[]>) {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ovl-'));
+  g(repo, 'init', '-q', '-b', 'main');
+  g(repo, 'config', 'user.email', 't@t');
+  g(repo, 'config', 'user.name', 'T');
+  if (attrs !== null) fs.writeFileSync(path.join(repo, '.gitattributes'), attrs);
+  fs.writeFileSync(path.join(repo, 'README'), 'x\n');
+  g(repo, 'add', '-A');
+  g(repo, 'commit', '-q', '-m', 'init');
+  const tasks: Task[] = [];
+  for (const [name, files] of Object.entries(branches)) {
+    g(repo, 'checkout', '-q', '-b', `task/${name}`, 'main');
+    for (const f of files) {
+      fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true });
+      fs.writeFileSync(path.join(repo, f), `${name}\n`);
+    }
+    g(repo, 'add', '-A');
+    g(repo, 'commit', '-q', '-m', name);
+    tasks.push(task(name, { status: 'doing', repo, branch: `task/${name}` }));
+  }
+  g(repo, 'checkout', '-q', 'main');
+  return tasks;
+}
+const held = (tasks: Task[], c = cfg()) => {
+  const [a, b] = tasks as [Task, Task];
+  return blockedBy({ ...b, fm: { repo: b.fm.repo, touches: footprint(b, c) } }, inflightFootprints([a], c), c);
+};
+
+test('ignore: two tasks that only changed dist/ are not held; the same source file still holds', () => {
+  const c = cfg();
+  const t = repoWith(null, { A: ['packages/sf/dist/x.mjs'], B: ['packages/sf/dist/x.mjs'] });
+  assert.deepEqual(footprint(t[0] as Task, c), []);
+  assert.equal(held(t), null);
+  const s = repoWith(null, { A: ['src/a.ts', 'dist/x.mjs'], B: ['src/a.ts', 'dist/x.mjs'] });
+  assert.deepEqual(footprint(s[0] as Task, c), ['src/a.ts']);
+  assert.deepEqual(held(s)?.on, 'src/a.ts');
+});
+
+test('ignore: declared touches naming only an ignored path has no effect; custom globs are honored', () => {
+  const c = cfg();
+  assert.deepEqual(footprint(task('T', { touches: ['packages/sf/dist/', 'dist/a.mjs', 'src/a.ts'] }), c), ['src/a.ts']);
+  const custom = cfg();
+  custom.scheduler.ignore = ['**/*.gen.ts'];
+  const t = repoWith(null, { A: ['a.gen.ts', 'dist/x.mjs'], B: ['a.gen.ts', 'dist/x.mjs'] });
+  assert.deepEqual(footprint(t[0] as Task, custom), ['dist/x.mjs']);
+  assert.equal(entriesOverlap('dist/x.mjs', 'dist/x.mjs'), true);
+});
+
+test('ignore: .gitattributes linguist-generated applies with an empty list; a negation un-ignores', () => {
+  const none = cfg();
+  none.scheduler.ignore = [];
+  const t = repoWith('out/** linguist-generated=true\n', { A: ['out/x.js'], B: ['out/x.js'] });
+  assert.deepEqual(footprint(t[0] as Task, none), []);
+  assert.equal(held(t, none), null);
+  const neg = repoWith('out/** linguist-generated=true\nout/keep.js -linguist-generated\n', {
+    A: ['out/keep.js', 'out/x.js'],
+    B: ['out/keep.js', 'out/x.js'],
+  });
+  assert.deepEqual(footprint(neg[0] as Task, none), ['out/keep.js']);
+});
+
+test('ignore: an empty list without attributes restores today behavior', () => {
+  const none = cfg();
+  none.scheduler.ignore = [];
+  const t = repoWith(null, { A: ['dist/x.mjs'], B: ['dist/x.mjs'] });
+  assert.deepEqual(footprint(t[0] as Task, none), ['dist/x.mjs']);
+  assert.deepEqual(held(t, none)?.on, 'dist/x.mjs');
+});

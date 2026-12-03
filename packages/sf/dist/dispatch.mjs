@@ -29,7 +29,8 @@ var DEFAULTS = {
     max_parallel_scouts: 2,
     scout_minutes: 5,
     scout_model: null,
-    scout_effort: null
+    scout_effort: null,
+    ignore: ["**/dist/**"]
   },
   ci: { max_rounds: 3 },
   reviewer: {
@@ -1544,6 +1545,7 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
     "How to resolve:",
     "1. For each conflicted file, understand what each side was trying to do, then write the version that does both. Never resolve by simply taking one side unless the other side's change is truly obsolete or identical in effect.",
     "2. Do not remove, revert or rewrite what the other side added, and do not drop this task's behavior. If both sides changed the same lines for different reasons, combine them.",
+    `   Exception, generated files: a conflicted file is generated when ${cfg.scheduler.ignore?.length ? `it matches one of these globs: ${cfg.scheduler.ignore.join(", ")}, or when ` : ""}git reports \`linguist-generated\` for it (\`git check-attr linguist-generated -- <file>\`). Do not merge such a file by hand: take either side (\`git checkout --ours -- <file>\`), then regenerate it with the repository's own documented command (its README or CLAUDE.md says how; the factory knows no build command) and \`git add\` the result. If there is no documented command, or it fails, run \`git merge --abort\` and stop, as for any conflict you cannot resolve.`,
     "3. Beyond the conflict markers, change only what is needed to make the combined code consistent (for example a call site that the other side renamed). No refactors, no unrelated cleanup, no formatting churn.",
     cfg.workers.run_tests ? "4. Run the repository's tests, typecheck and lint (see package.json scripts and the README) and fix integration problems the merge caused. If a failure also happens on the base branch without your change, say so and leave it." : "4. Do not run the repository's tests; check by reading that the combined code is consistent.",
     "5. Finish the merge: `git add` the resolved files and run `git commit --no-edit`.",
@@ -1684,8 +1686,46 @@ function changedFiles(t, cfg) {
   }
   return out;
 }
+function globRe(g) {
+  let re = "";
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    if (c === "*") {
+      if (g[i + 1] === "*") {
+        i++;
+        if (g[i + 1] === "/") {
+          i++;
+          re += "(?:.*/)?";
+        } else re += ".*";
+      } else re += "[^/]*";
+    } else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
+function markedGenerated(t, paths) {
+  const out = /* @__PURE__ */ new Set();
+  const { worktree } = t.fm;
+  const dir = worktree && fs16.existsSync(worktree) ? worktree : repoOf(t);
+  if (!paths.length || !dir || !fs16.existsSync(dir)) return out;
+  try {
+    const parts = git(dir, "check-attr", "-z", "linguist-generated", "--", ...paths).split("\0");
+    for (let i = 0; i + 2 < parts.length; i += 3)
+      if (!["unspecified", "unset", "false"].includes(parts[i + 2])) out.add(parts[i]);
+  } catch {
+  }
+  return out;
+}
+function dropGenerated(t, cfg, entries) {
+  const res = (cfg.scheduler.ignore ?? []).map(globRe);
+  const byConfig = (e) => res.some((r) => r.test(e) || r.test(e.endsWith("/") ? e : `${e}/`));
+  const rest = entries.filter((e) => !byConfig(e));
+  const probe = (e) => e.endsWith("/") ? `${e}x` : e;
+  const marked2 = markedGenerated(t, rest.filter((e) => !isGlob(e)).map(probe));
+  return rest.filter((e) => isGlob(e) || !marked2.has(probe(e)));
+}
 function footprint(t, cfg) {
-  return [.../* @__PURE__ */ new Set([...asList(t.fm.touches), ...changedFiles(t, cfg)])];
+  return dropGenerated(t, cfg, [.../* @__PURE__ */ new Set([...asList(t.fm.touches), ...changedFiles(t, cfg)])]);
 }
 var gated = (t) => !t.fm.branch;
 function inflightFootprints(tasks, cfg) {

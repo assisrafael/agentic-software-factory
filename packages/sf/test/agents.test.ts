@@ -92,4 +92,8 @@ test('incoming + resolverPrompt against a temp git repo', () => {
   const p = resolverPrompt(task({ branch: 'task/x', worktree: '/wt', repo }), cfg(), 'main', ['a.txt'], 'tip1', inc);
   assert.match(p, /Conflicted files: a\.txt\./);
   assert.match(p, /landed on main/);
+  assert.match(p, /generated files/);
+  assert.match(p, /\*\*\/dist\/\*\*/);
+  assert.match(p, /regenerate it with the repository's own documented command/);
+  assert.match(p, /no documented command, or it fails, run `git merge --abort`/);
 });

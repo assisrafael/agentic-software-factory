@@ -41,6 +41,7 @@ scheduler:
   scout_minutes: 5              # a scout that runs longer is stopped; the task is scheduled without a footprint
   scout_model: null             # null = reviewer.model; scout_effort: null = low
   scout_effort: null
+  ignore: ['**/dist/**']        # globs of generated files that never count toward a task's footprint (declared `touches` and changed files alike), so tasks that only rebuild the same output do not hold each other; files with `linguist-generated` set in the repo's .gitattributes are always ignored too. [] = rely on .gitattributes only. A conflict in an ignored file is not merged by hand: the resolver takes either side and regenerates it with the repo's documented command
 
 human:
   check_timeout_seconds: 20      # a human task's `check:` command is stopped after this long and counts as not passed (run at most once a minute per task)

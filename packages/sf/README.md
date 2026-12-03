@@ -108,6 +108,8 @@ To refine an existing project, run `/sf:project:plan <id>`: the interview covers
 
 ## The dispatcher
 
+**Self-restart.** A running dispatcher (`run`) records the plugin version (`.claude-plugin/plugin.json`) and a hash of `dist/` at start. When either changes it starts no new agents, waits until none is running, runs `pnpm build` if `src/` is newer than `dist/` (only when the build tooling is there; otherwise it logs and stays on the old code), then re-executes itself detached and releases the lock. A failed build is logged and the old process keeps running, retrying only after the sources change again; if you rebuild `dist/` by hand it restarts at once. The restart re-executes the path the dispatcher started from, so it suits in-place updates, not an install into a new folder. Each step is in the dispatcher log (`self-update: ...`).
+
 The dispatcher is a plain Node script, `dist/dispatch.mjs` (built from `src/dispatch.ts`; no dependencies, no LLM in the scheduling). Start it with `/sf:dispatcher:start`, or directly:
 
 ```

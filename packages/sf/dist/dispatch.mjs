@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
 // packages/sf/src/dispatch.ts
-import fs26 from "node:fs";
+import fs27 from "node:fs";
 import os from "node:os";
-import path17 from "node:path";
+import path18 from "node:path";
 
 // packages/core/src/config/defaults.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -2752,7 +2752,7 @@ function guardPr(t, cfg, repo, tip, v, act) {
   const labelOk = !label || !!v.labels?.some((l) => l.name === label) === !approved;
   if (draftOk && labelOk) return;
   if (act.dry) return;
-  const text = fs20.readFileSync(t.file, "utf8");
+  const text = fs21.readFileSync(t.file, "utf8");
   const start = text.search(/^## Log\s*$/m);
   const rest = start < 0 ? "" : text.slice(start + 6);
   const next = rest.search(/^## /m);
@@ -2767,7 +2767,7 @@ function guardIdle(cfg, say, act) {
     const { branch, pr } = t.fm;
     const repo = repoOf(t);
     if (t.fm.status !== "todo" && t.fm.status !== "blocked" || !repo || !branch || !pr) continue;
-    if (!fs20.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    if (!fs21.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     try {
       guardPr(t, cfg, repo, git(repo, "rev-parse", branch), readView(repo, pr), act);
     } catch (e) {
@@ -3571,32 +3571,141 @@ function initFactory(folder, pluginRoot, env = process.env, repos = []) {
   return done;
 }
 
+// packages/sf/src/selfupdate.ts
+import fs26 from "node:fs";
+import path17 from "node:path";
+import crypto from "node:crypto";
+import { execFileSync as execFileSync8, spawn as spawn2 } from "node:child_process";
+function createUpdater(deps) {
+  const start = deps.read();
+  let restarted = false;
+  let waitLogged = false;
+  let failedStamp = null;
+  return {
+    step() {
+      if (restarted) return { hold: true };
+      let now;
+      try {
+        now = deps.read();
+      } catch (e) {
+        deps.log(
+          `self-update: cannot read the plugin version or dist/ (${e.message}); staying on this code`
+        );
+        return { hold: false };
+      }
+      if (now.version === start.version && now.hash === start.hash) return { hold: false };
+      const live3 = deps.liveAgents();
+      if (live3 > 0) {
+        if (!waitLogged)
+          deps.log(
+            `self-update: plugin ${start.version} -> ${now.version}${now.hash === start.hash ? "" : " (dist/ changed)"}; no new agents, waiting for ${live3} running agent(s)`
+          );
+        waitLogged = true;
+        return { hold: true };
+      }
+      if (deps.srcNewer()) {
+        const stamp = deps.srcStamp();
+        if (failedStamp !== null && stamp === failedStamp) return { hold: false };
+        if (!deps.canBuild()) {
+          deps.log(
+            "self-update: sources are newer than dist/ but the build tooling is missing; staying on the old code"
+          );
+          failedStamp = stamp;
+          return { hold: false };
+        }
+        deps.log("self-update: no agent running; sources are newer than dist/, running pnpm build");
+        try {
+          deps.build();
+        } catch (e) {
+          deps.log(
+            `self-update: build failed, the old dispatcher keeps running (${e.message.split("\n")[0]})`
+          );
+          failedStamp = stamp;
+          waitLogged = false;
+          return { hold: false };
+        }
+      }
+      deps.log("self-update: no agent running; restarting onto the new code");
+      restarted = true;
+      deps.restart();
+      return { hold: true };
+    }
+  };
+}
+var walk = (dir, ext) => fs26.existsSync(dir) ? fs26.readdirSync(dir, { withFileTypes: true }).flatMap(
+  (d) => d.isDirectory() ? walk(path17.join(dir, d.name), ext) : d.name.endsWith(ext) ? [path17.join(dir, d.name)] : []
+) : [];
+function readSnapshot(pluginRoot) {
+  const meta = JSON.parse(fs26.readFileSync(path17.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"));
+  const h = crypto.createHash("sha1");
+  for (const f of walk(path17.join(pluginRoot, "dist"), ".mjs").sort()) {
+    h.update(path17.basename(f));
+    h.update(fs26.readFileSync(f));
+  }
+  return { version: String(meta.version ?? ""), hash: h.digest("hex") };
+}
+var newest = (files) => files.reduce((m, f) => Math.max(m, fs26.statSync(f).mtimeMs), 0);
+var srcFiles = (pluginRoot) => walk(path17.join(pluginRoot, "src"), ".ts").filter((f) => !f.endsWith(".test.ts"));
+var sourcesStamp = (pluginRoot) => newest(srcFiles(pluginRoot));
+function sourcesNewer(pluginRoot) {
+  const src = srcFiles(pluginRoot);
+  const dist = walk(path17.join(pluginRoot, "dist"), ".mjs");
+  if (!src.length || !dist.length) return false;
+  return newest(src) > newest(dist);
+}
+function realDeps(opts) {
+  const repoRoot = path17.resolve(opts.pluginRoot, "..", "..");
+  return {
+    read: () => readSnapshot(opts.pluginRoot),
+    srcNewer: () => sourcesNewer(opts.pluginRoot),
+    srcStamp: () => sourcesStamp(opts.pluginRoot),
+    canBuild: () => fs26.existsSync(path17.join(opts.pluginRoot, "build.mjs")) && fs26.existsSync(path17.join(repoRoot, "node_modules", ".bin", "esbuild")),
+    build: () => {
+      execFileSync8("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });
+    },
+    liveAgents: opts.liveAgents,
+    log: opts.log,
+    restart: () => {
+      opts.releaseLock();
+      const out = fs26.openSync(opts.logFile, "a");
+      const child = spawn2(process.execPath, [process.argv[1], "run"], {
+        detached: true,
+        stdio: ["ignore", out, out],
+        cwd: process.cwd(),
+        env: process.env
+      });
+      child.unref();
+      process.exit(0);
+    }
+  };
+}
+
 // packages/sf/src/dispatch.ts
-var STOP = path17.join(STATE, "stop");
+var STOP = path18.join(STATE, "stop");
 var BEAT_FRESH_S = 90;
 var errCode = (e) => e?.code;
 var errMessage6 = (e) => e instanceof Error ? e.message : String(e);
 function lockHolder() {
   let l;
   try {
-    l = JSON.parse(fs26.readFileSync(LOCK, "utf8"));
+    l = JSON.parse(fs27.readFileSync(LOCK, "utf8"));
   } catch {
     return null;
   }
   if (l.host === os.hostname()) return isAlive(l.pid) ? l : null;
   let hb = NaN;
   try {
-    hb = Number(fs26.readFileSync(BEAT, "utf8"));
+    hb = Number(fs27.readFileSync(BEAT, "utf8"));
   } catch {
   }
   return !Number.isNaN(hb) && Date.now() / 1e3 - hb < BEAT_FRESH_S ? l : null;
 }
 function acquireLock() {
-  fs26.mkdirSync(STATE, { recursive: true });
+  fs27.mkdirSync(STATE, { recursive: true });
   const mine = JSON.stringify({ pid: process.pid, started: Date.now(), host: os.hostname() });
   for (let tries = 0; ; tries++) {
     try {
-      fs26.writeFileSync(LOCK, mine, { flag: "wx" });
+      fs27.writeFileSync(LOCK, mine, { flag: "wx" });
       break;
     } catch (e) {
       if (errCode(e) !== "EEXIST" || tries > 2) throw e;
@@ -3605,17 +3714,17 @@ function acquireLock() {
         console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`);
         process.exit(1);
       }
-      fs26.rmSync(LOCK, { force: true });
+      fs27.rmSync(LOCK, { force: true });
     }
   }
-  fs26.rmSync(STOP, { force: true });
+  fs27.rmSync(STOP, { force: true });
   beat();
   const release = () => {
     try {
-      const l = JSON.parse(fs26.readFileSync(LOCK, "utf8"));
+      const l = JSON.parse(fs27.readFileSync(LOCK, "utf8"));
       if (l.pid === process.pid) {
-        fs26.unlinkSync(LOCK);
-        fs26.rmSync(BEAT, { force: true });
+        fs27.unlinkSync(LOCK);
+        fs27.rmSync(BEAT, { force: true });
       }
     } catch {
     }
@@ -3625,14 +3734,14 @@ function acquireLock() {
 }
 var beat = () => {
   try {
-    fs26.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
+    fs27.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
   } catch {
   }
 };
 var log = (s) => console.log(`[${ts()}] ${s}`);
 var cfgStamp = () => {
   try {
-    return fs26.statSync(CONFIG_FILE).mtimeMs;
+    return fs27.statSync(CONFIG_FILE).mtimeMs;
   } catch {
     return 0;
   }
@@ -3751,8 +3860,8 @@ async function main() {
       console.log("dispatcher not running");
       return;
     }
-    fs26.mkdirSync(STATE, { recursive: true });
-    fs26.writeFileSync(STOP, String(Date.now()));
+    fs27.mkdirSync(STATE, { recursive: true });
+    fs27.writeFileSync(STOP, String(Date.now()));
     if (h.host === os.hostname()) process.kill(h.pid, "SIGTERM");
     console.log(
       `stop requested for the dispatcher (pid ${h.pid}${h.host === os.hostname() ? "" : `, in container ${h.host}`}); running agents keep going unless their container exits`
@@ -3776,9 +3885,26 @@ async function main() {
   acquireLock();
   migrateState();
   log(`dispatcher started (pid ${process.pid}, ${cmd})`);
+  let updater = null;
+  if (cmd === "run") {
+    try {
+      updater = createUpdater(
+        realDeps({
+          pluginRoot: ROOT,
+          liveAgents,
+          releaseLock: () => fs27.rmSync(LOCK, { force: true }),
+          logFile: path18.join(STATE, "dispatcher.log"),
+          log
+        })
+      );
+    } catch (e) {
+      log(`self-update disabled: ${errMessage6(e)}`);
+    }
+  }
   for (; ; ) {
     beat();
-    const cfg = loadConfig2();
+    let cfg = loadConfig2();
+    if (updater && updater.step().hold) cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
     let r = [];
     try {
       r = pass(cfg, false);
@@ -3787,8 +3913,8 @@ async function main() {
     }
     for (const l of r) log(l);
     if (cmd === "once") break;
-    if (fs26.existsSync(STOP)) {
-      fs26.rmSync(STOP, { force: true });
+    if (fs27.existsSync(STOP)) {
+      fs27.rmSync(STOP, { force: true });
       log("stop requested; exiting");
       break;
     }
@@ -3798,12 +3924,12 @@ async function main() {
     }
     const stamp = cfgStamp();
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 6e4;
-    fs26.mkdirSync(STATE, { recursive: true });
-    for (const k of AGENT_KINDS) fs26.mkdirSync(path17.join(STATE, k), { recursive: true });
+    fs27.mkdirSync(STATE, { recursive: true });
+    for (const k of AGENT_KINDS) fs27.mkdirSync(path18.join(STATE, k), { recursive: true });
     await sleepUntil(end, {
       beat,
-      shouldWake: () => agentsReady() || fs26.existsSync(STOP) || cfgStamp() !== stamp,
-      watch: [STATE, path17.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k) => path17.join(STATE, k))]
+      shouldWake: () => agentsReady() || fs27.existsSync(STOP) || cfgStamp() !== stamp,
+      watch: [STATE, path18.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k) => path18.join(STATE, k))]
     });
   }
 }

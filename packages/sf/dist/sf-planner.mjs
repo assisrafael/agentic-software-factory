@@ -197,7 +197,7 @@ function validateNewTask(ctx, project, input, number) {
       return fail(`repo must be a folder name under .repos/ or ".", never a path (got "${input.repo}")`);
     if (input.repo !== "." && !NAME_PART.test(input.repo))
       return fail(`repo must be a folder name under .repos/ or "." (got "${input.repo}")`);
-    if (input.repo === ".." || input.repo.includes(".."))
+    if (input.repo.includes(".."))
       return fail(`repo must be a folder name under .repos/ or "." (got "${input.repo}")`);
   }
   for (const t of input.touches ?? [])
@@ -448,7 +448,18 @@ var plannerUsage = `  task add --title <title> [--repo <name|.>] [--depends-on <
            or --body - with "## Goal", "## Details" and "## Acceptance criteria" sections on stdin)
   log <text>
   assumption <text>`;
-var FLAGS2 = ["title", "repo", "depends-on", "touches", "assignee", "check", "goal", "details", "acceptance", "body"];
+var FLAGS2 = [
+  "title",
+  "repo",
+  "depends-on",
+  "touches",
+  "assignee",
+  "check",
+  "goal",
+  "details",
+  "acceptance",
+  "body"
+];
 var IGNORED2 = ["task", "project", "role", "run", "journal", "status-note"];
 var list = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
 function parseBody(text) {
@@ -461,25 +472,40 @@ function parseBody(text) {
       out[key] = "";
     } else if (key) out[key] += `${line}
 `;
-    else if (line.trim()) throw new Error(`--body: text before the first section: "${line.trim().slice(0, 40)}"`);
+    else if (line.trim())
+      throw new Error(
+        `--body: text before the first section: "${line.trim().slice(0, 40)}"`
+      );
   }
   return out;
 }
 function runPlannerCli(argv, io) {
-  const refuse = (msg) => ({ code: 2, out: `refused: ${msg}
-` });
+  const refuse = (msg) => ({
+    code: 2,
+    out: `refused: ${msg}
+`
+  });
   const [a, b, ...more] = argv;
   if (a !== "task") return runAgentCli(["planner", ...argv], io);
-  if (b !== "add") return refuse(`a planner can only "task add"; allowed:
+  if (b !== "add")
+    return refuse(
+      `a planner can only "task add"; allowed:
 ${VERBS.join(", ")}
-${plannerUsage}`);
-  const { FACTORY_TASK: project, FACTORY_ROLE: role, FACTORY_RUN: run, FACTORY_JOURNAL: journal } = io.env;
+${plannerUsage}`
+    );
+  const {
+    FACTORY_TASK: project,
+    FACTORY_ROLE: role,
+    FACTORY_RUN: run,
+    FACTORY_JOURNAL: journal
+  } = io.env;
   const control = io.env.FACTORY_CONTROL;
   if (!project || !run || !journal || !control)
     return refuse(
       "FACTORY_TASK, FACTORY_RUN, FACTORY_JOURNAL and FACTORY_CONTROL are not set; this is not a dispatched planner"
     );
-  if (role !== "planner") return refuse(`this agent is a ${role ?? "?"}, not a planner`);
+  if (role !== "planner")
+    return refuse(`this agent is a ${role ?? "?"}, not a planner`);
   const v = {};
   const notes = [];
   for (let i = 0; i < more.length; i++) {
@@ -491,7 +517,8 @@ ${plannerUsage}`);
       notes.push(`--${name} ignored (the environment decides the project)`);
       continue;
     }
-    if (!FLAGS2.includes(name)) return refuse(`--${name} is not a flag of task add:
+    if (!FLAGS2.includes(name))
+      return refuse(`--${name} is not a flag of task add:
 ${plannerUsage}`);
     if (value === void 0) return refuse(`--${name} needs a value`);
     v[name] = v[name] !== void 0 && (name === "depends-on" || name === "touches") ? `${v[name]},${value}` : value;
@@ -500,10 +527,19 @@ ${plannerUsage}`);
   const readStdin = () => stdin ??= io.stdin();
   try {
     if (v.body === "-") {
-      for (const [k, t] of Object.entries(parseBody(readStdin()))) if (v[k] === void 0) v[k] = t;
+      for (const [k, t] of Object.entries(parseBody(readStdin())))
+        if (v[k] === void 0) v[k] = t;
       delete v.body;
-    } else if (v.body !== void 0) return refuse('--body only takes "-" (stdin)');
-    for (const k of ["goal", "details", "acceptance"]) if (v[k] === "-") v[k] = readStdin();
+    } else if (v.body !== void 0)
+      return refuse('--body only takes "-" (stdin)');
+    const dashed = ["goal", "details", "acceptance"].filter(
+      (k) => v[k] === "-"
+    );
+    if (dashed.length > 1)
+      return refuse(
+        'only one of --goal/--details/--acceptance can be "-"; use --body - for several sections'
+      );
+    for (const k of dashed) v[k] = readStdin();
   } catch (e) {
     return refuse(e instanceof Error ? e.message : String(e));
   }
@@ -522,7 +558,9 @@ ${plannerUsage}`);
   try {
     r2 = addTask({ control }, project, input);
   } catch (e) {
-    return refuse(`cannot write the task: ${e instanceof Error ? e.message : String(e)}`);
+    return refuse(
+      `cannot write the task: ${e instanceof Error ? e.message : String(e)}`
+    );
   }
   if (!r2.ok) return refuse(r2.error);
   try {

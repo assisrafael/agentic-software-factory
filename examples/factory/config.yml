@@ -19,7 +19,7 @@ workers:
   run_tests: true               # run the repo's existing tests/checks before opening a PR
   on_ambiguity: assume          # assume | block
   max_task_hours: 4             # a builder that runs longer is stopped and the task marked `blocked`
-  claude_command: claude        # executable used to start every agent (headless `claude -p`)
+  claude_command: claude        # executable used to start every agent (headless `claude -p`); `pnpm smoke` points it at a fake agent script
   model: sonnet                 # default model for every agent (builder, reviewer, scout, resolver unless their section overrides it): an alias (sonnet, opus, fable) or a full name; null = Claude Code's default
   effort: medium                # default effort for every agent: low, medium, high, xhigh or max; null = the CLI's default
   permission_mode: auto         # passed to --permission-mode; `auto` is what this machine's managed settings allow for unattended Bash

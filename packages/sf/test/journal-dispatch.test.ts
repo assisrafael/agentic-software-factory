@@ -107,5 +107,5 @@ test("a replaced record keeps the previous run's unread entries", async () => {
   assert.match(env, new RegExp(`FACTORY_TASK=${name}`));
   assert.match(env, /FACTORY_ROLE=builder/);
   assert.match(env, new RegExp(`FACTORY_RUN=${rec.run}`));
-  assert.match(env, new RegExp(`FACTORY_JOURNAL=${lib.journalFile(name).replace(/[.]/g, '\\.')}`));
+  assert.ok(env.includes(`FACTORY_JOURNAL=${lib.journalFile(name)}`));
 });

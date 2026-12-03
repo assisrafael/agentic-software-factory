@@ -1,0 +1,3 @@
+# fixture factory: defaults apply
+dispatcher:
+  paused: false

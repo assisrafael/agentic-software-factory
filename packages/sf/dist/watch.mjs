@@ -30,6 +30,7 @@ var init_defaults = __esm({
         max_attempts: 3,
         max_conflict_rounds: 5,
         pr_label: "approved",
+        pr_label_hold: "do-not-merge",
         pr_method: "squash"
       },
       human: { check_timeout_seconds: 20 },

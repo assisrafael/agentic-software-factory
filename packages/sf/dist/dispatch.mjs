@@ -17,6 +17,7 @@ var DEFAULTS = {
     max_attempts: 3,
     max_conflict_rounds: 5,
     pr_label: "approved",
+    pr_label_hold: "do-not-merge",
     pr_method: "squash"
   },
   human: { check_timeout_seconds: 20 },
@@ -632,6 +633,32 @@ function setApprovedLabel(repo, pr, label, on = true) {
   } catch (e) {
     return String(errStderr(e) || errMessage(e)).split("\n")[0];
   }
+}
+function setHoldState(repo, pr, label, hold, seen) {
+  const errs = [];
+  const gh3 = (...a) => execFileSync2("gh", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const attempt = (what, f) => {
+    try {
+      f();
+    } catch (e) {
+      errs.push(`${what}: ${String(errStderr(e) || errMessage(e)).split("\n")[0]}`);
+    }
+  };
+  const isDraft = seen.isDraft === true;
+  const hasLabel = !!label && !!seen.labels?.some((l) => l.name === label);
+  if (hold && !isDraft) attempt("could not convert to draft", () => gh3("pr", "ready", String(pr), "--undo"));
+  if (!hold && isDraft) attempt("could not mark ready", () => gh3("pr", "ready", String(pr)));
+  if (label && hold && !hasLabel)
+    attempt(`could not add the ${label} label`, () => {
+      try {
+        gh3("label", "create", label, "--color", "B60205", "--description", "The factory will not merge this PR yet");
+      } catch {
+      }
+      gh3("pr", "edit", String(pr), "--add-label", label);
+    });
+  if (label && !hold && hasLabel)
+    attempt(`could not remove the ${label} label`, () => gh3("pr", "edit", String(pr), "--remove-label", label));
+  return errs;
 }
 var gitOk = (repo, ...args) => {
   try {
@@ -2060,7 +2087,7 @@ function readView(repo, pr) {
       "view",
       String(pr),
       "--json",
-      "mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid"
+      "mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state"
     )
   );
 }
@@ -2678,6 +2705,7 @@ function prSignals(cfg, say, act, budget) {
     }
     const tip = git(repo, "rev-parse", branch);
     const approved = t.fm.review_verdict === "approved" && t.fm.reviewed_sha === tip;
+    guardPr(t, cfg, repo, tip, v, act);
     if (approved) recordPrState(t.name, String(v.mergeable ?? ""), t.fm.reviewed_sha);
     const mark = (state) => {
       if (t.fm.ci_state !== state && !act.dry) setFields2(t.file, { ci_state: state });
@@ -2712,8 +2740,40 @@ function prSignals(cfg, say, act, budget) {
     }
     if ((v.reviews?.length || v.comments?.length) && feedbackFor(cfg, t, say, act)) handled.add(t.name);
   }
+  guardIdle(cfg, say, act);
   closeThreads(say, act);
   return handled;
+}
+function guardPr(t, cfg, repo, tip, v, act) {
+  if (v.state && v.state !== "OPEN") return;
+  const approved = t.fm.status !== "blocked" && t.fm.review_verdict === "approved" && t.fm.reviewed_sha === tip;
+  const draftOk = v.isDraft === !approved;
+  const label = cfg.merge.pr_label_hold;
+  const labelOk = !label || !!v.labels?.some((l) => l.name === label) === !approved;
+  if (draftOk && labelOk) return;
+  if (act.dry) return;
+  const text = fs20.readFileSync(t.file, "utf8");
+  const start = text.search(/^## Log\s*$/m);
+  const rest = start < 0 ? "" : text.slice(start + 6);
+  const next = rest.search(/^## /m);
+  const logLines = (next < 0 ? rest : rest.slice(0, next)).split("\n");
+  for (const e of setHoldState(repo, String(t.fm.pr), label, !approved, v)) {
+    const msg = `PR ${t.fm.pr} do-not-merge guard: ${e}`;
+    if (!logLines.some((l) => l.endsWith(` ${msg}`))) appendLog2(t.file, msg);
+  }
+}
+function guardIdle(cfg, say, act) {
+  for (const t of listTasks2()) {
+    const { branch, pr } = t.fm;
+    const repo = repoOf(t);
+    if (t.fm.status !== "todo" && t.fm.status !== "blocked" || !repo || !branch || !pr) continue;
+    if (!fs20.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    try {
+      guardPr(t, cfg, repo, git(repo, "rev-parse", branch), readView(repo, pr), act);
+    } catch (e) {
+      say(`${t.name}: could not read PR ${pr} for the do-not-merge guard: ${String(errMessage3(e)).split("\n")[0]}`);
+    }
+  }
 }
 function mergeApproved(cfg, say, act, budget) {
   const handled = prSignals(cfg, say, act, budget);

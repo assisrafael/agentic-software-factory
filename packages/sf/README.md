@@ -162,6 +162,15 @@ With `merge.mode: auto` (the default in `config.yml`), the dispatcher lands an a
 3. **Re-review:** with `merge.rereview: overlap` (default), a clean sync keeps the approval if no file was changed on both sides; if some file was, the new tip gets a fresh review. `always` and `never` do what they say.
 4. **Merge:** `git merge --ff-only` of the task branch into the base branch in the main checkout, which marks the task `done` and removes its worktree. If the base moved in between, it syncs again, up to `merge.max_attempts` times, then `blocked`. The Log records the base commit before and after, so a bad merge can be undone with one revert or reset.
 
+## The do-not-merge guard
+
+A PR the factory will not merge must not be mergeable by accident on GitHub. The dispatcher (no agent) keeps every task PR in one of two states, on each PR signals pass:
+
+- **Hold:** the task is `blocked`, or its status is `review` or `todo` (rework) and `review_verdict` is not `approved` for the branch tip. The PR is converted to a draft (`gh pr ready --undo`) and gets the label `merge.pr_label_hold` (default `do-not-merge`; empty = draft only).
+- **Clear:** the tip is approved. The PR is made ready (`gh pr ready`) and the hold label is removed.
+
+It reads `isDraft` and `labels` from the same `gh pr view` call as the signals pass and acts only when the state differs, so a settled PR costs no extra call. `todo` and `blocked` tasks with a PR get one extra `gh pr view` per pass (closed or merged PRs are skipped). A failed `gh` call is written to the task's Log and never blocks the task. With `git.draft_pr: true` an approved tip is still made ready.
+
 ## The PR signals pass and CI
 
 One pass (`prSignals` in `src/merge.ts`, helpers in `src/ci.ts`, human feedback in `src/feedback.ts`) reads each PR itself, in every merge mode, with no agent. For each task in `review` with a `pr` and no agent running it makes one call, `gh pr view <pr> --json mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid`, and routes the task, in this order:

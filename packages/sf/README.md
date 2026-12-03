@@ -99,7 +99,7 @@ Commands (`node dist/dispatch.mjs ...`):
 `/sf:project:plan <concept or project id>` (`commands/project/plan.md`) turns a concept into a plan: it reads the target repo, the existing projects and these rules, expands the concept, interviews you in rounds of 3 to 4 questions, and writes the answers as `status: draft` in `project.md` (sections `## Goal`, `## Non-goals`, `## Milestones`, `## Repos and stack`, `## Decisions`, `## Open questions`; frontmatter `repos: [...]`). No task files exist yet. Review and edit `project.md`, then:
 
 1. `project approve <id>` sets `status: planning` (refused while `## Open questions` has an unchecked `- [ ]`).
-2. The dispatcher starts a **planner** (`src/agents/planner.ts`, `planner:` in `config.yml`), a `claude -p` that reads the plan and the target repos and writes one task file per task into `projects/<name>/tasks/`, all `status: todo`.
+2. `project approve` first clones the `repos:` URLs missing from `.repos/` (only people's commands clone, never the dispatcher's pass; a failed clone refuses the approval). The dispatcher then starts a **planner** (`src/agents/planner.ts`, `planner:` in `config.yml`), a `claude -p` that reads the plan and the target repos and writes one task file per task into `projects/<name>/tasks/`, all `status: todo`.
 3. When it ends the project is `paused` with its tasks `todo`, and `## History` says so. Inspect the tasks (edit or `cancel <task>`), then `project resume <id>`. A planner that fails, times out or writes nothing usable sends the project back to `draft`.
 
 To refine an existing project, run `/sf:project:plan <id>`: the interview covers only the change and appends a `## Change <date>: <title>` section, setting `change: draft` in the frontmatter. `project approve <id>` then plans only that change, continues the task numbering, never edits existing tasks, and leaves the project `paused` (running agents are not stopped).
@@ -115,7 +115,8 @@ node dist/dispatch.mjs run       # loop until nothing is todo/doing/review
 node dist/dispatch.mjs once      # a single pass
 node dist/dispatch.mjs dry-run   # report what a pass would do, change nothing
 node dist/dispatch.mjs status    # dispatcher and task overview
-node dist/dispatch.mjs init [folder]   # scaffold a factory folder (`/sf:factory:init`): config.yml, projects/, tasks/, RULES.md, .factory-version, .repos/, gitignore lines; idempotent, never overwrites
+node dist/dispatch.mjs init [folder] [--repo <url>]...   # scaffold a factory folder (`/sf:factory:init`): config.yml, projects/, tasks/, RULES.md, .factory-version, .repos/, gitignore lines; idempotent, never overwrites
+node dist/dispatch.mjs repo clone <url|name>   # clone a GitHub URL into .repos/<name>; skipped when it exists (a bare name must already exist)
 node dist/dispatch.mjs resolve <task>   # merge the base into a task's branch now; a resolver handles conflicts
 node dist/dispatch.mjs stop      # stop the dispatcher (running builders keep going)
 node dist/metrics.mjs            # metrics report (see "Metrics")

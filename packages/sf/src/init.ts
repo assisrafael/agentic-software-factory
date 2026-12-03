@@ -1,6 +1,7 @@
 // `dispatch.mjs init [folder]`: scaffold a factory folder. Non-interactive, idempotent, never overwrites.
 import fs from 'node:fs';
 import path from 'node:path';
+import { cloneRepo } from '@software-factory/core';
 
 export const FORMAT_VERSION = '1';
 export const GITIGNORE_LINES = ['.repos/', '.worktrees/', '.dispatcher/'];
@@ -19,6 +20,7 @@ export function initFactory(
   folder: string,
   pluginRoot: string,
   env: Record<string, string | undefined> = process.env,
+  repos: string[] = [],
 ): string[] {
   folder = path.resolve(folder);
   const workspace = workspaceFor(folder, env);
@@ -44,6 +46,10 @@ export function initFactory(
   file(path.join(folder, 'RULES.md'), template('templates/RULES.md'));
   file(path.join(folder, '.factory-version'), () => `${FORMAT_VERSION}\n`);
   dir(path.join(workspace, '.repos'));
+  for (const url of repos) {
+    const r = cloneRepo(url, workspace);
+    if (r.cloned) done.push(`cloned ${url} into ${rel(r.path)}`);
+  }
 
   const gi = path.join(workspace, '.gitignore');
   const have = fs.existsSync(gi) ? fs.readFileSync(gi, 'utf8') : '';

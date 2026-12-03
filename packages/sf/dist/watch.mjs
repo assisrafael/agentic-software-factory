@@ -288,11 +288,20 @@ var init_resolve = __esm({
   }
 });
 
+// packages/core/src/repos/clone.ts
+var init_clone = __esm({
+  "packages/core/src/repos/clone.ts"() {
+    "use strict";
+    init_resolve();
+  }
+});
+
 // packages/core/src/repos/index.ts
 var init_repos = __esm({
   "packages/core/src/repos/index.ts"() {
     "use strict";
     init_resolve();
+    init_clone();
   }
 });
 

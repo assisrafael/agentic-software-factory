@@ -3,7 +3,7 @@ id: SF
 status: active
 priority: high
 merge: manual               # the engine is not tested yet; switch to auto once the smoke test exists
-repos: [/root/workspace]
+repos: [https://github.com/assisrafael/agentic-software-factory]
 ---
 
 # software-factory
@@ -20,7 +20,7 @@ The workspace is one public git monorepo, `assisrafael/agentic-software-factory`
 - No change to how agents do their work (scout, builder, reviewer, resolver, planner behavior) beyond what packaging, repo resolution and the retro improvements of milestone 10 require.
 
 ## Layout of the monorepo
-The monorepo root is the workspace folder itself (`/root/workspace`), with pnpm workspaces:
+The monorepo root is the workspace folder itself (the clone in `.repos/agentic-software-factory`), with pnpm workspaces:
 - `packages/sf/` (exists): the plugin that ships, with everything in one folder: the engine and agents (TypeScript sources in `src/`, bundled JavaScript in `dist/`, committed), the commands in `commands/<scope>/<action>.md`, the sidebar mod in `hooks/` and `types/` (it reads the engine's `view.mjs`), the rules (`README.md`, `CLAUDE.md`), `config.example.yml`, `LICENSE` and `.claude-plugin/` (manifest and a local marketplace). The marketplace entry points here and only here, so nothing else reaches the install cache.
 - `packages/core/` (planned, milestone 1): `@software-factory/core`, the shared TypeScript library (parsing of task, project and config files, repo resolution). `packages/sf/` depends on it as a workspace dependency (`workspace:*` in its `package.json`); the build bundles it into `packages/sf/dist/`, since only `packages/sf/` is installed.
 - `packages/docs/` (planned, milestone 8): the docs site.
@@ -41,7 +41,7 @@ The monorepo root is the workspace folder itself (`/root/workspace`), with pnpm 
 10. **Retro improvements (from the NOTE and TODO retro):** the dispatcher wakes when any agent finishes and polls every minute by default, so stages stop waiting for a 5-minute poll; the view flags an active project whose tasks are all done so it gets closed; the planner declares `touches` for files that tasks share; metrics stops listing project files as removed tasks; the dispatcher detects and resolves merge conflicts on approved PRs whatever the merge mode; human tasks (`assignee: human`, an optional `check:` command) so that steps only a person can do, such as enabling Pages or fixing a token, are planned, shown in the needs-you list and verified; the sidebar opens a task or project in a details overlay when clicked; the dispatcher's sleep becomes event-driven (timers and watchers, with the safety-net interval) instead of a polling loop. Depends on the TypeScript conversion of the files each one edits (milestone 1).
 
 ## Repos and stack
-- One repo, `/root/workspace` (`https://github.com/assisrafael/agentic-software-factory`), pnpm workspaces; every task targets it.
+- One repo, `https://github.com/assisrafael/agentic-software-factory` (cloned to `.repos/agentic-software-factory`), pnpm workspaces; every task targets it.
 - The engine, agents and core library are TypeScript, bundled by esbuild (a dev dependency only) into dependency-free JavaScript ES modules in `packages/sf/dist/`, which is what the plugin runs and what is committed; the mod stays TSX on the Claude Code mod API; `node:test` for tests (Node 26 runs TypeScript directly, so tests need no build); `pnpm` workspaces; GitHub Actions for CI; a static site generator for the docs, chosen in milestone 8.
 - The dispatcher runs from the main checkout of the monorepo and restarts itself when the plugin version changes, accepting that a bad merge to the engine can break the running factory. Tasks that touch `packages/sf/` therefore need tests and the smoke test to pass in review, and `merge: manual` is the fallback for risky ones.
 
@@ -74,7 +74,7 @@ The monorepo root is the workspace folder itself (`/root/workspace`), with pnpm 
 - **The factory improves itself:** this is a project in the sample factory with the monorepo as its target repo.
 
 ## Open questions
-- [x] Milestone 0 (the bootstrap and cutover) is done: the monorepo is at `/root/workspace`, pushed to `https://github.com/assisrafael/agentic-software-factory` as one import commit (`44f2543`). The old repos are kept as copies in `/root/old-factory-repos/`.
+- [x] Milestone 0 (the bootstrap and cutover) is done: the monorepo is pushed to `https://github.com/assisrafael/agentic-software-factory` as one import commit (`44f2543`). The old repos were kept as copies outside this workspace.
 - [x] License: MIT.
 - [x] The todo and notes projects continue under `examples/factory/`, with their repos in `.repos/`.
 - [x] The shared library is `packages/core/`, a workspace dependency of `packages/sf` that is bundled into `packages/sf/dist/` at build time; the engine moves to TypeScript with an esbuild bundle (decided).

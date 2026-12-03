@@ -2,7 +2,7 @@
 id: NOTE
 status: done
 priority: medium
-repos: [/root/workspace/.repos/notes-app]
+repos: [notes-app]
 ---
 
 # notes-app-poc
@@ -29,7 +29,7 @@ A markdown note-taking single-page app that runs entirely in the browser, built 
 9. **Polish and docs:** styling, empty and error states, component tests across the main flows, README (including how to install it). Depends on 4 to 8.
 
 ## Repos and stack
-- One new repo, `/root/workspace/.repos/notes-app` (sibling of `todo-app`): everything lives there.
+- One new repo, `.repos/notes-app` (sibling of `todo-app`): everything lives there.
 - Vite + Svelte + TypeScript; no backend.
 - Storage: IndexedDB, with fake-indexeddb in tests.
 - Markdown: `marked` to render, `DOMPurify` to sanitize the output.
@@ -50,10 +50,10 @@ A markdown note-taking single-page app that runs entirely in the browser, built 
 - **Task granularity:** the planner aims for about 20 to 30 small tasks, each 15 to 90 minutes, so reviews stay small and more tasks can run in parallel.
 - **Proof of concept quality bar, like todo-app:** works end to end with tests, lint and a README; no auth or deployment.
 - **Vitest only:** unit and component tests, no real-browser tests.
-- **New repo:** `/root/workspace/.repos/notes-app`, separate from `todo-app`.
+- **New repo:** `.repos/notes-app`, separate from `todo-app`.
 
 ## Open questions
-- [x] The repo exists: `/root/workspace/.repos/notes-app`, cloned from https://github.com/assisrafael/notes-app with an initial commit on `main`.
+- [x] The repo exists: `.repos/notes-app`, cloned from https://github.com/assisrafael/notes-app with an initial commit on `main`.
 - [x] Overlap on shared files: settled, see the Decisions on planning.
 
 ## History

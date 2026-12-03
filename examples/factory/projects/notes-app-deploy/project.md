@@ -2,7 +2,7 @@
 id: NAPD
 status: active
 priority: medium
-repos: [/root/workspace/.repos/notes-app]
+repos: [notes-app]
 ---
 
 # notes-app-deploy
@@ -25,7 +25,7 @@ The notes app is a pure SPA, so it is hosted on GitHub Pages and users can test 
 4. **Docs:** the README links the live app, explains the sub-path and how the workflow deploys, and lists the one-time setup (Settings, Pages, Source: GitHub Actions). Depends on 2.
 
 ## Repos and stack
-- One repo, `/root/workspace/.repos/notes-app` (`https://github.com/assisrafael/notes-app`), default branch `main`; every task targets it.
+- One repo, `.repos/notes-app` (`https://github.com/assisrafael/notes-app`), default branch `main`; every task targets it.
 - Vite and `vite-plugin-pwa` as they are today; the base path comes from an environment variable or a build flag set only by the deploy workflow, so dev and tests are unaffected.
 - GitHub Actions with the official Pages actions; Node version taken from the repo; the same npm scripts the repo already has (`typecheck`, `lint`, `test`, `build`).
 - The smoke check is a short script or shell step in the workflow, with no new dependencies.

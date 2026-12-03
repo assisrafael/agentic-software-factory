@@ -39,7 +39,17 @@ const sfReadme = read(join(sf, 'README.md'));
 const sfSecs = sections(sfReadme);
 
 // Getting started: the root README without its title line.
-write('getting-started.md', safe(`# Getting started\n${rootReadme.replace(/^# .*\n/, '')}`));
+const steps = `## Quick start
+
+1. Install the plugin from the marketplace: \`/plugin install sf --marketplace assisrafael/agentic-software-factory\`.
+2. Scaffold a factory folder: \`/sf:factory:init <folder>\`.
+3. Clone the repo to build into \`.repos/\` (\`git clone <url> .repos/<name>\`); \`/sf:project:plan\` and init can also clone it for you.
+4. Plan a project: \`/sf:project:plan <concept>\`, then answer the short interview.
+5. Review the draft and approve it: \`/sf:project:approve <id>\`. The planner writes the tasks.
+6. Start the dispatcher: \`/sf:dispatcher:start\`. Follow progress with \`/sf:status\`.
+
+`;
+write('getting-started.md', safe(`# Getting started\n\n${steps}${rootReadme.replace(/^# .*\n/, '')}`));
 
 // Concepts: the sections of the plugin README that explain how the factory works.
 write(

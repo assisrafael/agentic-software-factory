@@ -21,6 +21,8 @@ import {
   locate,
 } from '@software-factory/core';
 import type { Config, Project, Scalar, Task } from '@software-factory/core';
+import { consolidateJournal } from './journal.ts';
+import type { Role, RunInfo } from './journal.ts';
 
 export type { Frontmatter, Project, Task } from '@software-factory/core';
 // Callbacks and counters a scheduling pass hands to the agent stages.
@@ -60,6 +62,7 @@ export const LOCK = path.join(STATE, 'lock');
 export const BEAT = path.join(STATE, 'heartbeat');
 export const EVENTS = path.join(STATE, 'events.jsonl');
 export const ELIGIBLE = path.join(STATE, 'eligible.json');
+export const JOURNAL = path.join(STATE, 'journal'); // <task>.jsonl, written by agents; <task>.offset, how far the dispatcher has applied it
 export const METRICS_MD = path.join(STATE, 'metrics.md');
 
 // ---------------------------------------------------------------- repos
@@ -399,7 +402,12 @@ export const readRecord = (kind: string, name: string): AgentRecord | null => {
     return null;
   }
 };
-export const removeRecord = (kind: string, name: string): void => fs.rmSync(recordFile(kind, name), { force: true });
+// Removes an agent's record. The task's journal is swept first, while the record still names the run, so the
+// entries of an agent that exited since the pass began are not lost (README, "Agent journal").
+export const removeRecord = (kind: string, name: string): void => {
+  if (AGENT_ROLES[kind]) consolidateTaskJournal(name, () => {});
+  fs.rmSync(recordFile(kind, name), { force: true });
+};
 export const listRecords = (kind: string): string[] => {
   try {
     return fs
@@ -452,3 +460,55 @@ export const agentsReady = (): boolean =>
       return r && !isAlive(r);
     }),
   );
+
+// ---------------------------------------------------------------- agent journals
+
+// Which role each kind of agent record is, for the journal.
+export const AGENT_ROLES: Record<string, Role> = {
+  builders: 'builder',
+  reviewers: 'reviewer',
+  resolvers: 'resolver',
+  planners: 'planner',
+};
+export const journalFile = (task: string): string => path.join(JOURNAL, `${task}.jsonl`);
+
+// Applies the new lines of every task's journal to its task file (README, "Agent journal"). Runs at the start
+// of every pass, before finished agents are collected, so it is also the final sweep of an agent that exited
+// (or was killed) and a catch-up after the dispatcher was stopped.
+export function consolidateJournals(say: Say): void {
+  let names: string[];
+  try {
+    names = fs.readdirSync(JOURNAL).filter((f) => f.endsWith('.jsonl'));
+  } catch {
+    return;
+  }
+  for (const f of names) consolidateTaskJournal(f.replace(/\.jsonl$/, ''), say);
+}
+
+// One task's journal: applies its new lines using the runs recorded for it right now. Called by the pass and
+// before an agent record is removed or replaced (the final sweep of that run).
+export function consolidateTaskJournal(name: string, say: Say): void {
+  if (!fs.existsSync(journalFile(name))) return;
+  const t = listTasks().find((x) => x.name === name);
+  if (!t) return; // no such task (a planner's project journal belongs to the planner CLI)
+  const runs: Record<string, RunInfo> = {};
+  for (const [kind, role] of Object.entries(AGENT_ROLES)) {
+    const r = readRecord(kind, name);
+    if (r && typeof r.run === 'string') runs[r.run] = { role, sha: typeof r.sha === 'string' ? r.sha : undefined };
+  }
+  try {
+    const res = consolidateJournal({
+      taskFile: t.file,
+      journal: journalFile(name),
+      offsetFile: path.join(JOURNAL, `${name}.offset`),
+      runs,
+    });
+    if (res.applied) event('journal_applied', name, { entries: res.applied });
+    if (res.dropped) {
+      event('journal_dropped', name, { entries: res.dropped, reasons: res.reasons });
+      say(`${name}: dropped ${res.dropped} journal entr${res.dropped === 1 ? 'y' : 'ies'} (${res.reasons.join('; ')})`);
+    }
+  } catch (e) {
+    say(`${name}: could not apply the journal: ${errMessage(e)}`);
+  }
+}

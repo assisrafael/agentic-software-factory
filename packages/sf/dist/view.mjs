@@ -305,6 +305,7 @@ var LOCK = path4.join(STATE, "lock");
 var BEAT = path4.join(STATE, "heartbeat");
 var EVENTS = path4.join(STATE, "events.jsonl");
 var ELIGIBLE = path4.join(STATE, "eligible.json");
+var JOURNAL = path4.join(STATE, "journal");
 var METRICS_MD = path4.join(STATE, "metrics.md");
 var loadConfig2 = () => loadConfig(CONFIG_FILE);
 var ctx = { control: CONTROL };

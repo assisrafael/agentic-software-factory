@@ -26,6 +26,7 @@ import {
   repoOf,
   repoProblem,
   run,
+  consolidateJournals,
 } from './lib.ts';
 import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
 import { collectReviews, startReviews } from './agents/reviewer.ts';
@@ -50,6 +51,10 @@ export function pass(cfg: Config, dry: boolean): string[] {
   };
   act.dry = dry;
   let tasks = listTasks();
+
+  // 0. agent journals: apply what agents reported (also the final sweep of agents that just ended)
+  act(() => consolidateJournals(say));
+  tasks = listTasks();
 
   // 1. builders that ended (or ran too long)
   collectBuilders(tasks, cfg, say, act);

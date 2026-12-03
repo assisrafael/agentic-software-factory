@@ -1,0 +1,255 @@
+// The agent journal: an append-only JSON-lines file per task (`.dispatcher/journal/<task>.jsonl`) that an
+// agent writes through its role CLI, and that only the dispatcher turns into changes of the task file.
+// This module is shared by the CLI (agent-cli.ts, bundled into dist/agent.mjs) and the dispatcher, so it
+// depends on nothing but the task write module.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { ts, updateTask } from '@software-factory/core';
+import type { TaskOp } from '@software-factory/core';
+
+export const ROLES = ['builder', 'reviewer', 'resolver', 'planner'] as const;
+export type Role = (typeof ROLES)[number];
+export const isRole = (s: unknown): s is Role => (ROLES as readonly string[]).includes(String(s));
+
+export const MAX_LINE_BYTES = 4096; // one journal line, as written
+export const MAX_TEXT = 2000; // any free-text field, in characters
+export const MAX_REF = 300; // file path, url, sha
+
+export const SEVERITIES = ['must-fix', 'nit', 'info'] as const;
+export const VERDICTS = ['approved', 'changes_requested'] as const;
+
+type FieldKind = 'text' | 'ref' | 'line' | 'severity' | 'verdict';
+interface Spec {
+  required: string[];
+  optional: string[];
+}
+/** Entry types and their fields (besides the `type`, `ts`, `run` and `role` the library adds). */
+export const ENTRY_TYPES: Record<string, Spec> = {
+  log: { required: ['text'], optional: [] },
+  assumption: { required: ['text'], optional: [] },
+  finding: { required: ['severity', 'text'], optional: ['file', 'line'] },
+  verdict: { required: ['verdict', 'sha'], optional: [] },
+  result: { required: ['summary'], optional: ['pr'] },
+  blocked: { required: ['reason'], optional: [] },
+};
+const FIELD_KIND: Record<string, FieldKind> = {
+  text: 'text',
+  summary: 'text',
+  reason: 'text',
+  file: 'ref',
+  pr: 'ref',
+  sha: 'ref',
+  line: 'line',
+  severity: 'severity',
+  verdict: 'verdict',
+};
+const ENVELOPE = ['type', 'ts', 'run', 'role'];
+
+/** The verbs each role may use: the one place a role CLI declares what its agent can report. */
+export const ROLE_VERBS: Record<Role, string[]> = {
+  builder: ['log', 'assumption', 'result', 'blocked'],
+  reviewer: ['log', 'finding', 'verdict'],
+  resolver: ['log', 'assumption'],
+  planner: ['log', 'assumption'],
+};
+
+export interface Entry {
+  type: string;
+  ts: string;
+  run: string;
+  role: Role;
+  [field: string]: unknown;
+}
+
+/** Checks the shape of an entry (types, fields, sizes); returns the reason it is invalid, or null. */
+export function validateEntry(e: unknown): string | null {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return 'not an object';
+  const o = e as Record<string, unknown>;
+  const spec = typeof o.type === 'string' ? ENTRY_TYPES[o.type] : undefined;
+  if (!spec) return `unknown entry type ${JSON.stringify(o.type)}`;
+  for (const k of ['ts', 'run']) if (typeof o[k] !== 'string' || !o[k]) return `missing ${k}`;
+  if (!isRole(o.role)) return 'missing or unknown role';
+  for (const k of Object.keys(o))
+    if (!ENVELOPE.includes(k) && !spec.required.includes(k) && !spec.optional.includes(k))
+      return `unknown field ${k} for ${o.type}`;
+  for (const k of spec.required) if (o[k] === undefined || o[k] === '') return `${o.type} needs ${k}`;
+  for (const k of [...spec.required, ...spec.optional]) {
+    const v = o[k];
+    if (v === undefined) continue;
+    switch (FIELD_KIND[k]) {
+      case 'text':
+        if (typeof v !== 'string' || v.length > MAX_TEXT) return `${k} is not text of at most ${MAX_TEXT} characters`;
+        break;
+      case 'ref':
+        if (typeof v !== 'string' || v.length > MAX_REF) return `${k} is not text of at most ${MAX_REF} characters`;
+        break;
+      case 'line':
+        if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > 1e7) return 'line is not a positive integer';
+        break;
+      case 'severity':
+        if (!(SEVERITIES as readonly unknown[]).includes(v)) return `severity must be ${SEVERITIES.join('|')}`;
+        break;
+      case 'verdict':
+        if (!(VERDICTS as readonly unknown[]).includes(v)) return `verdict must be ${VERDICTS.join('|')}`;
+        break;
+    }
+  }
+  return null;
+}
+
+/** Appends one entry as one line (a single write, so concurrent appends do not interleave). */
+export function appendEntry(journal: string, entry: Entry): void {
+  const line = JSON.stringify(entry);
+  if (Buffer.byteLength(line) > MAX_LINE_BYTES) throw new Error(`entry is larger than ${MAX_LINE_BYTES} bytes`);
+  fs.mkdirSync(path.dirname(journal), { recursive: true });
+  let prefix = '';
+  try {
+    const fd = fs.openSync(journal, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      if (size > 0) {
+        const b = Buffer.alloc(1);
+        fs.readSync(fd, b, 0, 1, size - 1);
+        if (b[0] !== 10) prefix = '\n'; // a killed agent left a half line: do not glue onto it
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    /* no journal yet */
+  }
+  fs.appendFileSync(journal, `${prefix}${line}\n`, { mode: 0o644 });
+}
+
+// ---------------------------------------------------------------- consolidation (dispatcher side)
+
+export interface RunInfo {
+  role: Role;
+  /** The sha a reviewer was started on. */
+  sha?: string;
+}
+export interface ConsolidateOptions {
+  taskFile: string;
+  journal: string;
+  offsetFile: string;
+  /** The agent runs the dispatcher started for this task, by run id. */
+  runs: Record<string, RunInfo>;
+}
+export interface ConsolidateResult {
+  applied: number;
+  dropped: number;
+  reasons: string[];
+}
+
+const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
+
+/** Replaces the body of the `## <heading>` section (created at the end if missing). */
+export function setSectionText(text: string, heading: string, body: string): string {
+  const idx = text.search(new RegExp(`^## ${heading}[ \\t]*$`, 'm'));
+  if (idx === -1) return `${text.trimEnd()}\n\n## ${heading}\n\n${body}\n`;
+  const rest = text.slice(idx + 1);
+  const m = rest.search(/\n## /);
+  const end = m === -1 ? text.length : idx + 1 + m;
+  return `${text.slice(0, idx)}## ${heading}\n\n${body}\n${end < text.length ? '\n' : ''}${text.slice(end).replace(/^\n+/, '')}`;
+}
+
+function toOps(e: Entry): TaskOp[] {
+  const s = (k: string): string => String(e[k]);
+  switch (e.type) {
+    case 'log':
+      return [{ log: oneLine(s('text')) }];
+    case 'assumption':
+      return [{ log: `assumption: ${oneLine(s('text'))}` }];
+    case 'finding': {
+      const where = e.file ? ` \`${s('file')}${e.line ? `:${s('line')}` : ''}\`` : '';
+      return [{ review: `- **${s('severity')}**${where} ${oneLine(s('text'))}` }];
+    }
+    case 'verdict':
+      return [
+        { set: { review_verdict: s('verdict'), reviewed_sha: s('sha'), updated: ts() } },
+        { review: `**Verdict: ${s('verdict')}** (${s('sha').slice(0, 7)})` },
+      ];
+    case 'result':
+      return [
+        { edit: (t) => setSectionText(t, 'Result', s('summary').trim() + (e.pr ? `\n\nPR: ${s('pr')}` : '')) },
+        ...(e.pr ? [{ set: { pr: s('pr') } } satisfies TaskOp] : []),
+      ];
+    default: // blocked
+      return [{ set: { status: 'blocked', updated: ts() } }, { log: `blocked: ${oneLine(s('reason'))}` }];
+  }
+}
+
+function readOffset(file: string): number {
+  try {
+    const n = Number(fs.readFileSync(file, 'utf8').trim());
+    return Number.isInteger(n) && n >= 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Applies the complete lines the journal gained since its stored offset to the task file, in order.
+ * An entry is applied only when it passes the shape check, comes from a run the dispatcher started for
+ * this task, its verb is in that role's allow-list and (a verdict) it names the sha the reviewer started
+ * on; anything else is dropped and counted (and noted in the task's Log). The offset moves only after the
+ * task file is written, so a replay never applies an entry twice.
+ */
+export function consolidateJournal(o: ConsolidateOptions): ConsolidateResult {
+  const out: ConsolidateResult = { applied: 0, dropped: 0, reasons: [] };
+  let buf: Buffer;
+  try {
+    buf = fs.readFileSync(o.journal);
+  } catch {
+    return out;
+  }
+  const start = readOffset(o.offsetFile);
+  const end = buf.lastIndexOf(10) + 1; // a half line at the end is still being written
+  if (end <= start) return out;
+  const ops: TaskOp[] = [];
+  const drop = (why: string): void => {
+    out.dropped++;
+    if (!out.reasons.includes(why)) out.reasons.push(why);
+  };
+  for (const raw of buf.subarray(start, end).toString('utf8').split('\n')) {
+    if (!raw.trim()) continue;
+    if (Buffer.byteLength(raw) > MAX_LINE_BYTES) {
+      drop('oversize entry');
+      continue;
+    }
+    let e: unknown;
+    try {
+      e = JSON.parse(raw);
+    } catch {
+      drop('not valid JSON');
+      continue;
+    }
+    const bad = validateEntry(e);
+    if (bad) {
+      drop(bad);
+      continue;
+    }
+    const entry = e as Entry;
+    const run = o.runs[entry.run];
+    if (!run) drop(`${entry.type} from run ${entry.run}, which the dispatcher did not start for this task`);
+    else if (run.role !== entry.role) drop(`${entry.type} claims role ${entry.role}, the run was a ${run.role}`);
+    else if (!ROLE_VERBS[run.role].includes(entry.type)) drop(`${run.role} may not write ${entry.type}`);
+    else if (entry.type === 'verdict' && (!run.sha || entry.sha !== run.sha))
+      drop(`verdict for ${String(entry.sha).slice(0, 7)}, the reviewer was started on ${(run.sha ?? '?').slice(0, 7)}`);
+    else {
+      ops.push(...toOps(entry));
+      out.applied++;
+    }
+  }
+  if (out.dropped)
+    ops.push({
+      log: `journal: dropped ${out.dropped} entr${out.dropped === 1 ? 'y' : 'ies'} (${out.reasons.join('; ')})`,
+    });
+  if (ops.length) updateTask(o.taskFile, ops);
+  const tmp = `${o.offsetFile}.${process.pid}.tmp`;
+  fs.mkdirSync(path.dirname(o.offsetFile), { recursive: true });
+  fs.writeFileSync(tmp, String(end));
+  fs.renameSync(tmp, o.offsetFile);
+  return out;
+}

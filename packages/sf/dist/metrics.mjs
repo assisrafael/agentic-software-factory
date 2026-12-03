@@ -180,6 +180,7 @@ var LOCK = path3.join(STATE, "lock");
 var BEAT = path3.join(STATE, "heartbeat");
 var EVENTS = path3.join(STATE, "events.jsonl");
 var ELIGIBLE = path3.join(STATE, "eligible.json");
+var JOURNAL = path3.join(STATE, "journal");
 var METRICS_MD = path3.join(STATE, "metrics.md");
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);

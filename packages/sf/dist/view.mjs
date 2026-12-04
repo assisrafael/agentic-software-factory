@@ -1228,6 +1228,7 @@ function buildGraph(ctx2, opts2 = {}) {
 import fs7 from "node:fs";
 import path6 from "node:path";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 // packages/sf/src/journal.ts
@@ -1286,11 +1287,33 @@ var listTasks2 = () => listTasks(ctx);
 var findTask2 = (ref) => findTask(ctx, String(ref));
 var SNAPSHOTS = path6.join(STATE, "snapshots");
 var snapshotOf = (file) => path6.join(SNAPSHOTS, path6.basename(file));
+var hashOf = (text) => createHash("sha256").update(text).digest("hex");
+var writeSnapshot = (file, text) => {
+  const snap = snapshotOf(file);
+  fs7.rmSync(snap, { force: true });
+  fs7.writeFileSync(snap, text, { mode: 420 });
+  return hashOf(text);
+};
+var snapshotSay = (line) => console.error(line);
 var refreshSnapshot = (file) => {
   if (!fs7.existsSync(snapshotOf(file))) return;
+  const name = path6.basename(file, ".md");
+  let text;
   try {
-    fs7.copyFileSync(file, snapshotOf(file));
+    text = fs7.readFileSync(file, "utf8");
   } catch {
+    return;
+  }
+  try {
+    const h = hashOf(text);
+    for (const kind of Object.keys(AGENT_ROLES)) {
+      const r = readRecord(kind, name);
+      if (r) fs7.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
+    }
+    writeSnapshot(file, text);
+  } catch (e) {
+    event("task_edit_reverted", name, { fields: [], role: null, error: `snapshot refresh failed: ${errMessage(e)}` });
+    snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);
   }
 };
 function setFields2(file, fields) {
@@ -1308,6 +1331,7 @@ function appendLog2(file, msg) {
   appendLog(file, msg);
   refreshSnapshot(file);
 }
+var errMessage = (e) => e instanceof Error ? e.message : String(e);
 var LONG_FACTOR = 3;
 function commandTimeoutMs(long = false) {
   let s = 120;
@@ -1403,6 +1427,12 @@ var liveAgentCounts = () => Object.fromEntries(
     }).length
   ])
 );
+var AGENT_ROLES = {
+  builders: "builder",
+  reviewers: "reviewer",
+  resolvers: "resolver",
+  planners: "planner"
+};
 
 // packages/sf/src/overlap.ts
 import fs8 from "node:fs";

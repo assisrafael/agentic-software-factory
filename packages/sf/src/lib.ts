@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   loadConfig as coreLoadConfig,
@@ -156,12 +157,41 @@ export const findTask = (ref: string | number): Task | null => coreFindTask(ctx,
 // makes refreshes the copy, so the copy is "what the factory last wrote" and a difference is an agent's own edit.
 export const SNAPSHOTS = path.join(STATE, 'snapshots');
 const snapshotOf = (file: string): string => path.join(SNAPSHOTS, path.basename(file));
+const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex');
+// Writes the snapshot as a fresh 644 file: a copy would carry the task file's 444 mode and the next copy over it
+// fails with EACCES on some mounts. Returns the hash of what was written.
+const writeSnapshot = (file: string, text: string): string => {
+  const snap = snapshotOf(file);
+  fs.rmSync(snap, { force: true });
+  fs.writeFileSync(snap, text, { mode: 0o644 });
+  return hashOf(text);
+};
+// A failed refresh is loud: the snapshot is stale, so the backstop must not trust it.
+let snapshotSay: Say = (line) => console.error(line);
+export const setSnapshotSay = (say: Say): void => {
+  snapshotSay = say;
+};
 const refreshSnapshot = (file: string): void => {
   if (!fs.existsSync(snapshotOf(file))) return;
+  const name = path.basename(file, '.md');
+  let text: string;
   try {
-    fs.copyFileSync(file, snapshotOf(file));
+    text = fs.readFileSync(file, 'utf8');
   } catch {
-    /* the task file is gone */
+    return; /* the task file is gone */
+  }
+  try {
+    // the last factory write, kept in the agent records first (independent of the snapshot write): the backstop
+    // compares against it, so a snapshot that fails to refresh is seen as stale instead of reverting the write
+    const h = hashOf(text);
+    for (const kind of Object.keys(AGENT_ROLES)) {
+      const r = readRecord(kind, name);
+      if (r) fs.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
+    }
+    writeSnapshot(file, text);
+  } catch (e) {
+    event('task_edit_reverted', name, { fields: [], role: null, error: `snapshot refresh failed: ${errMessage(e)}` });
+    snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);
   }
 };
 
@@ -609,12 +639,20 @@ export function consolidateTaskJournal(name: string, say: Say): void {
 
 // Starts shadowing a task's file for the backstop below (the agent was just started, so the file is as the
 // factory wrote it).
-export function snapshotTask(name: string): void {
+// Throws when the snapshot cannot be written; returns the hash of the file as the factory wrote it.
+export function snapshotTask(name: string): string | null {
   const t = listTasks().find((x) => x.name === name);
-  if (!t) return;
+  if (!t) return null;
   fs.mkdirSync(SNAPSHOTS, { recursive: true });
-  fs.copyFileSync(t.file, snapshotOf(t.file));
+  return writeSnapshot(t.file, fs.readFileSync(t.file, 'utf8'));
 }
+
+// True while any agent (of any kind) of this task or project runs.
+export const taskAgentAlive = (name: string): boolean =>
+  AGENT_KINDS.some((k) => {
+    const r = readRecord(k, name);
+    return !!r && isAlive(r);
+  });
 
 // The task file is read-only (mode 444) while an agent runs on it. The factory writes by rename into the folder,
 // which a read-only file does not block, and the write module keeps the file's mode. Root ignores the mode bits.
@@ -661,7 +699,17 @@ export function restoreAgentEdits(say: Say): void {
     }
     const snap = fs.readFileSync(path.join(SNAPSHOTS, f), 'utf8');
     const now = fs.readFileSync(t.file, 'utf8');
-    if (snap === now) continue;
+    const rec = Object.keys(AGENT_ROLES)
+      .map((k) => readRecord(k, name))
+      .find((r) => r);
+    const expected = typeof rec?.snapHash === 'string' ? rec.snapHash : hashOf(snap);
+    if (hashOf(now) === expected) continue;
+    if (hashOf(snap) !== expected) {
+      // the copy is stale (a failed refresh): reverting to it would undo the factory's own writes
+      say(`${name}: the task snapshot is stale; not reverting, taking the file as it is`);
+      refreshSnapshot(t.file);
+      continue;
+    }
     const legacy = Object.keys(AGENT_ROLES).some((k) => {
       const r = readRecord(k, name);
       return r && typeof r.run !== 'string';

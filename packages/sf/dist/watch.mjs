@@ -1435,6 +1435,7 @@ var init_journal = __esm({
 import fs8 from "node:fs";
 import path7 from "node:path";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function repoOf(t, workspace = WORKSPACE) {
   const ref = t.fm.repo;
@@ -1501,7 +1502,7 @@ function baseBranch(repo, cfg) {
   for (const b of ["main", "master"]) if (gitOk(repo, "rev-parse", "--verify", `refs/heads/${b}`)) return b;
   return git(repo, "rev-parse", "--abbrev-ref", "HEAD");
 }
-var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, refreshSnapshot, LONG_FACTOR, gitOk, procStart, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts;
+var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, errMessage, LONG_FACTOR, gitOk, procStart, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts, AGENT_ROLES;
 var init_lib = __esm({
   "packages/sf/src/lib.ts"() {
     "use strict";
@@ -1533,13 +1534,36 @@ var init_lib = __esm({
     findTask2 = (ref) => findTask(ctx, String(ref));
     SNAPSHOTS = path7.join(STATE, "snapshots");
     snapshotOf = (file) => path7.join(SNAPSHOTS, path7.basename(file));
+    hashOf = (text) => createHash("sha256").update(text).digest("hex");
+    writeSnapshot = (file, text) => {
+      const snap = snapshotOf(file);
+      fs8.rmSync(snap, { force: true });
+      fs8.writeFileSync(snap, text, { mode: 420 });
+      return hashOf(text);
+    };
+    snapshotSay = (line2) => console.error(line2);
     refreshSnapshot = (file) => {
       if (!fs8.existsSync(snapshotOf(file))) return;
+      const name = path7.basename(file, ".md");
+      let text;
       try {
-        fs8.copyFileSync(file, snapshotOf(file));
+        text = fs8.readFileSync(file, "utf8");
       } catch {
+        return;
+      }
+      try {
+        const h = hashOf(text);
+        for (const kind of Object.keys(AGENT_ROLES)) {
+          const r = readRecord(kind, name);
+          if (r) fs8.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
+        }
+        writeSnapshot(file, text);
+      } catch (e) {
+        event("task_edit_reverted", name, { fields: [], role: null, error: `snapshot refresh failed: ${errMessage(e)}` });
+        snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);
       }
     };
+    errMessage = (e) => e instanceof Error ? e.message : String(e);
     LONG_FACTOR = 3;
     gitOk = (repo, ...args2) => {
       try {
@@ -1602,6 +1626,12 @@ var init_lib = __esm({
         }).length
       ])
     );
+    AGENT_ROLES = {
+      builders: "builder",
+      reviewers: "reviewer",
+      resolvers: "resolver",
+      planners: "planner"
+    };
   }
 });
 

@@ -135,6 +135,20 @@ export function spawnClaude({
         PATH: `${roleBin()}${path.delimiter}${process.env.PATH ?? ''}`,
       }
     : process.env;
+  // Snapshot and lock first: a failure here leaves no child. The record is written right after the spawn; if
+  // that fails the child is killed and no record remains.
+  let snapHash: string | null = null;
+  if (role) {
+    try {
+      consolidateTaskJournal(name, () => {}); // a replaced record's unread entries first
+      snapHash = snapshotTask(name); // the backstop for direct edits of the task file
+      lockTask(name); // read-only until the run ends (removeRecord or the next pass unlocks it)
+    } catch (e) {
+      fs.closeSync(err);
+      fs.closeSync(out);
+      throw e;
+    }
+  }
   const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ['pipe', out, err] });
   child.on('error', (e: Error) => {
     removeRecord(kind, name);
@@ -144,24 +158,29 @@ export function spawnClaude({
   child.stdin?.on('error', () => {});
   child.stdin?.end(prompt);
   child.unref();
-  if (role) {
-    consolidateTaskJournal(name, () => {}); // a replaced record's unread entries first
-    snapshotTask(name); // the backstop for direct edits of the task file
-    lockTask(name); // read-only until the run ends (removeRecord or the next pass unlocks it)
+  try {
+    fs.writeFileSync(
+      recordFile(kind, name),
+      JSON.stringify({
+        pid: child.pid,
+        started: Date.now(),
+        pstart: child.pid ? (procStart(child.pid) ?? undefined) : undefined,
+        log: logPath,
+        out: outPath,
+        cwd,
+        ...(role ? { run, snapHash } : {}),
+        ...meta,
+      }),
+    );
+  } catch (e) {
+    try {
+      if (child.pid) process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
+    removeRecord(kind, name);
+    throw e;
   }
-  fs.writeFileSync(
-    recordFile(kind, name),
-    JSON.stringify({
-      pid: child.pid,
-      started: Date.now(),
-      pstart: child.pid ? (procStart(child.pid) ?? undefined) : undefined,
-      log: logPath,
-      out: outPath,
-      cwd,
-      ...(role ? { run } : {}),
-      ...meta,
-    }),
-  );
   return logPath;
 }
 

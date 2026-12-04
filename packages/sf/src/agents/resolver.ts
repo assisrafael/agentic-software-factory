@@ -14,6 +14,7 @@ import {
   git,
   gitOk,
   isAlive,
+  taskAgentAlive,
   baseBranch,
   readRecord,
   removeRecord,
@@ -95,6 +96,7 @@ export function resolverPrompt(
 }
 
 export function startResolver(task: Task, cfg: Config, files: string[]): void {
+  if (taskAgentAlive(task.name)) throw new Error('another agent of this task is still running');
   const { repo, branch } = task.fm as { repo: string; branch: string };
   const worktree = worktreeOf(task, cfg);
   const base = baseBranch(repo, cfg);

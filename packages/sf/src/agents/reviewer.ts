@@ -15,6 +15,7 @@ import {
   git,
   gitOk,
   isAlive,
+  taskAgentAlive,
   readRecord,
   removeRecord,
   listRecords,
@@ -241,7 +242,8 @@ export function startReviews(cfg: Config, say: Say, act: Act, dry: boolean, budg
     const repo = repoOf(t) as string;
     const branch = String(t.fm.branch);
     if (!gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
-    if (readRecord(KIND, t.name) || readRecord('resolvers', t.name)) continue;
+    if (readRecord(KIND, t.name) || taskAgentAlive(t.name)) continue;
+    if (readRecord('resolvers', t.name)) continue;
     // a PR is reviewed only once its CI is green (the PR pass keeps `ci_state` current)
     if (t.fm.pr && (t.fm.ci_state === 'pending' || t.fm.ci_state === 'red')) continue;
     const tip = git(repo, 'rev-parse', branch);

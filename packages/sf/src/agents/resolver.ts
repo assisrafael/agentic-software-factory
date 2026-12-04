@@ -24,6 +24,7 @@ import {
   pushBranch,
   repoOf,
   worktreeOf,
+  portablePath,
 } from '../lib.ts';
 import { rulesLines, provenanceLine } from './rules.ts';
 import { checkProvenance } from './builder.ts';
@@ -191,7 +192,7 @@ export function collectResolvers(cfg: Config, say: Say, act: Act): void {
         }
         appendLog(
           t.file,
-          `resolver ${timedOut ? `stopped after ${cfg.resolver.max_minutes} min` : 'ended without finishing the merge'} (log: ${rec.log}); the merge is aborted and will be retried`,
+          `resolver ${timedOut ? `stopped after ${cfg.resolver.max_minutes} min` : 'ended without finishing the merge'} (log: ${portablePath(rec.log)}); the merge is aborted and will be retried`,
         );
       }
     });

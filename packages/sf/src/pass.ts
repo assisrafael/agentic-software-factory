@@ -39,6 +39,7 @@ import { needsScout, startScout, collectScouts, liveScouts } from './agents/scou
 import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
 import { isHuman, collectHumanChecks } from './human.ts';
 import { mergeApproved } from './merge.ts';
+import { readView, startViewCache, stopViewCache } from './ci.ts';
 import { inflightFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
 import { writeGraphFile } from './graph.ts';
@@ -48,6 +49,15 @@ import { activeHold, breakerFailure, hhmm } from './agents/run.ts';
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export function pass(cfg: Config, dry: boolean): string[] {
+  startViewCache();
+  try {
+    return passBody(cfg, dry);
+  } finally {
+    stopViewCache();
+  }
+}
+
+function passBody(cfg: Config, dry: boolean): string[] {
   const report: string[] = [...(cfg.warnings || [])];
   const say: Say = (s) => {
     report.push(s);
@@ -74,11 +84,14 @@ export function pass(cfg: Config, dry: boolean): string[] {
   for (const t of tasks) {
     if (t.fm.status !== 'review') continue;
     if (t.fm.pr) {
-      let state = null;
+      let state: string | null = null;
+      const prRepo = repoOf(t);
       try {
-        state = run('gh', ['pr', 'view', String(t.fm.pr), '--json', 'state', '-q', '.state'], {
-          stderr: 'ignore',
-        }).trim();
+        if (prRepo && fs.existsSync(prRepo)) state = readView(prRepo, t.fm.pr as string).state ?? null;
+        else
+          state = run('gh', ['pr', 'view', String(t.fm.pr), '--json', 'state', '-q', '.state'], {
+            stderr: 'ignore',
+          }).trim();
       } catch {
         /* gh unavailable */
       }

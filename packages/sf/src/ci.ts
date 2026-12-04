@@ -50,7 +50,25 @@ export function classifyChecks(rollup: any[] | null | undefined): Ci {
 const gh = (repo: string, ...a: string[]): string =>
   run('gh', a, { cwd: repo, maxBuffer: 64 * 1024 * 1024, long: a[0] === 'run' });
 
-export function readView(repo: string, pr: string | number): PrView {
+// Within a pass the PR view is read once per PR (README, "one `gh pr view` per review task per pass"): the pass turns
+// the cache on at its start and off at its end. `fresh` re-reads, for a view that a push just made stale.
+let viewCache: Map<string, PrView> | null = null;
+export const startViewCache = (): void => {
+  viewCache = new Map();
+};
+export const stopViewCache = (): void => {
+  viewCache = null;
+};
+export function readView(repo: string, pr: string | number, fresh = false): PrView {
+  const key = `${repo}#${pr}`;
+  const hit = fresh ? undefined : viewCache?.get(key);
+  if (hit) return hit;
+  const v = fetchView(repo, pr);
+  viewCache?.set(key, v);
+  return v;
+}
+
+function fetchView(repo: string, pr: string | number): PrView {
   return JSON.parse(
     gh(
       repo,

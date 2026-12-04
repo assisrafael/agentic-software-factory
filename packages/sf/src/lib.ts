@@ -84,6 +84,17 @@ export function worktreeOf(t: Task, cfg: Config = loadConfig(), workspace: strin
   return path.resolve(workspace, cfg.git.worktree_dir, t.name);
 }
 
+// A path as written into task Logs: relative to the factory folder, never an absolute machine path.
+export const portablePath = (p: string | undefined): string => {
+  if (!p) return '(none)';
+  const rel = path.relative(CONTROL, p);
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `<factory>/${rel}` : path.basename(p);
+};
+
+// The merge mode that applies to a task: its `merge:`, else its project's, else `merge.mode` in config.yml.
+export const mergeModeOf = (t: Task, cfg: Config): string =>
+  String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
+
 // Why a task's repo cannot be used (naming the reference, the path looked at and the fix), or null when it is fine
 // or the task has no repo. The engine never clones: a missing repo is for a person to clone into .repos/.
 export function repoProblem(t: Task, workspace: string = WORKSPACE): string | null {
@@ -253,14 +264,27 @@ const errStderr = (e: unknown): string => String((e as { stderr?: unknown } | nu
 // Seconds a `git` or `gh` call may run before it is killed. A hung call (network stall, credential prompt) would
 // otherwise freeze the single-threaded dispatcher. `long` calls (push, PR merge, CI logs) get LONG_FACTOR times as much.
 export const LONG_FACTOR = 3;
+// The setting is cached and re-read only when config.yml changes (size or mtime), not on every call.
+let timeoutCache: { key: string; s: number } | null = null;
 export function commandTimeoutMs(long = false): number {
-  let s = 120;
+  let key = '';
   try {
-    s = loadConfig().dispatcher.command_timeout_seconds;
+    const st = fs.statSync(CONFIG_FILE);
+    key = `${st.mtimeMs}:${st.size}`;
   } catch {
-    /* unreadable config: keep the default */
+    /* no config file: the default */
   }
-  if (!(s > 0)) s = 120;
+  if (!timeoutCache || timeoutCache.key !== key) {
+    let s = 120;
+    try {
+      s = loadConfig().dispatcher.command_timeout_seconds;
+    } catch {
+      /* unreadable config: keep the default */
+    }
+    if (!(s > 0)) s = 120;
+    timeoutCache = { key, s };
+  }
+  const s = timeoutCache.s;
   return Math.round(s * 1000 * (long ? LONG_FACTOR : 1));
 }
 
@@ -506,6 +530,8 @@ export function finish(t: Task, cfg: Config, why: string, via: DoneVia): void {
   event('done', t.name, { why, via, ...stats });
   setFields(t.file, { status: 'done', done_via: via, updated: ts() });
   appendLog(t.file, `done: ${why}`);
+  // a finished task keeps no journal or offset (archiving the task itself is `gc`'s)
+  for (const f of [journalFile(t.name), path.join(JOURNAL, `${t.name}.offset`)]) fs.rmSync(f, { force: true });
   const repo = repoOf(t);
   const wt = repo ? worktreeOf(t) : undefined;
   if (repo && wt && fs.existsSync(wt)) {
@@ -629,6 +655,9 @@ export const agentsReady = (): boolean =>
 
 // ---------------------------------------------------------------- agent journals
 
+// Tasks by name. Callers that handle many tasks build it once instead of parsing every task file per task.
+export const taskMap = (tasks: Task[] = listTasks()): Map<string, Task> => new Map(tasks.map((t) => [t.name, t]));
+
 // Which role each kind of agent record is, for the journal.
 export const AGENT_ROLES: Record<string, Role> = {
   builders: 'builder',
@@ -641,21 +670,22 @@ export const journalFile = (task: string): string => path.join(JOURNAL, `${task}
 // Applies the new lines of every task's journal to its task file (README, "Agent journal"). Runs at the start
 // of every pass, before finished agents are collected, so it is also the final sweep of an agent that exited
 // (or was killed) and a catch-up after the dispatcher was stopped.
-export function consolidateJournals(say: Say): void {
+export function consolidateJournals(say: Say, tasks: Task[] = listTasks()): void {
   let names: string[];
   try {
     names = fs.readdirSync(JOURNAL).filter((f) => f.endsWith('.jsonl'));
   } catch {
     return;
   }
-  for (const f of names) consolidateTaskJournal(f.replace(/\.jsonl$/, ''), say);
+  const byName = taskMap(tasks);
+  for (const f of names) consolidateTaskJournal(f.replace(/\.jsonl$/, ''), say, byName);
 }
 
 // One task's journal: applies its new lines using the runs recorded for it right now. Called by the pass and
 // before an agent record is removed or replaced (the final sweep of that run).
-export function consolidateTaskJournal(name: string, say: Say): void {
+export function consolidateTaskJournal(name: string, say: Say, byName?: Map<string, Task>): void {
   if (!fs.existsSync(journalFile(name))) return;
-  const t = listTasks().find((x) => x.name === name);
+  const t = (byName ?? taskMap()).get(name);
   if (!t) return; // no such task (a planner's project journal belongs to the planner CLI)
   const runs: Record<string, RunInfo> = {};
   for (const [kind, role] of Object.entries(AGENT_ROLES)) {
@@ -692,8 +722,8 @@ export function consolidateTaskJournal(name: string, say: Say): void {
 // Starts shadowing a task's file for the backstop below (the agent was just started, so the file is as the
 // factory wrote it).
 // Throws when the snapshot cannot be written; returns the hash of the file as the factory wrote it.
-export function snapshotTask(name: string): string | null {
-  const t = listTasks().find((x) => x.name === name);
+export function snapshotTask(name: string, byName?: Map<string, Task>): string | null {
+  const t = (byName ?? taskMap()).get(name);
   if (!t) return null;
   fs.mkdirSync(SNAPSHOTS, { recursive: true });
   return writeSnapshot(t.file, fs.readFileSync(t.file, 'utf8'));
@@ -708,13 +738,14 @@ export const taskAgentAlive = (name: string): boolean =>
 
 // The task file is read-only (mode 444) while an agent runs on it. The factory writes by rename into the folder,
 // which a read-only file does not block, and the write module keeps the file's mode. Root ignores the mode bits.
-const taskFile = (name: string): string | undefined => listTasks().find((x) => x.name === name)?.file;
-export function lockTask(name: string): void {
-  const f = taskFile(name);
+const taskFile = (name: string, byName?: Map<string, Task>): string | undefined =>
+  (byName ?? taskMap()).get(name)?.file;
+export function lockTask(name: string, byName?: Map<string, Task>): void {
+  const f = taskFile(name, byName);
   if (f) fs.chmodSync(f, 0o444);
 }
-export function unlockTask(name: string): void {
-  const f = taskFile(name);
+export function unlockTask(name: string, byName?: Map<string, Task>): void {
+  const f = taskFile(name, byName);
   if (f && !(fs.statSync(f).mode & 0o200)) fs.chmodSync(f, 0o644);
 }
 // A killed dispatcher or agent can leave a task locked with no agent record: the next pass makes it writable.
@@ -735,7 +766,8 @@ const fmLines = (text: string): string[] => (/^---\n([\s\S]*?)\n---/.exec(text)?
 // and the edit is logged. Runs at the start of every pass, before the journals are applied. A task with a
 // running agent from before the journal existed (its record has no `run`) is left alone: that agent still
 // writes the file the old way and is read once. Remove this compatibility one release after RVW-0015 ships.
-export function restoreAgentEdits(say: Say): void {
+export function restoreAgentEdits(say: Say, tasks: Task[] = listTasks()): void {
+  const byName = taskMap(tasks);
   let names: string[];
   try {
     names = fs.readdirSync(SNAPSHOTS).filter((f) => f.endsWith('.md'));
@@ -744,7 +776,7 @@ export function restoreAgentEdits(say: Say): void {
   }
   for (const f of names) {
     const name = f.replace(/\.md$/, '');
-    const t = listTasks().find((x) => x.name === name);
+    const t = byName.get(name);
     if (!t) {
       fs.rmSync(path.join(SNAPSHOTS, f), { force: true });
       continue;

@@ -1722,6 +1722,12 @@ function repoOf(t, workspace = WORKSPACE) {
 function worktreeOf(t, cfg = loadConfig2(), workspace = WORKSPACE) {
   return path9.resolve(workspace, cfg.git.worktree_dir, t.name);
 }
+var portablePath = (p) => {
+  if (!p) return "(none)";
+  const rel = path9.relative(CONTROL, p);
+  return rel && !rel.startsWith("..") && !path9.isAbsolute(rel) ? `<factory>/${rel}` : path9.basename(p);
+};
+var mergeModeOf = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
 function repoProblem(t, workspace = WORKSPACE) {
   const ref = t.fm.repo;
   if (!ref) return null;
@@ -1819,13 +1825,24 @@ var createTaskFile2 = createTaskFile;
 var errMessage = (e) => e instanceof Error ? e.message : String(e);
 var errStderr = (e) => String(e?.stderr ?? "");
 var LONG_FACTOR = 3;
+var timeoutCache = null;
 function commandTimeoutMs(long = false) {
-  let s = 120;
+  let key = "";
   try {
-    s = loadConfig2().dispatcher.command_timeout_seconds;
+    const st = fs10.statSync(CONFIG_FILE);
+    key = `${st.mtimeMs}:${st.size}`;
   } catch {
   }
-  if (!(s > 0)) s = 120;
+  if (!timeoutCache || timeoutCache.key !== key) {
+    let s2 = 120;
+    try {
+      s2 = loadConfig2().dispatcher.command_timeout_seconds;
+    } catch {
+    }
+    if (!(s2 > 0)) s2 = 120;
+    timeoutCache = { key, s: s2 };
+  }
+  const s = timeoutCache.s;
   return Math.round(s * 1e3 * (long ? LONG_FACTOR : 1));
 }
 var beatEnabled = false;
@@ -1996,6 +2013,7 @@ function finish(t, cfg, why, via) {
   event("done", t.name, { why, via, ...stats });
   setFields2(t.file, { status: "done", done_via: via, updated: ts() });
   appendLog2(t.file, `done: ${why}`);
+  for (const f of [journalFile(t.name), path9.join(JOURNAL, `${t.name}.offset`)]) fs10.rmSync(f, { force: true });
   const repo = repoOf(t);
   const wt = repo ? worktreeOf(t) : void 0;
   if (repo && wt && fs10.existsSync(wt)) {
@@ -2087,6 +2105,7 @@ var agentsReady = () => AGENT_KINDS.some(
     return r && !isAlive(r);
   })
 );
+var taskMap = (tasks = listTasks2()) => new Map(tasks.map((t) => [t.name, t]));
 var AGENT_ROLES = {
   builders: "builder",
   reviewers: "reviewer",
@@ -2094,18 +2113,19 @@ var AGENT_ROLES = {
   planners: "planner"
 };
 var journalFile = (task) => path9.join(JOURNAL, `${task}.jsonl`);
-function consolidateJournals(say) {
+function consolidateJournals(say, tasks = listTasks2()) {
   let names2;
   try {
     names2 = fs10.readdirSync(JOURNAL).filter((f) => f.endsWith(".jsonl"));
   } catch {
     return;
   }
-  for (const f of names2) consolidateTaskJournal(f.replace(/\.jsonl$/, ""), say);
+  const byName = taskMap(tasks);
+  for (const f of names2) consolidateTaskJournal(f.replace(/\.jsonl$/, ""), say, byName);
 }
-function consolidateTaskJournal(name, say) {
+function consolidateTaskJournal(name, say, byName) {
   if (!fs10.existsSync(journalFile(name))) return;
-  const t = listTasks2().find((x) => x.name === name);
+  const t = (byName ?? taskMap()).get(name);
   if (!t) return;
   const runs = {};
   for (const [kind, role] of Object.entries(AGENT_ROLES)) {
@@ -2138,8 +2158,8 @@ function consolidateTaskJournal(name, say) {
     say(`${name}: could not apply the journal: ${errMessage(e)}`);
   }
 }
-function snapshotTask(name) {
-  const t = listTasks2().find((x) => x.name === name);
+function snapshotTask(name, byName) {
+  const t = (byName ?? taskMap()).get(name);
   if (!t) return null;
   fs10.mkdirSync(SNAPSHOTS, { recursive: true });
   return writeSnapshot(t.file, fs10.readFileSync(t.file, "utf8"));
@@ -2148,13 +2168,13 @@ var taskAgentAlive = (name) => AGENT_KINDS.some((k3) => {
   const r = readRecord(k3, name);
   return !!r && isAlive(r);
 });
-var taskFile = (name) => listTasks2().find((x) => x.name === name)?.file;
-function lockTask(name) {
-  const f = taskFile(name);
+var taskFile = (name, byName) => (byName ?? taskMap()).get(name)?.file;
+function lockTask(name, byName) {
+  const f = taskFile(name, byName);
   if (f) fs10.chmodSync(f, 292);
 }
-function unlockTask(name) {
-  const f = taskFile(name);
+function unlockTask(name, byName) {
+  const f = taskFile(name, byName);
   if (f && !(fs10.statSync(f).mode & 128)) fs10.chmodSync(f, 420);
 }
 function unlockIdleTasks() {
@@ -2167,7 +2187,8 @@ function unlockIdleTasks() {
   }
 }
 var fmLines = (text) => (/^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "").split("\n");
-function restoreAgentEdits(say) {
+function restoreAgentEdits(say, tasks = listTasks2()) {
+  const byName = taskMap(tasks);
   let names2;
   try {
     names2 = fs10.readdirSync(SNAPSHOTS).filter((f) => f.endsWith(".md"));
@@ -2176,7 +2197,7 @@ function restoreAgentEdits(say) {
   }
   for (const f of names2) {
     const name = f.replace(/\.md$/, "");
-    const t = listTasks2().find((x) => x.name === name);
+    const t = byName.get(name);
     if (!t) {
       fs10.rmSync(path9.join(SNAPSHOTS, f), { force: true });
       continue;
@@ -2864,14 +2885,14 @@ function collectBuilders(tasks, cfg, say, act) {
         continue;
       }
       say(
-        `${t.name}: builder exited without finishing -> blocked (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`
+        `${t.name}: builder exited without finishing -> blocked (${cls.kind}: ${cls.message || "no message"}; log: ${portablePath(w.log)})`
       );
       act(() => {
         breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || "no message"}`);
         setFields2(t.file, { status: "blocked", blocked_reason: "builder_failed", updated: ts() });
         appendLog2(
           t.file,
-          `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`
+          `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${portablePath(w.log)})`
         );
         endRun("builders", t.name, w, { outcome: "no_result" });
       });
@@ -3063,7 +3084,10 @@ function collectReviews(cfg, say, act) {
       say(`${name}: review approved`);
       act(() => {
         setFields2(t.file, { reviewed_sha: rec.sha, updated: ts() });
-        appendLog2(t.file, `review approved (round ${round + 1}), waiting for your merge`);
+        appendLog2(
+          t.file,
+          `review approved (round ${round + 1}), ${mergeModeOf(t, cfg) === "auto" ? "merging" : "held for your merge"}`
+        );
         if (t.fm.pr && t.fm.repo) {
           const err = setApprovedLabel(repoOf(t), String(t.fm.pr), cfg.merge.pr_label, true);
           appendLog2(
@@ -3116,7 +3140,7 @@ function collectReviews(cfg, say, act) {
         setFields2(t.file, { review_verdict: "failed", reviewed_sha: rec.sha, updated: ts() });
         appendLog2(
           t.file,
-          `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : "ended without a verdict"} (log: ${rec.log}); not retrying, you decide`
+          `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : "ended without a verdict"} (log: ${portablePath(rec.log)}); not retrying, you decide`
         );
       });
     }
@@ -3302,7 +3326,7 @@ function collectResolvers(cfg, say, act) {
         }
         appendLog2(
           t.file,
-          `resolver ${timedOut ? `stopped after ${cfg.resolver.max_minutes} min` : "ended without finishing the merge"} (log: ${rec.log}); the merge is aborted and will be retried`
+          `resolver ${timedOut ? `stopped after ${cfg.resolver.max_minutes} min` : "ended without finishing the merge"} (log: ${portablePath(rec.log)}); the merge is aborted and will be retried`
         );
       }
     });
@@ -3372,8 +3396,9 @@ function globRe(g) {
 }
 function markedGenerated(t, paths) {
   const out = /* @__PURE__ */ new Set();
-  const { worktree } = t.fm;
-  const dir = worktree && fs17.existsSync(worktree) ? worktree : repoOf(t);
+  const repo = repoOf(t);
+  const wt = repo ? worktreeOf(t) : void 0;
+  const dir = wt && fs17.existsSync(wt) ? wt : repo;
   if (!paths.length || !dir || !fs17.existsSync(dir)) return out;
   try {
     const parts = git(dir, "check-attr", "-z", "linguist-generated", "--", ...paths).split("\0");
@@ -3518,7 +3543,7 @@ function collectScouts(cfg, say, act) {
         setFields2(t.file, { scouted: true, updated: ts() });
         appendLog2(
           t.file,
-          `scout ${timedOut ? "timed out" : "gave no usable answer"} (log: ${rec.log}); scheduling without a footprint`
+          `scout ${timedOut ? "timed out" : "gave no usable answer"} (log: ${portablePath(rec.log)}); scheduling without a footprint`
         );
       });
     }
@@ -3642,7 +3667,7 @@ function collectPlanners(cfg, say, act) {
     if (timedOut || !fresh.length || bad.length) {
       const why = timedOut ? "timed out" : !fresh.length ? "wrote no task files" : `bad task file(s): ${bad.join(", ")}`;
       say(`${name}: planning failed (${why}) -> back to draft`);
-      act(() => revert(p, `${why} (log: ${rec.log})`));
+      act(() => revert(p, `${why} (log: ${portablePath(rec.log)})`));
       continue;
     }
     say(`${name}: planner wrote ${fresh.length} task(s) -> paused for your review`);
@@ -3879,7 +3904,22 @@ function classifyChecks(rollup) {
   return { state: pending ? "pending" : failed.length ? "red" : "green", failed };
 }
 var gh = (repo, ...a) => run("gh", a, { cwd: repo, maxBuffer: 64 * 1024 * 1024, long: a[0] === "run" });
-function readView(repo, pr) {
+var viewCache = null;
+var startViewCache = () => {
+  viewCache = /* @__PURE__ */ new Map();
+};
+var stopViewCache = () => {
+  viewCache = null;
+};
+function readView(repo, pr, fresh = false) {
+  const key = `${repo}#${pr}`;
+  const hit = fresh ? void 0 : viewCache?.get(key);
+  if (hit) return hit;
+  const v = fetchView(repo, pr);
+  viewCache?.set(key, v);
+  return v;
+}
+function fetchView(repo, pr) {
   return JSON.parse(
     gh(
       repo,
@@ -4571,7 +4611,7 @@ function pushUnseenTip(t, repo, branch, tip, v) {
   if (pushTip(t, repo, branch)) return v;
   appendLog2(t.file, `pushed ${branch}: GitHub had ${head.slice(0, 7)}, the tip is ${tip.slice(0, 7)}`);
   try {
-    return readView(repo, String(t.fm.pr));
+    return readView(repo, String(t.fm.pr), true);
   } catch {
     return v;
   }
@@ -4709,7 +4749,7 @@ function mergeApproved(cfg, say, act, budget) {
     const repo = repoOf(t);
     const worktree = worktreeOf(t, cfg);
     if (t.fm.status !== "review" || !runnable(t) || !repo || !branch) continue;
-    if (String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode) !== "auto") continue;
+    if (mergeModeOf(t, cfg) !== "auto") continue;
     if (t.fm.review_verdict !== "approved") continue;
     if (!fs22.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     const tip = git(repo, "rev-parse", branch);
@@ -5570,6 +5610,14 @@ function listProjectsText() {
 // packages/sf/src/pass.ts
 var errMessage5 = (e) => e instanceof Error ? e.message : String(e);
 function pass(cfg, dry) {
+  startViewCache();
+  try {
+    return passBody(cfg, dry);
+  } finally {
+    stopViewCache();
+  }
+}
+function passBody(cfg, dry) {
   const report = [...cfg.warnings || []];
   const say = (s) => {
     report.push(s);
@@ -5591,10 +5639,13 @@ function pass(cfg, dry) {
     if (t.fm.status !== "review") continue;
     if (t.fm.pr) {
       let state = null;
+      const prRepo = repoOf(t);
       try {
-        state = run("gh", ["pr", "view", String(t.fm.pr), "--json", "state", "-q", ".state"], {
-          stderr: "ignore"
-        }).trim();
+        if (prRepo && fs29.existsSync(prRepo)) state = readView(prRepo, t.fm.pr).state ?? null;
+        else
+          state = run("gh", ["pr", "view", String(t.fm.pr), "--json", "state", "-q", ".state"], {
+            stderr: "ignore"
+          }).trim();
       } catch {
       }
       if (state === "MERGED") {

@@ -23,6 +23,8 @@ import {
   setApprovedLabel,
   repoOf,
   worktreeOf,
+  portablePath,
+  mergeModeOf,
 } from '../lib.ts';
 import { rulesLines } from './rules.ts';
 import type { Task } from '../lib.ts';
@@ -167,7 +169,10 @@ export function collectReviews(cfg: Config, say: Say, act: Act): void {
       say(`${name}: review approved`);
       act(() => {
         setFields(t.file, { reviewed_sha: rec.sha, updated: ts() });
-        appendLog(t.file, `review approved (round ${round + 1}), waiting for your merge`);
+        appendLog(
+          t.file,
+          `review approved (round ${round + 1}), ${mergeModeOf(t, cfg) === 'auto' ? 'merging' : 'held for your merge'}`,
+        );
         // the reviewer marks the PR approved, whoever merges it later
         if (t.fm.pr && t.fm.repo) {
           const err = setApprovedLabel(repoOf(t) as string, String(t.fm.pr), cfg.merge.pr_label, true);
@@ -223,7 +228,7 @@ export function collectReviews(cfg: Config, say: Say, act: Act): void {
         setFields(t.file, { review_verdict: 'failed', reviewed_sha: rec.sha, updated: ts() });
         appendLog(
           t.file,
-          `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : 'ended without a verdict'} (log: ${rec.log}); not retrying, you decide`,
+          `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : 'ended without a verdict'} (log: ${portablePath(rec.log)}); not retrying, you decide`,
         );
       });
     }

@@ -1355,13 +1355,24 @@ function appendLog2(file, msg) {
 }
 var errMessage = (e) => e instanceof Error ? e.message : String(e);
 var LONG_FACTOR = 3;
+var timeoutCache = null;
 function commandTimeoutMs(long = false) {
-  let s = 120;
+  let key = "";
   try {
-    s = loadConfig2().dispatcher.command_timeout_seconds;
+    const st = fs7.statSync(CONFIG_FILE);
+    key = `${st.mtimeMs}:${st.size}`;
   } catch {
   }
-  if (!(s > 0)) s = 120;
+  if (!timeoutCache || timeoutCache.key !== key) {
+    let s2 = 120;
+    try {
+      s2 = loadConfig2().dispatcher.command_timeout_seconds;
+    } catch {
+    }
+    if (!(s2 > 0)) s2 = 120;
+    timeoutCache = { key, s: s2 };
+  }
+  const s = timeoutCache.s;
   return Math.round(s * 1e3 * (long ? LONG_FACTOR : 1));
 }
 var beatEnabled = false;
@@ -1550,8 +1561,9 @@ function globRe(g) {
 }
 function markedGenerated(t, paths) {
   const out = /* @__PURE__ */ new Set();
-  const { worktree } = t.fm;
-  const dir = worktree && fs8.existsSync(worktree) ? worktree : repoOf(t);
+  const repo = repoOf(t);
+  const wt = repo ? worktreeOf(t) : void 0;
+  const dir = wt && fs8.existsSync(wt) ? wt : repo;
   if (!paths.length || !dir || !fs8.existsSync(dir)) return out;
   try {
     const parts = git(dir, "check-attr", "-z", "linguist-generated", "--", ...paths).split("\0");

@@ -22,6 +22,7 @@ import {
   event,
   listProjects,
   readTask,
+  portablePath,
 } from '../lib.ts';
 import type { AgentRecord, Project } from '../lib.ts';
 import type { Config } from '@software-factory/core';
@@ -195,7 +196,7 @@ export function collectPlanners(cfg: Config, say: (msg: string) => void, act: (f
           ? 'wrote no task files'
           : `bad task file(s): ${bad.join(', ')}`;
       say(`${name}: planning failed (${why}) -> back to draft`);
-      act(() => revert(p, `${why} (log: ${rec.log})`));
+      act(() => revert(p, `${why} (log: ${portablePath(rec.log)})`));
       continue;
     }
     say(`${name}: planner wrote ${fresh.length} task(s) -> paused for your review`);

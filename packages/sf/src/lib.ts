@@ -165,12 +165,37 @@ const refreshSnapshot = (file: string): void => {
   }
 };
 
+/** Why a task is `blocked` (frontmatter `blocked_reason`); see docs/TAXONOMY.md. */
+export const BLOCKED_REASONS = [
+  'dep_cancelled',
+  'builder_failed',
+  'builder_timeout',
+  'no_commits',
+  'branch_gone',
+  'pr_closed',
+  'conflict_limit',
+  'merge_attempts',
+  'rework_limit',
+  'ci_limit',
+  'repo_unusable',
+  'start_failed',
+  'needs_human',
+] as const;
+
 export function setFields(file: string, fields: Record<string, Scalar | undefined>): void {
   if (fields.status && path.basename(file) !== 'project.md') {
     const before = (fs.readFileSync(file, 'utf8').match(/^status:\s*(.*)$/m) || [])[1];
     if (fields.status !== before)
       event('status', path.basename(file, '.md'), { from: before ?? null, to: fields.status });
   }
+  // leaving `blocked` drops its reason
+  if (
+    fields.status &&
+    fields.status !== 'blocked' &&
+    !('blocked_reason' in fields) &&
+    /^blocked_reason:/m.test(fs.readFileSync(file, 'utf8'))
+  )
+    fields = { ...fields, blocked_reason: '' };
   coreSetFields(file, fields);
   refreshSnapshot(file);
 }

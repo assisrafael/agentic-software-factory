@@ -205,7 +205,10 @@ function toOps(e: Entry, run: RunInfo, hasRepo: boolean): TaskOp[] {
       ];
     default: // blocked: a builder blocks its task, a resolver only reports (its task stays in review)
       return run.role === 'builder'
-        ? [{ set: { status: 'blocked', updated: ts() } }, { log: `blocked: ${oneLine(s('reason'))}` }]
+        ? [
+            { set: { status: 'blocked', blocked_reason: 'needs_human', updated: ts() } },
+            { log: `blocked: ${oneLine(s('reason'))}` },
+          ]
         : [{ log: `${run.role} blocked: ${oneLine(s('reason'))}` }];
   }
 }

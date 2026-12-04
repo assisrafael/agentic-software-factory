@@ -347,6 +347,7 @@ test('the CI round limit blocks the task', () => {
   run(ciCfg(3));
   const t = task(w.name);
   assert.equal(t.fm.status, 'blocked');
+  assert.equal(t.fm.blocked_reason, 'ci_limit');
   assert.match(fs.readFileSync(w.file, 'utf8'), /ci\.max_rounds = 3/);
 });
 

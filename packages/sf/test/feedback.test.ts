@@ -175,6 +175,7 @@ test('at the rework limit the task is blocked', () => {
   set([rev('CHANGES_REQUESTED', 'more')]);
   run(cfg(2));
   assert.equal(task().fm.status, 'blocked');
+  assert.equal(task().fm.blocked_reason, 'rework_limit');
   assert.equal(task().fm.rework_round, 2);
   assert.match(text(), /rework limit/);
   assert.match(text(), /> more/);

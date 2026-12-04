@@ -171,7 +171,7 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
     addDirs: repo ? [ROOT, CONTROL, repo] : [ROOT, CONTROL],
     logName: `${name}.log`,
     onError: (e: Error) => {
-      setFields(task.file, { status: 'blocked', updated: ts() });
+      setFields(task.file, { status: 'blocked', blocked_reason: 'start_failed', updated: ts() });
       appendLog(task.file, `builder failed to start: ${e.message}`);
     },
   });
@@ -200,7 +200,7 @@ export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act):
             } catch {
               /* gone */
             }
-            setFields(t.file, { status: 'blocked', updated: ts() });
+            setFields(t.file, { status: 'blocked', blocked_reason: 'builder_timeout', updated: ts() });
             appendLog(t.file, `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`);
             endRun('builders', t.name, w, { outcome: 'timeout' });
           });
@@ -241,7 +241,7 @@ export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act):
       );
       act(() => {
         breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || 'no message'}`);
-        setFields(t.file, { status: 'blocked', updated: ts() });
+        setFields(t.file, { status: 'blocked', blocked_reason: 'builder_failed', updated: ts() });
         appendLog(
           t.file,
           `builder exited without setting a final status (${cls.kind}: ${cls.message || 'no message'}; log: ${w.log})`,

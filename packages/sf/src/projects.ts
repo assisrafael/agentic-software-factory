@@ -162,6 +162,7 @@ export function retryTask(ref: string | undefined, opts: { resetRounds?: boolean
       edit: (text) => {
         const m = text.match(/^---\n([\s\S]*?)\n---/);
         const fm = m ? (m[1] as string) : '';
+        if (!/^status: blocked$/m.test(fm)) throw new Error(`${t.name} changed status meanwhile; retry again`);
         const present = Object.fromEntries(
           keys
             .filter((k) => new RegExp(`^${k}:`, 'm').test(fm))

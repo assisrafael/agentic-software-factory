@@ -7,6 +7,7 @@ import path from 'node:path';
 const control = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-proj-'));
 process.env.FACTORY_CONTROL = control;
 const proj = await import('../src/projects.ts');
+const lib = await import('../src/lib.ts');
 
 const projectFile = (name: string) => path.join(control, 'projects', name, 'project.md');
 const write = (name: string, id: string, status: string, body = '') => {
@@ -104,7 +105,7 @@ test('retryTask unblocks a task, resets counters on demand, refuses live agents;
   const mk = (n: number, reason: string, extra = '') =>
     fs.writeFileSync(
       f(n),
-      `---\nstatus: blocked\nblocked_reason: ${reason}\nrework_round: 3\nci_round: 2\nretry_after: x\n${extra}---\n\n# t\n`,
+      `---\nstatus: blocked\nblocked_reason: ${reason}\nrework_round: 3\nci_round: 2\nconflict_round: 1\nmerge_attempts: 2\nretries: 4\nretry_after: x\n${extra}---\n\n# t\n`,
     );
   mk(1, 'rework_limit');
   mk(2, 'ci_limit');
@@ -120,8 +121,21 @@ test('retryTask unblocks a task, resets counters on demand, refuses live agents;
   const t3 = fs.readFileSync(f(3), 'utf8');
   assert.match(t3, /^rework_round: 0$/m);
   assert.match(t3, /^ci_round: 0$/m);
+  for (const k of ['conflict_round', 'merge_attempts', 'retries']) assert.match(t3, new RegExp(`^${k}: 0$`, 'm'));
   assert.match(fs.readFileSync(f(2), 'utf8'), /^status: blocked$/m);
   assert.throws(() => proj.retryAll(undefined), /--reason/);
   fs.writeFileSync(f(4), '---\nstatus: blocked\nassignee: human\n---\n\n# t\n');
   assert.throws(() => proj.retryTask('RT-0004-t'), /human task/);
+  // a live agent (this process) blocks the retry and leaves the file unchanged
+  mk(5, 'rework_limit');
+  const rec = lib.recordFile('builders', 'RT-0005-t');
+  fs.mkdirSync(path.dirname(rec), { recursive: true });
+  fs.writeFileSync(rec, JSON.stringify({ pid: process.pid }));
+  const before = fs.readFileSync(f(5), 'utf8');
+  try {
+    assert.throws(() => proj.retryTask('RT-0005-t'), /live agent/);
+  } finally {
+    fs.rmSync(rec, { force: true });
+  }
+  assert.equal(fs.readFileSync(f(5), 'utf8'), before);
 });

@@ -5493,6 +5493,7 @@ function retryTask(ref, opts2 = {}) {
       edit: (text) => {
         const m = text.match(/^---\n([\s\S]*?)\n---/);
         const fm = m ? m[1] : "";
+        if (!/^status: blocked$/m.test(fm)) throw new Error(`${t.name} changed status meanwhile; retry again`);
         const present = Object.fromEntries(
           keys.filter((k3) => new RegExp(`^${k3}:`, "m").test(fm)).map((k3) => [k3, opts2.resetRounds && RETRY_COUNTERS.includes(k3) ? 0 : ""])
         );
@@ -6834,6 +6835,7 @@ async function main() {
         const skip = /* @__PURE__ */ new Set(["--reset-rounds", "--keep-branch", "--all", "--reason", reason]);
         const task = args.find((a) => !skip.has(a));
         const usage = "usage: dispatch.mjs task retry <task> [--reset-rounds] [--keep-branch] | --all --reason <blocked_reason>";
+        if (args.includes("--all") && task) throw new Error(`--all takes no <task> (got ${task}); ${usage}`);
         if (args.includes("--all")) console.log(retryAll(reason, { resetRounds }));
         else if (!task) throw new Error(usage);
         else console.log(retryTask(task, { resetRounds }));

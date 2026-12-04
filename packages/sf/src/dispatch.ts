@@ -331,6 +331,7 @@ async function main(): Promise<void> {
         const task = args.find((a) => !skip.has(a));
         const usage =
           'usage: dispatch.mjs task retry <task> [--reset-rounds] [--keep-branch] | --all --reason <blocked_reason>';
+        if (args.includes('--all') && task) throw new Error(`--all takes no <task> (got ${task}); ${usage}`);
         if (args.includes('--all')) console.log(proj.retryAll(reason, { resetRounds }));
         else if (!task) throw new Error(usage);
         else console.log(proj.retryTask(task, { resetRounds }));

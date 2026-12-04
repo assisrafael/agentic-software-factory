@@ -151,8 +151,7 @@ const rotateLog = (file: string, maxMb: number, dryRun: boolean, now: number, ou
  */
 export function gc(cfg: Config, { dryRun = false, now = Date.now() } = {}): string[] {
   const out: string[] = [];
-  const say = (verb: string, what: string) =>
-    out.push(`${dryRun ? `would ${verb}` : PAST[verb] ?? verb} ${what}`);
+  const say = (verb: string, what: string) => out.push(`${dryRun ? `would ${verb}` : (PAST[verb] ?? verb)} ${what}`);
   const tasks = listTasks();
   const isFinished = (s: unknown) => s === 'done' || s === 'cancelled';
   const finished = tasks.filter((t) => isFinished(t.fm.status));
@@ -202,9 +201,7 @@ export function gc(cfg: Config, { dryRun = false, now = Date.now() } = {}): stri
         if (l.startsWith('worktree ')) cur = l.slice(9);
         else if (l.startsWith('branch ') && !(dryRun && removedWts.has(cur))) checkedOut.push(l.slice(18));
       }
-      const ancestors = new Set(
-        git(repo, 'branch', '--merged', base, '--format=%(refname:short)').split('\n'),
-      );
+      const ancestors = new Set(git(repo, 'branch', '--merged', base, '--format=%(refname:short)').split('\n'));
       const branches = git(repo, 'branch', '--list', `${prefix}*`, '--format=%(refname:short)')
         .split('\n')
         .filter((b) => b && b !== base);
@@ -213,7 +210,8 @@ export function gc(cfg: Config, { dryRun = false, now = Date.now() } = {}): stri
         if (live.has(name) || checkedOut.includes(b)) continue;
         // a squash or rebase merge leaves the branch off main's ancestry: a done task merged on GitHub has landed
         const t = finished.find((x) => x.name === name);
-        const landed = ancestors.has(b) || (t?.fm.status === 'done' && String(t.fm.done_via ?? '').startsWith('merged'));
+        const landed =
+          ancestors.has(b) || (t?.fm.status === 'done' && String(t.fm.done_via ?? '').startsWith('merged'));
         if (!landed) continue;
         if (!dryRun) {
           try {

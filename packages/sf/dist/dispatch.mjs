@@ -4996,9 +4996,7 @@ function gc(cfg, { dryRun = false, now = Date.now() } = {}) {
         if (l.startsWith("worktree ")) cur = l.slice(9);
         else if (l.startsWith("branch ") && !(dryRun && removedWts.has(cur))) checkedOut.push(l.slice(18));
       }
-      const ancestors = new Set(
-        git(repo, "branch", "--merged", base, "--format=%(refname:short)").split("\n")
-      );
+      const ancestors = new Set(git(repo, "branch", "--merged", base, "--format=%(refname:short)").split("\n"));
       const branches = git(repo, "branch", "--list", `${prefix}*`, "--format=%(refname:short)").split("\n").filter((b) => b && b !== base);
       for (const b of branches) {
         const name = b.slice(prefix.length);

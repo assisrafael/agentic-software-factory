@@ -16,7 +16,8 @@ sh('init', '-q', '-b', 'main');
 sh('config', 'user.email', 't@t');
 sh('config', 'user.name', 't');
 sh('commit', '-q', '--allow-empty', '-m', 'init');
-for (const b of ['task/P-0004-squashed', 'task/P-0001-done', 'task/P-0002-doing', 'task/P-0003-unmerged']) sh('branch', b);
+for (const b of ['task/P-0004-squashed', 'task/P-0001-done', 'task/P-0002-doing', 'task/P-0003-unmerged'])
+  sh('branch', b);
 sh('checkout', '-q', 'task/P-0003-unmerged');
 sh('commit', '-q', '--allow-empty', '-m', 'work');
 sh('checkout', '-q', 'task/P-0004-squashed');
@@ -39,7 +40,10 @@ for (const [n, st] of [
   ['P-0003-unmerged', 'cancelled'],
   ['P-0004-squashed', 'done'],
 ])
-  fs.writeFileSync(path.join(tdir, `${n}.md`), `---\nstatus: ${st}\n${st === 'done' ? 'done_via: merged_by_person\n' : ''}repo: ${repo}\n---\n\n# ${n}\n`);
+  fs.writeFileSync(
+    path.join(tdir, `${n}.md`),
+    `---\nstatus: ${st}\n${st === 'done' ? 'done_via: merged_by_person\n' : ''}repo: ${repo}\n---\n\n# ${n}\n`,
+  );
 for (const f of [
   'journal/P-0001-done.jsonl',
   'journal/P-0001-done.offset',

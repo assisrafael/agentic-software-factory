@@ -26,10 +26,12 @@ import {
   readRecord,
   isAlive,
   WORKSPACE,
+  CONTROL,
   worktreeOf,
   run,
 } from './lib.ts';
 import type { Project, Task } from './lib.ts';
+import { lint } from './lint.ts';
 import { endRun } from './agents/run.ts';
 import { projectTokens, projectLimit } from './budget.ts';
 import type { Config } from '@software-factory/core';
@@ -260,27 +262,11 @@ export function newProject(
   return `${draft ? 'draft ' : ''}project ${name} (${id}) created in ${dir}; its tasks go in ${path.join(dir, 'tasks')} as ${id}-0001-<slug>.md`;
 }
 
-// Problems in the projects and task files, for `project list`.
+// Problems in the projects and task files, for `project list`: the errors of `dispatch lint`.
 export function projectProblems(): string[] {
-  const out: string[] = [];
-  const ids = new Map<string, string>();
-  for (const p of listProjects()) {
-    if (!ID_RE.test(p.id)) out.push(`${p.name}: id "${p.id}" must be 2 to 6 capital letters`);
-    if (ids.has(p.id)) out.push(`${p.name}: id ${p.id} is also used by ${ids.get(p.id)}`);
-    else ids.set(p.id, p.name);
-    if (!(PROJECT_STATUSES as readonly string[]).includes(p.status))
-      out.push(`${p.name}: unknown status "${p.status}"`);
-    if (p.fm.priority && !(PRIORITIES as readonly string[]).includes(String(p.fm.priority)))
-      out.push(`${p.name}: priority "${p.fm.priority}" is not one of ${PRIORITIES.join(', ')}`);
-    for (const t of tasksOf(p))
-      if (!t.name.startsWith(`${p.id}-`)) out.push(`${t.name}: a task of ${p.name} must be named ${p.id}-NNNN-<slug>`);
-  }
-  const seen = new Set();
-  for (const t of listTasks()) {
-    if (seen.has(t.name)) out.push(`${t.name}: task name used twice`);
-    seen.add(t.name);
-  }
-  return out;
+  return lint({ control: CONTROL })
+    .filter((f) => f.level === 'error')
+    .map((f) => `${f.where}: ${f.message}`);
 }
 
 export function listProjectsText(): string {

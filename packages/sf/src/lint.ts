@@ -1,0 +1,176 @@
+// `dispatch lint`: checks the projects and task files of a factory folder against the field registry
+// (@software-factory/core) and the graph rules. Pure: reads files, writes nothing. `project list` reuses it.
+
+import fs from 'node:fs';
+import {
+  FIELDS,
+  PROJECT_STATUSES,
+  TASK_STATUSES,
+  depRefs,
+  fieldSpec,
+  listProjects,
+  listTasks,
+  resolveDep,
+} from '@software-factory/core';
+import type { FactoryContext, Task } from '@software-factory/core';
+
+export type LintLevel = 'error' | 'warning';
+export interface Finding {
+  level: LintLevel;
+  /** The project or task the finding is about. */
+  where: string;
+  message: string;
+}
+
+const PROJECT_ID = /^[A-Z]{2,6}$/;
+const PROJECT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const TASK_NAME = /^([A-Z]{2,6})-(\d{4})-[a-z0-9]+(-[a-z0-9]+)*$/;
+const AD_HOC_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const PR_URL = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/;
+
+function distance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++)
+      cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length]!;
+}
+
+/** The registered field a near-miss key most likely means (`depends-on` for `depends_on`), or null. */
+export function didYouMean(key: string, names: Iterable<string>): string | null {
+  const norm = (s: string) => s.toLowerCase().replace(/[-\s]+/g, '_');
+  let best: string | null = null;
+  let bestD = Infinity;
+  for (const n of names) {
+    const d = norm(key) === norm(n) ? 0 : distance(norm(key), norm(n));
+    if (d < bestD) {
+      best = n;
+      bestD = d;
+    }
+  }
+  return best !== null && bestD <= Math.min(2, Math.floor(best.length / 3)) ? best : null;
+}
+
+// Frontmatter keys as written. The core parser drops a key with a hyphen or space (`depends-on`), so the
+// unknown-field check reads the raw block to see them.
+function rawKeys(file: string): string[] {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(fs.readFileSync(file, 'utf8'));
+  if (!m) return [];
+  return [...(m[1] as string).matchAll(/^([^\s#:][^:]*?)\s*:/gm)].map((x) => x[1] as string);
+}
+
+const isList = (v: unknown): v is unknown[] => Array.isArray(v);
+
+export function lint(ctx: FactoryContext): Finding[] {
+  const out: Finding[] = [];
+  const add = (level: LintLevel, where: string, message: string) => out.push({ level, where, message });
+  const projects = listProjects(ctx);
+  const tasks = listTasks(ctx);
+
+  const checkFields = (where: string, file: string, fm: Record<string, unknown>, scope: 'task' | 'project') => {
+    const names = FIELDS.filter((f) => f.scope.includes(scope)).map((f) => f.name);
+    for (const key of rawKeys(file)) {
+      if (!(key in fm) && fieldSpec(key)) continue;
+      const value = fm[key];
+      const spec = fieldSpec(key);
+      if (!spec) {
+        const hint = didYouMean(key, names);
+        add('warning', where, `unknown field "${key}"${hint ? ` (did you mean "${hint}"?)` : ''}`);
+        continue;
+      }
+      if (spec.type !== 'enum' || !spec.values) continue;
+      const allowed: readonly string[] =
+        key === 'status' ? (scope === 'task' ? TASK_STATUSES : PROJECT_STATUSES) : spec.values;
+      if (typeof value === 'string' && !allowed.includes(value))
+        add('error', where, `${key} "${value}" is not one of ${allowed.join(', ')}`);
+    }
+  };
+
+  // projects
+  const projectIds = new Map<string, string>();
+  for (const p of projects) {
+    if (!PROJECT_NAME.test(p.name)) add('error', p.name, 'project folder name must be lowercase kebab-case');
+    if (!PROJECT_ID.test(p.id)) add('error', p.name, `id "${p.id}" must be 2 to 6 capital letters`);
+    const other = projectIds.get(p.id);
+    if (other) add('error', p.name, `id ${p.id} is also used by ${other}`);
+    else projectIds.set(p.id, p.name);
+    checkFields(p.name, p.file, p.fm, 'project');
+  }
+
+  // tasks
+  const names = new Map<string, Task>();
+  const numbers = new Map<string, string>();
+  for (const t of tasks) {
+    const where = t.name;
+    const m = TASK_NAME.exec(t.name);
+    if (t.project) {
+      if (!m)
+        add('error', where, `task name must be ${t.project.id || '<ID>'}-NNNN-<slug> (lowercase kebab-case slug)`);
+      else if (t.project.id && m[1] !== t.project.id)
+        add('error', where, `a task of ${t.project.name} must be named ${t.project.id}-NNNN-<slug> (wrong folder?)`);
+      if (m) {
+        const key = `${m[1]}-${m[2]}`;
+        const prev = numbers.get(key);
+        if (prev && prev !== t.name) add('error', where, `task id ${key} is also used by ${prev}`);
+        else numbers.set(key, t.name);
+      }
+    } else if (!AD_HOC_NAME.test(t.name))
+      add('error', where, 'task name has characters outside letters, digits, . _ -');
+    if (names.has(t.name)) add('error', where, 'task name used twice');
+    names.set(t.name, t);
+
+    checkFields(where, t.file, t.fm, 'task');
+    if (t.fm.pr !== undefined && t.fm.pr !== null && t.fm.pr !== '' && !PR_URL.test(String(t.fm.pr)))
+      add(
+        'error',
+        where,
+        `pr "${t.fm.pr}" is not a GitHub pull request URL (https://github.com/<owner>/<repo>/pull/<n>)`,
+      );
+    if (t.fm.assignee === 'human' && t.fm.repo) add('error', where, 'a human task has no repo');
+    const raw = t.fm.depends_on;
+    if (raw !== undefined && !isList(raw) && typeof raw !== 'string') add('error', where, 'depends_on must be a list');
+    for (const ref of depRefs(t)) {
+      if (ref === t.name) add('error', where, 'depends_on names the task itself');
+      else if (!resolveDep(tasks, ref)) add('error', where, `depends_on "${ref}" names no task`);
+    }
+  }
+
+  // dependency cycles: report each cycle once, at its first member by name
+  const state = new Map<string, 'open' | 'done'>();
+  const reported = new Set<string>();
+  const visit = (t: Task, stack: string[]) => {
+    state.set(t.name, 'open');
+    stack.push(t.name);
+    for (const ref of depRefs(t)) {
+      const d = resolveDep(tasks, ref);
+      if (!d || d.name === t.name) continue;
+      if (state.get(d.name) === 'open') {
+        const cycle = stack.slice(stack.indexOf(d.name));
+        const key = [...cycle].sort().join('|');
+        if (!reported.has(key)) {
+          reported.add(key);
+          add('error', [...cycle].sort()[0]!, `dependency cycle: ${[...cycle, d.name].join(' -> ')}`);
+        }
+      } else if (!state.has(d.name)) visit(d, stack);
+    }
+    stack.pop();
+    state.set(t.name, 'done');
+  };
+  for (const t of tasks) if (!state.has(t.name)) visit(t, []);
+
+  return out;
+}
+
+export const hasErrors = (f: Finding[]): boolean => f.some((x) => x.level === 'error');
+
+export function formatFindings(f: Finding[]): string {
+  if (!f.length) return 'lint: no problems';
+  const e = f.filter((x) => x.level === 'error').length;
+  return [
+    ...f.map((x) => `${x.level.padEnd(7)} ${x.where}: ${x.message}`),
+    `lint: ${e} error(s), ${f.length - e} warning(s)`,
+  ].join('\n');
+}

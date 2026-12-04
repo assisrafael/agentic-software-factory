@@ -4,6 +4,7 @@ import fs8 from "node:fs";
 // packages/sf/src/lib.ts
 import fs6 from "node:fs";
 import path6 from "node:path";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 // packages/core/src/config/parse.ts
@@ -1026,11 +1027,32 @@ var ctx = { control: CONTROL };
 var listTasks2 = () => listTasks(ctx);
 var SNAPSHOTS = path6.join(STATE, "snapshots");
 var snapshotOf = (file) => path6.join(SNAPSHOTS, path6.basename(file));
+var hashOf = (text) => createHash("sha256").update(text).digest("hex");
+var writeSnapshot = (file, text) => {
+  const snap = snapshotOf(file);
+  fs6.rmSync(snap, { force: true });
+  fs6.writeFileSync(snap, text, { mode: 420 });
+  return hashOf(text);
+};
+var snapshotSay = (line) => console.error(line);
 var refreshSnapshot = (file) => {
   if (!fs6.existsSync(snapshotOf(file))) return;
+  const name = path6.basename(file, ".md");
+  let text;
   try {
-    fs6.copyFileSync(file, snapshotOf(file));
+    text = fs6.readFileSync(file, "utf8");
   } catch {
+    return;
+  }
+  try {
+    const h = writeSnapshot(file, text);
+    for (const kind of Object.keys(AGENT_ROLES)) {
+      const r = readRecord(kind, name);
+      if (r) fs6.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
+    }
+  } catch (e) {
+    event("task_edit_reverted", name, { fields: [], role: null, error: `snapshot refresh failed: ${errMessage(e)}` });
+    snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);
   }
 };
 function setFields2(file, fields) {
@@ -1145,9 +1167,9 @@ function consolidateTaskJournal(name, say) {
 }
 function snapshotTask(name) {
   const t = listTasks2().find((x) => x.name === name);
-  if (!t) return;
+  if (!t) return null;
   fs6.mkdirSync(SNAPSHOTS, { recursive: true });
-  fs6.copyFileSync(t.file, snapshotOf(t.file));
+  return writeSnapshot(t.file, fs6.readFileSync(t.file, "utf8"));
 }
 var taskFile = (name) => listTasks2().find((x) => x.name === name)?.file;
 function lockTask(name) {
@@ -1244,6 +1266,19 @@ function spawnClaude({
     FACTORY_CONTROL: CONTROL,
     PATH: `${roleBin()}${path8.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
+  let snapHash = null;
+  if (role) {
+    try {
+      consolidateTaskJournal(name, () => {
+      });
+      snapHash = snapshotTask(name);
+      lockTask(name);
+    } catch (e) {
+      fs7.closeSync(err);
+      fs7.closeSync(out);
+      throw e;
+    }
+  }
   const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });
   child.on("error", (e) => {
     removeRecord(kind, name);
@@ -1254,25 +1289,28 @@ function spawnClaude({
   });
   child.stdin?.end(prompt);
   child.unref();
-  if (role) {
-    consolidateTaskJournal(name, () => {
-    });
-    snapshotTask(name);
-    lockTask(name);
+  try {
+    fs7.writeFileSync(
+      recordFile(kind, name),
+      JSON.stringify({
+        pid: child.pid,
+        started: Date.now(),
+        pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
+        log: logPath,
+        out: outPath,
+        cwd,
+        ...role ? { run, snapHash } : {},
+        ...meta
+      })
+    );
+  } catch (e) {
+    try {
+      if (child.pid) process.kill(-child.pid, "SIGKILL");
+    } catch {
+    }
+    removeRecord(kind, name);
+    throw e;
   }
-  fs7.writeFileSync(
-    recordFile(kind, name),
-    JSON.stringify({
-      pid: child.pid,
-      started: Date.now(),
-      pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
-      log: logPath,
-      out: outPath,
-      cwd,
-      ...role ? { run } : {},
-      ...meta
-    })
-  );
   return logPath;
 }
 function readUsage(outPath) {

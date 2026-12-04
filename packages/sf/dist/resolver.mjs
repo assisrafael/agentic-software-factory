@@ -6,6 +6,7 @@ import path10 from "node:path";
 import fs7 from "node:fs";
 import path6 from "node:path";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 // packages/core/src/config/defaults.ts
@@ -1161,11 +1162,32 @@ var ctx = { control: CONTROL };
 var listTasks2 = () => listTasks(ctx);
 var SNAPSHOTS = path6.join(STATE, "snapshots");
 var snapshotOf = (file) => path6.join(SNAPSHOTS, path6.basename(file));
+var hashOf = (text) => createHash("sha256").update(text).digest("hex");
+var writeSnapshot = (file, text) => {
+  const snap = snapshotOf(file);
+  fs7.rmSync(snap, { force: true });
+  fs7.writeFileSync(snap, text, { mode: 420 });
+  return hashOf(text);
+};
+var snapshotSay = (line) => console.error(line);
 var refreshSnapshot = (file) => {
   if (!fs7.existsSync(snapshotOf(file))) return;
+  const name = path6.basename(file, ".md");
+  let text;
   try {
-    fs7.copyFileSync(file, snapshotOf(file));
+    text = fs7.readFileSync(file, "utf8");
   } catch {
+    return;
+  }
+  try {
+    const h = writeSnapshot(file, text);
+    for (const kind of Object.keys(AGENT_ROLES)) {
+      const r = readRecord(kind, name);
+      if (r) fs7.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
+    }
+  } catch (e) {
+    event("task_edit_reverted", name, { fields: [], role: null, error: `snapshot refresh failed: ${errMessage(e)}` });
+    snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);
   }
 };
 function setFields2(file, fields) {
@@ -1310,6 +1332,7 @@ var listRecords = (kind) => {
     return [];
   }
 };
+var AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
 var AGENT_ROLES = {
   builders: "builder",
   reviewers: "reviewer",
@@ -1354,10 +1377,14 @@ function consolidateTaskJournal(name, say) {
 }
 function snapshotTask(name) {
   const t = listTasks2().find((x) => x.name === name);
-  if (!t) return;
+  if (!t) return null;
   fs7.mkdirSync(SNAPSHOTS, { recursive: true });
-  fs7.copyFileSync(t.file, snapshotOf(t.file));
+  return writeSnapshot(t.file, fs7.readFileSync(t.file, "utf8"));
 }
+var taskAgentAlive = (name) => AGENT_KINDS.some((k) => {
+  const r = readRecord(k, name);
+  return !!r && isAlive(r);
+});
 var taskFile = (name) => listTasks2().find((x) => x.name === name)?.file;
 function lockTask(name) {
   const f = taskFile(name);
@@ -1566,6 +1593,19 @@ function spawnClaude({
     FACTORY_CONTROL: CONTROL,
     PATH: `${roleBin()}${path9.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
+  let snapHash = null;
+  if (role) {
+    try {
+      consolidateTaskJournal(name, () => {
+      });
+      snapHash = snapshotTask(name);
+      lockTask(name);
+    } catch (e) {
+      fs9.closeSync(err);
+      fs9.closeSync(out);
+      throw e;
+    }
+  }
   const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });
   child.on("error", (e) => {
     removeRecord(kind, name);
@@ -1576,25 +1616,28 @@ function spawnClaude({
   });
   child.stdin?.end(prompt);
   child.unref();
-  if (role) {
-    consolidateTaskJournal(name, () => {
-    });
-    snapshotTask(name);
-    lockTask(name);
+  try {
+    fs9.writeFileSync(
+      recordFile(kind, name),
+      JSON.stringify({
+        pid: child.pid,
+        started: Date.now(),
+        pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
+        log: logPath,
+        out: outPath,
+        cwd,
+        ...role ? { run: run2, snapHash } : {},
+        ...meta
+      })
+    );
+  } catch (e) {
+    try {
+      if (child.pid) process.kill(-child.pid, "SIGKILL");
+    } catch {
+    }
+    removeRecord(kind, name);
+    throw e;
   }
-  fs9.writeFileSync(
-    recordFile(kind, name),
-    JSON.stringify({
-      pid: child.pid,
-      started: Date.now(),
-      pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
-      log: logPath,
-      out: outPath,
-      cwd,
-      ...role ? { run: run2 } : {},
-      ...meta
-    })
-  );
   return logPath;
 }
 function readUsage(outPath) {
@@ -1782,6 +1825,7 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
   ].join("\n");
 }
 function startResolver(task, cfg, files) {
+  if (taskAgentAlive(task.name)) throw new Error("another agent of this task is still running");
   const { repo, branch } = task.fm;
   const worktree = worktreeOf(task, cfg);
   const base = baseBranch(repo, cfg);

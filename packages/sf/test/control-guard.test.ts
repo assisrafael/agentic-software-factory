@@ -232,3 +232,67 @@ test('a planner can only add tasks to its own project, never edit one', () => {
     assert.equal(runPlannerCli(argv, { env, stdin: () => '' }).code, 2, argv.join(' '));
   assert.equal(runPlannerCli(['log', 'planning'], { env, stdin: () => '' }).code, 0);
 });
+
+test('a 444 snapshot can be refreshed and is not stale', () => {
+  const { name, file } = mkTask();
+  record('builders', name, { pid: process.pid, started: Date.now(), run: 'r1' });
+  lib.snapshotTask(name);
+  fs.chmodSync(path.join(lib.SNAPSHOTS, `${name}.md`), 0o444);
+  lib.setFields(file, { updated: 'y' });
+  lib.setFields(file, { updated: 'z' });
+  assert.equal(fs.readFileSync(path.join(lib.SNAPSHOTS, `${name}.md`), 'utf8'), fs.readFileSync(file, 'utf8'));
+  const lines: string[] = [];
+  lib.restoreAgentEdits((l) => lines.push(l));
+  assert.deepEqual(lines, []);
+  assert.match(fs.readFileSync(file, 'utf8'), /updated: z/);
+});
+
+test('a snapshot failure inside spawnClaude leaves no child and no record', () => {
+  const { name } = mkTask();
+  fs.mkdirSync(lib.SNAPSHOTS, { recursive: true });
+  fs.mkdirSync(path.join(lib.SNAPSHOTS, `${name}.md`)); // a directory where the snapshot goes
+  const marker = path.join(control, `${name}.ran`);
+  const cmd = path.join(control, 'fake-claude.sh');
+  fs.writeFileSync(cmd, `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
+  const cfg = { ...DEFAULTS, workers: { ...DEFAULTS.workers, claude_command: cmd } };
+  assert.throws(() =>
+    spawnClaude({
+      kind: 'builders',
+      name,
+      cwd: control,
+      prompt: 'x',
+      cfg,
+      addDirs: [],
+      logName: `${name}.log`,
+      onError: () => {},
+    } as any),
+  );
+  assert.equal(lib.readRecord('builders', name), null);
+  assert.equal(fs.existsSync(marker), false);
+});
+
+test('taskAgentAlive sees a live builder record', () => {
+  const { name } = mkTask();
+  assert.equal(lib.taskAgentAlive(name), false);
+  record('builders', name, { pid: process.pid, started: Date.now(), run: 'r1' });
+  assert.equal(lib.taskAgentAlive(name), true);
+});
+
+test('a reviewer is not started while a builder record is live', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { startReviews } = await import('../src/agents/reviewer.ts');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-cg-repo-'));
+  const g = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { stdio: 'pipe' });
+  g('init', '-q', '-b', 'main');
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
+  g('branch', 'task/x');
+  const { name, file } = mkTask();
+  lib.setFields(file, { status: 'review', repo, branch: 'task/x', depends_on: '[]' });
+  record('builders', name, { pid: process.pid, started: Date.now(), run: 'r1' });
+  fs.rmSync(path.join(lib.STATE, 'reviewers'), { recursive: true, force: true });
+  const lines: string[] = [];
+  const cfg = { ...DEFAULTS, reviewer: { ...DEFAULTS.reviewer, enabled: true, max_parallel_reviewers: 2 } };
+  startReviews(cfg as any, (l) => lines.push(l), ((fn: () => void) => fn()) as any, false, { left: 5 });
+  assert.equal(lib.readRecord('reviewers', name), null);
+  assert.ok(!lines.some((l) => l.includes('starting reviewer')));
+});

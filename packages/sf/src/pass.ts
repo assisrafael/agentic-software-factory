@@ -28,6 +28,7 @@ import {
   repoProblem,
   run,
   consolidateJournals,
+  setSnapshotSay,
   restoreAgentEdits,
   unlockIdleTasks,
 } from './lib.ts';
@@ -58,6 +59,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
   let tasks = listTasks();
 
   // 0. agent journals: apply what agents reported (also the final sweep of agents that just ended)
+  setSnapshotSay(say);
   act(() => restoreAgentEdits(say));
   act(() => unlockIdleTasks());
   act(() => consolidateJournals(say));

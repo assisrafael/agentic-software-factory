@@ -94,8 +94,8 @@ test('a check runs in the factory folder without inherited secrets', () => {
   process.env.SF_TEST_SECRET = 'hunter2';
   write('P-0021-cwd', 'status: todo\nassignee: human\ncheck: test -f projects/p/project.md');
   collectHumanChecks(cfg(), () => {}, act);
-  // runCheck itself (the allow-list refuses `$`, so call it directly)
-  assert.equal(runCheck('test -z "$SF_TEST_SECRET"', 5).ok, true);
+  // printenv exits 1 when the variable is not in the check's environment
+  assert.equal(runCheck('printenv SF_TEST_SECRET', 5, [...DEFAULTS.human.check_allow, 'printenv']).ok, false);
   assert.equal(status('P-0021-cwd'), 'done');
   delete process.env.SF_TEST_SECRET;
 });
@@ -225,9 +225,11 @@ test('checkRefusal: allowed probes pass, writes, chains and substitutions are re
   const allow = DEFAULTS.human.check_allow;
   for (const ok of [
     'gh api repos/o/r/pages',
-    'gh api repos/o/r/pages | jq .url | head -1',
+    "gh api repos/o/r/pages --jq '.a | .b'",
+    'gh api repos/o/r/pages -H "Accept: x"',
+    './probe.sh a b',
     'gh repo view o/r',
-    'gh run list --limit 1 | grep success | wc -l',
+    'gh run list --limit 1',
     'git ls-remote origin',
     'test -f x',
     '[ -f x ]',
@@ -245,7 +247,20 @@ test('checkRefusal: allowed probes pass, writes, chains and substitutions are re
     'test `rm y`',
     'test -f x > out',
     'gh api x | sh',
-    'gh api x | tee f',
+    'gh api x | jq .a',
+    'curl -fsS https://x {-o,/tmp/pwn}',
+    'git ls-remote {--upload-pack=touch,/tmp/p} .',
+    'gh api x {-X,DELETE}',
+    'curl -fsS https://x *',
+    'curl -fsS https://x?a=b',
+    'test -f ~/x',
+    'test -f x #c',
+    'test ! -f x',
+    'curl -fsS --header=@/etc/passwd https://x',
+    'curl -fsS "-o" f https://x',
+    'curl -fsS https://x "unterminated',
+    './../probe.sh',
+    '/bin/sh -c id',
     'gh api -X DELETE repos/o/r',
     'gh api -XDELETE repos/o/r',
     'gh api graphql -fquery=x',

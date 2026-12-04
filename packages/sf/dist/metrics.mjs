@@ -951,6 +951,7 @@ import path5 from "node:path";
 var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
 var CHECKS = path5.join(STATE, "human-checks.json");
 var CHECK_RESULTS = path5.join(STATE, "human-check-results.json");
+var META = new Set(";&|<>(){}$`*?~\\!#");
 
 // packages/sf/src/budget.ts
 var budgetTokens = (u) => u ? (u.in || 0) + (u.out || 0) : 0;

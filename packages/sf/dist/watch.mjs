@@ -1737,7 +1737,7 @@ function doneHumanTask(ref) {
   appendLog2(t.file, "done by the human");
   return `${t.name} done`;
 }
-var isHuman, CHECKS, CHECK_RESULTS, NOT_ALLOWED;
+var isHuman, CHECKS, CHECK_RESULTS, NOT_ALLOWED, META;
 var init_human = __esm({
   "packages/sf/src/human.ts"() {
     "use strict";
@@ -1746,6 +1746,7 @@ var init_human = __esm({
     CHECKS = path8.join(STATE, "human-checks.json");
     CHECK_RESULTS = path8.join(STATE, "human-check-results.json");
     NOT_ALLOWED = "check not allowed: close it with /sf:task:done";
+    META = new Set(";&|<>(){}$`*?~\\!#");
   }
 });
 

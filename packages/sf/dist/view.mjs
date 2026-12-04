@@ -1527,6 +1527,7 @@ var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "
 var CHECKS = path7.join(STATE, "human-checks.json");
 var CHECK_RESULTS = path7.join(STATE, "human-check-results.json");
 var NOT_ALLOWED = "check not allowed: close it with /sf:task:done";
+var META = new Set(";&|<>(){}$`*?~\\!#");
 function doneHumanTask(ref) {
   const t = findTask2(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);

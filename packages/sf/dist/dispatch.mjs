@@ -1793,6 +1793,17 @@ function run(cmd, args, opts2 = {}) {
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
 }
+function pushBranch(repo, branch) {
+  try {
+    return git(repo, "push", "origin", branch);
+  } catch (e) {
+    const msg = `${e?.stderr ?? ""}${e instanceof Error ? e.message : ""}`;
+    if (!branch.startsWith("task/") || !/non-fast-forward|fetch first|\[rejected\]/.test(msg)) throw e;
+    const remote = git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split(/\s/)[0];
+    if (!remote) throw e;
+    return git(repo, "push", `--force-with-lease=refs/heads/${branch}:${remote}`, "origin", branch);
+  }
+}
 function setApprovedLabel(repo, pr, label, on = true) {
   if (!label || !pr) return "";
   const gh3 = (...a) => run("gh", a, { cwd: repo }).trim();
@@ -3042,7 +3053,7 @@ function collectResolvers(cfg, say, act) {
         appendLog2(t.file, `conflicts resolved at ${String(newTip).slice(0, 7)}; the new tip gets a new review`);
         if (t.fm.pr && repo && branch) {
           try {
-            git(repo, "push", "origin", branch);
+            pushBranch(repo, branch);
             appendLog2(t.file, `pushed ${branch} to PR ${t.fm.pr}`);
           } catch (e) {
             appendLog2(t.file, `could not push ${branch}: ${String(e.message).split("\n")[0]}`);
@@ -3939,7 +3950,7 @@ var live2 = (kind, name) => {
 function landPr(t, cfg, repo, branch, base) {
   const gh3 = (...a) => run("gh", a, { cwd: repo, long: a[1] === "merge" }).trim();
   const label = cfg.merge.pr_label;
-  git(repo, "push", "origin", branch);
+  pushBranch(repo, branch);
   const labelErr = setApprovedLabel(repo, t.fm.pr, label, true);
   if (labelErr) throw new Error(`could not label PR ${t.fm.pr} ${label}: ${labelErr}`);
   gh3("pr", "merge", String(t.fm.pr), `--${cfg.merge.pr_method}`);
@@ -4042,7 +4053,7 @@ function resolveNow(ref, cfg) {
   );
   let pushed = "not pushed (no PR)";
   if (pr) {
-    git(worktree, "push", "origin", branch);
+    pushBranch(worktree, branch);
     setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
     pushed = `pushed to PR ${pr}`;
     appendLog2(t.file, `pushed ${branch}; the ${cfg.merge.pr_label} label is off until the new tip is approved`);
@@ -4068,7 +4079,7 @@ function recordPrState(task, state, sha) {
 }
 function pushTip(t, worktree, branch) {
   try {
-    git(worktree, "push", "origin", branch);
+    pushBranch(worktree, branch);
     return "";
   } catch (e) {
     const err = (errStderr2(e) || errMessage3(e)).trim().split("\n")[0];

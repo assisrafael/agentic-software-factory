@@ -471,7 +471,10 @@ test('6. no limit never pauses; budget.default_max_tokens applies when the proje
 
 test('5. start_failed: a builder that cannot be spawned blocks the task (onError path)', async () => {
   write('p', 'P-0001-a', todo);
-  pass(cfg((c) => (c.workers.claude_command = path.join(root, 'no-such-claude'))), false);
+  pass(
+    cfg((c) => (c.workers.claude_command = path.join(root, 'no-such-claude'))),
+    false,
+  );
   for (let i = 0; i < 50 && status('P-0001-a') !== 'blocked'; i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(status('P-0001-a'), 'blocked');
   assert.equal(find('P-0001-a').fm.blocked_reason, 'start_failed');

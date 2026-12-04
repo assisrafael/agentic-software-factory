@@ -25,6 +25,7 @@ import {
 } from '../lib.ts';
 import { rulesLines, provenanceLine } from './rules.ts';
 import { fixBranchProvenance } from './provenance.ts';
+import { publishTask } from './publish.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import {
@@ -54,7 +55,7 @@ export function workerPrompt(task: TaskWithResume, cfg: Config, wt: string | nul
     ...rulesLines(),
     `Read ${CONFIG_FILE} (the settings) first.`,
     `Your task file is ${task.file}. Implement it according to its Goal, Details and acceptance criteria. Read it freely, but it is not yours to edit: the dispatcher writes it from what you report with \`sf-builder\` (below), and a direct edit is reverted. When the repo you work in is the monorepo that also holds the factory folder, the worktree contains a copy of the task file: never edit or commit that copy (it would pollute the pull request).`,
-    'Report only with `sf-builder` (already on your PATH, bound to this task): `sf-builder log "<one line>"` for progress, `sf-builder assumption "<what you assumed>"`, `sf-builder decision "<a choice you made and why>"`, `sf-builder result --summary "<what you did>"` when done (add `--pr <url>` once the PR exists; for long text use `--summary -` and a heredoc on stdin), and `sf-builder blocked --reason "<why>"` if progress is impossible. `result` moves the task on, so call it last.',
+    'Report only with `sf-builder` (already on your PATH, bound to this task): `sf-builder log "<one line>"` for progress, `sf-builder assumption "<what you assumed>"`, `sf-builder decision "<a choice you made and why>"`, `sf-builder result --summary "<what you did>"` when done (for long text use `--summary -` and a heredoc on stdin), and `sf-builder blocked --reason "<why>"` if progress is impossible. `result` moves the task on, so call it last.',
     '',
   ];
   if (repo) {
@@ -66,10 +67,8 @@ export function workerPrompt(task: TaskWithResume, cfg: Config, wt: string | nul
         : 'Do not spend time on running tests.',
       'Commit your work on the task branch with clear messages.',
       provenanceLine('builder', task.name, cfg.workers.model, cfg.workers.effort),
-      cfg.git.open_pr
-        ? `Push the branch and open a ${cfg.git.draft_pr ? 'draft ' : ''}pull request (title = task title, body links the task file and lists assumptions). Report its URL with \`sf-builder result --pr <url>\`.`
-        : 'Do not push and do not open a pull request; the branch stays local for human review.',
-      'When done, run `sf-builder result --summary "<what you did, how you checked it>"` (with `--pr <url>` if you opened one).',
+      'You only commit: the dispatcher publishes the branch after you report.',
+      'When done, run `sf-builder result --summary "<what you did, how you checked it>"`.',
     );
     if (task.resuming) {
       lines.push(
@@ -182,10 +181,10 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
 
 // Safety net: commits of a finished builder or resolver whose trailers are split across blocks, or that lack
 // `Factory-Task`, are rewritten while still unpushed; a pushed one blocks the task with one Log line.
-export function checkProvenance(t: Task, cfg: Config): void {
+export function checkProvenance(t: Task, cfg: Config): boolean {
   const { branch, base_sha: base } = t.fm as Record<string, string | undefined>;
   const dir = repoOf(t);
-  if (!dir || !branch || !base) return;
+  if (!dir || !branch || !base) return true;
   try {
     const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
     if (r.rewritten.length)
@@ -197,10 +196,12 @@ export function checkProvenance(t: Task, cfg: Config): void {
       );
       if (t.fm.status !== 'done' && t.fm.status !== 'blocked')
         setFields(t.file, { status: 'blocked', blocked_reason: 'needs_human', updated: ts() });
+      return false;
     }
   } catch (e) {
     appendLogOnce(t.file, `provenance check failed: ${String((e as Error).message).split('\n')[0]}`);
   }
+  return true;
 }
 
 // Builders that ended (or ran too long), and `doing` tasks nobody is working on.
@@ -210,7 +211,9 @@ export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act):
       const w0 = readBuilder(t.name);
       if (w0 && !isAlive(w0))
         act(() => {
-          checkProvenance(t, cfg);
+          // the engine publishes what the builder committed: normalise, push, open or update the PR, record `pr`.
+          // A failure is logged and retried next pass: the finished builder's record stays until it succeeds.
+          if (checkProvenance(t, cfg) && t.fm.status === 'review' && !publishTask(t, cfg)) return;
           endRun('builders', t.name, w0, { outcome: t.fm.status });
           if (Number(t.fm.retries) > 0 && t.fm.status === 'review') setFields(t.file, { retries: 0 });
         });

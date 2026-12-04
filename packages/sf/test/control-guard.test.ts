@@ -357,3 +357,22 @@ test('a task with a PR gets a reviewer only when ci_state is green', async () =>
     fs.rmSync(path.join(lib.STATE, 'reviewers'), { recursive: true, force: true });
   }
 });
+
+test('a reviewer is not started while a dead builder record is kept (branch not yet published)', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { startReviews } = await import('../src/agents/reviewer.ts');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-cg-dead-'));
+  const g = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { stdio: 'pipe' });
+  g('init', '-q', '-b', 'main');
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
+  g('branch', 'task/x');
+  const { name, file } = mkTask();
+  lib.setFields(file, { status: 'review', repo, branch: 'task/x', depends_on: '[]' });
+  record('builders', name, { pid: 2 ** 22 + 12345, started: Date.now(), run: 'r1' });
+  fs.rmSync(path.join(lib.STATE, 'reviewers'), { recursive: true, force: true });
+  const lines: string[] = [];
+  const cfg = { ...DEFAULTS, reviewer: { ...DEFAULTS.reviewer, enabled: true, max_parallel_reviewers: 2 } };
+  startReviews(cfg as any, (l) => lines.push(l), ((fn: () => void) => fn()) as any, false, { left: 5 });
+  assert.equal(lib.readRecord('reviewers', name), null);
+  assert.ok(!lines.some((l) => l.includes('starting reviewer')));
+});

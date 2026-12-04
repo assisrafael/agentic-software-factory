@@ -41,7 +41,7 @@ test('every entry type is applied once, in order; a second pass adds nothing', (
   assert.match(once, /reviewed_sha: a{40}/);
   assert.match(once, /status: blocked/);
   assert.match(once, /blocked_reason: needs_human/);
-  assert.match(once, /pr: https:\/\/x\/pr\/1/);
+  assert.doesNotMatch(once, /^pr:/m); // an old --pr is ignored, never trusted
   assert.match(once, /assumption: multi line/);
   assert.match(once, /## Result\n\ndid it/);
   assert.match(once, /\*\*nit\*\* `a.ts:3` tidy/);
@@ -140,4 +140,12 @@ test('the decision verb writes an exact `decision:` Log line that logRecords rea
     ],
   );
   assert.match(recs[0]?.ts ?? '', /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+});
+
+test('## Result text is redacted when applied', () => {
+  const { taskFile, cli, consolidate } = mk();
+  assert.equal(cli(['builder', 'result', '--summary', 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789 ok']).code, 0);
+  consolidate({ r1: { role: 'builder' as const } });
+  const t = fs.readFileSync(taskFile, 'utf8');
+  assert.match(t, /## Result\n\ntoken \[redacted\] ok/);
 });

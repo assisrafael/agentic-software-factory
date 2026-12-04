@@ -72,6 +72,7 @@ function optionRefusal(tokens: string[]): string | null {
     if (!t.startsWith('-') || flags.test(t)) continue;
     if (valued.test(t)) {
       i++; // its value
+      if (/^-H$|^--header$/.test(t) && /^['"]?@/.test(tokens[i] ?? '')) return `${key} header read from a file`;
       continue;
     }
     if (/^--[a-z-]+=/.test(t) && valued.test(t.split('=')[0] as string)) continue;
@@ -84,7 +85,7 @@ function optionRefusal(tokens: string[]): string | null {
 // a refused character is refused even inside quotes. Not a shell parser; it only lets known read-only probes through.
 export function checkRefusal(command: string, allow: string[]): string | null {
   const cmd = command.trim();
-  const bad = /;|&|`|\$\(|<|>|\n|\r|\|\|/.exec(cmd);
+  const bad = /;|&|`|\$|\\|<|>|\n|\r|\|\|/.exec(cmd);
   if (bad) return `contains "${bad[0] === '\n' || bad[0] === '\r' ? 'a newline' : bad[0]}"`;
   const [head, ...rest] = cmd.split('|').map((s) => s.trim());
   const first = head ?? '';

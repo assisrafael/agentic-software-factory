@@ -23,7 +23,7 @@ const started = path.join(root, 'claude.started');
 fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\necho "$@" >> ${started}\nsleep 5\n`, { mode: 0o755 });
 
 const { pass } = await import('../src/pass.ts');
-const { collectHumanChecks, doneHumanTask, checkRefusal } = await import('../src/human.ts');
+const { collectHumanChecks, doneHumanTask, checkRefusal, runCheck } = await import('../src/human.ts');
 const { listTasks, readTask } = await import('../src/lib.ts');
 const { compute, render } = await import('../src/metrics.ts');
 const { markDone, taskDetail, buildView } = await import('../src/view.ts');
@@ -92,10 +92,10 @@ test('a passing check completes the task, failing or timed-out ones do not', () 
 
 test('a check runs in the factory folder without inherited secrets', () => {
   process.env.SF_TEST_SECRET = 'hunter2';
-  write('P-0020-env', 'status: todo\nassignee: human\ncheck: test -z "$SF_TEST_SECRET"');
   write('P-0021-cwd', 'status: todo\nassignee: human\ncheck: test -f projects/p/project.md');
   collectHumanChecks(cfg(), () => {}, act);
-  assert.equal(status('P-0020-env'), 'done');
+  // runCheck itself (the allow-list refuses `$`, so call it directly)
+  assert.equal(runCheck('test -z "$SF_TEST_SECRET"', 5).ok, true);
   assert.equal(status('P-0021-cwd'), 'done');
   delete process.env.SF_TEST_SECRET;
 });
@@ -264,6 +264,12 @@ test('checkRefusal: allowed probes pass, writes, chains and substitutions are re
     'git ls-remote --exec=x .',
     'git ls-remote ext::sh',
     'dig -f file',
+    'curl -fsS https://x \\-o /tmp/pwn',
+    'gh api x \\-XDELETE',
+    'git ls-remote \\--upload-pack=touch .',
+    'curl -fsS https://x ${E}-o f',
+    "curl -fsS -H '@/etc/passwd' https://x",
+    'curl -fsS -H @f https://x',
     'curl -fsS https://x -o f',
     'test -f x &',
     'test -f x\nrm y',

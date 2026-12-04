@@ -2611,7 +2611,7 @@ function plannerPrompt(p, existing) {
     "- Prefer splitting the work so independent tasks own separate files; a task that does not need a shared file should not edit it.",
     "- Details say what and why, with the constraints and decisions from the plan; leave the how to the builder unless the plan decided it. Acceptance criteria are checkable (a command that passes, a behavior to observe).",
     `- Do not invent scope: every task must trace to the plan's goal or milestones, and nothing in "Non-goals" may be planned.`,
-    '- Human steps: a step only a person can do (repository or organization settings, enabling a service such as GitHub Pages, secrets and tokens or their permissions, DNS, accounts, approvals) becomes its own task with `assignee: human`, placed before the work that needs it. Its Details are a clear numbered instruction list. When it can be tested from a shell, add a `--check` command that exits 0 once the step is done (for example `--check "gh api repos/<owner>/<repo>/pages"`). A check runs only if it matches the allow-list `human.check_allow`: it starts with `gh api` (reads only), `gh repo view`, `gh run list`, `git ls-remote`, `test `, `[ `, `curl -fsS` (no output or write options), `dig` or `nslookup`; it has no `;`, `&&`, `||`, `&`, backtick, `$(`, redirection or newline (not even inside quotes, so no `|` in a `--jq` filter), and pipes only into `grep`, `jq`, `head` or `wc`. Those commands take only read-only options (`gh api`: `--jq`, `-H`, `--paginate`; `curl`: `-fsSL`, `-I`, `-H`, `--max-time`, http(s) URLs; `git ls-remote`: `--heads`, `--tags`, `--refs`). Otherwise leave the check out: the person closes the task by hand. Tasks that need the step list it in `depends_on`. Do not invent human steps the plan does not require, and never give a human task a `repo`.',
+    '- Human steps: a step only a person can do (repository or organization settings, enabling a service such as GitHub Pages, secrets and tokens or their permissions, DNS, accounts, approvals) becomes its own task with `assignee: human`, placed before the work that needs it. Its Details are a clear numbered instruction list. When it can be tested from a shell, add a `--check` command that exits 0 once the step is done (for example `--check "gh api repos/<owner>/<repo>/pages"`). A check runs only if it matches the allow-list `human.check_allow`: it starts with `gh api` (reads only), `gh repo view`, `gh run list`, `git ls-remote`, `test `, `[ `, `curl -fsS` (no output or write options; add other flags after it, for example `curl -fsS -L <url>`), `dig` or `nslookup`; it has no `;`, `&&`, `||`, `&`, backtick, `$`, backslash, redirection or newline (not even inside quotes, so no `|` in a `--jq` filter), and pipes only into `grep`, `jq`, `head` or `wc`. Those commands take only read-only options (`gh api`: `--jq`, `-H`, `--paginate`; `curl`: `-L`, `-I`, `-H`, `--max-time`, http(s) URLs; `git ls-remote`: `--heads`, `--tags`, `--refs`). Otherwise leave the check out: the person closes the task by hand. Tasks that need the step list it in `depends_on`. Do not invent human steps the plan does not require, and never give a human task a `repo`.',
     "",
     "Rules:",
     `- Allowed: read files in the repos, ${ROOT} and ${CONTROL}, and create tasks with \`sf-planner task add\`. Do not write or edit any file yourself (not the tasks folder, not project.md), do not run git commands that change anything, do not create worktrees or branches.`,
@@ -2749,6 +2749,7 @@ function optionRefusal(tokens) {
     if (!t.startsWith("-") || flags.test(t)) continue;
     if (valued.test(t)) {
       i++;
+      if (/^-H$|^--header$/.test(t) && /^['"]?@/.test(tokens[i] ?? "")) return `${key} header read from a file`;
       continue;
     }
     if (/^--[a-z-]+=/.test(t) && valued.test(t.split("=")[0])) continue;
@@ -2758,7 +2759,7 @@ function optionRefusal(tokens) {
 }
 function checkRefusal(command, allow) {
   const cmd = command.trim();
-  const bad = /;|&|`|\$\(|<|>|\n|\r|\|\|/.exec(cmd);
+  const bad = /;|&|`|\$|\\|<|>|\n|\r|\|\|/.exec(cmd);
   if (bad) return `contains "${bad[0] === "\n" || bad[0] === "\r" ? "a newline" : bad[0]}"`;
   const [head, ...rest] = cmd.split("|").map((s) => s.trim());
   const first = head ?? "";

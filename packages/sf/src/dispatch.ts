@@ -43,7 +43,8 @@ import { readBuilder } from './agents/builder.ts';
 import * as proj from './projects.ts';
 import { resolveNow } from './merge.ts';
 import { doneHumanTask } from './human.ts';
-import { overlapMode } from './overlap.ts';
+import { overlapMode, inflightFootprints } from './overlap.ts';
+import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { initFactory } from './init.ts';
 import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
 import { cloneRepo } from '@software-factory/core';
@@ -148,19 +149,24 @@ async function main(): Promise<void> {
     if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
     const rf = restartFailure(RESTART_FILE, path.join(STATE, 'dispatcher.log'), h !== null);
     if (rf) console.log(`ERROR: ${rf.join('\n  ')}`);
-    for (const t of listTasks()) {
+    const all = listTasks();
+    const prStates = readPrStates();
+    const inflight = inflightFootprints(all, cfg);
+    for (const t of all) {
+      const p = phaseOf(t, { tasks: all, cfg, prStates, inflight });
       const w = readBuilder(t.name);
       const r = readRecord('reviewers', t.name);
-      let note = w ? (isAlive(w) ? `  [building, pid ${w.pid}]` : '  [builder ended]') : '';
-      if (t.fm.status === 'review')
-        note =
-          r && isAlive(r)
-            ? `  [reviewing, pid ${r.pid}]`
-            : t.fm.review_verdict
-              ? `  [review: ${t.fm.review_verdict}]`
-              : '  [awaiting review]';
-      if (t.fm.status === 'review' && readRecord('resolvers', t.name)) note = '  [resolving conflicts]';
-      else if (t.fm.status === 'todo' && Number(t.fm.rework_round) > 0) note = `  [rework ${t.fm.rework_round}]`;
+      const pid = (x: { pid?: number } | null) => (x?.pid != null ? `, pid ${x.pid}` : '');
+      let note = '';
+      if (p.phase === 'building') note = w && isAlive(w) ? `  [building${pid(w)}]` : '  [builder ended]';
+      else if (p.phase === 'reviewing') note = r && isAlive(r) ? `  [reviewing${pid(r)}]` : '  [reviewing]';
+      else if (p.phase === 'approved_waiting_merge') note = '  [review: approved]';
+      else if (p.phase === 'rework_queued')
+        note = t.fm.rework_round ? `  [rework ${t.fm.rework_round}]` : `  [${phaseLabel(p)}]`;
+      else if (p.phase === 'resolving') note = '  [resolving conflicts]';
+      else if (p.phase === 'awaiting_review' && t.fm.review_verdict) note = `  [review: ${t.fm.review_verdict}]`;
+      else if (p.phase === 'waiting_deps' || p.phase === 'eligible') note = '';
+      else if (p.phase !== 'done' && p.phase !== 'cancelled' && p.phase !== 'blocked') note = `  [${phaseLabel(p)}]`;
       if (overlapMode(t, cfg) === 'off' && (t.fm.overlap != null || t.project?.fm.overlap != null))
         note += '  [overlap off]';
       console.log(`${String(t.fm.status).padEnd(9)} ${t.name}${t.project ? '' : '  (ad hoc)'}${note}`);

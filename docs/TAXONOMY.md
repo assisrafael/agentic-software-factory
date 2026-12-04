@@ -86,10 +86,30 @@ Values the engine reads or writes. Anything outside these lists is free text.
 | `start_failed` | The builder could not be started |
 | `needs_human` | The builder reported `blocked` itself |
 
+## Task phases
+
+`taskPhase(task, context)` (core, `packages/core/src/tasks/phase.ts`) answers "what is this task waiting for?" from the task file plus what a pass already reads: agent records, `pr-state.json`, `ci_state` and footprint holds. `dispatch status`, the view (`view.mjs`), the watch pane and the sidebar all show it; none derives its own.
+
+| Phase | Status | Meaning |
+|---|---|---|
+| `waiting_deps` | `todo` | A dependency is not `done` (`deps`) |
+| `held` | `todo` | Ready, but its files overlap an in-flight task (`by`) |
+| `eligible` | `todo` | Ready to start |
+| `building` | `doing` | A builder owns it |
+| `awaiting_ci` | `review` | PR open, `ci_state` pending or red |
+| `awaiting_review` | `review` | Waiting for a reviewer to start |
+| `reviewing` | `review` | `review_verdict: pending`, a reviewer runs |
+| `approved_waiting_merge` | `review` | Approved; the dispatcher merges, or you do (`merge: manual`) |
+| `resolving` | `review` | Approved but the PR conflicts with the base; a resolver runs or is due |
+| `rework_queued` | `todo` or `review` | Sent back to the builder (`reason`: `review`, `human`, `ci`) |
+| `human_step` | `todo` | A human task whose dependencies are done |
+| `blocked` | `blocked` | Cannot proceed (`blocked_reason`) |
+| `done`, `cancelled` | same | Closed |
+
 ## Gaps
 
 1. **`blocked` is overloaded.** Resolved for tooling by the `blocked_reason` code (see "Blocked reasons"); a matching view filter is still open.
-2. **`review` is overloaded.** Awaiting a reviewer, approved and waiting, resolving, feedback queued. It is derived from `review_verdict`, `reviewed_sha`, agent records and PR state, so no single field answers "what is this task waiting for?".
+2. **`review` is overloaded.** Resolved for tooling by `taskPhase` (see "Task phases"); the `status` field itself is unchanged.
 3. **`done` means two things.** Merged (code) and delivered (non-repo).
 4. **Log prefixes and event types are conventions.** No schema; new event types appear in code only.
 5. **Two names for the factory folder, and a double role.** The factory folder had a second name (now replaced; `FACTORY_CONTROL` and "control copy" remain as defined in the glossary). In the monorepo one checkout is both the plugin and the factory folder, see the glossary.

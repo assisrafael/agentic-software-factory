@@ -34,8 +34,9 @@ import {
   liveAgentCounts,
 } from './lib.ts';
 import type { Task, Project } from './lib.ts';
-import type { Config, Priority } from '@software-factory/core';
-import { overlapMode } from './overlap.ts';
+import type { Config, Priority, TaskPhase } from '@software-factory/core';
+import { overlapMode, inflightFootprints } from './overlap.ts';
+import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { projectTokens, projectLimit } from './budget.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
@@ -84,6 +85,8 @@ interface Row {
   name: string;
   project: string;
   status: string;
+  /** what the task is waiting for (core's taskPhase) */
+  phase: string;
   /** what the table's stage column shows: `you` for a ready human task, else the status */
   stage: string;
   /** 'human' | 'agent' */
@@ -135,37 +138,39 @@ function planningFor(name: string, now: number): string {
 // The merge mode that applies to a task: its own `merge:`, else its project's, else `merge.mode` in config.yml (as merge.ts decides).
 const mergeMode = (t: Task, cfg: Config): string => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
 
-function describe(t: Task, now: number, mtime: number, cfg: Config): string | null {
+function describe(t: Task, p: TaskPhase, now: number, mtime: number, cfg: Config): string | null {
   const fm = t.fm;
   const a = age((now - mtime) / 1000);
   const started = (kind: string): number | null => {
     const r = readRecord(kind, t.name);
     return r && r.started ? Math.floor((now - r.started) / 1000) : null;
   };
-  switch (fm.status) {
-    case 'doing': {
+  switch (p.phase) {
+    case 'building': {
       const run = started('builders') ?? started('workers');
       const s = run != null ? `working ${age(run)}` : 'starting';
       return fm.rework_round ? `rework ${fm.rework_round} · ${s}` : s;
     }
-    case 'review':
-      switch (fm.review_verdict) {
-        case 'pending': {
-          const run = started('reviewers');
-          return run != null ? `reviewing ${age(run)}` : 'reviewing';
-        }
-        case 'approved':
-          return mergeMode(t, cfg) !== 'auto' ? `approved · held for you · ${a}` : `approved · merging · ${a}`;
-        case 'sent_back':
-        case 'changes_requested':
-          return `rework queued · ${a}`;
-        case 'failed':
-          return `review failed · ${a}`;
-        default:
-          return `awaiting review · ${a}`;
-      }
-    default:
+    case 'reviewing': {
+      const run = started('reviewers');
+      return run != null ? `reviewing ${age(run)}` : 'reviewing';
+    }
+    case 'approved_waiting_merge':
+      return mergeMode(t, cfg) !== 'auto' ? `approved · held for you · ${a}` : `approved · merging · ${a}`;
+    case 'rework_queued':
+      return fm.status === 'review'
+        ? `rework queued · ${a}`
+        : `${p.reason === 'human' ? '✎ feedback · ' : ''}rework ${fm.rework_round} queued`;
+    case 'awaiting_ci':
+      return `awaiting CI · ${a}`;
+    case 'awaiting_review':
+      return fm.review_verdict === 'failed' ? `review failed · ${a}` : `awaiting review · ${a}`;
+    case 'resolving':
+      return `⚠ ${phaseLabel(p)}`;
+    case 'done':
       return null;
+    default:
+      return phaseLabel(p);
   }
 }
 
@@ -179,13 +184,8 @@ export function buildView(now = Date.now()) {
   const agentCounts = liveAgentCounts();
 
   const tasks = listTasks();
-  let prStates: Record<string, { state?: string; sha?: string; at: number }> = {};
-  try {
-    prStates = JSON.parse(readText(path.join(STATE, 'pr-state.json')));
-  } catch {
-    /* none yet */
-  }
-  const status = new Map(tasks.map((t) => [t.name, t.fm.status]));
+  const prStates = readPrStates();
+  const inflight = inflightFootprints(tasks, cfg);
   const logOf = (t: Task): string => {
     let sec = '';
     let last = '';
@@ -219,17 +219,12 @@ export function buildView(now = Date.now()) {
       }
       const m = by.get(t.name);
       const last = logOf(t);
-      let info = describe(t, now, mtime, cfg);
-      if (st === 'blocked') info = `! ${t.fm.blocked_reason ? `[${clean(String(t.fm.blocked_reason))}] ` : ''}${last}`;
-      else if (st === 'cancelled') info = 'cancelled';
+      const ph = phaseOf(t, { tasks, cfg, prStates, inflight, now });
+      let info = describe(t, ph, now, mtime, cfg);
+      if (ph.phase === 'blocked')
+        info = `! ${t.fm.blocked_reason ? `[${clean(String(t.fm.blocked_reason))}] ` : ''}${last}`;
       else if (st === 'todo' && t.project && t.project.status === 'paused') info = 'project paused';
-      else if (st === 'todo')
-        info = unmet
-          ? `waits ${unmet}`
-          : t.fm.rework_round
-            ? `${t.fm.rework_reason === 'human' ? '✎ feedback · ' : ''}rework ${t.fm.rework_round} queued`
-            : 'ready';
-      else if (st === 'done') info = m && m.work > 0 ? `took ${age(m.work / 1000)}` : '';
+      else if (ph.phase === 'done') info = m && m.work > 0 ? `took ${age(m.work / 1000)}` : '';
       else if (info == null) info = st;
       // `overlap off` set on the task or its project (not just the global setting) is worth showing.
       const overlap = overlapMode(t, cfg);
@@ -240,18 +235,10 @@ export function buildView(now = Date.now()) {
         st !== 'cancelled'
       )
         info = info ? `${info} · overlap off` : 'overlap off';
-      // An approved task whose PR GitHub reported as conflicting (recorded by the dispatcher's conflict pass, at this tip, in the last 10 minutes).
-      let conflict = '';
-      if (st === 'review' && t.fm.review_verdict === 'approved') {
-        const seen = prStates[t.name];
-        if (seen && seen.state === 'CONFLICTING' && seen.sha === t.fm.reviewed_sha && now - seen.at < 600000) {
-          const rec = readRecord('resolvers', t.name);
-          conflict = rec && isAlive(rec) ? 'resolving' : 'conflicts';
-          info = conflict === 'resolving' ? '⚠ conflicts · resolver running' : '⚠ conflicts with the base';
-        }
-      }
+      // An approved task whose PR GitHub reported as conflicting (see taskPhase).
+      const conflict = ph.phase === 'resolving' ? (ph.resolverRunning ? 'resolving' : 'conflicts') : '';
       // A human task whose dependencies are met is the person's turn: its own stage, and a line in the attention list.
-      const yours = st === 'todo' && !unmet && isHuman(t);
+      const yours = ph.phase === 'human_step';
       if (yours) {
         const id = (/^[A-Za-z]+-\d+/.exec(t.name) || [t.name])[0];
         const failing = t.fm.check && t.name in checkResults ? checkResults[t.name] : undefined;
@@ -266,6 +253,7 @@ export function buildView(now = Date.now()) {
         name: clean(t.name),
         project: t.project ? clean(t.project.id) : '',
         status: st,
+        phase: ph.phase,
         stage: yours ? 'you' : st,
         assignee: isHuman(t) ? 'human' : 'agent',
         rank: yours ? 0 : st === 'todo' && unmet ? 5 : (RANK[st] ?? 9),
@@ -428,6 +416,8 @@ type Detail =
       updated: number;
       /** tasks only: the DONE button shows (an open human task whose dependencies are done) */
       canDone?: boolean;
+      /** tasks only: what the task is waiting for (taskPhase) */
+      phase?: string;
       /** tasks only: the output line of a failing `check:`, '' when it passes or has none */
       checkFailing?: string;
     }
@@ -482,6 +472,7 @@ export function taskDetail(query: unknown): Detail {
   const t = hits[0] as Task;
   const d = detail('task', t.name, t.title, t.project ? t.project.id : '', t.file);
   if ('error' in d) return d;
+  d.phase = phaseLabel(phaseOf(t, { tasks, cfg: loadConfig() }));
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : '';
   return d;

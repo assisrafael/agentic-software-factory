@@ -201,6 +201,7 @@ export function realDeps(opts: {
   logFile: string;
   restartFile: string;
   log: (s: string) => void;
+  aroundBuild?: <T>(f: () => T) => T; // keeps the dispatcher heartbeat fresh during the build
 }): Deps {
   const repoRoot = path.resolve(opts.pluginRoot, '..', '..');
   return {
@@ -211,7 +212,10 @@ export function realDeps(opts: {
       fs.existsSync(path.join(opts.pluginRoot, 'build.mjs')) &&
       fs.existsSync(path.join(repoRoot, 'node_modules', '.bin', 'esbuild')),
     build: () => {
-      execFileSync('pnpm', ['build'], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'], timeout: 5 * 60e3 });
+      const go = () =>
+        execFileSync('pnpm', ['build'], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'], timeout: 5 * 60e3 });
+      if (opts.aroundBuild) opts.aroundBuild(go);
+      else go();
     },
     liveAgents: opts.liveAgents,
     log: opts.log,

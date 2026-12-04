@@ -426,7 +426,7 @@ export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget): Set<
     if (!act.dry && !cfg.dispatcher.paused) v = pushUnseenTip(t, repo, branch, tip, v);
     const approved = t.fm.review_verdict === 'approved' && t.fm.reviewed_sha === tip;
     guardPr(t, cfg, repo, tip, v, act);
-    if (approved) recordPrState(t.name, String(v.mergeable ?? ''), t.fm.reviewed_sha);
+    if (approved && !act.dry) recordPrState(t.name, String(v.mergeable ?? ''), t.fm.reviewed_sha);
     const mark = (state: string): void => {
       if (t.fm.ci_state !== state && !act.dry) setFields(t.file, { ci_state: state });
     };

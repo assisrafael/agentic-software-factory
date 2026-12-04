@@ -1476,10 +1476,15 @@ function graphToDot(g) {
   return lines.join("\n") + "\n";
 }
 
+// packages/core/src/heartbeat.ts
+var HEARTBEAT_FRESH_S = 90;
+var HEARTBEAT_INTERVAL_S = 10;
+
 // packages/sf/src/lib.ts
 import fs10 from "node:fs";
 import path9 from "node:path";
-import { execFileSync as execFileSync2 } from "node:child_process";
+import { execFileSync as execFileSync2, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 // packages/sf/src/journal.ts
@@ -1755,11 +1760,36 @@ var listTasks2 = () => listTasks(ctx);
 var findTask2 = (ref) => findTask(ctx, String(ref));
 var SNAPSHOTS = path9.join(STATE, "snapshots");
 var snapshotOf = (file) => path9.join(SNAPSHOTS, path9.basename(file));
+var hashOf = (text) => createHash("sha256").update(text).digest("hex");
+var writeSnapshot = (file, text) => {
+  const snap = snapshotOf(file);
+  fs10.rmSync(snap, { force: true });
+  fs10.writeFileSync(snap, text, { mode: 420 });
+  return hashOf(text);
+};
+var snapshotSay = (line) => console.error(line);
+var setSnapshotSay = (say) => {
+  snapshotSay = say;
+};
 var refreshSnapshot = (file) => {
   if (!fs10.existsSync(snapshotOf(file))) return;
+  const name = path9.basename(file, ".md");
+  let text;
   try {
-    fs10.copyFileSync(file, snapshotOf(file));
+    text = fs10.readFileSync(file, "utf8");
   } catch {
+    return;
+  }
+  try {
+    const h = hashOf(text);
+    for (const kind of Object.keys(AGENT_ROLES)) {
+      const r = readRecord(kind, name);
+      if (r) fs10.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
+    }
+    writeSnapshot(file, text);
+  } catch (e) {
+    event("task_edit_reverted", name, { fields: [], role: null, error: `snapshot refresh failed: ${errMessage(e)}` });
+    snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);
   }
 };
 function setFields2(file, fields) {
@@ -1798,8 +1828,43 @@ function commandTimeoutMs(long = false) {
   if (!(s > 0)) s = 120;
   return Math.round(s * 1e3 * (long ? LONG_FACTOR : 1));
 }
+var beatEnabled = false;
+var lastBeat = 0;
+function writeBeat() {
+  lastBeat = Date.now();
+  try {
+    fs10.mkdirSync(STATE, { recursive: true });
+    fs10.writeFileSync(BEAT, String(Math.floor(lastBeat / 1e3)));
+  } catch {
+  }
+}
+function enableHeartbeat() {
+  beatEnabled = true;
+}
+var beatIfDue = () => {
+  if (beatEnabled && Date.now() - lastBeat >= HEARTBEAT_INTERVAL_S * 1e3) writeBeat();
+};
+var HELPER = `const fs=require('node:fs');const [f,ms,pp]=process.argv.slice(1);const t=()=>{try{process.kill(+pp,0)}catch{process.exit(0)};try{fs.writeFileSync(f,String(Math.floor(Date.now()/1000)))}catch{}};setInterval(t,+ms);`;
+function withHeartbeat(fn) {
+  if (!beatEnabled) return fn();
+  beatIfDue();
+  let helper;
+  try {
+    helper = spawn(process.execPath, ["-e", HELPER, BEAT, String(HEARTBEAT_INTERVAL_S * 1e3), String(process.pid)], {
+      stdio: "ignore"
+    });
+    helper.unref();
+  } catch {
+  }
+  try {
+    return fn();
+  } finally {
+    helper?.kill("SIGKILL");
+    writeBeat();
+  }
+}
 function run(cmd, args, opts2 = {}) {
-  return execFileSync2(cmd, args, {
+  const exec = () => execFileSync2(cmd, args, {
     cwd: opts2.cwd,
     encoding: "utf8",
     stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
@@ -1809,6 +1874,11 @@ function run(cmd, args, opts2 = {}) {
     killSignal: "SIGKILL",
     ...opts2.maxBuffer ? { maxBuffer: opts2.maxBuffer } : {}
   });
+  if (commandTimeoutMs(opts2.long) < 3e4) {
+    beatIfDue();
+    return exec();
+  }
+  return withHeartbeat(exec);
 }
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
@@ -1910,7 +1980,8 @@ function baseBranch(repo, cfg) {
 function finish(t, cfg, why, via) {
   let stats = {};
   try {
-    const { repo: repo2, branch, base_sha: from } = t.fm;
+    const { branch, base_sha: from } = t.fm;
+    const repo2 = repoOf(t);
     if (repo2 && branch && from) {
       const num4 = git(repo2, "diff", "--numstat", from, branch).split("\n").filter(Boolean).map((l) => l.split("	"));
       stats = {
@@ -2069,10 +2140,14 @@ function consolidateTaskJournal(name, say) {
 }
 function snapshotTask(name) {
   const t = listTasks2().find((x) => x.name === name);
-  if (!t) return;
+  if (!t) return null;
   fs10.mkdirSync(SNAPSHOTS, { recursive: true });
-  fs10.copyFileSync(t.file, snapshotOf(t.file));
+  return writeSnapshot(t.file, fs10.readFileSync(t.file, "utf8"));
 }
+var taskAgentAlive = (name) => AGENT_KINDS.some((k3) => {
+  const r = readRecord(k3, name);
+  return !!r && isAlive(r);
+});
 var taskFile = (name) => listTasks2().find((x) => x.name === name)?.file;
 function lockTask(name) {
   const f = taskFile(name);
@@ -2108,7 +2183,14 @@ function restoreAgentEdits(say) {
     }
     const snap = fs10.readFileSync(path9.join(SNAPSHOTS, f), "utf8");
     const now = fs10.readFileSync(t.file, "utf8");
-    if (snap === now) continue;
+    const rec = Object.keys(AGENT_ROLES).map((k3) => readRecord(k3, name)).find((r) => r);
+    const expected = typeof rec?.snapHash === "string" ? rec.snapHash : hashOf(snap);
+    if (hashOf(now) === expected) continue;
+    if (hashOf(snap) !== expected) {
+      say(`${name}: the task snapshot is stale; not reverting, taking the file as it is`);
+      refreshSnapshot(t.file);
+      continue;
+    }
     const legacy = Object.keys(AGENT_ROLES).some((k3) => {
       const r = readRecord(k3, name);
       return r && typeof r.run !== "string";
@@ -2262,7 +2344,7 @@ function commitTree(args, message, env) {
 // packages/sf/src/agents/run.ts
 import fs13 from "node:fs";
 import path12 from "node:path";
-import { spawn } from "node:child_process";
+import { spawn as spawn2 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 // packages/sf/src/agents/guard.ts
@@ -2392,7 +2474,20 @@ function spawnClaude({
     FACTORY_CONTROL: CONTROL,
     PATH: `${roleBin()}${path12.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
-  const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });
+  let snapHash = null;
+  if (role) {
+    try {
+      consolidateTaskJournal(name, () => {
+      });
+      snapHash = snapshotTask(name);
+      lockTask(name);
+    } catch (e) {
+      fs13.closeSync(err);
+      fs13.closeSync(out);
+      throw e;
+    }
+  }
+  const child = spawn2(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });
   child.on("error", (e) => {
     removeRecord(kind, name);
     onError(e);
@@ -2402,25 +2497,28 @@ function spawnClaude({
   });
   child.stdin?.end(prompt);
   child.unref();
-  if (role) {
-    consolidateTaskJournal(name, () => {
-    });
-    snapshotTask(name);
-    lockTask(name);
+  try {
+    fs13.writeFileSync(
+      recordFile(kind, name),
+      JSON.stringify({
+        pid: child.pid,
+        started: Date.now(),
+        pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
+        log: logPath,
+        out: outPath,
+        cwd,
+        ...role ? { run: run2, snapHash } : {},
+        ...meta
+      })
+    );
+  } catch (e) {
+    try {
+      if (child.pid) process.kill(-child.pid, "SIGKILL");
+    } catch {
+    }
+    removeRecord(kind, name);
+    throw e;
   }
-  fs13.writeFileSync(
-    recordFile(kind, name),
-    JSON.stringify({
-      pid: child.pid,
-      started: Date.now(),
-      pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
-      log: logPath,
-      out: outPath,
-      cwd,
-      ...role ? { run: run2 } : {},
-      ...meta
-    })
-  );
   return logPath;
 }
 function readUsage(outPath) {
@@ -2521,7 +2619,6 @@ function limitHold() {
   try {
     const h = JSON.parse(fs13.readFileSync(LIMIT_FILE, "utf8"));
     if (Date.now() < h.until) return h;
-    fs13.rmSync(LIMIT_FILE, { force: true });
   } catch {
   }
   return null;
@@ -2544,7 +2641,10 @@ var writeBreaker = (b) => {
 };
 function breakerFailure(cfg, message) {
   if (!cfg.recovery.enabled) return;
-  const b = readBreaker();
+  let b = readBreaker();
+  if (b.until && Date.now() >= b.until) {
+    b = { failures: Math.max(0, cfg.recovery.breaker_failures - 1), message: b.message };
+  }
   b.failures = (b.failures || 0) + 1;
   b.message = String(message).slice(0, 160);
   if (b.failures >= cfg.recovery.breaker_failures) b.until = Date.now() + cfg.recovery.breaker_minutes * 6e4;
@@ -2554,12 +2654,9 @@ function breakerSuccess() {
   const b = readBreaker();
   if (b.failures || b.until) writeBreaker({ failures: 0 });
 }
-function breakerHold(cfg) {
+function breakerHold(_cfg) {
   const b = readBreaker();
-  if (!b.until) return null;
-  if (Date.now() < b.until) return b;
-  writeBreaker({ failures: Math.max(0, cfg.recovery.breaker_failures - 1), message: b.message });
-  return null;
+  return b.until && Date.now() < b.until ? b : null;
 }
 function activeHold(cfg) {
   const l = limitHold();
@@ -2689,10 +2786,9 @@ function startBuilder(task, cfg) {
   });
 }
 function checkProvenance(t, cfg) {
-  const { repo, branch, base_sha: base } = t.fm;
-  if (!repo || !branch || !base) return;
+  const { branch, base_sha: base } = t.fm;
   const dir = repoOf(t);
-  if (!dir) return;
+  if (!dir || !branch || !base) return;
   try {
     const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
     if (r.rewritten.length)
@@ -2886,7 +2982,8 @@ function reviewPrompt(task, cfg, tip) {
   ].join("\n");
 }
 function startReviewer(task, cfg) {
-  const { repo, branch } = task.fm;
+  const { branch } = task.fm;
+  const repo = repoOf(task);
   const worktree = worktreeOf(task, cfg);
   if (!fs15.existsSync(worktree)) throw new Error("worktree missing: <worktree>");
   const tip = git(repo, "rev-parse", branch);
@@ -3037,8 +3134,9 @@ function startReviews(cfg, say, act, dry, budget) {
     const repo = repoOf(t);
     const branch = String(t.fm.branch);
     if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
-    if (readRecord(KIND, t.name) || readRecord("resolvers", t.name)) continue;
-    if (t.fm.pr && (t.fm.ci_state === "pending" || t.fm.ci_state === "red")) continue;
+    if (readRecord(KIND, t.name) || taskAgentAlive(t.name)) continue;
+    if (readRecord("resolvers", t.name)) continue;
+    if (t.fm.pr && t.fm.ci_state !== "green") continue;
     const tip = git(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha === tip) {
       if (t.fm.review_verdict === "sent_back") {
@@ -3121,7 +3219,9 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
   ].join("\n");
 }
 function startResolver(task, cfg, files) {
-  const { repo, branch } = task.fm;
+  if (taskAgentAlive(task.name)) throw new Error("another agent of this task is still running");
+  const { branch } = task.fm;
+  const repo = repoOf(task);
   const worktree = worktreeOf(task, cfg);
   const base = baseBranch(repo, cfg);
   const tip = git(repo, "rev-parse", branch);
@@ -3173,7 +3273,8 @@ function collectResolvers(cfg, say, act) {
         const until = holdForLimit(limit);
         appendLog2(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
-    const { repo, branch } = t.fm;
+    const branch = t.fm.branch;
+    const repo = repoOf(t);
     const worktree = repo ? worktreeOf(t, cfg) : void 0;
     const inProgress = worktree && fs16.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
     const newTip = repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
@@ -3478,6 +3579,7 @@ var plannerAddDirs = (p, exists) => [
 ];
 var badTaskFiles = (p, fresh, statusOf) => fresh.filter((f) => !TASK_RE(p.id).test(f) || statusOf(f) !== "todo");
 function startPlanner(p, cfg) {
+  if (taskAgentAlive(p.name)) throw new Error("another agent of this project is still running");
   fs19.mkdirSync(tasksDir2(p), { recursive: true });
   const before = taskFiles(p);
   history(p, "planner started");
@@ -4496,7 +4598,7 @@ function prSignals(cfg, say, act, budget) {
     if (!act.dry && !cfg.dispatcher.paused) v = pushUnseenTip(t, repo, branch, tip, v);
     const approved = t.fm.review_verdict === "approved" && t.fm.reviewed_sha === tip;
     guardPr(t, cfg, repo, tip, v, act);
-    if (approved) recordPrState(t.name, String(v.mergeable ?? ""), t.fm.reviewed_sha);
+    if (approved && !act.dry) recordPrState(t.name, String(v.mergeable ?? ""), t.fm.reviewed_sha);
     const mark = (state) => {
       if (t.fm.ci_state !== state && !act.dry) setFields2(t.file, { ci_state: state });
     };
@@ -4687,7 +4789,6 @@ function mergeApproved(cfg, say, act, budget) {
 // packages/sf/src/metrics.ts
 import fs24 from "node:fs";
 import path18 from "node:path";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/sf/src/prune.ts
 import fs23 from "node:fs";
@@ -5013,24 +5114,6 @@ function writeMetricsFile(defaultMax = null) {
   } catch {
   }
 }
-function timeline(name, events) {
-  const rows = events.filter((e) => e.task === name);
-  if (!rows.length) return `no events for ${name}
-`;
-  const t0 = rows[0]?.t ?? 0;
-  return rows.map((e) => {
-    const { t, at, type, task, usage, ...rest } = e;
-    const u = usage ? ` ${(usage.models || []).join(",")} turns=${usage.turns} in=${kfmt(usage.in + usage.cache_read + usage.cache_create)} out=${kfmt(usage.out)}` : "";
-    return `+${dur(t - t0).padEnd(7)} ${type.padEnd(18)} ${JSON.stringify(rest)}${u}`;
-  }).join("\n") + "\n";
-}
-if (process.argv[1] === fileURLToPath2(import.meta.url)) {
-  const arg = process.argv[2];
-  const data = compute();
-  if (arg === "--json") console.log(JSON.stringify({ summary: data.summary, tasks: data.rows }, null, 2));
-  else if (arg) process.stdout.write(timeline(arg, data.events));
-  else process.stdout.write(render(data, budgetRows(loadConfig2().budget.default_max_tokens)));
-}
 
 // packages/sf/src/graph.ts
 import fs26 from "node:fs";
@@ -5320,12 +5403,13 @@ function cancelTask(ref) {
   const notes = [];
   const stopped = stopAgents(t, "cancelled");
   if (stopped.length) notes.push(`stopped ${stopped.join(", ")}`);
-  const { repo, branch, pr } = t.fm;
+  const { branch, pr } = t.fm;
+  const repo = repoOf(t);
   const worktree = repo ? worktreeOf(t) : void 0;
   if (pr) {
     try {
       run("gh", ["pr", "close", String(pr), "--delete-branch", "--comment", "Task cancelled in the factory."], {
-        cwd: repo || void 0
+        cwd: repo
       });
       notes.push("closed the PR");
     } catch (e) {
@@ -5495,6 +5579,7 @@ function pass(cfg, dry) {
   };
   act.dry = dry;
   let tasks = listTasks2();
+  setSnapshotSay(say);
   act(() => restoreAgentEdits(say));
   act(() => unlockIdleTasks());
   act(() => consolidateJournals(say));
@@ -6250,7 +6335,7 @@ function engineRange(pluginRoot) {
 import fs35 from "node:fs";
 import path25 from "node:path";
 import crypto from "node:crypto";
-import { execFileSync as execFileSync3, spawn as spawn2 } from "node:child_process";
+import { execFileSync as execFileSync3, spawn as spawn3 } from "node:child_process";
 function createUpdater(deps) {
   const start = deps.read();
   let restarted = false;
@@ -6385,7 +6470,9 @@ function realDeps2(opts2) {
     srcStamp: () => sourcesStamp(opts2.pluginRoot),
     canBuild: () => fs35.existsSync(path25.join(opts2.pluginRoot, "build.mjs")) && fs35.existsSync(path25.join(repoRoot, "node_modules", ".bin", "esbuild")),
     build: () => {
-      execFileSync3("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });
+      const go = () => execFileSync3("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });
+      if (opts2.aroundBuild) opts2.aroundBuild(go);
+      else go();
     },
     liveAgents: opts2.liveAgents,
     log: opts2.log,
@@ -6394,7 +6481,7 @@ function realDeps2(opts2) {
     restart: () => {
       opts2.releaseLock();
       const out = fs35.openSync(opts2.logFile, "a");
-      const child = spawn2(process.execPath, [process.argv[1], "run"], {
+      const child = spawn3(process.execPath, [process.argv[1], "run"], {
         detached: true,
         stdio: ["ignore", out, out],
         cwd: process.cwd(),
@@ -6411,7 +6498,6 @@ var exitWhenIdle = (cfg, open) => cfg.dispatcher.exit_when_idle === true && !ope
 
 // packages/sf/src/dispatch.ts
 var STOP = path26.join(STATE, "stop");
-var BEAT_FRESH_S = 90;
 var RESTART_FILE = path26.join(STATE, "restart.json");
 var errCode = (e) => e?.code;
 var errMessage6 = (e) => e instanceof Error ? e.message : String(e);
@@ -6428,7 +6514,7 @@ function lockHolder() {
     hb = Number(fs36.readFileSync(BEAT, "utf8"));
   } catch {
   }
-  return !Number.isNaN(hb) && Date.now() / 1e3 - hb < BEAT_FRESH_S ? l : null;
+  return !Number.isNaN(hb) && Date.now() / 1e3 - hb < HEARTBEAT_FRESH_S ? l : null;
 }
 function acquireLock() {
   fs36.mkdirSync(STATE, { recursive: true });
@@ -6462,12 +6548,7 @@ function acquireLock() {
   process.on("exit", release);
   for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => process.exit(0));
 }
-var beat = () => {
-  try {
-    fs36.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
-  } catch {
-  }
-};
+var beat = writeBeat;
 var log = (s) => console.log(`[${ts()}] ${s}`);
 var cfgStamp = () => {
   try {
@@ -6724,6 +6805,7 @@ async function main() {
     process.exit(2);
   }
   acquireLock();
+  enableHeartbeat();
   migrateState();
   log(`dispatcher started (pid ${process.pid}, ${cmd})`);
   let updater = null;
@@ -6736,6 +6818,7 @@ async function main() {
           releaseLock: () => fs36.rmSync(LOCK, { force: true }),
           logFile: path26.join(STATE, "dispatcher.log"),
           restartFile: RESTART_FILE,
+          aroundBuild: withHeartbeat,
           log
         })
       );

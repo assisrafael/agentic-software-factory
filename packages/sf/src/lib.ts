@@ -3,7 +3,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   loadConfig as coreLoadConfig,
@@ -14,6 +15,7 @@ import {
   appendLog as coreAppendLog,
   appendLogOnce as coreAppendLogOnce,
   configureTaskWriter,
+  HEARTBEAT_INTERVAL_S,
   updateTask as coreUpdateTask,
   createTaskFile as coreCreateTaskFile,
   ts,
@@ -156,12 +158,41 @@ export const findTask = (ref: string | number): Task | null => coreFindTask(ctx,
 // makes refreshes the copy, so the copy is "what the factory last wrote" and a difference is an agent's own edit.
 export const SNAPSHOTS = path.join(STATE, 'snapshots');
 const snapshotOf = (file: string): string => path.join(SNAPSHOTS, path.basename(file));
+const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex');
+// Writes the snapshot as a fresh 644 file: a copy would carry the task file's 444 mode and the next copy over it
+// fails with EACCES on some mounts. Returns the hash of what was written.
+const writeSnapshot = (file: string, text: string): string => {
+  const snap = snapshotOf(file);
+  fs.rmSync(snap, { force: true });
+  fs.writeFileSync(snap, text, { mode: 0o644 });
+  return hashOf(text);
+};
+// A failed refresh is loud: the snapshot is stale, so the backstop must not trust it.
+let snapshotSay: Say = (line) => console.error(line);
+export const setSnapshotSay = (say: Say): void => {
+  snapshotSay = say;
+};
 const refreshSnapshot = (file: string): void => {
   if (!fs.existsSync(snapshotOf(file))) return;
+  const name = path.basename(file, '.md');
+  let text: string;
   try {
-    fs.copyFileSync(file, snapshotOf(file));
+    text = fs.readFileSync(file, 'utf8');
   } catch {
-    /* the task file is gone */
+    return; /* the task file is gone */
+  }
+  try {
+    // the last factory write, kept in the agent records first (independent of the snapshot write): the backstop
+    // compares against it, so a snapshot that fails to refresh is seen as stale instead of reverting the write
+    const h = hashOf(text);
+    for (const kind of Object.keys(AGENT_ROLES)) {
+      const r = readRecord(kind, name);
+      if (r) fs.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
+    }
+    writeSnapshot(file, text);
+  } catch (e) {
+    event('task_edit_reverted', name, { fields: [], role: null, error: `snapshot refresh failed: ${errMessage(e)}` });
+    snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);
   }
 };
 
@@ -234,8 +265,51 @@ export function commandTimeoutMs(long = false): number {
 }
 
 // The one way the engine runs `git` and `gh`: always with a timeout (a timeout throws like any failed call).
+// Dispatcher heartbeat. The pass is synchronous (execFileSync), so no timer can fire inside it: `run()` beats before and
+// after each call (at most every HEARTBEAT_INTERVAL_S) and, for a call that may outlast the freshness window, a tiny
+// helper process keeps writing the file until the call returns. Only the dispatcher enables it.
+let beatEnabled = false;
+let lastBeat = 0;
+export function writeBeat(): void {
+  lastBeat = Date.now();
+  try {
+    fs.mkdirSync(STATE, { recursive: true });
+    fs.writeFileSync(BEAT, String(Math.floor(lastBeat / 1000)));
+  } catch {
+    /* ignore */
+  }
+}
+export function enableHeartbeat(): void {
+  beatEnabled = true;
+}
+const beatIfDue = (): void => {
+  if (beatEnabled && Date.now() - lastBeat >= HEARTBEAT_INTERVAL_S * 1000) writeBeat();
+};
+const HELPER = `const fs=require('node:fs');const [f,ms,pp]=process.argv.slice(1);const t=()=>{try{process.kill(+pp,0)}catch{process.exit(0)};try{fs.writeFileSync(f,String(Math.floor(Date.now()/1000)))}catch{}};setInterval(t,+ms);`;
+// Run a blocking function while a helper process keeps the heartbeat fresh.
+export function withHeartbeat<T>(fn: () => T): T {
+  if (!beatEnabled) return fn();
+  beatIfDue();
+  let helper: ReturnType<typeof spawn> | undefined;
+  try {
+    helper = spawn(process.execPath, ['-e', HELPER, BEAT, String(HEARTBEAT_INTERVAL_S * 1000), String(process.pid)], {
+      stdio: 'ignore',
+    });
+    helper.unref();
+  } catch {
+    /* beating from before and after the call still applies */
+  }
+  try {
+    return fn();
+  } finally {
+    helper?.kill('SIGKILL');
+    writeBeat();
+  }
+}
+
 export function run(
   cmd: 'git' | 'gh',
+
   args: string[],
   opts: {
     cwd?: string;
@@ -246,16 +320,23 @@ export function run(
     env?: NodeJS.ProcessEnv;
   } = {},
 ): string {
-  return execFileSync(cmd, args, {
-    cwd: opts.cwd,
-    encoding: 'utf8',
-    stdio: [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', opts.stderr ?? 'pipe'],
-    ...(opts.input === undefined ? {} : { input: opts.input }),
-    ...(opts.env ? { env: opts.env } : {}),
-    timeout: commandTimeoutMs(opts.long),
-    killSignal: 'SIGKILL',
-    ...(opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),
-  });
+  const exec = () =>
+    execFileSync(cmd, args, {
+      cwd: opts.cwd,
+      encoding: 'utf8',
+      stdio: [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', opts.stderr ?? 'pipe'],
+      ...(opts.input === undefined ? {} : { input: opts.input }),
+      ...(opts.env ? { env: opts.env } : {}),
+      timeout: commandTimeoutMs(opts.long),
+      killSignal: 'SIGKILL',
+      ...(opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),
+    });
+  // a call that can outlast a third of the freshness window gets the helper; shorter ones just beat around it
+  if (commandTimeoutMs(opts.long) < 30e3) {
+    beatIfDue();
+    return exec();
+  }
+  return withHeartbeat(exec);
 }
 
 export function git(repo: string, ...args: string[]): string {
@@ -405,7 +486,8 @@ export type DoneVia = (typeof DONE_VIA)[number];
 export function finish(t: Task, cfg: Config, why: string, via: DoneVia): void {
   let stats: Record<string, number> = {};
   try {
-    const { repo, branch, base_sha: from } = t.fm as Record<string, string | undefined>;
+    const { branch, base_sha: from } = t.fm as Record<string, string | undefined>;
+    const repo = repoOf(t);
     if (repo && branch && from) {
       const num = git(repo, 'diff', '--numstat', from, branch)
         .split('\n')
@@ -609,12 +691,20 @@ export function consolidateTaskJournal(name: string, say: Say): void {
 
 // Starts shadowing a task's file for the backstop below (the agent was just started, so the file is as the
 // factory wrote it).
-export function snapshotTask(name: string): void {
+// Throws when the snapshot cannot be written; returns the hash of the file as the factory wrote it.
+export function snapshotTask(name: string): string | null {
   const t = listTasks().find((x) => x.name === name);
-  if (!t) return;
+  if (!t) return null;
   fs.mkdirSync(SNAPSHOTS, { recursive: true });
-  fs.copyFileSync(t.file, snapshotOf(t.file));
+  return writeSnapshot(t.file, fs.readFileSync(t.file, 'utf8'));
 }
+
+// True while any agent (of any kind) of this task or project runs.
+export const taskAgentAlive = (name: string): boolean =>
+  AGENT_KINDS.some((k) => {
+    const r = readRecord(k, name);
+    return !!r && isAlive(r);
+  });
 
 // The task file is read-only (mode 444) while an agent runs on it. The factory writes by rename into the folder,
 // which a read-only file does not block, and the write module keeps the file's mode. Root ignores the mode bits.
@@ -661,7 +751,17 @@ export function restoreAgentEdits(say: Say): void {
     }
     const snap = fs.readFileSync(path.join(SNAPSHOTS, f), 'utf8');
     const now = fs.readFileSync(t.file, 'utf8');
-    if (snap === now) continue;
+    const rec = Object.keys(AGENT_ROLES)
+      .map((k) => readRecord(k, name))
+      .find((r) => r);
+    const expected = typeof rec?.snapHash === 'string' ? rec.snapHash : hashOf(snap);
+    if (hashOf(now) === expected) continue;
+    if (hashOf(snap) !== expected) {
+      // the copy is stale (a failed refresh): reverting to it would undo the factory's own writes
+      say(`${name}: the task snapshot is stale; not reverting, taking the file as it is`);
+      refreshSnapshot(t.file);
+      continue;
+    }
     const legacy = Object.keys(AGENT_ROLES).some((k) => {
       const r = readRecord(k, name);
       return r && typeof r.run !== 'string';

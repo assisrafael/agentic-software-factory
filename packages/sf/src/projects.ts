@@ -28,6 +28,7 @@ import {
   WORKSPACE,
   CONTROL,
   worktreeOf,
+  repoOf,
   run,
 } from './lib.ts';
 import type { Project, Task } from './lib.ts';
@@ -104,12 +105,13 @@ export function cancelTask(ref: string | undefined): string {
   const notes: string[] = [];
   const stopped = stopAgents(t, 'cancelled');
   if (stopped.length) notes.push(`stopped ${stopped.join(', ')}`);
-  const { repo, branch, pr } = t.fm as Record<string, string | undefined>;
+  const { branch, pr } = t.fm as Record<string, string | undefined>;
+  const repo = repoOf(t);
   const worktree = repo ? worktreeOf(t) : undefined;
   if (pr) {
     try {
       run('gh', ['pr', 'close', String(pr), '--delete-branch', '--comment', 'Task cancelled in the factory.'], {
-        cwd: repo || undefined,
+        cwd: repo,
       });
       notes.push('closed the PR');
     } catch (e) {

@@ -182,10 +182,9 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
 // Safety net: commits of a finished builder or resolver whose trailers are split across blocks, or that lack
 // `Factory-Task`, are rewritten while still unpushed; a pushed one blocks the task with one Log line.
 export function checkProvenance(t: Task, cfg: Config): void {
-  const { repo, branch, base_sha: base } = t.fm as Record<string, string | undefined>;
-  if (!repo || !branch || !base) return;
+  const { branch, base_sha: base } = t.fm as Record<string, string | undefined>;
   const dir = repoOf(t);
-  if (!dir) return;
+  if (!dir || !branch || !base) return;
   try {
     const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
     if (r.rewritten.length)

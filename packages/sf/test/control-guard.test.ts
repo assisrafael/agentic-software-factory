@@ -232,3 +232,128 @@ test('a planner can only add tasks to its own project, never edit one', () => {
     assert.equal(runPlannerCli(argv, { env, stdin: () => '' }).code, 2, argv.join(' '));
   assert.equal(runPlannerCli(['log', 'planning'], { env, stdin: () => '' }).code, 0);
 });
+
+test('a 444 snapshot can be refreshed and is not stale', () => {
+  const { name, file } = mkTask();
+  record('builders', name, { pid: process.pid, started: Date.now(), run: 'r1' });
+  lib.snapshotTask(name);
+  fs.chmodSync(path.join(lib.SNAPSHOTS, `${name}.md`), 0o444);
+  lib.setFields(file, { updated: 'y' });
+  lib.setFields(file, { updated: 'z' });
+  assert.equal(fs.readFileSync(path.join(lib.SNAPSHOTS, `${name}.md`), 'utf8'), fs.readFileSync(file, 'utf8'));
+  const lines: string[] = [];
+  lib.restoreAgentEdits((l) => lines.push(l));
+  assert.deepEqual(lines, []);
+  assert.match(fs.readFileSync(file, 'utf8'), /updated: z/);
+  // independent of the uid (root ignores mode bits): the refreshed snapshot is a fresh 644 file
+  assert.equal(fs.statSync(path.join(lib.SNAPSHOTS, `${name}.md`)).mode & 0o777, 0o644);
+});
+
+test('a failed snapshot refresh does not make restoreAgentEdits revert the factory write', (t) => {
+  const { name, file } = mkTask();
+  const hash = lib.snapshotTask(name);
+  record('builders', name, { pid: process.pid, started: Date.now(), run: 'r1', snapHash: hash });
+  const snap = path.join(lib.SNAPSHOTS, `${name}.md`);
+  lib.setSnapshotSay(() => {});
+  const real = fs.writeFileSync;
+  const realRm = fs.rmSync;
+  // the snapshot write fails whatever the uid (root ignores mode bits)
+  const stub = t.mock.method(fs, 'writeFileSync', ((f: any, ...a: any[]) => {
+    if (f === snap) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return (real as any)(f, ...a);
+  }) as any);
+  // the old snapshot stays in place (the removal fails too), as on a mount that denies the write
+  const rm = t.mock.method(fs, 'rmSync', ((f: any, ...a: any[]) => {
+    if (f === snap) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return (realRm as any)(f, ...a);
+  }) as any);
+  lib.setFields(file, { updated: 'FACTORY-WRITE' });
+  rm.mock.restore();
+  stub.mock.restore();
+  const lines: string[] = [];
+  lib.restoreAgentEdits((l) => lines.push(l));
+  assert.deepEqual(lines, []);
+  assert.match(fs.readFileSync(file, 'utf8'), /updated: FACTORY-WRITE/);
+});
+
+test('a snapshot failure inside spawnClaude leaves no child and no record', () => {
+  const { name } = mkTask();
+  fs.mkdirSync(lib.SNAPSHOTS, { recursive: true });
+  fs.mkdirSync(path.join(lib.SNAPSHOTS, `${name}.md`)); // a directory where the snapshot goes
+  const marker = path.join(control, `${name}.ran`);
+  const cmd = path.join(control, 'fake-claude.sh');
+  fs.writeFileSync(cmd, `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
+  const cfg = { ...DEFAULTS, workers: { ...DEFAULTS.workers, claude_command: cmd } };
+  assert.throws(() =>
+    spawnClaude({
+      kind: 'builders',
+      name,
+      cwd: control,
+      prompt: 'x',
+      cfg,
+      addDirs: [],
+      logName: `${name}.log`,
+      onError: () => {},
+    } as any),
+  );
+  assert.equal(lib.readRecord('builders', name), null);
+  assert.equal(fs.existsSync(marker), false);
+});
+
+test('taskAgentAlive sees a live builder record', () => {
+  const { name } = mkTask();
+  assert.equal(lib.taskAgentAlive(name), false);
+  record('builders', name, { pid: process.pid, started: Date.now(), run: 'r1' });
+  assert.equal(lib.taskAgentAlive(name), true);
+});
+
+test('a reviewer is not started while a builder record is live', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { startReviews } = await import('../src/agents/reviewer.ts');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-cg-repo-'));
+  const g = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { stdio: 'pipe' });
+  g('init', '-q', '-b', 'main');
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
+  g('branch', 'task/x');
+  const { name, file } = mkTask();
+  lib.setFields(file, { status: 'review', repo, branch: 'task/x', depends_on: '[]' });
+  record('builders', name, { pid: process.pid, started: Date.now(), run: 'r1' });
+  fs.rmSync(path.join(lib.STATE, 'reviewers'), { recursive: true, force: true });
+  const lines: string[] = [];
+  const cfg = { ...DEFAULTS, reviewer: { ...DEFAULTS.reviewer, enabled: true, max_parallel_reviewers: 2 } };
+  startReviews(cfg as any, (l) => lines.push(l), ((fn: () => void) => fn()) as any, false, { left: 5 });
+  assert.equal(lib.readRecord('reviewers', name), null);
+  assert.ok(!lines.some((l) => l.includes('starting reviewer')));
+});
+
+test('a task with a PR gets a reviewer only when ci_state is green', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { startReviews } = await import('../src/agents/reviewer.ts');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-cg-ci-'));
+  const g = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { stdio: 'pipe' });
+  g('init', '-q', '-b', 'main');
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
+  g('branch', 'task/x');
+  const cfg = { ...DEFAULTS, reviewer: { ...DEFAULTS.reviewer, enabled: true, max_parallel_reviewers: 2 } };
+  for (const [ci, pr, starts] of [
+    [undefined, 'https://x/pull/1', false],
+    ['pending', 'https://x/pull/1', false],
+    ['red', 'https://x/pull/1', false],
+    ['green', 'https://x/pull/1', true],
+    [undefined, undefined, true],
+  ] as const) {
+    const { name, file } = mkTask();
+    lib.setFields(file, { status: 'review', repo, branch: 'task/x', depends_on: '[]' });
+    if (pr) lib.setFields(file, { pr });
+    if (ci) lib.setFields(file, { ci_state: ci });
+    fs.rmSync(path.join(lib.STATE, 'reviewers'), { recursive: true, force: true });
+    const lines: string[] = [];
+    startReviews(cfg as any, (l) => lines.push(l), ((fn: () => void) => fn()) as any, false, { left: 5 });
+    assert.equal(
+      lines.some((l) => l.startsWith(`${name}: starting reviewer`)),
+      starts,
+      `ci=${ci} pr=${pr}: ${lines.join('|')}`,
+    );
+    fs.rmSync(path.join(lib.STATE, 'reviewers'), { recursive: true, force: true });
+  }
+});

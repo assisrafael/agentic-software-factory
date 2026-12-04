@@ -1,8 +1,9 @@
 ---
-status: todo
+status: done
 assignee: human
 check: gh api repos/assisrafael/agentic-software-factory --jq .security_and_analysis.secret_scanning.status | grep -qx enabled
 depends_on: [RVW-0011]
+updated: 2026-12-03 14:07
 ---
 
 # Enable GitHub security features on the repository
@@ -22,3 +23,7 @@ The check passes once secret scanning is enabled; if the token the factory runs 
 
 ## Acceptance criteria
 - `gh api repos/assisrafael/agentic-software-factory --jq .security_and_analysis.secret_scanning.status` prints `enabled`.
+
+## Log
+
+- 2026-12-03 14:07 done by the human

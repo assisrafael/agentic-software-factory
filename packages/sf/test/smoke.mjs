@@ -52,6 +52,22 @@ try {
     `lint of the sample factory exits 0 (got ${lintRun.status}: ${lintRun.stdout}${lintRun.stderr})`,
   );
 
+  for (const args of [
+    ['lint', '--json'],
+    ['doctor', '--json'],
+    ['graph', '--json'],
+    ['trace', 'GOV-0001-protected-paths', '--json'],
+  ]) {
+    const r = run(...args);
+    let ok = true;
+    try {
+      JSON.parse(r.stdout);
+    } catch {
+      ok = false;
+    }
+    check(ok, `${args.join(' ')} prints pure JSON (got: ${r.stdout.slice(0, 120)}${r.stderr.slice(0, 120)})`);
+  }
+
   // a tiny target repo and one smoke task; every sample task is closed so the pass touches only the smoke task
   git(ws, 'init', '-q', '-b', 'main', target);
   fs.writeFileSync(path.join(target, 'README.md'), 'target\n');

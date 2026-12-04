@@ -5,6 +5,7 @@ import path10 from "node:path";
 // packages/sf/src/lib.ts
 import fs6 from "node:fs";
 import path6 from "node:path";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 // packages/core/src/config/parse.ts
@@ -1019,11 +1020,33 @@ var listProjects2 = () => listProjects(ctx);
 var listTasks2 = () => listTasks(ctx);
 var SNAPSHOTS = path6.join(STATE, "snapshots");
 var snapshotOf = (file) => path6.join(SNAPSHOTS, path6.basename(file));
+var hashOf = (text) => createHash("sha256").update(text).digest("hex");
+var writeSnapshot = (file, text) => {
+  const snap = snapshotOf(file);
+  fs6.rmSync(snap, { force: true });
+  fs6.writeFileSync(snap, text, { mode: 420 });
+  return hashOf(text);
+};
+var snapshotSay = (line) => console.error(line);
 var refreshSnapshot = (file) => {
   if (!fs6.existsSync(snapshotOf(file))) return;
+  const name = path6.basename(file, ".md");
+  let text;
   try {
-    fs6.copyFileSync(file, snapshotOf(file));
+    text = fs6.readFileSync(file, "utf8");
   } catch {
+    return;
+  }
+  try {
+    const h = hashOf(text);
+    for (const kind of Object.keys(AGENT_ROLES)) {
+      const r = readRecord(kind, name);
+      if (r) fs6.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
+    }
+    writeSnapshot(file, text);
+  } catch (e) {
+    event("task_edit_reverted", name, { fields: [], role: null, error: `snapshot refresh failed: ${errMessage(e)}` });
+    snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);
   }
 };
 function setFields2(file, fields) {
@@ -1094,6 +1117,7 @@ var listRecords = (kind) => {
     return [];
   }
 };
+var AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
 var AGENT_ROLES = {
   builders: "builder",
   reviewers: "reviewer",
@@ -1138,10 +1162,14 @@ function consolidateTaskJournal(name, say) {
 }
 function snapshotTask(name) {
   const t = listTasks2().find((x) => x.name === name);
-  if (!t) return;
+  if (!t) return null;
   fs6.mkdirSync(SNAPSHOTS, { recursive: true });
-  fs6.copyFileSync(t.file, snapshotOf(t.file));
+  return writeSnapshot(t.file, fs6.readFileSync(t.file, "utf8"));
 }
+var taskAgentAlive = (name) => AGENT_KINDS.some((k) => {
+  const r = readRecord(k, name);
+  return !!r && isAlive(r);
+});
 var taskFile = (name) => listTasks2().find((x) => x.name === name)?.file;
 function lockTask(name) {
   const f = taskFile(name);
@@ -1251,6 +1279,19 @@ function spawnClaude({
     FACTORY_CONTROL: CONTROL,
     PATH: `${roleBin()}${path9.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
+  let snapHash = null;
+  if (role) {
+    try {
+      consolidateTaskJournal(name, () => {
+      });
+      snapHash = snapshotTask(name);
+      lockTask(name);
+    } catch (e) {
+      fs8.closeSync(err);
+      fs8.closeSync(out);
+      throw e;
+    }
+  }
   const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });
   child.on("error", (e) => {
     removeRecord(kind, name);
@@ -1261,25 +1302,28 @@ function spawnClaude({
   });
   child.stdin?.end(prompt);
   child.unref();
-  if (role) {
-    consolidateTaskJournal(name, () => {
-    });
-    snapshotTask(name);
-    lockTask(name);
+  try {
+    fs8.writeFileSync(
+      recordFile(kind, name),
+      JSON.stringify({
+        pid: child.pid,
+        started: Date.now(),
+        pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
+        log: logPath,
+        out: outPath,
+        cwd,
+        ...role ? { run, snapHash } : {},
+        ...meta
+      })
+    );
+  } catch (e) {
+    try {
+      if (child.pid) process.kill(-child.pid, "SIGKILL");
+    } catch {
+    }
+    removeRecord(kind, name);
+    throw e;
   }
-  fs8.writeFileSync(
-    recordFile(kind, name),
-    JSON.stringify({
-      pid: child.pid,
-      started: Date.now(),
-      pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
-      log: logPath,
-      out: outPath,
-      cwd,
-      ...role ? { run } : {},
-      ...meta
-    })
-  );
   return logPath;
 }
 function readUsage(outPath) {
@@ -1454,6 +1498,7 @@ var plannerAddDirs = (p, exists) => [
 ];
 var badTaskFiles = (p, fresh, statusOf) => fresh.filter((f) => !TASK_RE(p.id).test(f) || statusOf(f) !== "todo");
 function startPlanner(p, cfg) {
+  if (taskAgentAlive(p.name)) throw new Error("another agent of this project is still running");
   fs9.mkdirSync(tasksDir2(p), { recursive: true });
   const before = taskFiles(p);
   history(p, "planner started");

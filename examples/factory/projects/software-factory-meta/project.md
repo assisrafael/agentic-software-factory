@@ -1,6 +1,6 @@
 ---
 id: SFM
-status: paused
+status: active
 priority: medium
 change: 
 merge: auto
@@ -51,3 +51,4 @@ A new package `packages/meta` (outside the plugin) gives commands that report ho
 ## History
 - 2026-12-03 13:10 planner started
 - 2026-12-03 13:11 planner wrote 9 task(s) (SFM-0001-meta-package-scaffold .. SFM-0009-overview-command-and-docs); project paused: inspect the tasks, then `project resume SFM`
+- 2026-12-03 13:27 status: active

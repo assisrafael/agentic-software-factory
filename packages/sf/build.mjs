@@ -9,7 +9,6 @@ const entries = [
   'dispatch',
   'view',
   'watch',
-  'metrics',
   'errorlog',
   'agent',
   'sf-builder',
@@ -22,6 +21,7 @@ const agents = ['builder', 'reviewer', 'scout', 'resolver', 'planner'];
 await build({
   entryPoints: [
     ...entries.map((n) => ({ in: path.join(root, 'src', `${n}.ts`), out: n })),
+    { in: path.join(root, 'src', 'metrics-cli.ts'), out: 'metrics' }, // the metrics CLI; metrics.ts stays a library
     ...agents.map((n) => ({ in: path.join(root, 'src', 'agents', `${n}.ts`), out: n })),
   ],
   outdir: path.join(root, 'dist'),

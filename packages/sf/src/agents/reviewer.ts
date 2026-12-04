@@ -15,6 +15,7 @@ import {
   git,
   gitOk,
   isAlive,
+  taskAgentAlive,
   readRecord,
   removeRecord,
   listRecords,
@@ -82,7 +83,8 @@ export function reviewPrompt(task: Task, cfg: Config, tip: string): string {
 }
 
 function startReviewer(task: Task, cfg: Config): void {
-  const { repo, branch } = task.fm as { repo: string; branch: string };
+  const { branch } = task.fm as { branch: string };
+  const repo = repoOf(task) as string;
   const worktree = worktreeOf(task, cfg);
   if (!fs.existsSync(worktree)) throw new Error('worktree missing: <worktree>');
   const tip = git(repo, 'rev-parse', branch);
@@ -241,9 +243,10 @@ export function startReviews(cfg: Config, say: Say, act: Act, dry: boolean, budg
     const repo = repoOf(t) as string;
     const branch = String(t.fm.branch);
     if (!gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
-    if (readRecord(KIND, t.name) || readRecord('resolvers', t.name)) continue;
-    // a PR is reviewed only once its CI is green (the PR pass keeps `ci_state` current)
-    if (t.fm.pr && (t.fm.ci_state === 'pending' || t.fm.ci_state === 'red')) continue;
+    if (readRecord(KIND, t.name) || taskAgentAlive(t.name)) continue;
+    if (readRecord('resolvers', t.name)) continue;
+    // a PR is reviewed only once its CI is green; an unset `ci_state` waits too (the PR pass sets it for the current tip)
+    if (t.fm.pr && t.fm.ci_state !== 'green') continue;
     const tip = git(repo, 'rev-parse', branch);
     if (t.fm.reviewed_sha === tip) {
       if (t.fm.review_verdict === 'sent_back') {

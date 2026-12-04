@@ -1,7 +1,7 @@
 // packages/sf/src/view.ts
 import fs16 from "node:fs";
 import path13 from "node:path";
-import { spawn } from "node:child_process";
+import { spawn as spawn2 } from "node:child_process";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/core/src/config/defaults.ts
@@ -1242,10 +1242,15 @@ function buildGraph(ctx2, opts2 = {}) {
   return { nodes: [...nodes.values()], edges, computedAt: (opts2.now ?? /* @__PURE__ */ new Date()).toISOString() };
 }
 
+// packages/core/src/heartbeat.ts
+var HEARTBEAT_FRESH_S = 90;
+var HEARTBEAT_INTERVAL_S = 10;
+
 // packages/sf/src/lib.ts
 import fs7 from "node:fs";
 import path6 from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 // packages/sf/src/journal.ts
@@ -1304,11 +1309,33 @@ var listTasks2 = () => listTasks(ctx);
 var findTask2 = (ref) => findTask(ctx, String(ref));
 var SNAPSHOTS = path6.join(STATE, "snapshots");
 var snapshotOf = (file) => path6.join(SNAPSHOTS, path6.basename(file));
+var hashOf = (text) => createHash("sha256").update(text).digest("hex");
+var writeSnapshot = (file, text) => {
+  const snap = snapshotOf(file);
+  fs7.rmSync(snap, { force: true });
+  fs7.writeFileSync(snap, text, { mode: 420 });
+  return hashOf(text);
+};
+var snapshotSay = (line) => console.error(line);
 var refreshSnapshot = (file) => {
   if (!fs7.existsSync(snapshotOf(file))) return;
+  const name = path6.basename(file, ".md");
+  let text;
   try {
-    fs7.copyFileSync(file, snapshotOf(file));
+    text = fs7.readFileSync(file, "utf8");
   } catch {
+    return;
+  }
+  try {
+    const h = hashOf(text);
+    for (const kind of Object.keys(AGENT_ROLES)) {
+      const r = readRecord(kind, name);
+      if (r) fs7.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
+    }
+    writeSnapshot(file, text);
+  } catch (e) {
+    event("task_edit_reverted", name, { fields: [], role: null, error: `snapshot refresh failed: ${errMessage(e)}` });
+    snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);
   }
 };
 function setFields2(file, fields) {
@@ -1326,6 +1353,7 @@ function appendLog2(file, msg) {
   appendLog(file, msg);
   refreshSnapshot(file);
 }
+var errMessage = (e) => e instanceof Error ? e.message : String(e);
 var LONG_FACTOR = 3;
 function commandTimeoutMs(long = false) {
   let s = 120;
@@ -1336,8 +1364,40 @@ function commandTimeoutMs(long = false) {
   if (!(s > 0)) s = 120;
   return Math.round(s * 1e3 * (long ? LONG_FACTOR : 1));
 }
+var beatEnabled = false;
+var lastBeat = 0;
+function writeBeat() {
+  lastBeat = Date.now();
+  try {
+    fs7.mkdirSync(STATE, { recursive: true });
+    fs7.writeFileSync(BEAT, String(Math.floor(lastBeat / 1e3)));
+  } catch {
+  }
+}
+var beatIfDue = () => {
+  if (beatEnabled && Date.now() - lastBeat >= HEARTBEAT_INTERVAL_S * 1e3) writeBeat();
+};
+var HELPER = `const fs=require('node:fs');const [f,ms,pp]=process.argv.slice(1);const t=()=>{try{process.kill(+pp,0)}catch{process.exit(0)};try{fs.writeFileSync(f,String(Math.floor(Date.now()/1000)))}catch{}};setInterval(t,+ms);`;
+function withHeartbeat(fn) {
+  if (!beatEnabled) return fn();
+  beatIfDue();
+  let helper;
+  try {
+    helper = spawn(process.execPath, ["-e", HELPER, BEAT, String(HEARTBEAT_INTERVAL_S * 1e3), String(process.pid)], {
+      stdio: "ignore"
+    });
+    helper.unref();
+  } catch {
+  }
+  try {
+    return fn();
+  } finally {
+    helper?.kill("SIGKILL");
+    writeBeat();
+  }
+}
 function run(cmd, args, opts2 = {}) {
-  return execFileSync(cmd, args, {
+  const exec = () => execFileSync(cmd, args, {
     cwd: opts2.cwd,
     encoding: "utf8",
     stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
@@ -1347,6 +1407,11 @@ function run(cmd, args, opts2 = {}) {
     killSignal: "SIGKILL",
     ...opts2.maxBuffer ? { maxBuffer: opts2.maxBuffer } : {}
   });
+  if (commandTimeoutMs(opts2.long) < 3e4) {
+    beatIfDue();
+    return exec();
+  }
+  return withHeartbeat(exec);
 }
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
@@ -1421,6 +1486,12 @@ var liveAgentCounts = () => Object.fromEntries(
     }).length
   ])
 );
+var AGENT_ROLES = {
+  builders: "builder",
+  reviewers: "reviewer",
+  resolvers: "resolver",
+  planners: "planner"
+};
 
 // packages/sf/src/overlap.ts
 import fs8 from "node:fs";
@@ -1671,7 +1742,6 @@ function limitHold() {
   try {
     const h = JSON.parse(fs11.readFileSync(LIMIT_FILE, "utf8"));
     if (Date.now() < h.until) return h;
-    fs11.rmSync(LIMIT_FILE, { force: true });
   } catch {
   }
   return null;
@@ -1685,19 +1755,9 @@ var readBreaker = () => {
     return { failures: 0 };
   }
 };
-var writeBreaker = (b) => {
-  try {
-    fs11.mkdirSync(STATE, { recursive: true });
-    fs11.writeFileSync(BREAKER_FILE, JSON.stringify(b));
-  } catch {
-  }
-};
-function breakerHold(cfg) {
+function breakerHold(_cfg) {
   const b = readBreaker();
-  if (!b.until) return null;
-  if (Date.now() < b.until) return b;
-  writeBreaker({ failures: Math.max(0, cfg.recovery.breaker_failures - 1), message: b.message });
-  return null;
+  return b.until && Date.now() < b.until ? b : null;
 }
 function activeHold(cfg) {
   const l = limitHold();
@@ -2064,7 +2124,7 @@ function buildView(now = Date.now()) {
   const cfg = loadConfig2();
   const beat = Number(readText(BEAT).trim());
   const heartbeatAge = Number.isFinite(beat) && beat > 0 ? Math.floor(now / 1e3 - beat) : -1;
-  const running = heartbeatAge >= 0 && heartbeatAge <= 60;
+  const running = heartbeatAge >= 0 && heartbeatAge <= HEARTBEAT_FRESH_S;
   const paused = cfg.dispatcher.paused === true;
   const { by, total } = metricsByTask();
   const agentCounts = liveAgentCounts();
@@ -2367,7 +2427,7 @@ function startDispatcher() {
   const out = fs16.openSync(LOG, "a");
   const here = path13.dirname(fileURLToPath2(import.meta.url));
   const dispatcher = [path13.join(here, "dispatch.mjs"), path13.join(here, "dispatch.ts")].find((f) => fs16.existsSync(f)) ?? path13.join(here, "dispatch.mjs");
-  const child = spawn(process.execPath, [dispatcher, "run"], {
+  const child = spawn2(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,
     stdio: ["ignore", out, out]

@@ -15,6 +15,7 @@ import {
   setFields,
   updateTask,
   isAlive,
+  taskAgentAlive,
   readRecord,
   removeRecord,
   listRecords,
@@ -122,6 +123,7 @@ export const badTaskFiles = (p: Project, fresh: string[], statusOf: (f: string) 
   fresh.filter((f) => !TASK_RE(p.id).test(f) || statusOf(f) !== 'todo');
 
 export function startPlanner(p: Project, cfg: Config): void {
+  if (taskAgentAlive(p.name)) throw new Error('another agent of this project is still running');
   fs.mkdirSync(tasksDir(p), { recursive: true });
   const before = taskFiles(p);
   history(p, 'planner started');

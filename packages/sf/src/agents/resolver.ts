@@ -14,6 +14,7 @@ import {
   git,
   gitOk,
   isAlive,
+  taskAgentAlive,
   baseBranch,
   readRecord,
   removeRecord,
@@ -95,7 +96,9 @@ export function resolverPrompt(
 }
 
 export function startResolver(task: Task, cfg: Config, files: string[]): void {
-  const { repo, branch } = task.fm as { repo: string; branch: string };
+  if (taskAgentAlive(task.name)) throw new Error('another agent of this task is still running');
+  const { branch } = task.fm as { branch: string };
+  const repo = repoOf(task) as string;
   const worktree = worktreeOf(task, cfg);
   const base = baseBranch(repo, cfg);
   const tip = git(repo, 'rev-parse', branch);
@@ -153,7 +156,8 @@ export function collectResolvers(cfg: Config, say: Say, act: Act): void {
         const until = holdForLimit(limit);
         appendLog(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
-    const { repo, branch } = t.fm as Record<string, string | undefined>;
+    const branch = t.fm.branch as string | undefined;
+    const repo = repoOf(t);
     const worktree = repo ? worktreeOf(t, cfg) : undefined;
     const inProgress =
       worktree && fs.existsSync(worktree) && gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD');

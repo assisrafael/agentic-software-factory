@@ -35,6 +35,8 @@ The check is the job id `checks`, not the workflow name `CI`: a wrong name never
 
 ## 4. Control folder: enforced, detected, not covered
 
+**Pull requests (C12, S4, S5).** A builder only commits and reports `result --summary`; it has no `--pr` (an old one is ignored, never trusted). After the result the engine pushes the branch, creates or updates the pull request and records `pr` itself, and only after `gh pr view --json headRefName,baseRefName,isCrossRepository` shows the task's own `task/<name>` branch against the base in the same repository. The `## Result` text passes through `redact()` before it reaches the task file and the PR body.
+
 An agent reports only through its role CLI (`sf-builder`, `sf-reviewer`, `sf-resolver`, `sf-planner`), bound to its own task or project by environment variables. The verbs each role may use are one table, `ROLE_REGISTRY` in `packages/sf/src/journal.ts`, with the journal verbs also in `ROLE_VERBS`; the planner CLI reads the registry, the other CLIs and the consolidation read `ROLE_VERBS`:
 
 | Role | Verbs |

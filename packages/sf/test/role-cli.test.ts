@@ -36,7 +36,7 @@ const record = (kind: string, name: string, rec: Record<string, unknown>) => {
   fs.writeFileSync(lib.recordFile(kind, name), JSON.stringify(rec));
 };
 
-test('a builder that only calls sf-builder moves its task to review with the PR and Result', () => {
+test('a builder that only calls sf-builder moves its task to review with the Result (an old --pr is ignored)', () => {
   const { name, file } = mkTask('repo: .\n');
   record('builders', name, { run: 'b1', pid: 1 });
   lib.snapshotTask(name);
@@ -47,8 +47,9 @@ test('a builder that only calls sf-builder moves its task to review with the PR 
   lib.consolidateJournals(() => {});
   const t = fs.readFileSync(file, 'utf8');
   assert.match(t, /^status: review$/m);
-  assert.match(t, /^pr: https:\/\/x\/pr\/1$/m);
-  assert.match(t, /## Result\n\ndid it\n\nPR: https:\/\/x\/pr\/1/);
+  assert.doesNotMatch(t, /^pr:/m);
+  assert.match(t, /## Result\n\ndid it\n/);
+  assert.doesNotMatch(t, /PR: /);
 });
 
 test('a task without a repo ends done', () => {

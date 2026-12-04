@@ -1,6 +1,6 @@
 // packages/sf/src/agents/builder.ts
-import fs10 from "node:fs";
-import path10 from "node:path";
+import fs11 from "node:fs";
+import path11 from "node:path";
 
 // packages/sf/src/lib.ts
 import fs7 from "node:fs";
@@ -149,7 +149,7 @@ function loadConfig(configFile) {
     return cfg;
   }
   const sections = cfg;
-  let section = null;
+  let section2 = null;
   for (const raw of text.split("\n")) {
     const line = stripComment(raw).replace(/\s+$/, "");
     if (!line.trim()) continue;
@@ -159,11 +159,11 @@ function loadConfig(configFile) {
     const key = m[2];
     const value = m[3];
     if (indent.length === 0 && value === "") {
-      section = key;
-      sections[section] ??= {};
+      section2 = key;
+      sections[section2] ??= {};
       continue;
     }
-    if (section && indent.length > 0) sections[section][key] = parseScalar(value);
+    if (section2 && indent.length > 0) sections[section2][key] = parseScalar(value);
   }
   cfg.warnings = [];
   for (const [sec, key] of [
@@ -253,8 +253,8 @@ ${line}
 `;
   const next = text.indexOf("\n## ", idx + 1);
   const end = next === -1 ? text.length : next;
-  const section = text.slice(idx, end).trimEnd();
-  return `${text.slice(0, idx)}${section}
+  const section2 = text.slice(idx, end).trimEnd();
+  return `${text.slice(0, idx)}${section2}
 ${line}
 ${text.slice(end)}`;
 }
@@ -951,7 +951,7 @@ var ENTRY_TYPES = {
   decision: { required: ["text"], optional: [] },
   finding: { required: ["severity", "text"], optional: ["file", "line"] },
   verdict: { required: ["verdict", "sha"], optional: [] },
-  result: { required: ["summary"], optional: ["pr"] },
+  result: { required: ["summary"], optional: [] },
   blocked: { required: ["reason"], optional: [] }
 };
 var FIELD_KIND = {
@@ -959,13 +959,13 @@ var FIELD_KIND = {
   summary: "text",
   reason: "text",
   file: "ref",
-  pr: "ref",
   sha: "ref",
   line: "line",
   severity: "severity",
   verdict: "verdict"
 };
 var ENVELOPE = ["type", "ts", "run", "role"];
+var LEGACY = { result: ["pr"] };
 var ROLE_VERBS = {
   builder: ["log", "assumption", "decision", "result", "blocked"],
   reviewer: ["log", "finding", "verdict"],
@@ -986,7 +986,7 @@ function validateEntry(e) {
   for (const k of ["ts", "run"]) if (typeof o[k] !== "string" || !o[k]) return `missing ${k}`;
   if (!isRole(o.role)) return "missing or unknown role";
   for (const k of Object.keys(o))
-    if (!ENVELOPE.includes(k) && !spec.required.includes(k) && !spec.optional.includes(k))
+    if (!ENVELOPE.includes(k) && !LEGACY[o.type]?.includes(k) && !spec.required.includes(k) && !spec.optional.includes(k))
       return `unknown field ${k} for ${o.type}`;
   for (const k of spec.required) if (o[k] === void 0 || o[k] === "") return `${o.type} needs ${k}`;
   for (const k of [...spec.required, ...spec.optional]) {
@@ -1058,14 +1058,11 @@ function toOps(e, run2, hasRepo) {
       ];
     case "result":
       return [
-        { edit: (t) => setSectionText(t, "Result", s("summary").trim() + (e.pr ? `
-
-PR: ${s("pr")}` : "")) },
+        { edit: (t) => setSectionText(t, "Result", redact(s("summary").trim())) },
         {
           set: {
             status: hasRepo ? "review" : "done",
             ...hasRepo ? {} : { done_via: "delivered" },
-            ...e.pr ? { pr: s("pr") } : {},
             updated: ts()
           }
         }
@@ -1166,6 +1163,9 @@ function repoOf(t, workspace = WORKSPACE) {
   if (!ref) return void 0;
   const r = resolveRepo(String(ref), workspace);
   return r.path || String(ref);
+}
+function worktreeOf(t, cfg = loadConfig2(), workspace = WORKSPACE) {
+  return path6.resolve(workspace, cfg.git.worktree_dir, t.name);
 }
 var portablePath = (p) => {
   if (!p) return "(none)";
@@ -1306,6 +1306,18 @@ function run(cmd, args, opts2 = {}) {
 }
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
+}
+function pushBranch(repo, branch, opts2 = {}) {
+  try {
+    return git(repo, "push", "origin", branch);
+  } catch (e) {
+    const msg = `${e?.stderr ?? ""}${e instanceof Error ? e.message : ""}`;
+    if (opts2.lease === false || !branch.startsWith("task/") || !/non-fast-forward|fetch first|\[rejected\]/.test(msg))
+      throw e;
+    const remote = git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split(/\s/)[0];
+    if (!remote) throw e;
+    return git(repo, "push", `--force-with-lease=refs/heads/${branch}:${remote}`, "origin", branch);
+  }
 }
 var gitOk = (repo, ...args) => {
   try {
@@ -1557,23 +1569,121 @@ function commitTree(args, message, env) {
   return run("git", args, { input: message, env }).trim();
 }
 
-// packages/sf/src/agents/run.ts
+// packages/sf/src/agents/publish.ts
 import fs9 from "node:fs";
-import path9 from "node:path";
+import path8 from "node:path";
+var firstLine = (e) => String(e?.stderr || (e instanceof Error ? e.message : e)).split("\n")[0];
+function beforePush(_t, _cfg, _dir) {
+}
+var section = (text, heading) => {
+  const m = new RegExp(`^## ${heading}[ \\t]*\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, "m").exec(text);
+  return (m?.[1] ?? "").trim();
+};
+function prText(t, repo) {
+  const text = fs9.readFileSync(t.file, "utf8");
+  const title = /^# (.+)$/m.exec(text)?.[1]?.trim() || t.name;
+  const assumptions = section(text, "Log").split("\n").filter((l) => /^- \S+ \S+ assumption: /.test(l)).map((l) => `- ${l.replace(/^- \S+ \S+ assumption: /, "")}`);
+  const rel = path8.relative(repo, t.file);
+  const link = rel && !rel.startsWith("..") && !path8.isAbsolute(rel) ? rel : portablePath(t.file);
+  const body = [
+    `Task file: \`${link}\``,
+    "",
+    "## Result",
+    "",
+    section(text, "Result") || "(no result text)",
+    ...assumptions.length ? ["", "## Assumptions", "", ...assumptions] : []
+  ].join("\n");
+  return { title, body: redact(body) };
+}
+function verifyPr(repo, pr, branch, base) {
+  let v;
+  try {
+    v = JSON.parse(run("gh", ["pr", "view", pr, "--json", "headRefName,baseRefName,isCrossRepository"], { cwd: repo }));
+  } catch (e) {
+    return `could not read PR ${pr}: ${firstLine(e)}`;
+  }
+  if (v.isCrossRepository) return `PR ${pr} comes from another repository`;
+  if (v.headRefName !== branch) return `PR ${pr} is from branch ${String(v.headRefName)}, not ${branch}`;
+  if (v.baseRefName !== base) return `PR ${pr} targets ${String(v.baseRefName)}, not ${base}`;
+  return null;
+}
+function publishTask(t, cfg) {
+  const repo = repoOf(t);
+  const branch = String(t.fm.branch ?? "");
+  if (!repo || !branch || !cfg.git.open_pr) return true;
+  const wt = worktreeOf(t, cfg);
+  const dir = fs9.existsSync(wt) ? wt : repo;
+  let step = "push";
+  try {
+    if (!gitOk(dir, "rev-parse", "--verify", `refs/heads/${branch}`)) throw new Error(`no local branch ${branch}`);
+    beforePush(t, cfg, dir);
+    pushBranch(dir, branch);
+    const base = baseBranch(repo, cfg);
+    const gh = (...a) => run("gh", a, { cwd: repo, long: true }).trim();
+    const { title, body } = prText(t, repo);
+    step = "pull request";
+    let pr = t.fm.pr ? String(t.fm.pr) : "";
+    if (!pr) {
+      try {
+        pr = gh("pr", "view", branch, "--json", "url", "-q", ".url");
+      } catch {
+      }
+    }
+    if (pr) {
+      const bad = verifyPr(repo, pr, branch, base);
+      if (bad) {
+        appendLogOnce2(t.file, `dispatcher refused to use ${bad}`);
+        return true;
+      }
+      gh("pr", "edit", pr, "--title", title, "--body", body);
+    } else {
+      pr = gh(
+        "pr",
+        "create",
+        "--head",
+        branch,
+        "--base",
+        base,
+        "--title",
+        title,
+        "--body",
+        body,
+        ...cfg.git.draft_pr ? ["--draft"] : []
+      ).split("\n").pop();
+      const bad = verifyPr(repo, pr, branch, base);
+      if (bad) {
+        appendLogOnce2(t.file, `dispatcher created ${pr} but refused to record it: ${bad}`);
+        return true;
+      }
+    }
+    if (String(t.fm.pr ?? "") !== pr) {
+      setFields2(t.file, { pr, updated: ts() });
+      appendLog2(t.file, `dispatcher pushed ${branch} and recorded the pull request ${pr}`);
+    }
+    return true;
+  } catch (e) {
+    appendLogOnce2(t.file, `dispatcher could not ${step} for ${branch} (will retry): ${firstLine(e)}`);
+    return false;
+  }
+}
+
+// packages/sf/src/agents/run.ts
+import fs10 from "node:fs";
+import path10 from "node:path";
 import { spawn as spawn2 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 // packages/sf/src/agents/guard.ts
-import path8 from "node:path";
+import path9 from "node:path";
 var CONTROL_PATHS = ["projects", "tasks", "config.yml", ".dispatcher"];
-var abs = (p) => `/${path8.resolve(p)}`;
+var abs = (p) => `/${path9.resolve(p)}`;
 function denyRules(control, role) {
   const rules = [];
   for (const p of CONTROL_PATHS) {
-    const target = abs(path8.join(control, p));
+    const target = abs(path9.join(control, p));
     rules.push(`Edit(${target})`, `Edit(${target}/**)`);
   }
-  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path8.resolve(ROOT)}/dist/*)`);
+  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path9.resolve(ROOT)}/dist/*)`);
   for (const r of ROLES) if (r !== role) rules.push(`Bash(sf-${r}:*)`, `Bash(sf-${r} *)`);
   return rules;
 }
@@ -1585,20 +1695,20 @@ var agentExits = new EventEmitter();
 // packages/sf/src/agents/run.ts
 var ROLE_CLIS = ["builder", "reviewer", "resolver", "planner"];
 function roleBin() {
-  const dir = path9.join(STATE, "bin");
-  fs9.mkdirSync(dir, { recursive: true });
+  const dir = path10.join(STATE, "bin");
+  fs10.mkdirSync(dir, { recursive: true });
   for (const r of ROLE_CLIS) {
-    const file = path9.join(dir, `sf-${r}`);
+    const file = path10.join(dir, `sf-${r}`);
     const body = `#!/bin/sh
-exec "${process.execPath}" "${path9.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
+exec "${process.execPath}" "${path10.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
 `;
     let cur = "";
     try {
-      cur = fs9.readFileSync(file, "utf8");
+      cur = fs10.readFileSync(file, "utf8");
     } catch {
     }
-    if (cur !== body) fs9.writeFileSync(file, body, { mode: 493 });
-    fs9.chmodSync(file, 493);
+    if (cur !== body) fs10.writeFileSync(file, body, { mode: 493 });
+    fs10.chmodSync(file, 493);
   }
   return dir;
 }
@@ -1615,12 +1725,12 @@ function spawnClaude({
   meta = {},
   onError
 }) {
-  fs9.mkdirSync(path9.join(STATE, kind), { recursive: true });
-  fs9.mkdirSync(LOGS, { recursive: true });
-  const logPath = path9.join(LOGS, logName);
+  fs10.mkdirSync(path10.join(STATE, kind), { recursive: true });
+  fs10.mkdirSync(LOGS, { recursive: true });
+  const logPath = path10.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
-  const err = fs9.openSync(logPath, "a");
-  const out = fs9.openSync(outPath, "w");
+  const err = fs10.openSync(logPath, "a");
+  const out = fs10.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   for (const d of addDirs) args.push("--add-dir", d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
@@ -1637,7 +1747,7 @@ function spawnClaude({
     FACTORY_RUN: run2,
     FACTORY_JOURNAL: journalFile(name),
     FACTORY_CONTROL: CONTROL,
-    PATH: `${roleBin()}${path9.delimiter}${process.env.PATH ?? ""}`
+    PATH: `${roleBin()}${path10.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
   let snapHash = null;
   if (role) {
@@ -1647,8 +1757,8 @@ function spawnClaude({
       snapHash = snapshotTask(name);
       lockTask(name);
     } catch (e) {
-      fs9.closeSync(err);
-      fs9.closeSync(out);
+      fs10.closeSync(err);
+      fs10.closeSync(out);
       throw e;
     }
   }
@@ -1663,7 +1773,7 @@ function spawnClaude({
   child.stdin?.end(prompt);
   child.unref();
   try {
-    fs9.writeFileSync(
+    fs10.writeFileSync(
       recordFile(kind, name),
       JSON.stringify({
         pid: child.pid,
@@ -1688,7 +1798,7 @@ function spawnClaude({
 }
 function readUsage(outPath) {
   try {
-    const d = JSON.parse(fs9.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs10.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
     return {
@@ -1715,7 +1825,7 @@ function readUsage(outPath) {
 function endRun(kind, name, rec, extra = {}) {
   let ended = Date.now();
   try {
-    if (rec.out) ended = Math.min(ended, fs9.statSync(rec.out).mtimeMs);
+    if (rec.out) ended = Math.min(ended, fs10.statSync(rec.out).mtimeMs);
   } catch {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
@@ -1729,21 +1839,21 @@ function endRun(kind, name, rec, extra = {}) {
 }
 function keepFailedOutput(outPath) {
   try {
-    if (!fs9.statSync(outPath).size) return null;
+    if (!fs10.statSync(outPath).size) return null;
     const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
-    fs9.copyFileSync(outPath, dest);
+    fs10.copyFileSync(outPath, dest);
     return dest;
   } catch {
     return null;
   }
 }
-var LIMIT_FILE = path9.join(STATE, "limit");
+var LIMIT_FILE = path10.join(STATE, "limit");
 var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
 var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
   let o;
   try {
-    const raw = fs9.readFileSync(outPath, "utf8");
+    const raw = fs10.readFileSync(outPath, "utf8");
     if (!raw.trim()) return { kind: "crash", message: "no output" };
     const d = JSON.parse(raw);
     o = Array.isArray(d) ? d[d.length - 1] : d;
@@ -1780,25 +1890,25 @@ function resetAt(msg, now = Date.now()) {
 function holdForLimit(msg) {
   const until = resetAt(msg);
   try {
-    fs9.mkdirSync(STATE, { recursive: true });
-    fs9.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
+    fs10.mkdirSync(STATE, { recursive: true });
+    fs10.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
   } catch {
   }
   return until;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path9.join(STATE, "breaker.json");
+var BREAKER_FILE = path10.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
-    return JSON.parse(fs9.readFileSync(BREAKER_FILE, "utf8"));
+    return JSON.parse(fs10.readFileSync(BREAKER_FILE, "utf8"));
   } catch {
     return { failures: 0 };
   }
 };
 var writeBreaker = (b) => {
   try {
-    fs9.mkdirSync(STATE, { recursive: true });
-    fs9.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+    fs10.mkdirSync(STATE, { recursive: true });
+    fs10.writeFileSync(BREAKER_FILE, JSON.stringify(b));
   } catch {
   }
 };
@@ -1827,7 +1937,7 @@ function workerPrompt(task, cfg, wt) {
     ...rulesLines(),
     `Read ${CONFIG_FILE} (the settings) first.`,
     `Your task file is ${task.file}. Implement it according to its Goal, Details and acceptance criteria. Read it freely, but it is not yours to edit: the dispatcher writes it from what you report with \`sf-builder\` (below), and a direct edit is reverted. When the repo you work in is the monorepo that also holds the factory folder, the worktree contains a copy of the task file: never edit or commit that copy (it would pollute the pull request).`,
-    'Report only with `sf-builder` (already on your PATH, bound to this task): `sf-builder log "<one line>"` for progress, `sf-builder assumption "<what you assumed>"`, `sf-builder decision "<a choice you made and why>"`, `sf-builder result --summary "<what you did>"` when done (add `--pr <url>` once the PR exists; for long text use `--summary -` and a heredoc on stdin), and `sf-builder blocked --reason "<why>"` if progress is impossible. `result` moves the task on, so call it last.',
+    'Report only with `sf-builder` (already on your PATH, bound to this task): `sf-builder log "<one line>"` for progress, `sf-builder assumption "<what you assumed>"`, `sf-builder decision "<a choice you made and why>"`, `sf-builder result --summary "<what you did>"` when done (for long text use `--summary -` and a heredoc on stdin), and `sf-builder blocked --reason "<why>"` if progress is impossible. `result` moves the task on, so call it last.',
     ""
   ];
   if (repo) {
@@ -1837,8 +1947,8 @@ function workerPrompt(task, cfg, wt) {
       cfg.workers.run_tests ? "Run the repository's existing tests and checks before finishing." : "Do not spend time on running tests.",
       "Commit your work on the task branch with clear messages.",
       provenanceLine("builder", task.name, cfg.workers.model, cfg.workers.effort),
-      cfg.git.open_pr ? `Push the branch and open a ${cfg.git.draft_pr ? "draft " : ""}pull request (title = task title, body links the task file and lists assumptions). Report its URL with \`sf-builder result --pr <url>\`.` : "Do not push and do not open a pull request; the branch stays local for human review.",
-      'When done, run `sf-builder result --summary "<what you did, how you checked it>"` (with `--pr <url>` if you opened one).'
+      "You only commit: the dispatcher publishes the branch after you report.",
+      'When done, run `sf-builder result --summary "<what you did, how you checked it>"`.'
     );
     if (task.resuming) {
       lines.push(
@@ -1876,7 +1986,7 @@ function workerPrompt(task, cfg, wt) {
   return lines.join("\n");
 }
 function worktreePlan(workspace, cfg, name) {
-  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path10.resolve(workspace, cfg.git.worktree_dir, name) };
+  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path11.resolve(workspace, cfg.git.worktree_dir, name) };
 }
 function builderExitDecision(cls, cfg, t) {
   return retryable(cls) && retriesLeft(cfg, t) ? "retry" : "blocked";
@@ -1895,7 +2005,7 @@ function startBuilder(task, cfg) {
   let warn;
   const repo = repoOf(task);
   if (repo) {
-    if (!fs10.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
+    if (!fs11.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
       throw new Error(`repo is not a git repository: ${String(task.fm.repo)}`);
     const base = baseBranch(repo, cfg);
     const plan = worktreePlan(WORKSPACE, cfg, name);
@@ -1903,8 +2013,8 @@ function startBuilder(task, cfg) {
     wt = plan.wt;
     const branchExists = gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`);
     let from = base;
-    if (!fs10.existsSync(wt)) {
-      fs10.mkdirSync(path10.dirname(wt), { recursive: true });
+    if (!fs11.existsSync(wt)) {
+      fs11.mkdirSync(path11.dirname(wt), { recursive: true });
       if (branchExists) git(repo, "worktree", "add", wt, branch);
       else {
         const sp = startPoint(repo, cfg, base);
@@ -1941,7 +2051,7 @@ function startBuilder(task, cfg) {
 function checkProvenance(t, cfg) {
   const { branch, base_sha: base } = t.fm;
   const dir = repoOf(t);
-  if (!dir || !branch || !base) return;
+  if (!dir || !branch || !base) return true;
   try {
     const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
     if (r.rewritten.length)
@@ -1953,10 +2063,12 @@ function checkProvenance(t, cfg) {
       );
       if (t.fm.status !== "done" && t.fm.status !== "blocked")
         setFields2(t.file, { status: "blocked", blocked_reason: "needs_human", updated: ts() });
+      return false;
     }
   } catch (e) {
     appendLogOnce2(t.file, `provenance check failed: ${String(e.message).split("\n")[0]}`);
   }
+  return true;
 }
 function collectBuilders(tasks, cfg, say, act) {
   for (const t of tasks) {
@@ -1964,7 +2076,7 @@ function collectBuilders(tasks, cfg, say, act) {
       const w0 = readBuilder(t.name);
       if (w0 && !isAlive(w0))
         act(() => {
-          checkProvenance(t, cfg);
+          if (checkProvenance(t, cfg) && t.fm.status === "review" && !publishTask(t, cfg)) return;
           endRun("builders", t.name, w0, { outcome: t.fm.status });
           if (Number(t.fm.retries) > 0 && t.fm.status === "review") setFields2(t.file, { retries: 0 });
         });
@@ -2045,7 +2157,7 @@ function recoverFailures(tasks, cfg, say, act) {
   if (!cfg.recovery.enabled) return;
   const ranAt = (file) => {
     try {
-      return fs10.statSync(file).mtimeMs;
+      return fs11.statSync(file).mtimeMs;
     } catch {
       return 0;
     }
@@ -2053,15 +2165,15 @@ function recoverFailures(tasks, cfg, say, act) {
   const stamp = (t) => Date.parse(String(t.fm.updated ?? "").replace(" ", "T"));
   const untouched = (t, endedMs) => Number.isNaN(stamp(t)) || stamp(t) <= endedMs + 2 * 6e4;
   const lastLog = (t) => {
-    const l = fs10.readFileSync(t.file, "utf8").split("\n").filter((x) => x.startsWith("- "));
+    const l = fs11.readFileSync(t.file, "utf8").split("\n").filter((x) => x.startsWith("- "));
     return l[l.length - 1] ?? "";
   };
   for (const t of tasks) {
     const n = (Number(t.fm.retries) || 0) + 1;
     if (t.fm.status === "blocked") {
       if (readBuilder(t.name)) continue;
-      const out = path10.join(LOGS, `${t.name}.out.json`);
-      const cls = fs10.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
+      const out = path11.join(LOGS, `${t.name}.out.json`);
+      const cls = fs11.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const startFailure = /dispatcher could not start the task|builder failed to start/.test(lastLog(t));
       if (cls.kind === "limit" && untouched(t, ranAt(out))) {
         say(`${t.name}: was blocked by the usage limit -> todo`);
@@ -2083,8 +2195,8 @@ function recoverFailures(tasks, cfg, say, act) {
       }
     } else if (t.fm.status === "review" && t.fm.review_verdict === "failed") {
       if (readRecord("reviewers", t.name)) continue;
-      const out = path10.join(LOGS, `${t.name}.review.out.json`);
-      const cls = fs10.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
+      const out = path11.join(LOGS, `${t.name}.review.out.json`);
+      const cls = fs11.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const r = (Number(t.fm.review_retries) || 0) + 1;
       if (!(cls.kind === "limit" || retryable(cls) && retriesLeft(cfg, t, "review_retries")) || !untouched(t, ranAt(out)))
         continue;

@@ -669,7 +669,7 @@ var ENTRY_TYPES = {
   decision: { required: ["text"], optional: [] },
   finding: { required: ["severity", "text"], optional: ["file", "line"] },
   verdict: { required: ["verdict", "sha"], optional: [] },
-  result: { required: ["summary"], optional: ["pr"] },
+  result: { required: ["summary"], optional: [] },
   blocked: { required: ["reason"], optional: [] }
 };
 var FIELD_KIND = {
@@ -677,13 +677,13 @@ var FIELD_KIND = {
   summary: "text",
   reason: "text",
   file: "ref",
-  pr: "ref",
   sha: "ref",
   line: "line",
   severity: "severity",
   verdict: "verdict"
 };
 var ENVELOPE = ["type", "ts", "run", "role"];
+var LEGACY = { result: ["pr"] };
 var ROLE_VERBS = {
   builder: ["log", "assumption", "decision", "result", "blocked"],
   reviewer: ["log", "finding", "verdict"],
@@ -704,7 +704,7 @@ function validateEntry(e) {
   for (const k of ["ts", "run"]) if (typeof o[k] !== "string" || !o[k]) return `missing ${k}`;
   if (!isRole(o.role)) return "missing or unknown role";
   for (const k of Object.keys(o))
-    if (!ENVELOPE.includes(k) && !spec.required.includes(k) && !spec.optional.includes(k))
+    if (!ENVELOPE.includes(k) && !LEGACY[o.type]?.includes(k) && !spec.required.includes(k) && !spec.optional.includes(k))
       return `unknown field ${k} for ${o.type}`;
   for (const k of spec.required) if (o[k] === void 0 || o[k] === "") return `${o.type} needs ${k}`;
   for (const k of [...spec.required, ...spec.optional]) {
@@ -762,10 +762,10 @@ var FLAGS = {
   verdict: "verdict",
   sha: "sha",
   summary: "summary",
-  pr: "pr",
   reason: "reason"
 };
 var TEXT_FIELDS = ["text", "summary", "reason"];
+var OBSOLETE = ["pr"];
 var IGNORED = ["task", "project", "role", "run", "journal"];
 var usage = (role) => isRole(role) ? ROLE_VERBS[role].map((v) => {
   const s = ENTRY_TYPES[v];
@@ -800,6 +800,10 @@ ${usage(role)}`);
     const value = m[2] !== void 0 ? m[2] : rest[++i];
     if (IGNORED.includes(name)) {
       notes.push(`--${name} ignored (the environment decides the task)`);
+      continue;
+    }
+    if (OBSOLETE.includes(name) && verb === "result") {
+      notes.push(`--${name} ignored (the dispatcher opens and records the pull request)`);
       continue;
     }
     const field = FLAGS[name];

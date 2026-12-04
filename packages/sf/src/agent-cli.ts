@@ -28,10 +28,10 @@ const FLAGS: Record<string, string> = {
   verdict: 'verdict',
   sha: 'sha',
   summary: 'summary',
-  pr: 'pr',
   reason: 'reason',
 };
 const TEXT_FIELDS = ['text', 'summary', 'reason'];
+const OBSOLETE = ['pr']; // `result --pr` of older prompts: the dispatcher opens and records the PR
 const IGNORED = ['task', 'project', 'role', 'run', 'journal']; // the environment decides these
 
 export const usage = (role: string): string =>
@@ -72,6 +72,10 @@ export function runAgentCli(argv: string[], io: CliIo): CliResult {
     const value = m[2] !== undefined ? m[2] : rest[++i];
     if (IGNORED.includes(name)) {
       notes.push(`--${name} ignored (the environment decides the task)`);
+      continue;
+    }
+    if (OBSOLETE.includes(name) && verb === 'result') {
+      notes.push(`--${name} ignored (the dispatcher opens and records the pull request)`);
       continue;
     }
     const field = FLAGS[name];

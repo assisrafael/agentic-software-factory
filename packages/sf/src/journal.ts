@@ -5,7 +5,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { appendReviewText, ts, updateTask } from '@software-factory/core';
+import { appendReviewText, redact, ts, updateTask } from '@software-factory/core';
 import type { TaskOp } from '@software-factory/core';
 
 export const ROLES = ['builder', 'reviewer', 'resolver', 'planner'] as const;
@@ -31,7 +31,7 @@ export const ENTRY_TYPES: Record<string, Spec> = {
   decision: { required: ['text'], optional: [] },
   finding: { required: ['severity', 'text'], optional: ['file', 'line'] },
   verdict: { required: ['verdict', 'sha'], optional: [] },
-  result: { required: ['summary'], optional: ['pr'] },
+  result: { required: ['summary'], optional: [] },
   blocked: { required: ['reason'], optional: [] },
 };
 const FIELD_KIND: Record<string, FieldKind> = {
@@ -39,13 +39,14 @@ const FIELD_KIND: Record<string, FieldKind> = {
   summary: 'text',
   reason: 'text',
   file: 'ref',
-  pr: 'ref',
   sha: 'ref',
   line: 'line',
   severity: 'severity',
   verdict: 'verdict',
 };
 const ENVELOPE = ['type', 'ts', 'run', 'role'];
+// Fields an older CLI wrote that are accepted and ignored, never trusted: `result --pr` (the engine opens and records the PR).
+const LEGACY: Record<string, string[]> = { result: ['pr'] };
 
 /** The verbs each role may use: the one place a role CLI declares what its agent can report. */
 export const ROLE_VERBS: Record<Role, string[]> = {
@@ -85,7 +86,12 @@ export function validateEntry(e: unknown): string | null {
   for (const k of ['ts', 'run']) if (typeof o[k] !== 'string' || !o[k]) return `missing ${k}`;
   if (!isRole(o.role)) return 'missing or unknown role';
   for (const k of Object.keys(o))
-    if (!ENVELOPE.includes(k) && !spec.required.includes(k) && !spec.optional.includes(k))
+    if (
+      !ENVELOPE.includes(k) &&
+      !LEGACY[o.type as string]?.includes(k) &&
+      !spec.required.includes(k) &&
+      !spec.optional.includes(k)
+    )
       return `unknown field ${k} for ${o.type}`;
   for (const k of spec.required) if (o[k] === undefined || o[k] === '') return `${o.type} needs ${k}`;
   for (const k of [...spec.required, ...spec.optional]) {
@@ -203,12 +209,11 @@ function toOps(e: Entry, run: RunInfo, hasRepo: boolean): TaskOp[] {
       ];
     case 'result':
       return [
-        { edit: (t) => setSectionText(t, 'Result', s('summary').trim() + (e.pr ? `\n\nPR: ${s('pr')}` : '')) },
+        { edit: (t) => setSectionText(t, 'Result', redact(s('summary').trim())) },
         {
           set: {
             status: hasRepo ? 'review' : 'done',
             ...(hasRepo ? {} : { done_via: 'delivered' }),
-            ...(e.pr ? { pr: s('pr') } : {}),
             updated: ts(),
           },
         },

@@ -61,7 +61,7 @@ export function resolverPrompt(
   const worktree = worktreeOf(task, cfg);
   return [
     'You are a merge conflict resolver for the software factory task pool. You do one thing: finish a merge that has conflicts, so that both sides keep their intent.',
-    ...rulesLines('the rules, only for orientation'),
+    ...rulesLines('resolver'),
     '',
     'Situation:',
     `- Your working directory is the git worktree ${worktree} on branch ${branch} (its tip before the merge: ${tip}).`,

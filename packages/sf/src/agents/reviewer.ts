@@ -63,7 +63,7 @@ export function reviewPrompt(task: Task, cfg: Config, tip: string): string {
   const round = num(task.fm.rework_round) + 1;
   return [
     'You are a code reviewer for the software factory task pool.',
-    ...rulesLines(),
+    ...rulesLines('reviewer'),
     `Read ${CONFIG_FILE} (the settings) first.`,
     `The task file is ${task.file}. The implementation is on branch ${task.fm.branch} (tip ${tip}), checked out in the git worktree ${worktreeOf(task, cfg)}, which is your working directory. The branch started from ${task.fm.base_sha}; review everything in \`git diff ${task.fm.base_sha}..HEAD\`.`,
     `This is review round ${round}.`,

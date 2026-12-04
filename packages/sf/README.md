@@ -15,31 +15,7 @@ A pool of tasks written in markdown and implemented by background agents. This f
 
 ## Task file format
 
-```markdown
----
-status: todo            # todo | doing | review | done | blocked
-repo: my-repo          # optional: omit for research/writing tasks. A folder name under .repos/, a GitHub URL, or . for the workspace root itself; an absolute path also works but makes the file machine-specific
-depends_on: []          # task filenames (without .md) that must be done first
-touches: []             # optional: files, dirs/ or globs the task will edit; overlapping tasks run one at a time
-overlap: serialize      # optional: serialize | off, overrides scheduler.overlap for this task (see "The dispatcher", step 4)
-assignee: agent         # optional: agent (default) | human, see "Human tasks"
-check: ./probe.sh       # optional, human tasks only: a shell command, exit 0 completes the task
----
-
-# Short title
-
-## Goal
-What should be true when this task is finished.
-
-## Details
-Context, constraints, acceptance criteria.
-
-<!-- Everything below is written by agents -->
-
-## Log
-## Result
-## Review
-```
+The template (frontmatter, `## Goal`, `## Details`, the agent-written `## Log`, `## Result` and `## Review`) is in [`rules/common.md`](rules/common.md), the single copy; `overlap: serialize|off` and `merge: manual|auto` override the settings for one task (see "The dispatcher", step 4, and "Merging").
 
 Optional frontmatter fields (set by the dispatcher and agents; you may set `merge: manual` or `merge: auto` to override `merge.mode` for one task; the same field in `project.md` does it for a project; `overlap: serialize|off` works the same way for the overlap rules): `branch`, `pr`, `base_sha`, `started`, `updated`, and for reviews `review_verdict` (`pending`, `approved`, `changes_requested`, `sent_back`, `failed`), `reviewed_sha` (the branch tip that was last reviewed) and `rework_round` (review rework), `conflict_round` (merge conflicts), `rework_reason` (`review`, `human`, `ci`), `ci_round`, `ci_state`, `feedback_at` and `merge_attempts`.
 
@@ -109,7 +85,7 @@ Commands (`node dist/dispatch.mjs ...`):
 `/sf:project:plan <concept or project id>` (`commands/project/plan.md`) turns a concept into a plan: it reads the target repo, the existing projects and these rules, expands the concept, interviews you in rounds of 3 to 4 questions, and writes the answers as `status: draft` in `project.md` (sections `## Goal`, `## Non-goals`, `## Milestones`, `## Repos and stack`, `## Decisions`, `## Open questions`; frontmatter `repos: [...]`). No task files exist yet. Review and edit `project.md`, then:
 
 1. `project approve <id>` sets `status: planning` (refused while `## Open questions` has an unchecked `- [ ]`).
-2. `project approve` first clones the `repos:` URLs missing from `.repos/` (only people's commands clone, never the dispatcher's pass; a failed clone refuses the approval). The dispatcher then starts a **planner** (`src/agents/planner.ts`, `planner:` in `config.yml`), a `claude -p` that reads the plan and the target repos and creates each task with `sf-planner task add`, all `status: todo`. The command builds the file name (`<ID>-NNNN-<slug>.md`, numbering continues from the project's highest number, also for a `## Change`), takes the project from `FACTORY_TASK` (never an argument) and writes only into that project's `tasks/`; it refuses a task whose `repo` is a path (only a folder under `.repos/` or `.`), whose `depends_on` names an unknown task or closes a cycle, with an empty Goal, Details or Acceptance criteria section, or with a `## Log`, `## Result` or `## Review` section, and it has no verb that edits or deletes a task or `project.md`. The checks are `validateNewTask` in `@software-factory/core`, shared with other writers of task files. The dispatcher still checks the new files afterwards (name, status `todo`) as a backstop.
+2. `project approve` first clones the `repos:` URLs missing from `.repos/` (only people's commands clone, never the dispatcher's pass; a failed clone refuses the approval). The dispatcher then starts a **planner** (`src/agents/planner.ts`, `planner:` in `config.yml`), a `claude -p` that reads the plan and the target repos and creates each task with `sf-planner task add`, all `status: todo`. The command takes the project from `FACTORY_TASK` (never an argument), writes only into that project's `tasks/`, refuses a task that breaks the planner's rules ([`rules/planner.md`](rules/planner.md)) and has no verb that edits or deletes a task or `project.md`. The checks are `validateNewTask` in `@software-factory/core`, shared with other writers of task files. The dispatcher still checks the new files afterwards (name, status `todo`) as a backstop.
 3. When it ends the project is `paused` with its tasks `todo`, and `## History` says so. Inspect the tasks (edit or `cancel <task>`), then `project resume <id>`. A planner that fails, times out or writes nothing usable sends the project back to `draft`.
 
 To refine an existing project, run `/sf:project:plan <id>`: the interview covers only the change and appends a `## Change <date>: <title>` section, setting `change: draft` in the frontmatter. `project approve <id>` then plans only that change, continues the task numbering, never edits existing tasks, and leaves the project `paused` (running agents are not stopped).
@@ -160,14 +136,9 @@ State lives in `.dispatcher/` (lock file, one record per builder, each run's fin
 
 ## The reviewer
 
-The dispatcher also runs the review stage (`src/agents/reviewer.ts`), controlled by the `reviewer:` section of `config.yml`. A task in `review` whose branch tip differs from `reviewed_sha` gets a **read-only reviewer** (a headless `claude -p` started in the task's worktree), up to `reviewer.max_parallel_reviewers` at a time. It checks the branch against: When a task has a pull request, the reviewer's approval puts the `merge.pr_label` label (default `approved`) on the PR, and sending the task back for rework takes it off, so the label always marks an approved tip whoever merges it (`manual` mode included).
+The dispatcher also runs the review stage (`src/agents/reviewer.ts`), controlled by the `reviewer:` section of `config.yml`. A task in `review` whose branch tip differs from `reviewed_sha` gets a **read-only reviewer** (a headless `claude -p` started in the task's worktree), up to `reviewer.max_parallel_reviewers` at a time. Its rules (what it checks, read-only, verdicts) are in [`rules/reviewer.md`](rules/reviewer.md). When a task has a pull request, the reviewer's approval puts the `merge.pr_label` label (default `approved`) on the PR, and sending the task back for rework takes it off, so the label always marks an approved tip whoever merges it (`manual` mode included).
 
-1. the task's Goal, Details and acceptance criteria,
-2. the repo's tests, typecheck and lint (`reviewer.run_checks`),
-3. code quality (bugs, simplicity, consistency, leftover debug code),
-4. scope (changes unrelated to the task).
-
-The reviewer never changes code, commits or merges. It appends a `### Round N` entry with its findings (must-fix or nit) to the task's `## Review` section and sets `review_verdict`. On the next pass the dispatcher acts on it:
+It appends a `### Round N` entry with its findings (must-fix or nit) to the task's `## Review` section and sets `review_verdict`. On the next pass the dispatcher acts on it:
 
 - **`approved`:** the dispatcher merges the branch (see "Merging"), or with `merge.mode: manual` the task stays in `review`, waiting for you.
 - **`changes_requested`:** the task goes back to `todo` with `rework_round` increased, and a builder continues on the same branch, reading the findings. When it finishes, the new tip is reviewed again. After `reviewer.max_rework_rounds` rounds that still request changes, or a rework with no new commits, the task becomes `blocked`.
@@ -180,7 +151,7 @@ Set `reviewer.enabled: false` to skip reviews.
 With `merge.mode: auto` (the default in `config.yml`), the dispatcher lands an approved task itself, in `src/merge.ts`. The mode can be overridden per project (`merge: manual|auto` in `project.md`) and per task (`merge:` in the task file); the task wins over the project, the project over `config.yml`. It only acts on a task in `review` with `review_verdict: approved` for the branch's current tip, whose effective mode is `auto`. A task without a PR waits (one line per pass) unless the repo's main checkout is on the base branch with no uncommitted changes. A task with a PR does not: it is merged on GitHub whatever the main checkout looks like, and the local base is then updated best-effort (the Log says when it could not be, which never blocks `done`). Then:
 
 1. **Sync:** if the base branch has moved on, it merges the base into the task branch inside the task's worktree. For a task with a PR the clean merge is pushed right away, in both outcomes (approval carried over or a new review needed), by the same code (`syncBranch` in `src/merge.ts`) that fixes a conflicting or behind PR. A failed push is logged once and retried by the PR signals pass.
-2. **Conflict:** the merge stays in progress in the worktree and a **resolver** (`src/agents/resolver.ts`, a focused `claude -p`) finishes it. It is told what the task is for, what landed on the base branch since the task branched (commit list, authors, the other tasks' files), and that the base side is authoritative. It combines both sides, runs the checks and commits the merge, and may not push, rebase or touch other branches. A conflict in an ignored generated file (see step 4 of "The dispatcher") is not merged by hand: it takes either side, regenerates the file with the repo's own documented command (the repo's README or CLAUDE.md; the factory knows no build command) and commits it, and aborts as below when there is no such command or it fails. The engine itself never rebuilds generated files. If it cannot resolve a conflict with confidence it aborts the merge and says why in the Log. The resolved tip differs from `reviewed_sha`, so the task is reviewed again before it lands. Conflicts are counted separately (`conflict_round`, limit `merge.max_conflict_rounds`, then `blocked`) and do not use up `reviewer.max_rework_rounds`. Tune it in the `resolver:` section of `config.yml` (model, effort, `max_minutes`).
+2. **Conflict:** the merge stays in progress in the worktree and a **resolver** (`src/agents/resolver.ts`, a focused `claude -p`, rules in [`rules/resolver.md`](rules/resolver.md)) finishes it. It is told what the task is for and what landed on the base branch since the task branched (commit list, authors, the other tasks' files). The engine itself never rebuilds generated files (see step 4 of "The dispatcher" for which are ignored). The resolved tip differs from `reviewed_sha`, so the task is reviewed again before it lands. Conflicts are counted separately (`conflict_round`, limit `merge.max_conflict_rounds`, then `blocked`) and do not use up `reviewer.max_rework_rounds`. Tune it in the `resolver:` section of `config.yml` (model, effort, `max_minutes`).
 3. **Re-review:** with `merge.rereview: overlap` (default), a clean sync keeps the approval if no file was changed on both sides; if some file was, the new tip gets a fresh review. **Exception:** `merge.rereview_paths` (globs, default `packages/*/src/**`): when the base side of the sync changed a file matching them, the new tip is re-reviewed even without an overlap, and the Log names the path. Accepted: a carry-over for any other file with no overlap, where a semantic conflict is possible but unlikely. Not accepted: a carry-over after the engine's own source changed on the base. `rereview_paths: []` restores the plain overlap behavior. `always` and `never` do what they say (`never` is an explicit acceptance and also ignores the paths).
 4. **Merge:** `git merge --ff-only` of the task branch into the base branch in the main checkout, which marks the task `done` and removes its worktree. If the base moved in between, it syncs again, up to `merge.max_attempts` times, then `blocked`. The Log records the base commit before and after, so a bad merge can be undone with one revert or reset.
 
@@ -317,7 +288,7 @@ The per-role verb table is `ROLE_REGISTRY` in `src/journal.ts`, read by the CLIs
 
 Every agent is a headless `claude -p` process started by the dispatcher, and each counts against `dispatcher.max_parallel_workers`:
 
-- **scout**: guesses which files a task will touch, so overlapping tasks are not run together.
+- **scout** ([rules](rules/scout.md)): guesses which files a task will touch, so overlapping tasks are not run together.
 - **builder**: implements one task in its own worktree and branch.
 - **reviewer**: reviews a branch read-only.
 - **resolver**: finishes a conflicting merge of the base branch into a task branch.
@@ -328,17 +299,13 @@ They share the `builders:` settings in `config.yml` (command, permission mode, d
 
 Each builder handles exactly one task.
 
-**Tasks with `repo:`**
-1. The dispatcher has already created the git worktree (`<workspace>/<git.worktree_dir>/<task-filename>`, default `<workspace>/.worktrees/<task>`, shared by every repo including the monorepo) on branch `<git.branch_prefix><task-filename>` and recorded `branch` and `base_sha` in the frontmatter (the worktree path is derived from the task name and not stored, so task files carry no machine path; Log lines write `<worktree>` for it). The builder runs inside that worktree. It never touches the repo's main checkout or default branch.
-2. Implement the task. Run the repo's existing tests and checks where they exist (`workers.run_tests`).
-3. Commit on the task branch; the builder never pushes and never opens the pull request. After its `result` is applied (task in `review`, builder exited) the engine normalises the commits' provenance, pushes the branch (`pushBranch`) and, if `git.open_pr` is true, creates the pull request (`gh pr create`: title = the task's heading, body = Result, assumptions and the task file's path) or updates the task's existing one (`gh pr edit`, so a rework round updates the same PR), and records `pr` itself (`src/agents/publish.ts`; `beforePush` runs the repo's `fixups:` first, see below). Before recording a `pr` it checks with `gh pr view --json headRefName,baseRefName,isCrossRepository` that the PR is `<git.branch_prefix><task>` against the base branch in the task's own repo; anything else is refused and logged. A failed push or PR call is logged once and retried on the next pass (the finished builder's record stays until it succeeds); it never reaches the agent. With `git.open_pr: false` nothing is pushed and the branch stays in the local repo.
-   Every commit carries two trailers, added automatically: when the engine creates (or resumes) a task worktree it installs a worktree-local `prepare-commit-msg` hook (`src/agents/trailerhook.ts`: `extensions.worktreeConfig` plus `core.hooksPath` in the worktree's own config, hooks dir in its git dir; the repo's tracked hooks such as `.githooks` are wrapped and still run, nothing tracked is edited) that appends them with `git interpret-trailers`, so the builder does not type them, and the resolver start refreshes it with its own `Factory-Agent`. The trailers are: `Factory-Task: <task name>` and `Factory-Agent: <kind>; model=<model>; effort=<effort>` (the conflict resolver's merge commit gets them too). The trailers form one block at the end of the message, with no blank line between them and any `Co-Authored-By` line; git and CI read only the last paragraph. As a safety net, when a builder or resolver ends the dispatcher normalises its commits that are not pushed yet (split blocks merged, a missing `Factory-Task` added, message only, same tree); a pushed commit that fails is never rewritten: the task is blocked (`needs_human`) with one Log line. So provenance lives in the commit, not only in `events.jsonl`. In this monorepo CI (`scripts/check-provenance.mjs`, step "Commits carry the task trailer") fails a pull request from a `task/*` branch when a non-merge commit lacks `Factory-Task` equal to the branch's task name; other branches are not checked.
-4. Append to Log and Result, and set `status: review`.
-5. On a rework round (`rework_round` > 0), first read the latest `## Review` entry and fix its must-fix findings with new commits on the same branch.
+The builder's own rules (worktree, commits, reporting, rework, tasks without `repo:`, assumptions and blocking) are in [`rules/builder.md`](rules/builder.md). What the engine does around it:
 
-**Tasks without `repo:`** (research, writing, planning)
-1. Do the work and write the output into the `## Result` section of the task file.
-2. Set `status: done`.
+- `workers.run_tests` (default true) tells builders and resolvers to run the repo's tests and checks before reporting; `reviewer.run_checks` lets the reviewer run them too.
+- The worktree is `<workspace>/<git.worktree_dir>/<task-filename>` (default `.worktrees/<task>`, shared by every repo including the monorepo) on branch `<git.branch_prefix><task-filename>`; `branch` and `base_sha` go into the frontmatter (the worktree path is derived from the task name and not stored, so task files carry no machine path; Log lines write `<worktree>` for it).
+- Publishing: after its `result` is applied (task in `review`, builder exited) the engine normalises the commits' provenance, pushes the branch (`pushBranch`) and, if `git.open_pr` is true, creates the pull request (`gh pr create`: title = the task's heading, body = Result, assumptions and the task file's path) or updates the task's existing one (`gh pr edit`, so a rework round updates the same PR), and records `pr` itself (`src/agents/publish.ts`; `beforePush` runs the repo's `fixups:` first, see below). Before recording a `pr` it checks with `gh pr view --json headRefName,baseRefName,isCrossRepository` that the PR is `<git.branch_prefix><task>` against the base branch in the task's own repo; anything else is refused and logged. A failed push or PR call is logged once and retried on the next pass (the finished builder's record stays until it succeeds); it never reaches the agent. With `git.open_pr: false` nothing is pushed and the branch stays in the local repo.
+
+  Every commit carries two trailers, added automatically: when the engine creates (or resumes) a task worktree it installs a worktree-local `prepare-commit-msg` hook (`src/agents/trailerhook.ts`: `extensions.worktreeConfig` plus `core.hooksPath` in the worktree's own config, hooks dir in its git dir; the repo's tracked hooks such as `.githooks` are wrapped and still run, nothing tracked is edited) that appends them with `git interpret-trailers`, so the builder does not type them, and the resolver start refreshes it with its own `Factory-Agent`. The trailers are: `Factory-Task: <task name>` and `Factory-Agent: <kind>; model=<model>; effort=<effort>` (the conflict resolver's merge commit gets them too). The trailers form one block at the end of the message, with no blank line between them and any `Co-Authored-By` line; git and CI read only the last paragraph. As a safety net, when a builder or resolver ends the dispatcher normalises its commits that are not pushed yet (split blocks merged, a missing `Factory-Task` added, message only, same tree); a pushed commit that fails is never rewritten: the task is blocked (`needs_human`) with one Log line. So provenance lives in the commit, not only in `events.jsonl`. In this monorepo CI (`scripts/check-provenance.mjs`, step "Commits carry the task trailer") fails a pull request from a `task/*` branch when a non-merge commit lacks `Factory-Task` equal to the branch's task name; other branches are not checked.
 
 ### Model and effort
 
@@ -354,30 +321,14 @@ Builders do not force-push: `auto` denies `git push --force-with-lease`. The eng
 
 ## Ambiguity and blocking
 
-- If something is unclear, make a reasonable assumption and proceed. Record every assumption in the Log. The format is exact, so tools can list them: a Log line `- YYYY-MM-DD HH:MM assumption: <text>` (from `sf-builder assumption`) or `- YYYY-MM-DD HH:MM decision: <text>` (from `sf-builder decision`, for a choice between alternatives). Core's `logRecords(markdown)` parses them; `view` exposes `assumptions` and `decisions` per task, the sidebar overlay lists them, and `metrics` counts them per task. The planner reports decisions the same way; the plan's own decisions live in `project.md` `## Decisions`.
-- Set `blocked` only when progress is impossible (missing access, missing repo, failing dependency, contradictory requirements). Write the reason and what is needed in the Log.
+- Assumptions and decisions are Log lines written with `sf-builder assumption` and `decision` (rules in [`rules/builder.md`](rules/builder.md)). Core's `logRecords(markdown)` parses them; `view` exposes `assumptions` and `decisions` per task, the sidebar overlay lists them, and `metrics` counts them per task. The planner reports decisions the same way; the plan's own decisions live in `project.md` `## Decisions`.
 - **Hand edits as commands.** `dispatch.mjs task set <task> key=value...` edits registry task fields (known key, value type and enum checked against `packages/core/src/tasks/fields.ts`; lists as `[a, b]`; an empty value clears one). It refuses `status` (use retry, cancel or done), refuses while an agent of the task is live, goes through the writer lock, refreshes the agent snapshot so the backstop does not revert it, and logs the field names. Typical uses: rework counters, `touches`, `merge`, `overlap`. `dispatch.mjs task review <task>` re-queues a failed review: for a `review` task with `review_verdict: failed` and no live agent it clears `review_verdict` and `reviewed_sha` and logs it, so the next pass starts a reviewer.
 - `dispatch.mjs task push <task> [--lease]` pushes a task's branch to its PR by hand (the manual path for a diverged branch, e.g. a "PR head is not an ancestor" block). It refuses while an agent of the task is live. A plain push that is not a fast-forward is refused; `--lease` then allows `--force-with-lease` pinned to the remote head observed just now, for `task/*` branches only (any other branch is never forced, and there is no bare `--force`). The Log records the local and remote SHAs and the result.
 - A person unblocks with `/sf:task:retry <task> [--reset-rounds]` (`dispatch.mjs task retry|unblock <task> [--reset-rounds] [--keep-branch]`): it goes through the writer lock, refuses while an agent of the task is live and for a human or finished task, sets `status: todo`, clears `blocked_reason`, `blocked_dep` and `retry_after`, and logs "retried by a person". `--reset-rounds` also zeroes `rework_round`, `ci_round`, `conflict_round`, `merge_attempts` and `retries`. The branch and worktree are kept either way (`--keep-branch` is accepted for clarity). `task retry --all --reason <blocked_reason>` retries every blocked task with that reason. A hand edit while the dispatcher runs is reverted.
 
-## Writing back
-
-Builders append to the task file, never rewrite the human-written part above the agent marker. Log entries are timestamped, one per line:
-
-```
-- 2026-11-30 14:02 dispatcher started builder in <worktree>
-- 2026-11-30 14:20 assumption: ...
-- 2026-11-30 14:35 decision: ...
-- 2026-11-30 15:05 PR opened: <url>
-```
-
 ## Rules for agents
 
-- Work only from this folder's README and the task file. Do not rely on memory from other sessions.
-- Do not use the `asf` plugin or its skills and agents here.
-- Do not write memories about how this folder works.
-- Do not modify other tasks' files. Only the dispatcher changes a task's `status` to `doing` or `blocked` on a builder's behalf.
-- Builders and reviewers never push to or merge into a default branch. Only the dispatcher's merge stage does, and only as described under "Merging".
+The rules every agent follows are in [`rules/common.md`](rules/common.md); each role's are in [`rules/scout.md`](rules/scout.md), [`rules/builder.md`](rules/builder.md), [`rules/reviewer.md`](rules/reviewer.md), [`rules/resolver.md`](rules/resolver.md) and [`rules/planner.md`](rules/planner.md). Agent prompts name those files, `CLAUDE.md` and the factory's `RULES.md` instead of this README, which stays the reference for people. A rule lives in exactly one place, and a test fails if one is copied here.
 
 ## Configuration
 

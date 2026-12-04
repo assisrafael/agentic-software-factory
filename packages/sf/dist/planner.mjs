@@ -1203,9 +1203,9 @@ function unlockTask(name, byName) {
 import fs7 from "node:fs";
 import path7 from "node:path";
 var rulesFile = (control = CONTROL) => path7.join(control, "RULES.md");
-function rulesLines(scope = "the rules", control = CONTROL, root = ROOT) {
+function rulesLines(role, control = CONTROL, root = ROOT) {
   const lines = [
-    `Read ${path7.join(root, "README.md")} (${scope}) and ${path7.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
+    `Read ${path7.join(root, "rules", "common.md")} (rules for every agent), ${path7.join(root, "rules", `${role}.md`)} (your role's rules) and ${path7.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
   ];
   const extra = rulesFile(control);
   if (fs7.existsSync(extra)) {
@@ -1492,7 +1492,7 @@ function history(p, line) {
 function plannerPrompt(p, existing) {
   return [
     "You are the planner of the software factory task pool. Your only job is to turn an approved project plan into task files.",
-    ...rulesLines("the rules: task file format, statuses, depends_on, touches"),
+    ...rulesLines("planner"),
     `Read the project plan ${p.file}. Everything under "## Goal", "## Non-goals", "## Milestones", "## Repos and stack" and "## Decisions" is approved by the human and is authoritative; "## Open questions" are not decided: do not plan around a guess, mention them in a task's Details only when they affect it.`,
     String(p.fm.change) === "planning" ? `This project already has tasks (${existing.length ? existing.join(", ") : "none"}). The plan has a section "## Change ..." marked as awaiting planning: write tasks only for that change, continuing the numbering, and never edit or delete an existing task file.` : `The project has no tasks yet: write the full set.`,
     `The target repositories are listed in the plan (and the frontmatter \`repos:\`). Read them (read-only) so the tasks fit the code that exists: structure, stack, conventions, tests.`,

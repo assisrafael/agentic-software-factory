@@ -2418,9 +2418,9 @@ import path17 from "node:path";
 import fs12 from "node:fs";
 import path11 from "node:path";
 var rulesFile = (control = CONTROL) => path11.join(control, "RULES.md");
-function rulesLines(scope = "the rules", control = CONTROL, root = ROOT) {
+function rulesLines(role, control = CONTROL, root = ROOT) {
   const lines = [
-    `Read ${path11.join(root, "README.md")} (${scope}) and ${path11.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
+    `Read ${path11.join(root, "rules", "common.md")} (rules for every agent), ${path11.join(root, "rules", `${role}.md`)} (your role's rules) and ${path11.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
   ];
   const extra = rulesFile(control);
   if (fs12.existsSync(extra)) {
@@ -3098,7 +3098,7 @@ function workerPrompt(task, cfg, wt) {
   const repo = repoOf(task);
   const lines = [
     "You are a builder for the software factory task pool.",
-    ...rulesLines(),
+    ...rulesLines("builder"),
     `Read ${CONFIG_FILE} (the settings) first.`,
     `Your task file is ${task.file}. Implement it according to its Goal, Details and acceptance criteria. Read it freely, but it is not yours to edit: the dispatcher writes it from what you report with \`sf-builder\` (below), and a direct edit is reverted. When the repo you work in is the monorepo that also holds the factory folder, the worktree contains a copy of the task file: never edit or commit that copy (it would pollute the pull request).`,
     'Report only with `sf-builder` (already on your PATH, bound to this task): `sf-builder log "<one line>"` for progress, `sf-builder assumption "<what you assumed>"`, `sf-builder decision "<a choice you made and why>"`, `sf-builder result --summary "<what you did>"` when done (for long text use `--summary -` and a heredoc on stdin), and `sf-builder blocked --reason "<why>"` if progress is impossible. `result` moves the task on, so call it last.',
@@ -3427,7 +3427,7 @@ function reviewPrompt(task, cfg, tip) {
   const round = num(task.fm.rework_round) + 1;
   return [
     "You are a code reviewer for the software factory task pool.",
-    ...rulesLines(),
+    ...rulesLines("reviewer"),
     `Read ${CONFIG_FILE} (the settings) first.`,
     `The task file is ${task.file}. The implementation is on branch ${task.fm.branch} (tip ${tip}), checked out in the git worktree ${worktreeOf(task, cfg)}, which is your working directory. The branch started from ${task.fm.base_sha}; review everything in \`git diff ${task.fm.base_sha}..HEAD\`.`,
     `This is review round ${round}.`,
@@ -3653,7 +3653,7 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
   const worktree = worktreeOf(task, cfg);
   return [
     "You are a merge conflict resolver for the software factory task pool. You do one thing: finish a merge that has conflicts, so that both sides keep their intent.",
-    ...rulesLines("the rules, only for orientation"),
+    ...rulesLines("resolver"),
     "",
     "Situation:",
     `- Your working directory is the git worktree ${worktree} on branch ${branch} (its tip before the merge: ${tip}).`,
@@ -3899,6 +3899,7 @@ var liveScouts = () => listRecords(KIND3).filter((n) => {
 function scoutPrompt(task) {
   return [
     "You are a scout for the software factory task pool. Your only job is to predict which files a task will edit.",
+    ...rulesLines("scout"),
     `Read the task file ${task.file}. The repository is your working directory (${String(repoOf(task))}).`,
     "Look at the repository (list files, read the relevant ones) and work out which files the implementation will most likely create or modify, including its tests and styles.",
     "",
@@ -4024,7 +4025,7 @@ function history(p, line2) {
 function plannerPrompt(p, existing) {
   return [
     "You are the planner of the software factory task pool. Your only job is to turn an approved project plan into task files.",
-    ...rulesLines("the rules: task file format, statuses, depends_on, touches"),
+    ...rulesLines("planner"),
     `Read the project plan ${p.file}. Everything under "## Goal", "## Non-goals", "## Milestones", "## Repos and stack" and "## Decisions" is approved by the human and is authoritative; "## Open questions" are not decided: do not plan around a guess, mention them in a task's Details only when they affect it.`,
     String(p.fm.change) === "planning" ? `This project already has tasks (${existing.length ? existing.join(", ") : "none"}). The plan has a section "## Change ..." marked as awaiting planning: write tasks only for that change, continuing the numbering, and never edit or delete an existing task file.` : `The project has no tasks yet: write the full set.`,
     `The target repositories are listed in the plan (and the frontmatter \`repos:\`). Read them (read-only) so the tasks fit the code that exists: structure, stack, conventions, tests.`,

@@ -72,7 +72,7 @@ function history(p: Project, line: string): void {
 export function plannerPrompt(p: Project, existing: string[]): string {
   return [
     'You are the planner of the software factory task pool. Your only job is to turn an approved project plan into task files.',
-    ...rulesLines('the rules: task file format, statuses, depends_on, touches'),
+    ...rulesLines('planner'),
     `Read the project plan ${p.file}. Everything under "## Goal", "## Non-goals", "## Milestones", "## Repos and stack" and "## Decisions" is approved by the human and is authoritative; "## Open questions" are not decided: do not plan around a guess, mention them in a task's Details only when they affect it.`,
     String(p.fm.change) === 'planning'
       ? `This project already has tasks (${existing.length ? existing.join(', ') : 'none'}). The plan has a section "## Change ..." marked as awaiting planning: write tasks only for that change, continuing the numbering, and never edit or delete an existing task file.`

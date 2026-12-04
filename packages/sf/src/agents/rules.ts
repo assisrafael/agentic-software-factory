@@ -1,4 +1,4 @@
-// The rules every agent reads: the plugin's README.md and CLAUDE.md (found via the plugin root,
+// The rules every agent reads: the plugin's rules/common.md, its role's rules/<role>.md and CLAUDE.md (found via the plugin root,
 // read-only: agents never write there) and, when the factory folder has one, its RULES.md.
 
 import fs from 'node:fs';
@@ -7,10 +7,14 @@ import { ROOT, CONTROL } from '../lib.ts';
 
 export const rulesFile = (control: string = CONTROL) => path.join(control, 'RULES.md');
 
-/** Prompt lines telling an agent which rules to read. `scope` says what the README is needed for. */
-export function rulesLines(scope = 'the rules', control: string = CONTROL, root: string = ROOT): string[] {
+/** The agent roles that have a rules file in `rules/`. */
+export const RULE_ROLES = ['scout', 'builder', 'reviewer', 'resolver', 'planner'] as const;
+export type RuleRole = (typeof RULE_ROLES)[number];
+
+/** Prompt lines telling an agent which rules to read: the shared and the role's file (not the whole README). */
+export function rulesLines(role: RuleRole, control: string = CONTROL, root: string = ROOT): string[] {
   const lines = [
-    `Read ${path.join(root, 'README.md')} (${scope}) and ${path.join(root, 'CLAUDE.md')} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`,
+    `Read ${path.join(root, 'rules', 'common.md')} (rules for every agent), ${path.join(root, 'rules', `${role}.md`)} (your role's rules) and ${path.join(root, 'CLAUDE.md')} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`,
   ];
   const extra = rulesFile(control);
   if (fs.existsSync(extra)) {

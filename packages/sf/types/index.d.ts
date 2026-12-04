@@ -34,6 +34,7 @@ export type DetailView =
       updated: number // file mtime, ms
       canDone?: boolean // tasks: show DONE (open human task, dependencies done)
       checkFailing?: string // tasks: output of a failing `check:`, '' = none
+      records?: { kind: 'assumption' | 'decision'; ts: string; text: string }[] // tasks: Log assumptions and decisions
     }
   | { error: string }
 

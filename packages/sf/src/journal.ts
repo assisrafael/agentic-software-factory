@@ -28,6 +28,7 @@ interface Spec {
 export const ENTRY_TYPES: Record<string, Spec> = {
   log: { required: ['text'], optional: [] },
   assumption: { required: ['text'], optional: [] },
+  decision: { required: ['text'], optional: [] },
   finding: { required: ['severity', 'text'], optional: ['file', 'line'] },
   verdict: { required: ['verdict', 'sha'], optional: [] },
   result: { required: ['summary'], optional: ['pr'] },
@@ -48,10 +49,10 @@ const ENVELOPE = ['type', 'ts', 'run', 'role'];
 
 /** The verbs each role may use: the one place a role CLI declares what its agent can report. */
 export const ROLE_VERBS: Record<Role, string[]> = {
-  builder: ['log', 'assumption', 'result', 'blocked'],
+  builder: ['log', 'assumption', 'decision', 'result', 'blocked'],
   reviewer: ['log', 'finding', 'verdict'],
   resolver: ['log', 'blocked'],
-  planner: ['log', 'assumption'],
+  planner: ['log', 'assumption', 'decision'],
 };
 
 /**
@@ -189,6 +190,8 @@ function toOps(e: Entry, run: RunInfo, hasRepo: boolean): TaskOp[] {
       return [{ log: oneLine(s('text')) }];
     case 'assumption':
       return [{ log: `assumption: ${oneLine(s('text'))}` }];
+    case 'decision':
+      return [{ log: `decision: ${oneLine(s('text'))}` }];
     case 'finding': {
       const where = e.file ? ` \`${s('file')}${e.line ? `:${s('line')}` : ''}\`` : '';
       return [reviewOp(e, run.round, `- **${s('severity')}**${where} ${oneLine(s('text'))}`)];

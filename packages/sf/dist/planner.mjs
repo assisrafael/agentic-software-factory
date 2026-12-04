@@ -793,6 +793,7 @@ var VERDICTS = ["approved", "changes_requested"];
 var ENTRY_TYPES = {
   log: { required: ["text"], optional: [] },
   assumption: { required: ["text"], optional: [] },
+  decision: { required: ["text"], optional: [] },
   finding: { required: ["severity", "text"], optional: ["file", "line"] },
   verdict: { required: ["verdict", "sha"], optional: [] },
   result: { required: ["summary"], optional: ["pr"] },
@@ -811,10 +812,10 @@ var FIELD_KIND = {
 };
 var ENVELOPE = ["type", "ts", "run", "role"];
 var ROLE_VERBS = {
-  builder: ["log", "assumption", "result", "blocked"],
+  builder: ["log", "assumption", "decision", "result", "blocked"],
   reviewer: ["log", "finding", "verdict"],
   resolver: ["log", "blocked"],
-  planner: ["log", "assumption"]
+  planner: ["log", "assumption", "decision"]
 };
 var ROLE_REGISTRY = {
   builder: { journal: ROLE_VERBS.builder, direct: [] },
@@ -889,6 +890,8 @@ function toOps(e, run, hasRepo) {
       return [{ log: oneLine(s("text")) }];
     case "assumption":
       return [{ log: `assumption: ${oneLine(s("text"))}` }];
+    case "decision":
+      return [{ log: `decision: ${oneLine(s("text"))}` }];
     case "finding": {
       const where = e.file ? ` \`${s("file")}${e.line ? `:${s("line")}` : ""}\`` : "";
       return [reviewOp(e, run.round, `- **${s("severity")}**${where} ${oneLine(s("text"))}`)];
@@ -1426,7 +1429,7 @@ function plannerPrompt(p, existing) {
     "Create every task with `sf-planner task add` (already on your PATH, bound to this project) and in no other way:",
     '  sf-planner task add --title "<title>" [--repo <name|.>] [--depends-on <task,task>] [--touches <path,path>] [--assignee human] [--check "<cmd>"] --goal "<text>" --details "<text>" --acceptance "<text>"',
     "For long text use `--body -` with a heredoc on stdin holding the sections `## Goal`, `## Details` and `## Acceptance criteria`. `--repo` is a folder name under .repos/ or `.` for the workspace root (omit it for research, writing and human tasks); `--depends-on` takes task names (or ids) of this project, or another project's task by name. The command builds the file name and number itself (" + (existing.length ? `continuing after ${existing[existing.length - 1]}` : "starting at 0001") + "), always writes `status: todo` and refuses a task that breaks a rule, naming the reason: fix the flags and run it again. Add tasks in dependency order, so a task's dependencies exist when you add it.",
-    'Also available: `sf-planner log "<one line>"` and `sf-planner assumption "<what you assumed>"`.',
+    'Also available: `sf-planner log "<one line>"` `sf-planner assumption "<what you assumed>"` (Log line `assumption: <text>`) and `sf-planner decision "<a planning choice and why>"` (Log line `decision: <text>`). Do not edit project.md yourself: a decision that shapes the plan is reported with `sf-planner decision`, and the human-approved `## Decisions` section stays authoritative.',
     "",
     "Rules for good tasks:",
     "- Each task is one coherent change a builder can finish and a reviewer can check on its own, roughly 15 to 90 minutes of work. Split bigger ones, merge trivial ones.",

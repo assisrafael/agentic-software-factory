@@ -896,6 +896,53 @@ function taskPhase(task, ctx2) {
   }
 }
 
+// packages/core/src/tasks/records.ts
+var LOG_RECORD_KINDS = ["assumption", "decision"];
+function logBody(markdown) {
+  const lines = markdown.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trimEnd() === "## Log");
+  if (start === -1) return [];
+  const out = [];
+  for (const l of lines.slice(start + 1)) {
+    if (l.startsWith("## ")) break;
+    out.push(l);
+  }
+  return out;
+}
+var STAMP = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+function parseLogRecord(line) {
+  if (!line.startsWith("- ")) return null;
+  let rest = line.slice(2);
+  let ts3 = "";
+  const stamp = rest.slice(0, 16);
+  if (STAMP.test(stamp) && rest[16] === " ") {
+    ts3 = stamp;
+    rest = rest.slice(17);
+  }
+  for (const kind of LOG_RECORD_KINDS) {
+    const prefix = `${kind}:`;
+    if (rest.startsWith(prefix)) {
+      const text = rest.slice(prefix.length).trim();
+      return text === "" ? null : { kind, ts: ts3, text };
+    }
+  }
+  return null;
+}
+function logRecords(markdown) {
+  const out = [];
+  for (const l of logBody(markdown)) {
+    const r = parseLogRecord(l);
+    if (r) out.push(r);
+  }
+  return out;
+}
+function recordCounts(records) {
+  return {
+    assumptions: records.filter((r) => r.kind === "assumption").length,
+    decisions: records.filter((r) => r.kind === "decision").length
+  };
+}
+
 // packages/core/src/tasks/review.ts
 var normVerdict = (v) => v.trim().toLowerCase().replace(/[\s-]+/g, "_");
 var VERDICT = /^(approved|changes_requested|failed|pending)$/;
@@ -1343,6 +1390,7 @@ var VERDICTS = ["approved", "changes_requested"];
 var ENTRY_TYPES = {
   log: { required: ["text"], optional: [] },
   assumption: { required: ["text"], optional: [] },
+  decision: { required: ["text"], optional: [] },
   finding: { required: ["severity", "text"], optional: ["file", "line"] },
   verdict: { required: ["verdict", "sha"], optional: [] },
   result: { required: ["summary"], optional: ["pr"] },
@@ -1361,10 +1409,10 @@ var FIELD_KIND = {
 };
 var ENVELOPE = ["type", "ts", "run", "role"];
 var ROLE_VERBS = {
-  builder: ["log", "assumption", "result", "blocked"],
+  builder: ["log", "assumption", "decision", "result", "blocked"],
   reviewer: ["log", "finding", "verdict"],
   resolver: ["log", "blocked"],
-  planner: ["log", "assumption"]
+  planner: ["log", "assumption", "decision"]
 };
 var ROLE_REGISTRY = {
   builder: { journal: ROLE_VERBS.builder, direct: [] },
@@ -1439,6 +1487,8 @@ function toOps(e, run2, hasRepo) {
       return [{ log: oneLine(s("text")) }];
     case "assumption":
       return [{ log: `assumption: ${oneLine(s("text"))}` }];
+    case "decision":
+      return [{ log: `decision: ${oneLine(s("text"))}` }];
     case "finding": {
       const where = e.file ? ` \`${s("file")}${e.line ? `:${s("line")}` : ""}\`` : "";
       return [reviewOp(e, run2.round, `- **${s("severity")}**${where} ${oneLine(s("text"))}`)];
@@ -2320,7 +2370,7 @@ function workerPrompt(task, cfg, wt) {
     ...rulesLines(),
     `Read ${CONFIG_FILE} (the settings) first.`,
     `Your task file is ${task.file}. Implement it according to its Goal, Details and acceptance criteria. Read it freely, but it is not yours to edit: the dispatcher writes it from what you report with \`sf-builder\` (below), and a direct edit is reverted. When the repo you work in is the monorepo that also holds the factory folder, the worktree contains a copy of the task file: never edit or commit that copy (it would pollute the pull request).`,
-    'Report only with `sf-builder` (already on your PATH, bound to this task): `sf-builder log "<one line>"` for progress, `sf-builder assumption "<what you assumed>"`, `sf-builder result --summary "<what you did>"` when done (add `--pr <url>` once the PR exists; for long text use `--summary -` and a heredoc on stdin), and `sf-builder blocked --reason "<why>"` if progress is impossible. `result` moves the task on, so call it last.',
+    'Report only with `sf-builder` (already on your PATH, bound to this task): `sf-builder log "<one line>"` for progress, `sf-builder assumption "<what you assumed>"`, `sf-builder decision "<a choice you made and why>"`, `sf-builder result --summary "<what you did>"` when done (add `--pr <url>` once the PR exists; for long text use `--summary -` and a heredoc on stdin), and `sf-builder blocked --reason "<why>"` if progress is impossible. `result` moves the task on, so call it last.',
     ""
   ];
   if (repo) {
@@ -2362,7 +2412,7 @@ function workerPrompt(task, cfg, wt) {
   }
   lines.push(
     "",
-    cfg.workers.on_ambiguity === "block" ? 'If anything is unclear, run `sf-builder blocked --reason "<the question>"`.' : "If anything is unclear, make a reasonable assumption and record it with `sf-builder assumption`.",
+    cfg.workers.on_ambiguity === "block" ? 'If anything is unclear, run `sf-builder blocked --reason "<the question>"`.' : "If anything is unclear, make a reasonable assumption and record it with `sf-builder assumption` (it becomes a Log line `assumption: <text>`); a choice between alternatives goes in with `sf-builder decision` (`decision: <text>`).",
     'If progress is truly impossible, run `sf-builder blocked --reason "<why>"`. Do not edit any task file.',
     "Never merge a task branch into the base branch (the dispatcher does that). Merging the base branch INTO your own task branch, inside your worktree, is allowed and expected when asked. Do not use the asf plugin. Do not write memories."
   );
@@ -3173,7 +3223,7 @@ function plannerPrompt(p, existing) {
     "Create every task with `sf-planner task add` (already on your PATH, bound to this project) and in no other way:",
     '  sf-planner task add --title "<title>" [--repo <name|.>] [--depends-on <task,task>] [--touches <path,path>] [--assignee human] [--check "<cmd>"] --goal "<text>" --details "<text>" --acceptance "<text>"',
     "For long text use `--body -` with a heredoc on stdin holding the sections `## Goal`, `## Details` and `## Acceptance criteria`. `--repo` is a folder name under .repos/ or `.` for the workspace root (omit it for research, writing and human tasks); `--depends-on` takes task names (or ids) of this project, or another project's task by name. The command builds the file name and number itself (" + (existing.length ? `continuing after ${existing[existing.length - 1]}` : "starting at 0001") + "), always writes `status: todo` and refuses a task that breaks a rule, naming the reason: fix the flags and run it again. Add tasks in dependency order, so a task's dependencies exist when you add it.",
-    'Also available: `sf-planner log "<one line>"` and `sf-planner assumption "<what you assumed>"`.',
+    'Also available: `sf-planner log "<one line>"` `sf-planner assumption "<what you assumed>"` (Log line `assumption: <text>`) and `sf-planner decision "<a planning choice and why>"` (Log line `decision: <text>`). Do not edit project.md yourself: a decision that shapes the plan is reported with `sf-planner decision`, and the human-approved `## Decisions` section stays authoritative.',
     "",
     "Rules for good tasks:",
     "- Each task is one coherent change a builder can finish and a reviewer can check on its own, roughly 15 to 90 minutes of work. Split bigger ones, merge trivial ones.",
@@ -4344,6 +4394,13 @@ function projectLimit(p, defaultMax) {
 }
 
 // packages/sf/src/metrics.ts
+var recordsOf = (file) => {
+  try {
+    return recordCounts(logRecords(file ? fs24.readFileSync(file, "utf8") : ""));
+  } catch {
+    return recordCounts([]);
+  }
+};
 var reviewOf = (file) => {
   try {
     return reviewCounts(parseReview(file ? fs24.readFileSync(file, "utf8") : ""));
@@ -4396,6 +4453,7 @@ function compute() {
     const started = first("builder_started") ?? first("worker_started");
     const sentBack = all("sent_back");
     const review = reviewOf(taskFile2.get(name));
+    const records = recordsOf(taskFile2.get(name));
     return {
       task: name,
       project: projectOf.get(name) ?? "-",
@@ -4411,6 +4469,8 @@ function compute() {
       must_fix: review.mustFix,
       nits: review.nits,
       review_rounds: review.rounds,
+      assumptions: records.assumptions,
+      decisions: records.decisions,
       rounds_with_must_fix: review.roundsWithMustFix,
       blocked: all("status").filter((e) => e.to === "blocked").length,
       builder: tok(builders),
@@ -4462,12 +4522,12 @@ function render({ rows, summary: s }, budgets = []) {
     ""
   );
   out.push(
-    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |"
+    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | assumptions | decisions | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |"
   );
-  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const r of rows) {
     out.push(
-      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
+      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
     );
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();

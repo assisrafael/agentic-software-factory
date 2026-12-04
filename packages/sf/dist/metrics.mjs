@@ -626,6 +626,53 @@ var EVENT_SPECS = {
 };
 var EVENT_TYPES = Object.keys(EVENT_SPECS);
 
+// packages/core/src/tasks/records.ts
+var LOG_RECORD_KINDS = ["assumption", "decision"];
+function logBody(markdown) {
+  const lines = markdown.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trimEnd() === "## Log");
+  if (start === -1) return [];
+  const out = [];
+  for (const l of lines.slice(start + 1)) {
+    if (l.startsWith("## ")) break;
+    out.push(l);
+  }
+  return out;
+}
+var STAMP = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+function parseLogRecord(line) {
+  if (!line.startsWith("- ")) return null;
+  let rest = line.slice(2);
+  let ts2 = "";
+  const stamp = rest.slice(0, 16);
+  if (STAMP.test(stamp) && rest[16] === " ") {
+    ts2 = stamp;
+    rest = rest.slice(17);
+  }
+  for (const kind of LOG_RECORD_KINDS) {
+    const prefix = `${kind}:`;
+    if (rest.startsWith(prefix)) {
+      const text = rest.slice(prefix.length).trim();
+      return text === "" ? null : { kind, ts: ts2, text };
+    }
+  }
+  return null;
+}
+function logRecords(markdown) {
+  const out = [];
+  for (const l of logBody(markdown)) {
+    const r = parseLogRecord(l);
+    if (r) out.push(r);
+  }
+  return out;
+}
+function recordCounts(records) {
+  return {
+    assumptions: records.filter((r) => r.kind === "assumption").length,
+    decisions: records.filter((r) => r.kind === "decision").length
+  };
+}
+
 // packages/core/src/tasks/review.ts
 var normVerdict = (v) => v.trim().toLowerCase().replace(/[\s-]+/g, "_");
 var VERDICT = /^(approved|changes_requested|failed|pending)$/;
@@ -813,10 +860,10 @@ function locate(o) {
 
 // packages/sf/src/journal.ts
 var ROLE_VERBS = {
-  builder: ["log", "assumption", "result", "blocked"],
+  builder: ["log", "assumption", "decision", "result", "blocked"],
   reviewer: ["log", "finding", "verdict"],
   resolver: ["log", "blocked"],
-  planner: ["log", "assumption"]
+  planner: ["log", "assumption", "decision"]
 };
 var ROLE_REGISTRY = {
   builder: { journal: ROLE_VERBS.builder, direct: [] },
@@ -888,6 +935,13 @@ function projectLimit(p, defaultMax) {
 }
 
 // packages/sf/src/metrics.ts
+var recordsOf = (file) => {
+  try {
+    return recordCounts(logRecords(file ? fs5.readFileSync(file, "utf8") : ""));
+  } catch {
+    return recordCounts([]);
+  }
+};
 var reviewOf = (file) => {
   try {
     return reviewCounts(parseReview(file ? fs5.readFileSync(file, "utf8") : ""));
@@ -940,6 +994,7 @@ function compute() {
     const started = first("builder_started") ?? first("worker_started");
     const sentBack = all("sent_back");
     const review = reviewOf(taskFile.get(name));
+    const records = recordsOf(taskFile.get(name));
     return {
       task: name,
       project: projectOf.get(name) ?? "-",
@@ -955,6 +1010,8 @@ function compute() {
       must_fix: review.mustFix,
       nits: review.nits,
       review_rounds: review.rounds,
+      assumptions: records.assumptions,
+      decisions: records.decisions,
       rounds_with_must_fix: review.roundsWithMustFix,
       blocked: all("status").filter((e) => e.to === "blocked").length,
       builder: tok(builders),
@@ -1006,12 +1063,12 @@ function render({ rows, summary: s }, budgets = []) {
     ""
   );
   out.push(
-    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |"
+    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | assumptions | decisions | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |"
   );
-  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const r of rows) {
     out.push(
-      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
+      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
     );
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();

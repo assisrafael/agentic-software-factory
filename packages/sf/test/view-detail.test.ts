@@ -114,3 +114,17 @@ test('the CLI prints JSON, exits 0 on errors and writes nothing', () => {
   assert.ok(run('task').error);
   assert.equal(snapshot(), before);
 });
+
+test('a task detail and the view list assumptions and decisions from the Log', () => {
+  w(
+    'projects/alpha/tasks/AL-0020-records.md',
+    '---\nstatus: doing\n---\n\n# Records\n\n## Log\n\n- 2026-12-04 04:10 assumption: A\x01B\n- 2026-12-04 04:11 decision: chose X\n- 2026-12-04 04:12 plain line\n',
+  );
+  const d = taskDetail('AL-0020');
+  assert.ok(!('error' in d));
+  if ('error' in d) return;
+  assert.deepEqual(d.records, [
+    { kind: 'assumption', ts: '2026-12-04 04:10', text: 'AB' },
+    { kind: 'decision', ts: '2026-12-04 04:11', text: 'chose X' },
+  ]);
+});

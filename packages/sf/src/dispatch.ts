@@ -338,6 +338,14 @@ async function main(): Promise<void> {
         else console.log(proj.retryTask(task, { resetRounds }));
         return;
       }
+      if (sub === 'set') {
+        console.log(proj.setTaskFields(process.argv[4], process.argv.slice(5)));
+        return;
+      }
+      if (sub === 'review') {
+        console.log(proj.requeueReview(process.argv[4]));
+        return;
+      }
       if (sub === 'show' || sub === 'logs') {
         const args = process.argv.slice(4);
         const json = args.includes('--json');
@@ -362,7 +370,7 @@ async function main(): Promise<void> {
       }
       if (sub !== 'done')
         throw new Error(
-          'usage: dispatch.mjs task done <task> | show <task> | logs <task> | retry <task> [--reset-rounds] [--keep-branch] | retry --all --reason <r>',
+          'usage: dispatch.mjs task done <task> | set <task> key=value... | review <task> | show <task> | logs <task> | retry <task> [--reset-rounds] [--keep-branch] | retry --all --reason <r>',
         );
       console.log(doneHumanTask(process.argv[4]));
     } catch (e) {

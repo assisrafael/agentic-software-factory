@@ -5510,6 +5510,75 @@ function retryTask(ref, opts2 = {}) {
   ]);
   return `${t.name} back to todo${opts2.resetRounds ? " (rounds reset)" : ""}`;
 }
+function parseSetValue(key, raw) {
+  const spec = fieldSpec(key);
+  if (!spec || !spec.scope.includes("task")) throw new Error(`unknown task field "${key}"`);
+  if (key === "status") throw new Error("status is not set by hand: use task retry, cancel or done");
+  const v = raw.trim();
+  switch (spec.type) {
+    case "number":
+      if (!/^\d+$/.test(v)) throw new Error(`${key} must be a non-negative integer (got "${raw}")`);
+      return Number(v);
+    case "boolean":
+      if (v !== "true" && v !== "false") throw new Error(`${key} must be true or false (got "${raw}")`);
+      return v === "true";
+    case "enum":
+      if (spec.values && !spec.values.includes(v))
+        throw new Error(`${key} is one of ${spec.values.join(", ")} (got "${raw}")`);
+      return v;
+    case "list":
+      return splitList(v.replace(/^\[|\]$/g, "")).map((x) => x.trim());
+    case "timestamp":
+      if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(v)) throw new Error(`${key} must be YYYY-MM-DD HH:MM (got "${raw}")`);
+      return v;
+    default:
+      if (/[\n\r]/.test(v)) throw new Error(`${key} must be one line`);
+      return v;
+  }
+}
+function setTaskFields(ref, pairs) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  if (!pairs.length) throw new Error("usage: dispatch.mjs task set <task> key=value...");
+  const fields = {};
+  for (const p of pairs) {
+    const i = p.indexOf("=");
+    if (i < 1) throw new Error(`"${p}" is not key=value`);
+    const key = p.slice(0, i);
+    fields[key] = parseSetValue(key, p.slice(i + 1));
+  }
+  const live4 = liveAgentsOf(t);
+  if (live4.length) throw new Error(`${t.name} has a live agent (${live4.join(", ")}); stop it first`);
+  updateTask2(t.file, [
+    { set: { ...fields, updated: ts() } },
+    { log: `set by a person: ${Object.keys(fields).join(", ")}` }
+  ]);
+  return `${t.name}: set ${Object.keys(fields).join(", ")}`;
+}
+function requeueReview(ref) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}, not review`);
+  if (t.fm.review_verdict !== "failed")
+    throw new Error(`${t.name} has no failed review (verdict: ${t.fm.review_verdict ?? "none"})`);
+  const live4 = liveAgentsOf(t);
+  if (live4.length) throw new Error(`${t.name} has a live agent (${live4.join(", ")}); stop it first`);
+  updateTask2(t.file, [
+    {
+      edit: (text) => {
+        const fm = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
+        if (!/^status: review$/m.test(fm) || !/^review_verdict: failed$/m.test(fm))
+          throw new Error(`${t.name} changed meanwhile; try again`);
+        const present = Object.fromEntries(
+          ["review_verdict", "reviewed_sha"].filter((k3) => new RegExp(`^${k3}:`, "m").test(fm)).map((k3) => [k3, ""])
+        );
+        return setFieldsText(text, { ...present, updated: ts() });
+      }
+    },
+    { log: "review re-queued by a person" }
+  ]);
+  return `${t.name}: review re-queued`;
+}
 function retryAll(reason, opts2 = {}) {
   if (!reason) throw new Error("--all needs --reason <blocked_reason>");
   const out = [];
@@ -7037,6 +7106,14 @@ async function main() {
         else console.log(retryTask(task, { resetRounds }));
         return;
       }
+      if (sub === "set") {
+        console.log(setTaskFields(process.argv[4], process.argv.slice(5)));
+        return;
+      }
+      if (sub === "review") {
+        console.log(requeueReview(process.argv[4]));
+        return;
+      }
       if (sub === "show" || sub === "logs") {
         const args = process.argv.slice(4);
         const json = args.includes("--json");
@@ -7059,7 +7136,7 @@ async function main() {
       }
       if (sub !== "done")
         throw new Error(
-          "usage: dispatch.mjs task done <task> | show <task> | logs <task> | retry <task> [--reset-rounds] [--keep-branch] | retry --all --reason <r>"
+          "usage: dispatch.mjs task done <task> | set <task> key=value... | review <task> | show <task> | logs <task> | retry <task> [--reset-rounds] [--keep-branch] | retry --all --reason <r>"
         );
       console.log(doneHumanTask(process.argv[4]));
     } catch (e) {

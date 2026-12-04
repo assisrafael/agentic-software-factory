@@ -37,7 +37,8 @@ import { endRun } from './agents/run.ts';
 import { projectTokens, projectLimit } from './budget.ts';
 import type { Config } from '@software-factory/core';
 import type { Act, Say } from './lib.ts';
-import { cloneMissingRepos, setFieldsText } from '@software-factory/core';
+import { cloneMissingRepos, setFieldsText, fieldSpec, splitList } from '@software-factory/core';
+import type { Scalar } from '@software-factory/core';
 
 const FINISHED = ['done', 'cancelled'];
 const ID_RE = /^[A-Z]{2,6}$/;
@@ -174,6 +175,81 @@ export function retryTask(ref: string | undefined, opts: { resetRounds?: boolean
     { log: `retried by a person${opts.resetRounds ? ' (rounds reset)' : ''}` },
   ]);
   return `${t.name} back to todo${opts.resetRounds ? ' (rounds reset)' : ''}`;
+}
+
+/** Validates one `key=value` for `task set` against the field registry and returns the typed value. */
+function parseSetValue(key: string, raw: string): Scalar {
+  const spec = fieldSpec(key);
+  if (!spec || !spec.scope.includes('task')) throw new Error(`unknown task field "${key}"`);
+  if (key === 'status') throw new Error('status is not set by hand: use task retry, cancel or done');
+  const v = raw.trim();
+  switch (spec.type) {
+    case 'number':
+      if (!/^\d+$/.test(v)) throw new Error(`${key} must be a non-negative integer (got "${raw}")`);
+      return Number(v);
+    case 'boolean':
+      if (v !== 'true' && v !== 'false') throw new Error(`${key} must be true or false (got "${raw}")`);
+      return v === 'true';
+    case 'enum':
+      if (spec.values && !spec.values.includes(v))
+        throw new Error(`${key} is one of ${spec.values.join(', ')} (got "${raw}")`);
+      return v;
+    case 'list':
+      return splitList(v.replace(/^\[|\]$/g, '')).map((x) => x.trim());
+    case 'timestamp':
+      if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(v)) throw new Error(`${key} must be YYYY-MM-DD HH:MM (got "${raw}")`);
+      return v;
+    default:
+      if (/[\n\r]/.test(v)) throw new Error(`${key} must be one line`);
+      return v;
+  }
+}
+
+/** `task set <task> key=value...`: hand edit of registry fields (not `status`), refused while an agent is live. */
+export function setTaskFields(ref: string | undefined, pairs: string[]): string {
+  const t = findTask(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  if (!pairs.length) throw new Error('usage: dispatch.mjs task set <task> key=value...');
+  const fields: Record<string, Scalar> = {};
+  for (const p of pairs) {
+    const i = p.indexOf('=');
+    if (i < 1) throw new Error(`"${p}" is not key=value`);
+    const key = p.slice(0, i);
+    fields[key] = parseSetValue(key, p.slice(i + 1));
+  }
+  const live = liveAgentsOf(t);
+  if (live.length) throw new Error(`${t.name} has a live agent (${live.join(', ')}); stop it first`);
+  updateTask(t.file, [
+    { set: { ...fields, updated: ts() } },
+    { log: `set by a person: ${Object.keys(fields).join(', ')}` },
+  ]);
+  return `${t.name}: set ${Object.keys(fields).join(', ')}`;
+}
+
+/** `task review <task>`: re-queues a failed review of a `review` task (clears `review_verdict` and `reviewed_sha`). */
+export function requeueReview(ref: string | undefined): string {
+  const t = findTask(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  if (t.fm.status !== 'review') throw new Error(`${t.name} is ${t.fm.status}, not review`);
+  if (t.fm.review_verdict !== 'failed')
+    throw new Error(`${t.name} has no failed review (verdict: ${t.fm.review_verdict ?? 'none'})`);
+  const live = liveAgentsOf(t);
+  if (live.length) throw new Error(`${t.name} has a live agent (${live.join(', ')}); stop it first`);
+  updateTask(t.file, [
+    {
+      edit: (text) => {
+        const fm = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? '';
+        if (!/^status: review$/m.test(fm) || !/^review_verdict: failed$/m.test(fm))
+          throw new Error(`${t.name} changed meanwhile; try again`);
+        const present = Object.fromEntries(
+          ['review_verdict', 'reviewed_sha'].filter((k) => new RegExp(`^${k}:`, 'm').test(fm)).map((k) => [k, '']),
+        );
+        return setFieldsText(text, { ...present, updated: ts() });
+      },
+    },
+    { log: 'review re-queued by a person' },
+  ]);
+  return `${t.name}: review re-queued`;
 }
 
 /** Retries every blocked task whose blocked_reason is `reason`. */

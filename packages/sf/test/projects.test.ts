@@ -139,3 +139,54 @@ test('retryTask unblocks a task, resets counters on demand, refuses live agents;
   }
   assert.equal(fs.readFileSync(f(5), 'utf8'), before);
 });
+
+test('setTaskFields validates against the registry, refuses live agents, refreshes the snapshot', () => {
+  write('ts', 'TS', 'active');
+  const f = path.join(control, 'projects/ts/tasks/TS-0001-t.md');
+  fs.writeFileSync(f, '---\nstatus: todo\nrework_round: 2\n---\n\n# t\n');
+  assert.match(
+    proj.setTaskFields('TS-0001-t', ['rework_round=0', 'touches=[a/b, c]', 'merge=manual']),
+    /set rework_round, touches, merge/,
+  );
+  const t = fs.readFileSync(f, 'utf8');
+  assert.match(t, /^rework_round: 0$/m);
+  assert.match(t, /^touches: \[a\/b, c\]$/m);
+  assert.match(t, /^merge: manual$/m);
+  assert.match(t, /set by a person: rework_round, touches, merge/);
+  assert.throws(() => proj.setTaskFields('TS-0001-t', ['nope=1']), /unknown task field/);
+  assert.throws(() => proj.setTaskFields('TS-0001-t', ['rework_round=x']), /integer/);
+  assert.throws(() => proj.setTaskFields('TS-0001-t', ['merge=sometimes']), /one of/);
+  assert.throws(() => proj.setTaskFields('TS-0001-t', ['status=done']), /not set by hand/);
+  assert.throws(() => proj.setTaskFields('TS-0001-t', ['rework_round']), /key=value/);
+  // snapshot is refreshed when one exists
+  fs.mkdirSync(lib.SNAPSHOTS, { recursive: true });
+  const snap = path.join(lib.SNAPSHOTS, 'TS-0001-t.md');
+  fs.writeFileSync(snap, 'stale');
+  proj.setTaskFields('TS-0001-t', ['overlap=off']);
+  assert.equal(fs.readFileSync(snap, 'utf8'), fs.readFileSync(f, 'utf8'));
+  const rec = lib.recordFile('builders', 'TS-0001-t');
+  fs.mkdirSync(path.dirname(rec), { recursive: true });
+  fs.writeFileSync(rec, JSON.stringify({ pid: process.pid }));
+  const before = fs.readFileSync(f, 'utf8');
+  try {
+    assert.throws(() => proj.setTaskFields('TS-0001-t', ['rework_round=1']), /live agent/);
+  } finally {
+    fs.rmSync(rec, { force: true });
+  }
+  assert.equal(fs.readFileSync(f, 'utf8'), before);
+});
+
+test('requeueReview clears a failed verdict only for a review task', () => {
+  write('rv', 'RV', 'active');
+  const f = (n: number) => path.join(control, 'projects/rv/tasks', `RV-000${n}-t.md`);
+  fs.writeFileSync(f(1), '---\nstatus: review\nreview_verdict: failed\nreviewed_sha: abc\n---\n\n# t\n');
+  assert.match(proj.requeueReview('RV-0001-t'), /re-queued/);
+  const t = fs.readFileSync(f(1), 'utf8');
+  assert.doesNotMatch(t, /^review_verdict: failed/m);
+  assert.match(t, /^reviewed_sha:\s*$/m);
+  assert.match(t, /review re-queued by a person/);
+  assert.throws(() => proj.requeueReview('RV-0001-t'), /no failed review/);
+  fs.writeFileSync(f(2), '---\nstatus: todo\nreview_verdict: failed\nreviewed_sha: abc\n---\n\n# t\n');
+  assert.throws(() => proj.requeueReview('RV-0002-t'), /not review/);
+  assert.match(fs.readFileSync(f(2), 'utf8'), /^review_verdict: failed$/m);
+});

@@ -5,7 +5,7 @@ import path10 from "node:path";
 // packages/sf/src/lib.ts
 import fs7 from "node:fs";
 import path6 from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
@@ -914,6 +914,9 @@ function locate(o) {
   return { pluginRoot: locatePluginRoot(o), factory, workspaceRoot: locateWorkspace(factory, o.env) };
 }
 
+// packages/core/src/heartbeat.ts
+var HEARTBEAT_INTERVAL_S = 10;
+
 // packages/sf/src/journal.ts
 import fs6 from "node:fs";
 import path5 from "node:path";
@@ -1222,8 +1225,40 @@ function commandTimeoutMs(long = false) {
   if (!(s > 0)) s = 120;
   return Math.round(s * 1e3 * (long ? LONG_FACTOR : 1));
 }
+var beatEnabled = false;
+var lastBeat = 0;
+function writeBeat() {
+  lastBeat = Date.now();
+  try {
+    fs7.mkdirSync(STATE, { recursive: true });
+    fs7.writeFileSync(BEAT, String(Math.floor(lastBeat / 1e3)));
+  } catch {
+  }
+}
+var beatIfDue = () => {
+  if (beatEnabled && Date.now() - lastBeat >= HEARTBEAT_INTERVAL_S * 1e3) writeBeat();
+};
+var HELPER = `const fs=require('node:fs');const [f,ms,pp]=process.argv.slice(1);const t=()=>{try{process.kill(+pp,0)}catch{process.exit(0)};try{fs.writeFileSync(f,String(Math.floor(Date.now()/1000)))}catch{}};setInterval(t,+ms);`;
+function withHeartbeat(fn) {
+  if (!beatEnabled) return fn();
+  beatIfDue();
+  let helper;
+  try {
+    helper = spawn(process.execPath, ["-e", HELPER, BEAT, String(HEARTBEAT_INTERVAL_S * 1e3), String(process.pid)], {
+      stdio: "ignore"
+    });
+    helper.unref();
+  } catch {
+  }
+  try {
+    return fn();
+  } finally {
+    helper?.kill("SIGKILL");
+    writeBeat();
+  }
+}
 function run(cmd, args, opts2 = {}) {
-  return execFileSync(cmd, args, {
+  const exec = () => execFileSync(cmd, args, {
     cwd: opts2.cwd,
     encoding: "utf8",
     stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
@@ -1233,6 +1268,11 @@ function run(cmd, args, opts2 = {}) {
     killSignal: "SIGKILL",
     ...opts2.maxBuffer ? { maxBuffer: opts2.maxBuffer } : {}
   });
+  if (commandTimeoutMs(opts2.long) < 3e4) {
+    beatIfDue();
+    return exec();
+  }
+  return withHeartbeat(exec);
 }
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
@@ -1515,7 +1555,7 @@ function commitTree(args, message, env) {
 // packages/sf/src/agents/run.ts
 import fs9 from "node:fs";
 import path9 from "node:path";
-import { spawn } from "node:child_process";
+import { spawn as spawn2 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 // packages/sf/src/agents/guard.ts
@@ -1607,7 +1647,7 @@ function spawnClaude({
       throw e;
     }
   }
-  const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });
+  const child = spawn2(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });
   child.on("error", (e) => {
     removeRecord(kind, name);
     onError(e);

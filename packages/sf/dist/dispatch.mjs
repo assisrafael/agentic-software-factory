@@ -1458,10 +1458,14 @@ function graphToDot(g) {
   return lines.join("\n") + "\n";
 }
 
+// packages/core/src/heartbeat.ts
+var HEARTBEAT_FRESH_S = 90;
+var HEARTBEAT_INTERVAL_S = 10;
+
 // packages/sf/src/lib.ts
 import fs10 from "node:fs";
 import path9 from "node:path";
-import { execFileSync as execFileSync2 } from "node:child_process";
+import { execFileSync as execFileSync2, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
@@ -1806,8 +1810,43 @@ function commandTimeoutMs(long = false) {
   if (!(s > 0)) s = 120;
   return Math.round(s * 1e3 * (long ? LONG_FACTOR : 1));
 }
+var beatEnabled = false;
+var lastBeat = 0;
+function writeBeat() {
+  lastBeat = Date.now();
+  try {
+    fs10.mkdirSync(STATE, { recursive: true });
+    fs10.writeFileSync(BEAT, String(Math.floor(lastBeat / 1e3)));
+  } catch {
+  }
+}
+function enableHeartbeat() {
+  beatEnabled = true;
+}
+var beatIfDue = () => {
+  if (beatEnabled && Date.now() - lastBeat >= HEARTBEAT_INTERVAL_S * 1e3) writeBeat();
+};
+var HELPER = `const fs=require('node:fs');const [f,ms,pp]=process.argv.slice(1);const t=()=>{try{process.kill(+pp,0)}catch{process.exit(0)};try{fs.writeFileSync(f,String(Math.floor(Date.now()/1000)))}catch{}};setInterval(t,+ms);`;
+function withHeartbeat(fn) {
+  if (!beatEnabled) return fn();
+  beatIfDue();
+  let helper;
+  try {
+    helper = spawn(process.execPath, ["-e", HELPER, BEAT, String(HEARTBEAT_INTERVAL_S * 1e3), String(process.pid)], {
+      stdio: "ignore"
+    });
+    helper.unref();
+  } catch {
+  }
+  try {
+    return fn();
+  } finally {
+    helper?.kill("SIGKILL");
+    writeBeat();
+  }
+}
 function run(cmd, args, opts2 = {}) {
-  return execFileSync2(cmd, args, {
+  const exec = () => execFileSync2(cmd, args, {
     cwd: opts2.cwd,
     encoding: "utf8",
     stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
@@ -1817,6 +1856,11 @@ function run(cmd, args, opts2 = {}) {
     killSignal: "SIGKILL",
     ...opts2.maxBuffer ? { maxBuffer: opts2.maxBuffer } : {}
   });
+  if (commandTimeoutMs(opts2.long) < 3e4) {
+    beatIfDue();
+    return exec();
+  }
+  return withHeartbeat(exec);
 }
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
@@ -2282,7 +2326,7 @@ function commitTree(args, message, env) {
 // packages/sf/src/agents/run.ts
 import fs13 from "node:fs";
 import path12 from "node:path";
-import { spawn } from "node:child_process";
+import { spawn as spawn2 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 // packages/sf/src/agents/guard.ts
@@ -2425,7 +2469,7 @@ function spawnClaude({
       throw e;
     }
   }
-  const child = spawn(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });
+  const child = spawn2(cfg.workers.claude_command, args, { cwd, env, detached: true, stdio: ["pipe", out, err] });
   child.on("error", (e) => {
     removeRecord(kind, name);
     onError(e);
@@ -6176,7 +6220,7 @@ function engineRange(pluginRoot) {
 import fs35 from "node:fs";
 import path25 from "node:path";
 import crypto from "node:crypto";
-import { execFileSync as execFileSync3, spawn as spawn2 } from "node:child_process";
+import { execFileSync as execFileSync3, spawn as spawn3 } from "node:child_process";
 function createUpdater(deps) {
   const start = deps.read();
   let restarted = false;
@@ -6311,7 +6355,9 @@ function realDeps2(opts2) {
     srcStamp: () => sourcesStamp(opts2.pluginRoot),
     canBuild: () => fs35.existsSync(path25.join(opts2.pluginRoot, "build.mjs")) && fs35.existsSync(path25.join(repoRoot, "node_modules", ".bin", "esbuild")),
     build: () => {
-      execFileSync3("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });
+      const go = () => execFileSync3("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });
+      if (opts2.aroundBuild) opts2.aroundBuild(go);
+      else go();
     },
     liveAgents: opts2.liveAgents,
     log: opts2.log,
@@ -6320,7 +6366,7 @@ function realDeps2(opts2) {
     restart: () => {
       opts2.releaseLock();
       const out = fs35.openSync(opts2.logFile, "a");
-      const child = spawn2(process.execPath, [process.argv[1], "run"], {
+      const child = spawn3(process.execPath, [process.argv[1], "run"], {
         detached: true,
         stdio: ["ignore", out, out],
         cwd: process.cwd(),
@@ -6337,7 +6383,6 @@ var exitWhenIdle = (cfg, open) => cfg.dispatcher.exit_when_idle === true && !ope
 
 // packages/sf/src/dispatch.ts
 var STOP = path26.join(STATE, "stop");
-var BEAT_FRESH_S = 90;
 var RESTART_FILE = path26.join(STATE, "restart.json");
 var errCode = (e) => e?.code;
 var errMessage6 = (e) => e instanceof Error ? e.message : String(e);
@@ -6354,7 +6399,7 @@ function lockHolder() {
     hb = Number(fs36.readFileSync(BEAT, "utf8"));
   } catch {
   }
-  return !Number.isNaN(hb) && Date.now() / 1e3 - hb < BEAT_FRESH_S ? l : null;
+  return !Number.isNaN(hb) && Date.now() / 1e3 - hb < HEARTBEAT_FRESH_S ? l : null;
 }
 function acquireLock() {
   fs36.mkdirSync(STATE, { recursive: true });
@@ -6388,12 +6433,7 @@ function acquireLock() {
   process.on("exit", release);
   for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => process.exit(0));
 }
-var beat = () => {
-  try {
-    fs36.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
-  } catch {
-  }
-};
+var beat = writeBeat;
 var log = (s) => console.log(`[${ts()}] ${s}`);
 var cfgStamp = () => {
   try {
@@ -6650,6 +6690,7 @@ async function main() {
     process.exit(2);
   }
   acquireLock();
+  enableHeartbeat();
   migrateState();
   log(`dispatcher started (pid ${process.pid}, ${cmd})`);
   let updater = null;
@@ -6662,6 +6703,7 @@ async function main() {
           releaseLock: () => fs36.rmSync(LOCK, { force: true }),
           logFile: path26.join(STATE, "dispatcher.log"),
           restartFile: RESTART_FILE,
+          aroundBuild: withHeartbeat,
           log
         })
       );

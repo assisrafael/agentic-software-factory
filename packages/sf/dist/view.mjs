@@ -1,7 +1,7 @@
 // packages/sf/src/view.ts
 import fs16 from "node:fs";
 import path13 from "node:path";
-import { spawn } from "node:child_process";
+import { spawn as spawn2 } from "node:child_process";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/core/src/config/defaults.ts
@@ -1224,10 +1224,14 @@ function buildGraph(ctx2, opts2 = {}) {
   return { nodes: [...nodes.values()], edges, computedAt: (opts2.now ?? /* @__PURE__ */ new Date()).toISOString() };
 }
 
+// packages/core/src/heartbeat.ts
+var HEARTBEAT_FRESH_S = 90;
+var HEARTBEAT_INTERVAL_S = 10;
+
 // packages/sf/src/lib.ts
 import fs7 from "node:fs";
 import path6 from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
@@ -1342,8 +1346,40 @@ function commandTimeoutMs(long = false) {
   if (!(s > 0)) s = 120;
   return Math.round(s * 1e3 * (long ? LONG_FACTOR : 1));
 }
+var beatEnabled = false;
+var lastBeat = 0;
+function writeBeat() {
+  lastBeat = Date.now();
+  try {
+    fs7.mkdirSync(STATE, { recursive: true });
+    fs7.writeFileSync(BEAT, String(Math.floor(lastBeat / 1e3)));
+  } catch {
+  }
+}
+var beatIfDue = () => {
+  if (beatEnabled && Date.now() - lastBeat >= HEARTBEAT_INTERVAL_S * 1e3) writeBeat();
+};
+var HELPER = `const fs=require('node:fs');const [f,ms,pp]=process.argv.slice(1);const t=()=>{try{process.kill(+pp,0)}catch{process.exit(0)};try{fs.writeFileSync(f,String(Math.floor(Date.now()/1000)))}catch{}};setInterval(t,+ms);`;
+function withHeartbeat(fn) {
+  if (!beatEnabled) return fn();
+  beatIfDue();
+  let helper;
+  try {
+    helper = spawn(process.execPath, ["-e", HELPER, BEAT, String(HEARTBEAT_INTERVAL_S * 1e3), String(process.pid)], {
+      stdio: "ignore"
+    });
+    helper.unref();
+  } catch {
+  }
+  try {
+    return fn();
+  } finally {
+    helper?.kill("SIGKILL");
+    writeBeat();
+  }
+}
 function run(cmd, args, opts2 = {}) {
-  return execFileSync(cmd, args, {
+  const exec = () => execFileSync(cmd, args, {
     cwd: opts2.cwd,
     encoding: "utf8",
     stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
@@ -1353,6 +1389,11 @@ function run(cmd, args, opts2 = {}) {
     killSignal: "SIGKILL",
     ...opts2.maxBuffer ? { maxBuffer: opts2.maxBuffer } : {}
   });
+  if (commandTimeoutMs(opts2.long) < 3e4) {
+    beatIfDue();
+    return exec();
+  }
+  return withHeartbeat(exec);
 }
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
@@ -2074,7 +2115,7 @@ function buildView(now = Date.now()) {
   const cfg = loadConfig2();
   const beat = Number(readText(BEAT).trim());
   const heartbeatAge = Number.isFinite(beat) && beat > 0 ? Math.floor(now / 1e3 - beat) : -1;
-  const running = heartbeatAge >= 0 && heartbeatAge <= 60;
+  const running = heartbeatAge >= 0 && heartbeatAge <= HEARTBEAT_FRESH_S;
   const paused = cfg.dispatcher.paused === true;
   const { by, total } = metricsByTask();
   const agentCounts = liveAgentCounts();
@@ -2377,7 +2418,7 @@ function startDispatcher() {
   const out = fs16.openSync(LOG, "a");
   const here = path13.dirname(fileURLToPath2(import.meta.url));
   const dispatcher = [path13.join(here, "dispatch.mjs"), path13.join(here, "dispatch.ts")].find((f) => fs16.existsSync(f)) ?? path13.join(here, "dispatch.mjs");
-  const child = spawn(process.execPath, [dispatcher, "run"], {
+  const child = spawn2(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,
     stdio: ["ignore", out, out]

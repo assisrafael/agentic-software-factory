@@ -3,7 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
@@ -15,6 +15,7 @@ import {
   appendLog as coreAppendLog,
   appendLogOnce as coreAppendLogOnce,
   configureTaskWriter,
+  HEARTBEAT_INTERVAL_S,
   updateTask as coreUpdateTask,
   createTaskFile as coreCreateTaskFile,
   ts,
@@ -264,8 +265,51 @@ export function commandTimeoutMs(long = false): number {
 }
 
 // The one way the engine runs `git` and `gh`: always with a timeout (a timeout throws like any failed call).
+// Dispatcher heartbeat. The pass is synchronous (execFileSync), so no timer can fire inside it: `run()` beats before and
+// after each call (at most every HEARTBEAT_INTERVAL_S) and, for a call that may outlast the freshness window, a tiny
+// helper process keeps writing the file until the call returns. Only the dispatcher enables it.
+let beatEnabled = false;
+let lastBeat = 0;
+export function writeBeat(): void {
+  lastBeat = Date.now();
+  try {
+    fs.mkdirSync(STATE, { recursive: true });
+    fs.writeFileSync(BEAT, String(Math.floor(lastBeat / 1000)));
+  } catch {
+    /* ignore */
+  }
+}
+export function enableHeartbeat(): void {
+  beatEnabled = true;
+}
+const beatIfDue = (): void => {
+  if (beatEnabled && Date.now() - lastBeat >= HEARTBEAT_INTERVAL_S * 1000) writeBeat();
+};
+const HELPER = `const fs=require('node:fs');const [f,ms,pp]=process.argv.slice(1);const t=()=>{try{process.kill(+pp,0)}catch{process.exit(0)};try{fs.writeFileSync(f,String(Math.floor(Date.now()/1000)))}catch{}};setInterval(t,+ms);`;
+// Run a blocking function while a helper process keeps the heartbeat fresh.
+export function withHeartbeat<T>(fn: () => T): T {
+  if (!beatEnabled) return fn();
+  beatIfDue();
+  let helper: ReturnType<typeof spawn> | undefined;
+  try {
+    helper = spawn(process.execPath, ['-e', HELPER, BEAT, String(HEARTBEAT_INTERVAL_S * 1000), String(process.pid)], {
+      stdio: 'ignore',
+    });
+    helper.unref();
+  } catch {
+    /* beating from before and after the call still applies */
+  }
+  try {
+    return fn();
+  } finally {
+    helper?.kill('SIGKILL');
+    writeBeat();
+  }
+}
+
 export function run(
   cmd: 'git' | 'gh',
+
   args: string[],
   opts: {
     cwd?: string;
@@ -276,16 +320,23 @@ export function run(
     env?: NodeJS.ProcessEnv;
   } = {},
 ): string {
-  return execFileSync(cmd, args, {
-    cwd: opts.cwd,
-    encoding: 'utf8',
-    stdio: [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', opts.stderr ?? 'pipe'],
-    ...(opts.input === undefined ? {} : { input: opts.input }),
-    ...(opts.env ? { env: opts.env } : {}),
-    timeout: commandTimeoutMs(opts.long),
-    killSignal: 'SIGKILL',
-    ...(opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),
-  });
+  const exec = () =>
+    execFileSync(cmd, args, {
+      cwd: opts.cwd,
+      encoding: 'utf8',
+      stdio: [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', opts.stderr ?? 'pipe'],
+      ...(opts.input === undefined ? {} : { input: opts.input }),
+      ...(opts.env ? { env: opts.env } : {}),
+      timeout: commandTimeoutMs(opts.long),
+      killSignal: 'SIGKILL',
+      ...(opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),
+    });
+  // a call that can outlast a third of the freshness window gets the helper; shorter ones just beat around it
+  if (commandTimeoutMs(opts.long) < 30e3) {
+    beatIfDue();
+    return exec();
+  }
+  return withHeartbeat(exec);
 }
 
 export function git(repo: string, ...args: string[]): string {

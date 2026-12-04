@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { formatProblem, logRecords, parseReview, reviewCounts } from '@software-factory/core';
+import { HEARTBEAT_FRESH_S, formatProblem, logRecords, parseReview, reviewCounts } from '@software-factory/core';
 import type { LogRecord, ReviewRound } from '@software-factory/core';
 import {
   ROOT,
@@ -206,7 +206,7 @@ export function buildView(now = Date.now()) {
   const cfg = loadConfig();
   const beat = Number(readText(BEAT).trim());
   const heartbeatAge = Number.isFinite(beat) && beat > 0 ? Math.floor(now / 1000 - beat) : -1;
-  const running = heartbeatAge >= 0 && heartbeatAge <= 60;
+  const running = heartbeatAge >= 0 && heartbeatAge <= HEARTBEAT_FRESH_S;
   const paused = cfg.dispatcher.paused === true;
   const { by, total } = metricsByTask();
   const agentCounts = liveAgentCounts();

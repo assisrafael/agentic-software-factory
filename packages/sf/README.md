@@ -51,6 +51,8 @@ A step only a person can do (grant a token permission, enable Pages) is a task w
 - **Read it before `project resume`:** a `check:` is shell code, written by the planner, that runs unattended with the dispatcher's `HOME` (so its `gh` credentials) and no sandbox. That is why it never runs while the project is `paused` (the planner leaves it so): the pass says the check waits for the project. Read every `check:` before resuming; `status` and the sidebar show the command of each open human task.
 - **Attention list:** an open human task whose dependencies are done is waiting for you, so the sidebar and dashboard list it under NEEDS YOU with `/sf:task:done <task>` as the hint (and the `check:` result when it has one). In the sidebar, the task's preview has a DONE button (asks to confirm, then runs the same as `/sf:task:done`; it shows a failing `check:` output beside it).
 - **By hand:** `/sf:task:done <task>` (`node dist/dispatch.mjs task done <task>`) sets `done` and logs `done by the human`. It refuses a task that is not a human task or is already finished.
+- **Trace:** `node dist/dispatch.mjs trace <task> [--json]` prints the chain from requirement to merge: project goal, acceptance criteria, repo and branch, PR, CI, review rounds, commits (with `Factory-Task` trailers), the merge commit, runs with models and tokens, and the people who acted. A part it cannot find is listed under `missing`. The sidebar task overlay gets the same data as `trace` in `view task`.
+- **History:** `node dist/dispatch.mjs history <task>` prints the task's timeline, events from `events.jsonl` and its Log lines merged, oldest first. `done_via` records why a task is done (see docs/TAXONOMY.md).
 - **Metrics:** human tasks are listed (their lead time is the wait for a person) but left out of builder, reviewer and rework figures and the first-pass rate.
 
 ## Statuses
@@ -61,7 +63,7 @@ A step only a person can do (grant a token permission, enable Pages) is a task w
 | `doing` | A builder owns it right now |
 | `review` | The branch (or PR) is ready. A reviewer examines it; once approved, the dispatcher merges it (or it waits for you, see `merge.mode`) |
 | `done` | PR or branch merged into the base branch, or non-repo task delivered |
-| `blocked` | Cannot proceed; reason recorded in the Log |
+| `blocked` | Cannot proceed; `blocked_reason` holds a code (list in `docs/TAXONOMY.md`), the Log the detail |
 | `cancelled` | Stopped by a human with `cancel <task>`; never restarts |
 
 Builders and reviewers never merge a task into the base branch (a conflict resolver finishes a merge of the base branch into the task branch, in its worktree). With `merge.mode: auto` the dispatcher itself lands approved branches (see "Merging" below); with `manual`, or for a task with `merge: manual` in its frontmatter, only you move a task from `review` to `done` by merging. Because worktrees branch from the base branch, a dependent task only starts after its dependencies are merged.
@@ -122,6 +124,7 @@ node dist/dispatch.mjs dry-run   # report what a pass would do, change nothing
 node dist/dispatch.mjs status    # dispatcher and task overview
 node dist/dispatch.mjs init [folder] [--repo <url>]...   # scaffold a factory folder (`/sf:factory:init`): config.yml, projects/, tasks/, RULES.md, .factory-version, .repos/, gitignore lines; idempotent, never overwrites. The engine supports one format version (`.factory-version`; none = `0`): `run`, `once`, `dry-run` and `view` refuse any other and say to run `/sf:factory:migrate` (older) or update the plugin (newer); `status` still works
 node dist/dispatch.mjs migrate [--dry-run]   # upgrade the factory folder to the current format (`/sf:factory:migrate`): ordered steps N -> N+1 (core `migrate.ts`); step 0 -> 1 adds missing `config.yml` keys as commented defaults and writes `.factory-version`. `--dry-run` writes nothing and lists the changes. A real run first copies each file it changes to `.dispatcher/migrate-backup/<timestamp>/` (no clean git tree needed), then prints each changed file; a second run reports up to date
+node dist/dispatch.mjs lint [--json]     # check projects and tasks (`/sf:lint`): errors for an unknown status/priority/verdict, a malformed project id or task name, a task in the wrong project folder, duplicate ids, a `depends_on` naming no task, a dependency cycle, a `pr:` that is not a GitHub PR URL, a human task with a `repo`; warnings for fields not in the registry (with a "did you mean"). Exit 1 on an error; `--json` prints `{ok, findings:[{level, where, message}]}`. `project list` shows the errors too
 node dist/dispatch.mjs doctor [--json]   # check the environment (`/sf:doctor`): one `ok`/`warn`/`fail` line per check, exit 1 on a fail. Checks: Node against `engines`; `git`, `gh`, `pnpm` and `workers.claude_command` on PATH; `gh auth status` (account and token type; warns on a classic token or `admin:*`/`delete_repo` scopes, and recommends a fine-grained token with contents and pull requests only); git identity; factory format current (a pending migration warns); `config.yml` warnings; dispatcher state (running, stale lock, error file, unconfirmed or failed restart); `core.hooksPath` of each `.repos/` repo that has `.githooks`. `--json` prints `{ok, checks:[{name, level, message}]}`
 node dist/dispatch.mjs repo clone <url|name>   # clone a GitHub URL into .repos/<name>; skipped when it exists (a bare name must already exist)
 node dist/dispatch.mjs resolve <task>   # merge the base into a task's branch now; a resolver handles conflicts
@@ -271,6 +274,10 @@ Only needed with `merge.mode: manual`, for tasks marked `merge: manual`, or when
 ## How task files are written
 
 All engine and CLI writes to task and `project.md` files go through one module (`updateTask` in `packages/core/src/tasks/write.ts`; `setFields` and `appendLog` are thin wrappers). Each change takes the short-lived `.dispatcher/writer.lock` (pid, start time, host; a dead pid or a lock older than 30 s is taken over; a live holder is waited for up to 5 s, then the write fails with a clear message), writes a temporary file in the same folder and renames it over the target, so readers never see a partial file and the mode is kept. If the file's mtime or size changed meanwhile (a person saved it), the change is redone, up to 3 times. Inside one process writes are synchronous, so they never interleave. A test fails when code outside the module writes a task file.
+
+## Scrubbing of copied text
+
+Text the dispatcher copies from outside into a task file (CI log tails, PR feedback, git and `gh` errors, agent errors) passes through `redact()` in core at write time, in the Log, History and `## Review` writers, so no call site has to remember it. Token shapes (`ghp_`, `github_pat_`, `sk-ant-`, `AKIA...`, private key blocks, `Authorization` credentials), URL credentials, token query parameters and the values of `*_TOKEN`/`*_SECRET`/`*_KEY` environment variables become `[redacted]`. This is by pattern, not a guarantee. Log lines that list file names use `logNames()`: control characters and backticks escaped, 120 characters per name, at most 5 names, then `+N more`.
 
 ## Agent journal
 

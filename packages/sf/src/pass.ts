@@ -2,6 +2,7 @@
 // approved branches, then start reviewers, scouts and builders for what is ready.
 
 import fs from 'node:fs';
+import { logNames } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
 import type { Act, Say } from './lib.ts';
 import {
@@ -39,6 +40,7 @@ import { isHuman, collectHumanChecks } from './human.ts';
 import { mergeApproved } from './merge.ts';
 import { inflightFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
+import { writeGraphFile } from './graph.ts';
 import { enforceTokenBudgets } from './projects.ts';
 import { activeHold, breakerFailure, hhmm } from './agents/run.ts';
 
@@ -83,12 +85,12 @@ export function pass(cfg: Config, dry: boolean): string[] {
         act(() => {
           const err = t.fm.repo ? syncBaseFromRemote(repoOf(t) as string, cfg) : null;
           if (err) appendLog(t.file, `PR merged, but the local base branch could not be updated: ${err}`);
-          finish(t, cfg, 'PR merged');
+          finish(t, cfg, 'PR merged', 'merged_by_person'); // the dispatcher finishes its own merges at once
         });
       } else if (state === 'CLOSED') {
         say(`${t.name}: PR closed unmerged -> blocked`);
         act(() => {
-          setFields(t.file, { status: 'blocked', updated: ts() });
+          setFields(t.file, { status: 'blocked', blocked_reason: 'pr_closed', updated: ts() });
           appendLog(t.file, 'PR closed without merging');
         });
       }
@@ -101,7 +103,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
     if (!gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) {
       say(`${t.name}: branch ${branch} is gone -> blocked`);
       act(() => {
-        setFields(t.file, { status: 'blocked', updated: ts() });
+        setFields(t.file, { status: 'blocked', blocked_reason: 'branch_gone', updated: ts() });
         appendLog(t.file, `branch ${branch} no longer exists and was not recorded as merged`);
       });
       continue;
@@ -110,12 +112,12 @@ export function pass(cfg: Config, dry: boolean): string[] {
     if (tip === t.fm.base_sha) {
       say(`${t.name}: branch has no commits -> blocked`);
       act(() => {
-        setFields(t.file, { status: 'blocked', updated: ts() });
+        setFields(t.file, { status: 'blocked', blocked_reason: 'no_commits', updated: ts() });
         appendLog(t.file, 'builder finished but the branch has no commits');
       });
     } else if (gitOk(repo, 'merge-base', '--is-ancestor', branch, base)) {
       say(`${t.name}: ${branch} merged into ${base} -> done`);
-      act(() => finish(t, cfg, `${branch} merged into ${base}`));
+      act(() => finish(t, cfg, `${branch} merged into ${base}`, 'merged_by_person'));
     }
   }
 
@@ -191,7 +193,12 @@ export function pass(cfg: Config, dry: boolean): string[] {
       if (gone) {
         say(`${t.name}: depends on ${gone.name}, which was cancelled -> blocked`);
         act(() => {
-          setFields(t.file, { status: 'blocked', blocked_dep: gone.name, updated: ts() });
+          setFields(t.file, {
+            status: 'blocked',
+            blocked_reason: 'dep_cancelled',
+            blocked_dep: gone.name,
+            updated: ts(),
+          });
           appendLog(
             t.file,
             `blocked: it depends on ${gone.name}, which was cancelled; change depends_on or cancel this task, it resumes by itself once it no longer depends on it`,
@@ -238,7 +245,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
     if (repoErr) {
       say(`${t.name}: ${repoErr} -> blocked`);
       act(() => {
-        setFields(t.file, { status: 'blocked', updated: ts() });
+        setFields(t.file, { status: 'blocked', blocked_reason: 'repo_unusable', updated: ts() });
         appendLogOnce(t.file, repoErr);
       });
       continue;
@@ -278,7 +285,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
     }
     const held = blockedBy(t, inflight, cfg);
     if (held) {
-      say(`${t.name}: held, overlaps ${held.by} (${held.on})`);
+      say(`${t.name}: held, overlaps ${held.by} (${logNames([held.on])})`);
       continue;
     }
     if (budget.left <= 0) {
@@ -297,7 +304,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
         startBuilder(t, cfg);
       } catch (e) {
         breakerFailure(cfg, `could not start ${t.name}: ${errMessage(e)}`);
-        setFields(t.file, { status: 'blocked', updated: ts() });
+        setFields(t.file, { status: 'blocked', blocked_reason: 'start_failed', updated: ts() });
         appendLogOnce(t.file, `dispatcher could not start the task: ${errMessage(e)}`);
         say(`${t.name}: could not start -> blocked (${errMessage(e)})`);
       }
@@ -306,5 +313,6 @@ export function pass(cfg: Config, dry: boolean): string[] {
   if (waiting.length) say(`${waiting.length} task(s) waiting on dependencies (see status)`);
 
   act(() => writeMetricsFile(cfg.budget.default_max_tokens));
+  act(() => writeGraphFile(cfg));
   return report;
 }

@@ -12,6 +12,7 @@ import { startResolver } from './agents/resolver.ts';
 import { classifyChecks, readView, rerunFailed, ciEntry } from './ci.ts';
 import type { Ci, PrView } from './ci.ts';
 import { feedbackFor, closeThreads, appendReview } from './feedback.ts';
+import { logNames } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
 import { globRe, dropGenerated } from './overlap.ts';
 import type { Act, Budget, Say, Task } from './lib.ts';
@@ -60,7 +61,7 @@ function landPr(t: Task, cfg: Config, repo: string, branch: string, base: string
   const err = syncBaseFromRemote(repo, cfg);
   const before = `PR ${t.fm.pr} (${label || 'no label'}) merged into ${base} on GitHub`;
   appendLog(t.file, err ? `${before}; the local ${base} could not be updated: ${err}` : before);
-  finish(t, cfg, `PR merged by the dispatcher`);
+  finish(t, cfg, `PR merged by the dispatcher`, 'merged_by_dispatcher');
 }
 
 // The merge of the base into the task branch conflicted: keep it in progress in the
@@ -68,11 +69,11 @@ function landPr(t: Task, cfg: Config, repo: string, branch: string, base: string
 function resolveConflict(t: Task, cfg: Config, files: string[], say: Say, budget: Budget): void {
   const worktree = worktreeOf(t, cfg);
   const n = num(t.fm.conflict_round);
-  const list = files.join(', ') || '(see git)';
+  const list = logNames(files) || '(see git)';
   if (n >= cfg.merge.max_conflict_rounds) {
     git(worktree, 'merge', '--abort');
     say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
-    setFields(t.file, { status: 'blocked', updated: ts() });
+    setFields(t.file, { status: 'blocked', blocked_reason: 'conflict_limit', updated: ts() });
     appendLog(
       t.file,
       `merging the base branch conflicted in ${list}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`,
@@ -143,7 +144,7 @@ export function resolveNow(ref: string | undefined, cfg: Config): string {
     setFields(t.file, { conflict_round: n, updated: ts() });
     appendLog(
       t.file,
-      `resolve requested by hand: merging ${target} conflicted in ${files.join(', ')}; started a resolver (round ${n})`,
+      `resolve requested by hand: merging ${target} conflicted in ${logNames(files)}; started a resolver (round ${n})`,
     );
     event('conflict', t.name, { round: n, files, manual: true });
     try {
@@ -156,7 +157,7 @@ export function resolveNow(ref: string | undefined, cfg: Config): string {
       }
       throw e;
     }
-    return `${t.name}: conflicts in ${files.join(', ')}; resolver started (log: .dispatcher/logs/${t.name}.resolve.log). The running dispatcher collects it, pushes the branch and queues a new review.`;
+    return `${t.name}: conflicts in ${logNames(files)}; resolver started (log: .dispatcher/logs/${t.name}.resolve.log). The running dispatcher collects it, pushes the branch and queues a new review.`;
   }
   const after = git(worktree, 'rev-parse', 'HEAD');
   if (after === before) return `${t.name}: already up to date with ${target}; nothing to resolve`;
@@ -267,8 +268,8 @@ function syncBranch(t: Task, cfg: Config, target: string, why: string, say: Say,
     return { result: 'carried', pushed };
   }
   const parts: string[] = [];
-  if (overlap.length) parts.push(`${overlap.join(', ')} changed on both sides`);
-  if (sensitive.length) parts.push(`${sensitive.join(', ')} changed on the base side (merge.rereview_paths)`);
+  if (overlap.length) parts.push(`${logNames(overlap)} changed on both sides`);
+  if (sensitive.length) parts.push(`${logNames(sensitive)} changed on the base side (merge.rereview_paths)`);
   const detail = parts.length ? parts.join('; ') : 're-review is required by merge.rereview';
   let labelNote = '';
   if (pr) {
@@ -345,6 +346,7 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
     say(`${t.name}: CI red on PR ${pr} after ${round} CI round(s) -> blocked`);
     setFields(t.file, {
       status: 'blocked',
+      blocked_reason: 'ci_limit',
       review_verdict: 'changes_requested',
       updated: ts(),
     });
@@ -535,7 +537,7 @@ function holdForHuman(t: Task, cfg: Config, repo: string, branch: string, base: 
     }
     return false;
   }
-  const list = hits.join(', ');
+  const list = logNames(hits);
   say(`${t.name}: approved, but touches protected path(s) ${list}: a person merges it`);
   if (act.dry || was === list) return true;
   const err = t.fm.pr ? setApprovedLabel(repo, t.fm.pr as string, label, true) : '';
@@ -576,21 +578,15 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
       }
       const dirty = git(repo, 'status', '--porcelain');
       if (dirty) {
-        const files = dirty
-          .split('\n')
-          .slice(0, 3)
-          .map((l) => l.trim())
-          .join(', ');
-        say(
-          `${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files}${dirty.split('\n').length > 3 ? ', ...' : ''})`,
-        );
+        const files = logNames(dirty.split('\n').map((l) => l.trim()));
+        say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files})`);
         continue;
       }
     }
     if (num(t.fm.merge_attempts) >= cfg.merge.max_attempts) {
       say(`${t.name}: merge failed ${t.fm.merge_attempts} times -> blocked`);
       act(() => {
-        setFields(t.file, { status: 'blocked', updated: ts() });
+        setFields(t.file, { status: 'blocked', blocked_reason: 'merge_attempts', updated: ts() });
         appendLog(t.file, `could not fast-forward ${base} after ${t.fm.merge_attempts} attempts; needs a human`);
       });
       continue;
@@ -639,7 +635,7 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
         `merged ${branch} into ${base} (${base} was ${before.slice(0, 7)}, now ${git(repo, 'rev-parse', base).slice(0, 7)})`,
       );
       say(`${t.name}: merged into ${base} -> done`);
-      finish(t, cfg, `${branch} merged into ${base} by the dispatcher`);
+      finish(t, cfg, `${branch} merged into ${base} by the dispatcher`, 'merged_by_dispatcher');
     } catch (e) {
       say(`${t.name}: merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
       appendLogOnce(t.file, `merge step failed: ${String(errMessage(e)).split('\n')[0]}`);

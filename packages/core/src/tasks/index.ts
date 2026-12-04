@@ -22,6 +22,24 @@ export {
   runnable,
   tasksDir,
 } from './files.ts';
+export {
+  CI_STATES,
+  EVENT_SPECS,
+  EVENT_TYPES,
+  FIELDS,
+  FIELD_NAMES,
+  MERGE_MODES,
+  OVERLAP_MODES,
+  REVIEW_VERDICTS,
+  REWORK_REASONS,
+  TASK_STATUSES,
+  fieldSpec,
+} from './fields.ts';
+export type { EventType, FieldOwner, FieldScope, FieldSpec, FieldType } from './fields.ts';
+export { PHASES, taskPhase } from './phase.ts';
+export { parseReview, reviewCounts } from './review.ts';
+export type { ReviewCounts, ReviewFinding, ReviewRound, ReviewSource, Severity } from './review.ts';
+export type { Phase, PhaseContext, TaskPhase } from './phase.ts';
 export { PRIORITIES, PROJECT_STATUSES } from './types.ts';
 export type { FactoryContext, Frontmatter, Priority, Project, ProjectStatus, Task } from './types.ts';
 export { addTask, nextTaskNumber, slugify, validateNewTask } from './validate.ts';

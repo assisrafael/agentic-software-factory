@@ -7,9 +7,13 @@
 //        node src/dispatch.ts init [folder]      scaffold a factory folder (idempotent, never overwrites)
 //        node src/dispatch.ts migrate [--dry-run]  upgrade the factory folder to the current format
 //        node src/dispatch.ts doctor [--json]    check tools, credentials, config and dispatcher state; exit 1 on a fail
+//        node src/dispatch.ts lint [--json]      check projects and tasks against the field registry; exit 1 on an error
+//        node src/dispatch.ts graph [--json|--dot]  the projects/tasks/repos/PRs/files graph (read-only projection)
 //        node src/dispatch.ts prune [--dry-run]  remove old logs of finished tasks, archive a big events.jsonl
 //        node src/dispatch.ts cancel <task>
 //        node src/dispatch.ts task done <task>   close a human task (assignee: human)
+//        node src/dispatch.ts history <task>     timeline of a task: events and Log lines, oldest first
+//        node src/dispatch.ts trace <task> [--json]  the chain from requirement to merge: goal, criteria, PR, CI, reviews, commits, merge, runs, people
 //        node src/dispatch.ts resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
 //        node src/dispatch.ts project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
 
@@ -44,9 +48,14 @@ import { readBuilder } from './agents/builder.ts';
 import * as proj from './projects.ts';
 import { resolveNow } from './merge.ts';
 import { doneHumanTask } from './human.ts';
+import { history } from './history.ts';
+import { traceOf, formatTrace } from './trace.ts';
+import { overlapMode, inflightFootprints } from './overlap.ts';
+import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
+import { lint, hasErrors, formatFindings } from './lint.ts';
 import { prune, pruneIfDue } from './prune.ts';
-import { overlapMode } from './overlap.ts';
 import { initFactory } from './init.ts';
+import { currentGraph, graphDot, graphSummary } from './graph.ts';
 import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
 import { cloneRepo } from '@software-factory/core';
 import { createUpdater, realDeps, confirmRestart, restartFailure } from './selfupdate.ts';
@@ -150,19 +159,24 @@ async function main(): Promise<void> {
     if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
     const rf = restartFailure(RESTART_FILE, path.join(STATE, 'dispatcher.log'), h !== null);
     if (rf) console.log(`ERROR: ${rf.join('\n  ')}`);
-    for (const t of listTasks()) {
+    const all = listTasks();
+    const prStates = readPrStates();
+    const inflight = inflightFootprints(all, cfg);
+    for (const t of all) {
+      const p = phaseOf(t, { tasks: all, cfg, prStates, inflight });
       const w = readBuilder(t.name);
       const r = readRecord('reviewers', t.name);
-      let note = w ? (isAlive(w) ? `  [building, pid ${w.pid}]` : '  [builder ended]') : '';
-      if (t.fm.status === 'review')
-        note =
-          r && isAlive(r)
-            ? `  [reviewing, pid ${r.pid}]`
-            : t.fm.review_verdict
-              ? `  [review: ${t.fm.review_verdict}]`
-              : '  [awaiting review]';
-      if (t.fm.status === 'review' && readRecord('resolvers', t.name)) note = '  [resolving conflicts]';
-      else if (t.fm.status === 'todo' && Number(t.fm.rework_round) > 0) note = `  [rework ${t.fm.rework_round}]`;
+      const pid = (x: { pid?: number } | null) => (x?.pid != null ? `, pid ${x.pid}` : '');
+      let note = '';
+      if (p.phase === 'building') note = w && isAlive(w) ? `  [building${pid(w)}]` : '  [builder ended]';
+      else if (p.phase === 'reviewing') note = r && isAlive(r) ? `  [reviewing${pid(r)}]` : '  [reviewing]';
+      else if (p.phase === 'approved_waiting_merge') note = '  [review: approved]';
+      else if (p.phase === 'rework_queued')
+        note = t.fm.rework_round ? `  [rework ${t.fm.rework_round}]` : `  [${phaseLabel(p)}]`;
+      else if (p.phase === 'resolving') note = '  [resolving conflicts]';
+      else if (p.phase === 'awaiting_review' && t.fm.review_verdict) note = `  [review: ${t.fm.review_verdict}]`;
+      else if (p.phase === 'waiting_deps' || p.phase === 'eligible') note = '';
+      else if (p.phase !== 'done' && p.phase !== 'cancelled' && p.phase !== 'blocked') note = `  [${phaseLabel(p)}]`;
       if (overlapMode(t, cfg) === 'off' && (t.fm.overlap != null || t.project?.fm.overlap != null))
         note += '  [overlap off]';
       console.log(`${String(t.fm.status).padEnd(9)} ${t.name}${t.project ? '' : '  (ad hoc)'}${note}`);
@@ -240,6 +254,29 @@ async function main(): Promise<void> {
     );
     process.exit(exitCode(checks));
   }
+  if (cmd === 'lint') {
+    const args = process.argv.slice(3);
+    if (args.some((a) => a !== '--json')) {
+      console.error('usage: dispatch.mjs lint [--json]');
+      process.exit(2);
+    }
+    const findings = lint({ control: CONTROL });
+    const ok = !hasErrors(findings);
+    console.log(args.includes('--json') ? JSON.stringify({ ok, findings }, null, 2) : formatFindings(findings));
+    process.exit(ok ? 0 : 1);
+  }
+  if (cmd === 'graph') {
+    const args = process.argv.slice(3);
+    if (args.length > 1 || args.some((a) => a !== '--json' && a !== '--dot')) {
+      console.error('usage: dispatch.mjs graph [--json | --dot]');
+      process.exit(2);
+    }
+    const cfg = loadConfig();
+    if (args[0] === '--dot') process.stdout.write(graphDot(cfg));
+    else if (args[0] === '--json') console.log(JSON.stringify(currentGraph(cfg), null, 2));
+    else console.log(graphSummary(currentGraph(cfg)));
+    return;
+  }
   if (cmd === 'prune') {
     const args = process.argv.slice(3);
     if (args.some((a) => a !== '--dry-run')) {
@@ -296,6 +333,29 @@ async function main(): Promise<void> {
     }
     return;
   }
+  if (cmd === 'history') {
+    try {
+      console.log(history(process.argv[3]));
+    } catch (e) {
+      console.error(errMessage(e));
+      process.exit(2);
+    }
+    return;
+  }
+  if (cmd === 'trace') {
+    try {
+      const args = process.argv.slice(3);
+      const json = args.includes('--json');
+      const rest = args.filter((a) => a !== '--json');
+      if (rest.length !== 1) throw new Error('usage: dispatch.mjs trace <task> [--json]');
+      const tr = traceOf(rest[0]);
+      console.log(json ? JSON.stringify(tr, null, 2) : formatTrace(tr));
+    } catch (e) {
+      console.error(errMessage(e));
+      process.exit(2);
+    }
+    return;
+  }
   if (cmd === 'resolve') {
     try {
       console.log(resolveNow(process.argv[3], loadConfig()));
@@ -331,7 +391,7 @@ async function main(): Promise<void> {
   }
   if (cmd !== 'run' && cmd !== 'once') {
     console.error(
-      'usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|repo|prune|cancel|task|project]',
+      'usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|graph|repo|prune|cancel|task|history|trace|project]',
     );
     process.exit(2);
   }

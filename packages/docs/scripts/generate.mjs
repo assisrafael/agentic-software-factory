@@ -3,6 +3,7 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { rewriteLinks } from './links.mjs';
 
 const docs = join(dirname(fileURLToPath(import.meta.url)), '..');
 const root = join(docs, '..', '..');
@@ -34,8 +35,8 @@ const pick = (secs, names) =>
     .map((n) => `## ${n}\n${secs.get(n).join('\n').replace(/^#{3,} /gm, (h) => h.slice(1))}`)
     .join('\n');
 
-const rootReadme = read(join(root, 'README.md'));
-const sfReadme = read(join(sf, 'README.md'));
+const rootReadme = rewriteLinks(read(join(root, 'README.md')), '');
+const sfReadme = rewriteLinks(read(join(sf, 'README.md')), 'packages/sf');
 const sfSecs = sections(sfReadme);
 
 // Getting started: the root README without its title line (it holds the quick start).

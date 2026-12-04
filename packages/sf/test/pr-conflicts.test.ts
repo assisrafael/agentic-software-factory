@@ -347,6 +347,7 @@ test('the CI round limit blocks the task', () => {
   run(ciCfg(3));
   const t = task(w.name);
   assert.equal(t.fm.status, 'blocked');
+  assert.equal(t.fm.blocked_reason, 'ci_limit');
   assert.match(fs.readFileSync(w.file, 'utf8'), /ci\.max_rounds = 3/);
 });
 
@@ -414,6 +415,18 @@ test('a failing push is logged once and is not a merge attempt', () => {
   assert.equal(task(w.name).fm.status, 'review');
   assert.ok(!task(w.name).fm.merge_attempts);
   assert.ok(!ghCalls().includes('pr merge'));
+});
+
+test('a failing push whose stderr shows the remote URL stores no credential in the task file', () => {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  const w = world({ conflict: false });
+  green();
+  sh(w.repo, 'remote', 'set-url', 'origin', 'https://user:secret@127.0.0.1:1/x.git');
+  run(cfg({ mode: 'auto' }));
+  const text = fs.readFileSync(w.file, 'utf8');
+  assert.match(text, /could not push/, text);
+  assert.ok(!text.includes('secret'), text);
 });
 
 // RVW-0020: any local tip GitHub lacks is pushed before the pass waits for CI, approved or not

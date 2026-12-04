@@ -20,7 +20,7 @@ import {
   resolveRepo,
   locate,
 } from '@software-factory/core';
-import type { Config, Project, Scalar, Task } from '@software-factory/core';
+import type { Config, EventType, Project, Scalar, Task } from '@software-factory/core';
 import { consolidateJournal } from './journal.ts';
 import type { Role, RunInfo } from './journal.ts';
 
@@ -101,7 +101,7 @@ export const loadConfig = () => coreLoadConfig(CONFIG_FILE);
 
 // One JSON object per line in .dispatcher/events.jsonl: { t, at, type, task, ...data }.
 // src/metrics.ts turns it into the report.
-export function event(type: string, task: string | null, data: Record<string, unknown> = {}): void {
+export function event(type: EventType, task: string | null, data: Record<string, unknown> = {}): void {
   try {
     fs.mkdirSync(STATE, { recursive: true });
     const t = Date.now();
@@ -165,12 +165,37 @@ const refreshSnapshot = (file: string): void => {
   }
 };
 
+/** Why a task is `blocked` (frontmatter `blocked_reason`); see docs/TAXONOMY.md. */
+export const BLOCKED_REASONS = [
+  'dep_cancelled',
+  'builder_failed',
+  'builder_timeout',
+  'no_commits',
+  'branch_gone',
+  'pr_closed',
+  'conflict_limit',
+  'merge_attempts',
+  'rework_limit',
+  'ci_limit',
+  'repo_unusable',
+  'start_failed',
+  'needs_human',
+] as const;
+
 export function setFields(file: string, fields: Record<string, Scalar | undefined>): void {
   if (fields.status && path.basename(file) !== 'project.md') {
     const before = (fs.readFileSync(file, 'utf8').match(/^status:\s*(.*)$/m) || [])[1];
     if (fields.status !== before)
       event('status', path.basename(file, '.md'), { from: before ?? null, to: fields.status });
   }
+  // leaving `blocked` drops its reason
+  if (
+    fields.status &&
+    fields.status !== 'blocked' &&
+    !('blocked_reason' in fields) &&
+    /^blocked_reason:/m.test(fs.readFileSync(file, 'utf8'))
+  )
+    fields = { ...fields, blocked_reason: '' };
   coreSetFields(file, fields);
   refreshSnapshot(file);
 }
@@ -345,7 +370,16 @@ export function baseBranch(repo: string, cfg: Config): string {
   return git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
 }
 
-export function finish(t: Task, cfg: Config, why: string): void {
+export const DONE_VIA = [
+  'merged_by_dispatcher',
+  'merged_by_person',
+  'delivered',
+  'check_passed',
+  'done_by_hand',
+] as const;
+export type DoneVia = (typeof DONE_VIA)[number];
+
+export function finish(t: Task, cfg: Config, why: string, via: DoneVia): void {
   let stats: Record<string, number> = {};
   try {
     const { repo, branch, base_sha: from } = t.fm as Record<string, string | undefined>;
@@ -364,8 +398,8 @@ export function finish(t: Task, cfg: Config, why: string): void {
   } catch {
     /* stats are best effort */
   }
-  event('done', t.name, { why, ...stats });
-  setFields(t.file, { status: 'done', updated: ts() });
+  event('done', t.name, { why, via, ...stats });
+  setFields(t.file, { status: 'done', done_via: via, updated: ts() });
   appendLog(t.file, `done: ${why}`);
   const repo = repoOf(t);
   const wt = repo ? worktreeOf(t) : undefined;

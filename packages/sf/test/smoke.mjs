@@ -46,6 +46,12 @@ try {
   const dry = run('dry-run');
   check(dry.status === 0, `dry-run exits 0 (got ${dry.status}${dry.status ? `: ${dry.stderr}` : ''})`);
 
+  const lintRun = run('lint');
+  check(
+    lintRun.status === 0,
+    `lint of the sample factory exits 0 (got ${lintRun.status}: ${lintRun.stdout}${lintRun.stderr})`,
+  );
+
   // a tiny target repo and one smoke task; every sample task is closed so the pass touches only the smoke task
   git(ws, 'init', '-q', '-b', 'main', target);
   fs.writeFileSync(path.join(target, 'README.md'), 'target\n');

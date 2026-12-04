@@ -5,6 +5,7 @@ Reflection documents about the software factory. They describe what the factory 
 | Document | Question it answers |
 |---|---|
 | [TAXONOMY.md](TAXONOMY.md) | What is the controlled vocabulary? |
+| [FIELDS.md](FIELDS.md) | Every frontmatter field and event type (generated) |
 | [ONTOLOGY.md](ONTOLOGY.md) | What is the semantic model: entities, relations, rules? |
 | [KNOWLEDGE-GRAPH.md](KNOWLEDGE-GRAPH.md) | What linked data does the factory hold, where, and how could it be queried? |
 | [GUARDRAILS.md](GUARDRAILS.md) | What governance and compliance controls exist, and what is missing? |

@@ -212,6 +212,7 @@ test('conflict past merge.max_conflict_rounds blocks the task and aborts the mer
   const w = world({ taskEdit: 'f-conflict', baseEdit: 'f-conflict', fm: 'conflict_round: 5' });
   run();
   assert.equal(task(w.name).fm.status, 'blocked');
+  assert.equal(task(w.name).fm.blocked_reason, 'conflict_limit');
   assert.equal(readRecord('resolvers', w.name), null);
   assert.throws(() => sh(w.wt, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'));
 });
@@ -221,6 +222,7 @@ test('merge_attempts at merge.max_attempts blocks the task', () => {
   const w = world({ fm: 'merge_attempts: 3' });
   run();
   assert.equal(task(w.name).fm.status, 'blocked');
+  assert.equal(task(w.name).fm.blocked_reason, 'merge_attempts');
   assert.match(text(w.name), /could not fast-forward main after 3 attempts/);
 });
 

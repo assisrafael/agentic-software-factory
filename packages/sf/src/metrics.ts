@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { METRICS_MD, STATE, listProjects, listTasks, loadConfig } from './lib.ts';
+import { parseReview, reviewCounts } from '@software-factory/core';
 import { readEventLines } from './prune.ts';
 import { isHuman } from './human.ts';
 import { projectTokens, projectLimit } from './budget.ts';
@@ -55,6 +56,11 @@ export interface Row {
   review_runs: number;
   rework: number;
   conflicts: number;
+  /** Findings in the task's `## Review`, by severity (parsed from the task file). */
+  must_fix: number;
+  nits: number;
+  review_rounds: number;
+  rounds_with_must_fix: number;
   blocked: number;
   builder: Tokens;
   reviewer: Tokens;
@@ -77,6 +83,10 @@ export interface Summary {
   avg_review_ms: number | null;
   rework_rounds: number;
   conflicts: number;
+  must_fix: number;
+  nits: number;
+  /** Share of review rounds with at least one must-fix finding; null when there are no rounds. */
+  review_yield: number | null;
   tokens_in: number;
   tokens_out: number;
   turns: number;
@@ -93,6 +103,14 @@ export interface Metrics {
   summary: Summary;
   events: FactoryEvent[];
 }
+
+const reviewOf = (file: string | undefined) => {
+  try {
+    return reviewCounts(parseReview(file ? fs.readFileSync(file, 'utf8') : ''));
+  } catch {
+    return reviewCounts([]);
+  }
+};
 
 const readEvents = (): FactoryEvent[] => {
   const { lines, skipped } = readEventLines();
@@ -118,6 +136,7 @@ export function compute(): Metrics {
   const all_ = listTasks();
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
   const humans = new Set(all_.filter(isHuman).map((t) => t.name));
+  const taskFile = new Map(all_.map((t) => [t.name, t.file]));
   const projectOf = new Map(all_.map((t) => [t.name, t.project ? t.project.id : '-']));
   // Status events for project.md files carry the project's name as subject; those are not tasks. A project
   // that is gone from disk is recognised by its name not having the `<ID>-<number>-<slug>` shape of a task.
@@ -141,6 +160,7 @@ export function compute(): Metrics {
     const eligible = first('eligible');
     const started = first('builder_started') ?? first('worker_started');
     const sentBack = all('sent_back');
+    const review = reviewOf(taskFile.get(name));
     return {
       task: name,
       project: projectOf.get(name) ?? '-',
@@ -153,6 +173,10 @@ export function compute(): Metrics {
       review_runs: reviewers.length,
       rework: sentBack.filter((e) => e.reason !== 'conflict').length,
       conflicts: all('conflict').length + sentBack.filter((e) => e.reason === 'conflict').length,
+      must_fix: review.mustFix,
+      nits: review.nits,
+      review_rounds: review.rounds,
+      rounds_with_must_fix: review.roundsWithMustFix,
       blocked: all('status').filter((e) => e.to === 'blocked').length,
       builder: tok(builders),
       reviewer: tok(reviewers),
@@ -180,6 +204,10 @@ export function compute(): Metrics {
     avg_review_ms: avg(finished.map((r) => r.review_ms)),
     rework_rounds: total((r) => r.rework),
     conflicts: total((r) => r.conflicts),
+    must_fix: total((r) => r.must_fix),
+    nits: total((r) => r.nits),
+    review_yield:
+      total((r) => r.review_rounds) > 0 ? total((r) => r.rounds_with_must_fix) / total((r) => r.review_rounds) : null,
     tokens_in: total((r) => r.builder.in + r.reviewer.in),
     tokens_out: total((r) => r.builder.out + r.reviewer.out),
     turns: total((r) => r.builder.turns + r.reviewer.turns),
@@ -208,12 +236,12 @@ export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>, 
     '',
   );
   out.push(
-    '| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |',
+    '| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |',
   );
-  out.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+  out.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const r of rows) {
     out.push(
-      `| ${r.task} | ${r.project} | ${r.status}${r.human ? ' (human)' : ''} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? '-'} | ${r.files ?? '-'} | ${r.added == null ? '-' : `+${r.added}/-${r.removed}`} |`,
+      `| ${r.task} | ${r.project} | ${r.status}${r.human ? ' (human)' : ''} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? '-'} | ${r.files ?? '-'} | ${r.added == null ? '-' : `+${r.added}/-${r.removed}`} |`,
     );
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();
@@ -249,6 +277,9 @@ export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>, 
     `- First-pass approval (done tasks with no rework): ${s.first_pass_rate == null ? '-' : `${Math.round(s.first_pass_rate * 100)}%`}`,
   );
   out.push(`- Average lead time ${dur(s.avg_lead_ms)} · work ${dur(s.avg_work_ms)} · review ${dur(s.avg_review_ms)}`);
+  out.push(
+    `- Review findings: ${s.must_fix} must-fix, ${s.nits} nits · review yield (rounds with a must-fix): ${s.review_yield == null ? '-' : `${Math.round(s.review_yield * 100)}%`}`,
+  );
   out.push(`- Rework rounds ${s.rework_rounds}, merge conflicts ${s.conflicts}`);
   out.push(
     `- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) · ${s.turns} turns`,

@@ -201,11 +201,21 @@ function toOps(e: Entry, run: RunInfo, hasRepo: boolean): TaskOp[] {
     case 'result':
       return [
         { edit: (t) => setSectionText(t, 'Result', s('summary').trim() + (e.pr ? `\n\nPR: ${s('pr')}` : '')) },
-        { set: { status: hasRepo ? 'review' : 'done', ...(e.pr ? { pr: s('pr') } : {}), updated: ts() } },
+        {
+          set: {
+            status: hasRepo ? 'review' : 'done',
+            ...(hasRepo ? {} : { done_via: 'delivered' }),
+            ...(e.pr ? { pr: s('pr') } : {}),
+            updated: ts(),
+          },
+        },
       ];
     default: // blocked: a builder blocks its task, a resolver only reports (its task stays in review)
       return run.role === 'builder'
-        ? [{ set: { status: 'blocked', updated: ts() } }, { log: `blocked: ${oneLine(s('reason'))}` }]
+        ? [
+            { set: { status: 'blocked', blocked_reason: 'needs_human', updated: ts() } },
+            { log: `blocked: ${oneLine(s('reason'))}` },
+          ]
         : [{ log: `${run.role} blocked: ${oneLine(s('reason'))}` }];
   }
 }

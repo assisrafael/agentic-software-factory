@@ -370,7 +370,16 @@ export function baseBranch(repo: string, cfg: Config): string {
   return git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
 }
 
-export function finish(t: Task, cfg: Config, why: string): void {
+export const DONE_VIA = [
+  'merged_by_dispatcher',
+  'merged_by_person',
+  'delivered',
+  'check_passed',
+  'done_by_hand',
+] as const;
+export type DoneVia = (typeof DONE_VIA)[number];
+
+export function finish(t: Task, cfg: Config, why: string, via: DoneVia): void {
   let stats: Record<string, number> = {};
   try {
     const { repo, branch, base_sha: from } = t.fm as Record<string, string | undefined>;
@@ -389,8 +398,8 @@ export function finish(t: Task, cfg: Config, why: string): void {
   } catch {
     /* stats are best effort */
   }
-  event('done', t.name, { why, ...stats });
-  setFields(t.file, { status: 'done', updated: ts() });
+  event('done', t.name, { why, via, ...stats });
+  setFields(t.file, { status: 'done', done_via: via, updated: ts() });
   appendLog(t.file, `done: ${why}`);
   const repo = repoOf(t);
   const wt = repo ? worktreeOf(t) : undefined;

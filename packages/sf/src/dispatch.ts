@@ -10,6 +10,7 @@
 //        node src/dispatch.ts lint [--json]      check projects and tasks against the field registry; exit 1 on an error
 //        node src/dispatch.ts cancel <task>
 //        node src/dispatch.ts task done <task>   close a human task (assignee: human)
+//        node src/dispatch.ts history <task>     timeline of a task: events and Log lines, oldest first
 //        node src/dispatch.ts resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
 //        node src/dispatch.ts project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
 
@@ -44,6 +45,7 @@ import { readBuilder } from './agents/builder.ts';
 import * as proj from './projects.ts';
 import { resolveNow } from './merge.ts';
 import { doneHumanTask } from './human.ts';
+import { history } from './history.ts';
 import { overlapMode, inflightFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { lint, hasErrors, formatFindings } from './lint.ts';
@@ -303,6 +305,15 @@ async function main(): Promise<void> {
     }
     return;
   }
+  if (cmd === 'history') {
+    try {
+      console.log(history(process.argv[3]));
+    } catch (e) {
+      console.error(errMessage(e));
+      process.exit(2);
+    }
+    return;
+  }
   if (cmd === 'resolve') {
     try {
       console.log(resolveNow(process.argv[3], loadConfig()));
@@ -338,7 +349,7 @@ async function main(): Promise<void> {
   }
   if (cmd !== 'run' && cmd !== 'once') {
     console.error(
-      'usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|repo|cancel|task|project]',
+      'usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|repo|cancel|task|history|project]',
     );
     process.exit(2);
   }

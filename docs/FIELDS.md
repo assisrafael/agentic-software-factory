@@ -28,6 +28,7 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `resume` | task | boolean |  | dispatcher | project resume, builder start | The task was running when its project was paused; the builder continues instead of restarting. |
 | `scouted` | task | boolean |  | dispatcher | scout | A scout already guessed `touches` (or failed); it is not scouted again. |
 | `blocked_reason` | task | string |  | dispatcher | dispatcher, journal | Code explaining `status: blocked` (see docs/TAXONOMY.md); cleared when the task leaves `blocked`. |
+| `done_via` | task | string |  | dispatcher | finish, journal, human tasks | Why the task is `done`: `merged_by_dispatcher`, `merged_by_person`, `delivered`, `check_passed` or `done_by_hand` (see docs/TAXONOMY.md). |
 | `blocked_dep` | task | string |  | dispatcher | pass | The cancelled dependency that blocked the task. |
 | `retries` | task | number |  | dispatcher | builder | Automatic builder retries after a transient failure; reset when the task reaches review. |
 | `retry_after` | task | number |  | dispatcher | builder | Epoch milliseconds before which a retry does not start (backoff). |
@@ -55,7 +56,7 @@ One JSON line per event in `.dispatcher/events.jsonl`: `{ t, at, type, task, ...
 |---|---|
 | `eligible` | A task became eligible to start (first time seen). |
 | `status` | A task changed status (`from`, `to`). |
-| `done` | A task finished (`why`, plus merge stats). |
+| `done` | A task finished (`why`, `via`, plus merge stats). |
 | `sent_back` | A task went back to the builder (`reason`, `round`). |
 | `builder_started` | A builder started (`round`, `reason`). |
 | `scout_started` | A scout started. |

@@ -104,8 +104,8 @@ export function collectHumanChecks(cfg: Config, say: Say, act: Act): void {
     else results[t.name] = r.line;
     if (r.ok) {
       say(`${t.name}: check passed -> done`);
-      event('done', t.name, { why: 'check passed' });
-      setFields(t.file, { status: 'done', updated: ts() });
+      event('done', t.name, { why: 'check passed', via: 'check_passed' });
+      setFields(t.file, { status: 'done', done_via: 'check_passed', updated: ts() });
       appendLog(t.file, `check passed, done${r.line ? `: ${r.line}` : ''}`);
     } else failed.push(`${t.name}${r.line ? ` (${r.line})` : ''}`);
   }
@@ -128,8 +128,8 @@ export function doneHumanTask(ref: string | undefined): string {
   if (!t) throw new Error(`no task "${ref}"`);
   if (!isHuman(t)) throw new Error(`${t.name} is not a human task (assignee: human); only those are closed by hand`);
   if (['done', 'cancelled'].includes(String(t.fm.status))) throw new Error(`${t.name} is already ${t.fm.status}`);
-  event('done', t.name, { why: 'done by the human' });
-  setFields(t.file, { status: 'done', updated: ts() });
+  event('done', t.name, { why: 'done by the human', via: 'done_by_hand' });
+  setFields(t.file, { status: 'done', done_via: 'done_by_hand', updated: ts() });
   appendLog(t.file, 'done by the human');
   return `${t.name} done`;
 }

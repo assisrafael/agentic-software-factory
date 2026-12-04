@@ -624,6 +624,14 @@ var FIELDS = [
     description: "Code explaining `status: blocked` (see docs/TAXONOMY.md); cleared when the task leaves `blocked`."
   },
   {
+    name: "done_via",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "finish, journal, human tasks",
+    description: "Why the task is `done`: `merged_by_dispatcher`, `merged_by_person`, `delivered`, `check_passed` or `done_by_hand` (see docs/TAXONOMY.md)."
+  },
+  {
     name: "blocked_dep",
     scope: T,
     type: "string",
@@ -778,7 +786,7 @@ var FIELD_NAMES = new Set(FIELDS.map((f) => f.name));
 var EVENT_SPECS = {
   eligible: "A task became eligible to start (first time seen).",
   status: "A task changed status (`from`, `to`).",
-  done: "A task finished (`why`, plus merge stats).",
+  done: "A task finished (`why`, `via`, plus merge stats).",
   sent_back: "A task went back to the builder (`reason`, `round`).",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
@@ -1010,7 +1018,14 @@ function toOps(e, run2, hasRepo) {
         { edit: (t) => setSectionText(t, "Result", s("summary").trim() + (e.pr ? `
 
 PR: ${s("pr")}` : "")) },
-        { set: { status: hasRepo ? "review" : "done", ...e.pr ? { pr: s("pr") } : {}, updated: ts() } }
+        {
+          set: {
+            status: hasRepo ? "review" : "done",
+            ...hasRepo ? {} : { done_via: "delivered" },
+            ...e.pr ? { pr: s("pr") } : {},
+            updated: ts()
+          }
+        }
       ];
     default:
       return run2.role === "builder" ? [

@@ -84,7 +84,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
         act(() => {
           const err = t.fm.repo ? syncBaseFromRemote(repoOf(t) as string, cfg) : null;
           if (err) appendLog(t.file, `PR merged, but the local base branch could not be updated: ${err}`);
-          finish(t, cfg, 'PR merged');
+          finish(t, cfg, 'PR merged', 'merged_by_person'); // the dispatcher finishes its own merges at once
         });
       } else if (state === 'CLOSED') {
         say(`${t.name}: PR closed unmerged -> blocked`);
@@ -116,7 +116,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
       });
     } else if (gitOk(repo, 'merge-base', '--is-ancestor', branch, base)) {
       say(`${t.name}: ${branch} merged into ${base} -> done`);
-      act(() => finish(t, cfg, `${branch} merged into ${base}`));
+      act(() => finish(t, cfg, `${branch} merged into ${base}`, 'merged_by_person'));
     }
   }
 

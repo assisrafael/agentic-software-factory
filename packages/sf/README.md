@@ -97,6 +97,7 @@ Commands (`node dist/dispatch.mjs ...`):
 | `project resume <id>` | Back to `active`; stopped builders continue from their worktree and branch |
 | `project done <id>` | Refused while any task is unfinished (not `done` or `cancelled`) |
 | `project cancel <id>` | Same rule: every task must be `done` or `cancelled` first, so no agent can still be running |
+| `prune [--dry-run]` | Retention (`retention:` in `config.yml`): removes `.dispatcher/logs/<task>.*` older than `logs_days` (default 30) for `done` or `cancelled` tasks (logs of live tasks stay), and archives `events.jsonl` to `events-<date>.jsonl.gz` when it exceeds `events_max_mb` (default 20). `metrics` and the token budget read the archives too and name any archive they could not read. The dispatcher runs it once a day (stamp: `.dispatcher/prune.stamp`) |
 | `cancel <task>` | Stops the task's agents, removes its worktree and branch, closes its PR, status `cancelled` |
 
 ### Planning a project

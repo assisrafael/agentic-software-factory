@@ -1,8 +1,8 @@
 // Token budget of a project: what its agent runs used (events.jsonl) and its limit.
 // Kept apart from metrics.ts, whose CLI entry must not end up in every bundle that imports this.
 
-import fs from 'node:fs';
-import { EVENTS, listProjects, listTasks } from './lib.ts';
+import { listProjects, listTasks } from './lib.ts';
+import { readEventLines } from './prune.ts';
 
 // Tokens an agent run counts against a project's budget: input + output, cache reads and writes excluded.
 export const budgetTokens = (u: { in?: number; out?: number } | undefined): number =>
@@ -15,13 +15,7 @@ export function projectTokens(): Map<string, number> {
   for (const t of listTasks()) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects()) owner.set(p.name, p.id);
   const used = new Map<string, number>();
-  let lines: string[] = [];
-  try {
-    lines = fs.readFileSync(EVENTS, 'utf8').split('\n').filter(Boolean);
-  } catch {
-    return used;
-  }
-  for (const l of lines) {
+  for (const l of readEventLines().lines) {
     let e: { task?: string; usage?: { in?: number; out?: number } };
     try {
       e = JSON.parse(l);

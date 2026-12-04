@@ -106,11 +106,25 @@ Values the engine reads or writes. Anything outside these lists is free text.
 | `blocked` | `blocked` | Cannot proceed (`blocked_reason`) |
 | `done`, `cancelled` | same | Closed |
 
+## Done via
+
+`done_via` is set together with `status: done`:
+
+| Value | Set when |
+| --- | --- |
+| `merged_by_dispatcher` | The dispatcher merged the PR (or fast-forwarded the base) itself |
+| `merged_by_person` | The PR or branch was merged by someone else (on GitHub, or locally) and the dispatcher noticed |
+| `delivered` | A task without a repo: the builder's `result` is its output |
+| `check_passed` | A human task's `check:` command passed |
+| `done_by_hand` | A person closed a human task (`task done`) |
+
+The `done` event carries the same value as `via`. `dispatch history <task>` prints a task's timeline: events (status changes, agent runs with models and tokens, conflicts, sent-back reasons) merged with its Log lines, oldest first.
+
 ## Gaps
 
 1. **`blocked` is overloaded.** Resolved for tooling by the `blocked_reason` code (see "Blocked reasons"); a matching view filter is still open.
 2. **`review` is overloaded.** Resolved for tooling by `taskPhase` (see "Task phases"); the `status` field itself is unchanged.
-3. **`done` means two things.** Merged (code) and delivered (non-repo).
+3. **`done` means two things.** Resolved: `done_via` records why (see "Done via"); `status: done` itself is unchanged.
 4. **Log prefixes and event types are conventions.** Event types are resolved: `EVENT_TYPES` is a typed list and `event()` takes only those. Log prefixes remain free text.
 5. **Two names for the factory folder, and a double role.** The factory folder had a second name (now replaced; `FACTORY_CONTROL` and "control copy" remain as defined in the glossary). In the monorepo one checkout is both the plugin and the factory folder, see the glossary.
 6. **Undocumented fields.** Resolved: every frontmatter field is in the `FIELDS` registry (core), [FIELDS.md](FIELDS.md) is generated from it (`node scripts/gen-fields-doc.mjs`), and a test fails when the engine writes an unregistered field.

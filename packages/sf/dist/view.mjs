@@ -629,6 +629,14 @@ var FIELDS = [
     description: "Code explaining `status: blocked` (see docs/TAXONOMY.md); cleared when the task leaves `blocked`."
   },
   {
+    name: "done_via",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "finish, journal, human tasks",
+    description: "Why the task is `done`: `merged_by_dispatcher`, `merged_by_person`, `delivered`, `check_passed` or `done_by_hand` (see docs/TAXONOMY.md)."
+  },
+  {
     name: "blocked_dep",
     scope: T,
     type: "string",
@@ -783,7 +791,7 @@ var FIELD_NAMES = new Set(FIELDS.map((f) => f.name));
 var EVENT_SPECS = {
   eligible: "A task became eligible to start (first time seen).",
   status: "A task changed status (`from`, `to`).",
-  done: "A task finished (`why`, plus merge stats).",
+  done: "A task finished (`why`, `via`, plus merge stats).",
   sent_back: "A task went back to the builder (`reason`, `round`).",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
@@ -1237,8 +1245,8 @@ function doneHumanTask(ref) {
   if (!t) throw new Error(`no task "${ref}"`);
   if (!isHuman(t)) throw new Error(`${t.name} is not a human task (assignee: human); only those are closed by hand`);
   if (["done", "cancelled"].includes(String(t.fm.status))) throw new Error(`${t.name} is already ${t.fm.status}`);
-  event("done", t.name, { why: "done by the human" });
-  setFields2(t.file, { status: "done", updated: ts() });
+  event("done", t.name, { why: "done by the human", via: "done_by_hand" });
+  setFields2(t.file, { status: "done", done_via: "done_by_hand", updated: ts() });
   appendLog2(t.file, "done by the human");
   return `${t.name} done`;
 }

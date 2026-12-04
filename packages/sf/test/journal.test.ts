@@ -45,7 +45,7 @@ test('every entry type is applied once, in order; a second pass adds nothing', (
   assert.match(once, /assumption: multi line/);
   assert.match(once, /## Result\n\ndid it/);
   assert.match(once, /\*\*nit\*\* `a.ts:3` tidy/);
-  assert.ok(once.indexOf('start') < once.indexOf('one'));
+  assert.ok(once.indexOf('start') < once.indexOf(' one\n'));
   assert.equal(consolidate(runs).applied, 0);
   assert.equal(fs.readFileSync(taskFile, 'utf8'), once);
 });

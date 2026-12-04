@@ -61,7 +61,7 @@ function landPr(t: Task, cfg: Config, repo: string, branch: string, base: string
   const err = syncBaseFromRemote(repo, cfg);
   const before = `PR ${t.fm.pr} (${label || 'no label'}) merged into ${base} on GitHub`;
   appendLog(t.file, err ? `${before}; the local ${base} could not be updated: ${err}` : before);
-  finish(t, cfg, `PR merged by the dispatcher`);
+  finish(t, cfg, `PR merged by the dispatcher`, 'merged_by_dispatcher');
 }
 
 // The merge of the base into the task branch conflicted: keep it in progress in the
@@ -635,7 +635,7 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
         `merged ${branch} into ${base} (${base} was ${before.slice(0, 7)}, now ${git(repo, 'rev-parse', base).slice(0, 7)})`,
       );
       say(`${t.name}: merged into ${base} -> done`);
-      finish(t, cfg, `${branch} merged into ${base} by the dispatcher`);
+      finish(t, cfg, `${branch} merged into ${base} by the dispatcher`, 'merged_by_dispatcher');
     } catch (e) {
       say(`${t.name}: merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
       appendLogOnce(t.file, `merge step failed: ${String(errMessage(e)).split('\n')[0]}`);

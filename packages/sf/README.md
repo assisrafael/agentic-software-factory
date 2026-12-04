@@ -51,6 +51,7 @@ A step only a person can do (grant a token permission, enable Pages) is a task w
 - **Read it before `project resume`:** a `check:` is shell code, written by the planner, that runs unattended with the dispatcher's `HOME` (so its `gh` credentials) and no sandbox. That is why it never runs while the project is `paused` (the planner leaves it so): the pass says the check waits for the project. Read every `check:` before resuming; `status` and the sidebar show the command of each open human task.
 - **Attention list:** an open human task whose dependencies are done is waiting for you, so the sidebar and dashboard list it under NEEDS YOU with `/sf:task:done <task>` as the hint (and the `check:` result when it has one). In the sidebar, the task's preview has a DONE button (asks to confirm, then runs the same as `/sf:task:done`; it shows a failing `check:` output beside it).
 - **By hand:** `/sf:task:done <task>` (`node dist/dispatch.mjs task done <task>`) sets `done` and logs `done by the human`. It refuses a task that is not a human task or is already finished.
+- **History:** `node dist/dispatch.mjs history <task>` prints the task's timeline, events from `events.jsonl` and its Log lines merged, oldest first. `done_via` records why a task is done (see docs/TAXONOMY.md).
 - **Metrics:** human tasks are listed (their lead time is the wait for a person) but left out of builder, reviewer and rework figures and the first-pass rate.
 
 ## Statuses

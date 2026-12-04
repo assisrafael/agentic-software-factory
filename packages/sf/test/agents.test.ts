@@ -42,6 +42,8 @@ test('builderExitDecision: retry only transient/crash failures with retries left
 test('workerPrompt: repo, rework, resume and no-repo variants', () => {
   const c = cfg();
   const base = { repo: '/r', branch: 'task/T-1', base_sha: 'abc' };
+  c.workers.model = 'sonnet';
+  c.workers.effort = 'medium';
   const p = workerPrompt(task(base), c, '/wt');
   assert.match(p, /worktree at \/wt on branch task\/T-1, based on abc/);
   assert.doesNotMatch(p, /rework round|resuming/);
@@ -91,7 +93,10 @@ test('incoming + resolverPrompt against a temp git repo', () => {
   assert.match(inc.log, /Tester: landed on main/);
   assert.doesNotMatch(inc.log, /task work/);
   assert.deepEqual(incoming(repo, 'nope', 'task/x'), { mb: '?', log: '(unavailable)' });
-  const p = resolverPrompt(task({ branch: 'task/x', repo }), cfg(), 'main', ['a.txt'], 'tip1', inc);
+  const rc = cfg();
+  rc.workers.model = 'sonnet';
+  rc.workers.effort = 'medium';
+  const p = resolverPrompt(task({ branch: 'task/x', repo }), rc, 'main', ['a.txt'], 'tip1', inc);
   assert.match(p, /Conflicted files: a\.txt\./);
   assert.match(p, /Factory-Task: T-1/);
   assert.match(p, /Factory-Agent: resolver; model=sonnet; effort=medium/);

@@ -942,10 +942,18 @@ function sectionBody(markdown) {
   return end === -1 ? rest : rest.slice(0, end);
 }
 function splitLocation(s) {
-  const m = /^([^\s:`]*[./][^\s:`]*|[A-Za-z0-9_-]+\.[A-Za-z0-9]+)(?::~?(\d+)(?:-\d+)?)?$/.exec(s.trim());
-  if (!m || !m[1]) return null;
-  if (m[2]) return { file: m[1], line: Number(m[2]) };
-  return m[1].includes("/") ? { file: m[1] } : null;
+  const t = s.trim();
+  if (t === "" || /[\s`]/.test(t)) return null;
+  const colon = t.indexOf(":");
+  const file = colon === -1 ? t : t.slice(0, colon);
+  const tail = colon === -1 ? "" : t.slice(colon + 1);
+  if (file === "" || !(file.includes(".") || file.includes("/"))) return null;
+  if (tail !== "") {
+    const m = /^~?(\d+)(?:-\d+)?$/.exec(tail);
+    if (!m?.[1]) return null;
+    return { file, line: Number(m[1]) };
+  }
+  return file.includes("/") ? { file } : null;
 }
 function reviewerFinding(first, cont) {
   const m = SEVERITY.exec(first);
@@ -1000,13 +1008,30 @@ function ciFindings(lines) {
   }
   return out;
 }
+function parseHead(line2) {
+  const m = /^### Round (\d+|\?)(.*)$/.exec(line2);
+  if (!m?.[1]) return null;
+  let rest = m[2] ?? "";
+  let date;
+  if (rest.startsWith(" (")) {
+    const close = rest.indexOf(")");
+    if (close !== -1) {
+      date = rest.slice(2, close);
+      rest = rest.slice(close + 1);
+    }
+  }
+  const t = rest.trim();
+  if (t === "") return [line2, m[1], date, void 0];
+  if (!t.startsWith("- ") && t !== "-") return null;
+  return [line2, m[1], date, t.slice(1).trim()];
+}
 function parseReview(markdown) {
   const body = sectionBody(markdown);
   const rounds = [];
   const parts = body.split(/^(?=### )/m).filter((p) => p.startsWith("### "));
   for (const part of parts) {
     const lines = part.split("\n");
-    const head = /^### Round (\d+|\?)(?: \(([^)]*)\))?(?:\s+-\s+(.*))?$/.exec(lines[0] ?? "");
+    const head = parseHead(lines[0] ?? "");
     if (!head) continue;
     const rest = lines.slice(1);
     let verdict = normVerdict(head[3] ?? "");

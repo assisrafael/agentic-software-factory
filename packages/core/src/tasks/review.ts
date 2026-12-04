@@ -38,11 +38,19 @@ function sectionBody(markdown: string): string {
 
 /** `path:line`, `path:~line` or `path` in backticks, or bare; the line is optional. */
 function splitLocation(s: string): { file: string; line?: number } | null {
-  const m = /^([^\s:`]*[./][^\s:`]*|[A-Za-z0-9_-]+\.[A-Za-z0-9]+)(?::~?(\d+)(?:-\d+)?)?$/.exec(s.trim());
-  if (!m || !m[1]) return null;
-  if (m[2]) return { file: m[1], line: Number(m[2]) };
+  const t = s.trim();
+  if (t === '' || /[\s`]/.test(t)) return null;
+  const colon = t.indexOf(':');
+  const file = colon === -1 ? t : t.slice(0, colon);
+  const tail = colon === -1 ? '' : t.slice(colon + 1);
+  if (file === '' || !(file.includes('.') || file.includes('/'))) return null;
+  if (tail !== '') {
+    const m = /^~?(\d+)(?:-\d+)?$/.exec(tail);
+    if (!m?.[1]) return null;
+    return { file, line: Number(m[1]) };
+  }
   // A bare name without a line is a mention, not a location, unless it is a path.
-  return m[1].includes('/') ? { file: m[1] } : null;
+  return file.includes('/') ? { file } : null;
 }
 
 const SEVERITY = /^(?:\*\*)?(must[- ]fix|nit|info)(?:\*\*)?(?=[\s:,.\-–—]|$)/i;
@@ -104,13 +112,32 @@ function ciFindings(lines: string[]): ReviewFinding[] {
   return out;
 }
 
+/** `### Round N (date) - verdict`, date and verdict optional; returns [full, n, date, verdict] like the old regex. */
+function parseHead(line: string): [string, string, string | undefined, string | undefined] | null {
+  const m = /^### Round (\d+|\?)(.*)$/.exec(line);
+  if (!m?.[1]) return null;
+  let rest = m[2] ?? '';
+  let date: string | undefined;
+  if (rest.startsWith(' (')) {
+    const close = rest.indexOf(')');
+    if (close !== -1) {
+      date = rest.slice(2, close);
+      rest = rest.slice(close + 1);
+    }
+  }
+  const t = rest.trim();
+  if (t === '') return [line, m[1], date, undefined];
+  if (!t.startsWith('- ') && t !== '-') return null;
+  return [line, m[1], date, t.slice(1).trim()];
+}
+
 export function parseReview(markdown: string): ReviewRound[] {
   const body = sectionBody(markdown);
   const rounds: ReviewRound[] = [];
   const parts = body.split(/^(?=### )/m).filter((p) => p.startsWith('### '));
   for (const part of parts) {
     const lines = part.split('\n');
-    const head = /^### Round (\d+|\?)(?: \(([^)]*)\))?(?:\s+-\s+(.*))?$/.exec(lines[0] ?? '');
+    const head = parseHead(lines[0] ?? '');
     if (!head) continue;
     const rest = lines.slice(1);
     let verdict = normVerdict(head[3] ?? '');

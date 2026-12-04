@@ -20,6 +20,7 @@ import {
   listRecords,
   event,
   setApprovedLabel,
+  pushBranch,
   repoOf,
   worktreeOf,
 } from '../lib.ts';
@@ -167,7 +168,7 @@ export function collectResolvers(cfg: Config, say: Say, act: Act): void {
         // a task with a PR: publish the resolved branch and drop the approved label until the new tip is approved
         if (t.fm.pr && repo && branch) {
           try {
-            git(repo, 'push', 'origin', branch);
+            pushBranch(repo, branch);
             appendLog(t.file, `pushed ${branch} to PR ${t.fm.pr}`);
           } catch (e: any) {
             appendLog(t.file, `could not push ${branch}: ${String(e.message).split('\n')[0]}`);

@@ -34,8 +34,8 @@ export function provenanceTrailers(
   ];
 }
 
-/** Prompt line requiring the trailers on every commit (a CI step rejects a task branch whose commit lacks `Factory-Task`). */
+/** Prompt line: the engine's worktree hook adds the trailers; the normaliser and CI stay the backstop. */
 export function provenanceLine(kind: string, task: string, model?: string | null, effort?: string | null): string {
   const [t, a] = provenanceTrailers(kind, task, model, effort);
-  return `Every commit you make must end with these two trailers, each on its own line after a blank line, exactly as written (CI rejects the pull request otherwise): \`${t}\` and \`${a}\`. Every trailer, including any \`Co-Authored-By\` line you are asked to add, goes in this same final block with no blank line between them: the block is the last paragraph of the message (CI reads only the last paragraph, so a \`Co-Authored-By\` after a blank line hides \`Factory-Task\`). Add them with \`git commit --trailer "${t}" --trailer "${a}" --trailer "Co-Authored-By: ..."\` (drop the last \`--trailer\` when you have no such line) or put them together at the end of the message.`;
+  return `Commit trailers are automatic: a hook in your worktree appends \`${t}\` and \`${a}\` (with any \`Co-Authored-By\` line you are asked to add) as the final block of every commit. Do not add them yourself, and do not use \`--no-verify\`.`;
 }

@@ -26,7 +26,8 @@ import {
   worktreeOf,
   portablePath,
 } from '../lib.ts';
-import { rulesLines, provenanceLine } from './rules.ts';
+import { rulesLines, provenanceLine, provenanceTrailers } from './rules.ts';
+import { installTrailerHook } from './trailerhook.ts';
 import { checkProvenance } from './builder.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
@@ -79,7 +80,7 @@ export function resolverPrompt(
     cfg.workers.run_tests
       ? "4. Run the repository's tests, typecheck and lint (see package.json scripts and the README) and fix integration problems the merge caused. If a failure also happens on the base branch without your change, say so and leave it."
       : "4. Do not run the repository's tests; check by reading that the combined code is consistent.",
-    '5. Finish the merge: `git add` the resolved files and run `git commit --no-edit --trailer "<Factory-Task>" --trailer "<Factory-Agent>"` (the two trailers below).',
+    '5. Finish the merge: `git add` the resolved files and run `git commit --no-edit` (the trailers are added automatically).',
     provenanceLine(
       'resolver',
       task.name,
@@ -104,6 +105,15 @@ export function startResolver(task: Task, cfg: Config, files: string[]): void {
   const base = baseBranch(repo, cfg);
   const tip = git(repo, 'rev-parse', branch);
   const inc = incoming(repo, base, branch);
+  installTrailerHook(
+    worktree,
+    provenanceTrailers(
+      'resolver',
+      task.name,
+      cfg.resolver.model ?? cfg.workers.model,
+      cfg.resolver.effort ?? cfg.workers.effort,
+    ),
+  );
   event('resolver_started', task.name, { files, round: Number(task.fm.conflict_round) || 0 });
   spawnClaude({
     kind: KIND,

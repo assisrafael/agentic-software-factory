@@ -1,0 +1,52 @@
+// `dispatch.mjs task add` (human CLI) and `project new --goal`.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { taskAdd } from '../src/task-add.ts';
+
+const control = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-tadd-'));
+fs.mkdirSync(path.join(control, 'projects', 'alpha', 'tasks'), {
+  recursive: true,
+});
+fs.writeFileSync(
+  path.join(control, 'projects', 'alpha', 'project.md'),
+  '---\nid: ALP\nstatus: active\n---\n\n# alpha\n',
+);
+const add = (args: string[], stdin = '') => taskAdd(args, control, () => stdin);
+const draft = (fm = '') =>
+  `---\nstatus: todo\n${fm}---\n\n# Do it\n\n## Goal\nG\n\n## Details\nD\n\n## Acceptance criteria\nA\n`;
+const tasks = () => fs.readdirSync(path.join(control, 'projects', 'alpha', 'tasks')).sort();
+
+test('writes a valid todo file with the next number', () => {
+  assert.match(add(['--project', 'alpha', '--file', '-'], draft('repo: .\n')), /added ALP-0001-do-it/);
+  assert.match(add(['--project', 'ALP', '--file', '-', '--title', 'Second'], draft()), /ALP-0002-second/);
+  assert.deepEqual(tasks(), ['ALP-0001-do-it.md', 'ALP-0002-second.md']);
+  const t = fs.readFileSync(path.join(control, 'projects', 'alpha', 'tasks', 'ALP-0001-do-it.md'), 'utf8');
+  assert.match(t, /^---\nstatus: todo\nrepo: \.\ndepends_on: \[\]\n---/);
+});
+
+test('refuses unknown depends_on, a cycle and a path repo', () => {
+  assert.throws(() => add(['--project', 'alpha', '--file', '-', '--depends-on', 'NOPE-0001-x'], draft()), /depends_on/);
+  assert.throws(() => add(['--project', 'alpha', '--file', '-', '--repo', '/root/workspace'], draft()), /never a path/);
+  const before = tasks().length;
+  // a task that already depends on the name the new one will get (ALP-0003-loop) closes a cycle
+  fs.writeFileSync(
+    path.join(control, 'projects', 'alpha', 'tasks', 'ALP-0002-b.md'),
+    '---\nstatus: todo\ndepends_on: [ALP-0003-loop]\n---\n\n# b\n',
+  );
+  assert.throws(
+    () => add(['--project', 'alpha', '--file', '-', '--title', 'Loop', '--depends-on', 'ALP-0002-b'], draft()),
+    /cycle/,
+  );
+  assert.equal(tasks().length, before + 1);
+});
+
+test('ad hoc task goes to tasks/ with priority', () => {
+  assert.match(add(['--adhoc', '--priority', 'high', '--file', '-'], draft()), /added do-it/);
+  const t = fs.readFileSync(path.join(control, 'tasks', 'do-it.md'), 'utf8');
+  assert.match(t, /^---\nstatus: todo\npriority: high\ndepends_on: \[\]/);
+  assert.throws(() => add(['--adhoc', '--file', '-'], draft()), /exists already/);
+  assert.throws(() => add(['--file', '-'], draft()), /exactly one/);
+});

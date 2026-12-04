@@ -410,7 +410,10 @@ export function newProject(
   id: string | undefined,
   priority = 'medium',
   draft = false,
+  goal?: string,
 ): string {
+  if (goal !== undefined && (!goal.trim() || /^#{1,2}\s/m.test(goal)))
+    throw new Error('--goal must be non-empty text without "#" or "##" headings');
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name || ''))
     throw new Error('project name: lowercase kebab-case, e.g. todo-app-poc');
   if (!ID_RE.test(id || '')) throw new Error('project id: 2 to 6 capital letters, e.g. TODO');
@@ -422,7 +425,7 @@ export function newProject(
   fs.mkdirSync(path.join(dir, 'tasks'), { recursive: true });
   createTaskFile(
     path.join(dir, 'project.md'),
-    `---\nid: ${id}\nstatus: ${draft ? 'draft' : 'active'}\npriority: ${priority}\n---\n\n# ${name}\n\n## Goal\nWhat should be true when this project is done.\n`,
+    `---\nid: ${id}\nstatus: ${draft ? 'draft' : 'active'}\npriority: ${priority}\n---\n\n# ${name}\n\n## Goal\n${goal?.trim() || 'What should be true when this project is done.'}\n`,
   );
   return `${draft ? 'draft ' : ''}project ${name} (${id}) created in ${dir}; its tasks go in ${path.join(dir, 'tasks')} as ${id}-0001-<slug>.md`;
 }

@@ -5,7 +5,7 @@ argument-hint: <description>
 
 # Add a task
 
-Input (`$ARGUMENTS`): a short description of the task. Output: one task file, status `todo`, in a project's `tasks/` folder or in the ad hoc `tasks/` folder of the factory folder (`examples/factory/`, relative to `/root/workspace`). For a whole new body of work use `/sf:project:plan` instead. Do not use the `asf` plugin and do not write memories.
+Input (`$ARGUMENTS`): a short description of the task. Output: one task file, status `todo`, in a project's `tasks/` folder or in the ad hoc `tasks/` folder of the factory folder (the folder with `config.yml`; run from there or set `$FACTORY_CONTROL`). For a whole new body of work use `/sf:project:plan` instead. Do not use the `asf` plugin and do not write memories.
 
 ## 1. Gather context (read-only)
 
@@ -35,7 +35,7 @@ Format (README, "Task file format"):
 ```
 ---
 status: todo
-repo: /absolute/path        # omit for research or writing tasks
+repo: <name or .>           # a folder under .repos/, or . for the workspace root; never a path; omit for research or writing tasks
 depends_on: [TODO-0003]     # task names or ids; [] if none
 touches: [src/x.ts, test/]  # optional: only when it shares files with other tasks
 assignee: human             # human prerequisite tasks only; omit for agent tasks
@@ -55,9 +55,8 @@ Rules:
 - Acceptance criteria are checkable: a command that passes, a behavior to observe.
 - A human task is written like any other (same naming, numbering and sections); its Details are the steps for the person. The dispatcher never starts an agent for it and its dependents wait until it is `done`.
 - Do not write `## Log`, `## Result` or `## Review`, nor any status other than `todo`.
-- **Project task:** file `projects/<name>/tasks/<ID>-NNNN-<slug>.md`, NNNN = highest existing number in that project + 1 (4 digits), slug lowercase kebab-case. Every `depends_on` entry must resolve to an existing task, and must not create a cycle.
-- **Ad hoc task:** file `tasks/<slug>.md`; the name must be unique across all tasks.
+- Numbering, `depends_on` resolution, cycle check and the file name are done by the CLI in step 4 (the planner's rules): do not compute or write them yourself. `depends_on` entries are existing task names or ids.
 
 ## 4. Write and report
 
-Write the file after the user confirms. Reply in two lines: its path, and when it will start (`node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs dry-run` tells you): at once if its project is `active` or it is ad hoc and dependencies are met, otherwise why it waits (project paused or draft, unmet dependencies). Run `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs status`: if it says `dispatcher not running`, add that nothing starts until `/sf:dispatcher:start`. Do not start the dispatcher yourself.
+After the user confirms, put the task in a draft file (frontmatter with `repo`, `depends_on`, `touches`, `assignee`, `check`; `# Title`; the three sections) in a temp folder and run `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs task add --project <name|ID> --file <draft>` (ad hoc: `--adhoc [--priority <p>]` instead of `--project`). It numbers, validates and writes the `todo` file; if it refuses, fix the draft or ask. Do not write the task file yourself. Reply in two lines: its path, and when it will start (`node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs dry-run` tells you): at once if its project is `active` or it is ad hoc and dependencies are met, otherwise why it waits (project paused or draft, unmet dependencies). Run `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs status`: if it says `dispatcher not running`, add that nothing starts until `/sf:dispatcher:start`. Do not start the dispatcher yourself.

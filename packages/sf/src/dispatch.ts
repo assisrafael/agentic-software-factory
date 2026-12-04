@@ -9,6 +9,7 @@
 //        node src/dispatch.ts doctor [--json]    check tools, credentials, config and dispatcher state; exit 1 on a fail
 //        node src/dispatch.ts lint [--json]      check projects and tasks against the field registry; exit 1 on an error
 //        node src/dispatch.ts graph [--json|--dot]  the projects/tasks/repos/PRs/files graph (read-only projection)
+//        node src/dispatch.ts prune [--dry-run]  remove old logs of finished tasks, archive a big events.jsonl
 //        node src/dispatch.ts cancel <task>
 //        node src/dispatch.ts task done <task>   close a human task (assignee: human)
 //        node src/dispatch.ts history <task>     timeline of a task: events and Log lines, oldest first
@@ -52,6 +53,7 @@ import { traceOf, formatTrace } from './trace.ts';
 import { overlapMode, inflightFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { lint, hasErrors, formatFindings } from './lint.ts';
+import { prune, pruneIfDue } from './prune.ts';
 import { initFactory } from './init.ts';
 import { currentGraph, graphDot, graphSummary } from './graph.ts';
 import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
@@ -275,6 +277,16 @@ async function main(): Promise<void> {
     else console.log(graphSummary(currentGraph(cfg)));
     return;
   }
+  if (cmd === 'prune') {
+    const args = process.argv.slice(3);
+    if (args.some((a) => a !== '--dry-run')) {
+      console.error('usage: dispatch.mjs prune [--dry-run]');
+      process.exit(2);
+    }
+    const out = prune(loadConfig(), { dryRun: args.includes('--dry-run') });
+    console.log(out.length ? out.join('\n') : 'nothing to prune');
+    return;
+  }
   if (cmd === 'repo') {
     try {
       if (process.argv[3] !== 'clone' || !process.argv[4])
@@ -379,7 +391,7 @@ async function main(): Promise<void> {
   }
   if (cmd !== 'run' && cmd !== 'once') {
     console.error(
-      'usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|graph|repo|cancel|task|history|trace|project]',
+      'usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|graph|repo|prune|cancel|task|history|trace|project]',
     );
     process.exit(2);
   }
@@ -414,6 +426,11 @@ async function main(): Promise<void> {
     // also runs for `once` and a dispatcher that did not just restart: removing a missing marker is harmless
     if (o.failures === 0) confirmRestart(RESTART_FILE); // the new code got through a pass
     for (const l of o.lines) log(l);
+    try {
+      for (const l of pruneIfDue(cfg)) log(l);
+    } catch (e) {
+      log(`prune failed: ${errMessage(e)}`);
+    }
     if (o.stop) process.exit(1);
     if (cmd === 'once') break;
     if (fs.existsSync(STOP)) {

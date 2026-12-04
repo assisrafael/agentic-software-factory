@@ -56,6 +56,7 @@ var DEFAULTS = {
   },
   ci: { max_rounds: 3 },
   budget: { default_max_tokens: null },
+  retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
     max_parallel_reviewers: 2,

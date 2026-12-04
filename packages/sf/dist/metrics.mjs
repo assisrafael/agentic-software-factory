@@ -2,7 +2,7 @@
 
 // packages/sf/src/metrics.ts
 import fs5 from "node:fs";
-import path5 from "node:path";
+import path6 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/sf/src/lib.ts
@@ -57,6 +57,7 @@ var DEFAULTS = {
   },
   ci: { max_rounds: 3 },
   budget: { default_max_tokens: null },
+  retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
     max_parallel_reviewers: 2,
@@ -849,27 +850,51 @@ var listProjects2 = () => listProjects(ctx);
 var listTasks2 = () => listTasks(ctx);
 var SNAPSHOTS = path3.join(STATE, "snapshots");
 
-// packages/sf/src/human.ts
+// packages/sf/src/prune.ts
+import fs4 from "node:fs";
 import path4 from "node:path";
+import zlib from "node:zlib";
+var ARCHIVE = /^events-\d{4}-\d{2}-\d{2}(-\d+)?\.jsonl\.gz$/;
+var archives = () => {
+  try {
+    return fs4.readdirSync(STATE).filter((f) => ARCHIVE.test(f)).sort();
+  } catch {
+    return [];
+  }
+};
+function readEventLines() {
+  const lines = [];
+  const skipped = [];
+  for (const f of archives()) {
+    try {
+      lines.push(
+        ...zlib.gunzipSync(fs4.readFileSync(path4.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
+      );
+    } catch {
+      skipped.push(f);
+    }
+  }
+  try {
+    lines.push(...fs4.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean));
+  } catch {
+  }
+  return { lines, skipped };
+}
+
+// packages/sf/src/human.ts
+import path5 from "node:path";
 var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
-var CHECKS = path4.join(STATE, "human-checks.json");
-var CHECK_RESULTS = path4.join(STATE, "human-check-results.json");
+var CHECKS = path5.join(STATE, "human-checks.json");
+var CHECK_RESULTS = path5.join(STATE, "human-check-results.json");
 
 // packages/sf/src/budget.ts
-import fs4 from "node:fs";
 var budgetTokens = (u) => u ? (u.in || 0) + (u.out || 0) : 0;
 function projectTokens() {
   const owner = /* @__PURE__ */ new Map();
   for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
   const used = /* @__PURE__ */ new Map();
-  let lines = [];
-  try {
-    lines = fs4.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean);
-  } catch {
-    return used;
-  }
-  for (const l of lines) {
+  for (const l of readEventLines().lines) {
     let e;
     try {
       e = JSON.parse(l);
@@ -896,11 +921,9 @@ var reviewOf = (file) => {
   }
 };
 var readEvents = () => {
-  try {
-    return fs5.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
-  } catch {
-    return [];
-  }
+  const { lines, skipped } = readEventLines();
+  if (skipped.length) console.error(`metrics: skipped unreadable event archives: ${skipped.join(", ")}`);
+  return lines.map((l) => JSON.parse(l));
 };
 var dur = (ms) => {
   if (ms == null || Number.isNaN(ms)) return "-";
@@ -1084,7 +1107,7 @@ function writeMetricsFile(defaultMax = null) {
     fs5.mkdirSync(STATE, { recursive: true });
     const data = compute();
     fs5.writeFileSync(METRICS_MD, render(data, budgetRows(defaultMax)));
-    fs5.writeFileSync(path5.join(STATE, "metrics.tsv"), renderTsv(data));
+    fs5.writeFileSync(path6.join(STATE, "metrics.tsv"), renderTsv(data));
   } catch {
   }
 }

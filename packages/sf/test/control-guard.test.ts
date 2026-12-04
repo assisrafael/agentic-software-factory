@@ -325,3 +325,35 @@ test('a reviewer is not started while a builder record is live', async () => {
   assert.equal(lib.readRecord('reviewers', name), null);
   assert.ok(!lines.some((l) => l.includes('starting reviewer')));
 });
+
+test('a task with a PR gets a reviewer only when ci_state is green', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { startReviews } = await import('../src/agents/reviewer.ts');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-cg-ci-'));
+  const g = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { stdio: 'pipe' });
+  g('init', '-q', '-b', 'main');
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
+  g('branch', 'task/x');
+  const cfg = { ...DEFAULTS, reviewer: { ...DEFAULTS.reviewer, enabled: true, max_parallel_reviewers: 2 } };
+  for (const [ci, pr, starts] of [
+    [undefined, 'https://x/pull/1', false],
+    ['pending', 'https://x/pull/1', false],
+    ['red', 'https://x/pull/1', false],
+    ['green', 'https://x/pull/1', true],
+    [undefined, undefined, true],
+  ] as const) {
+    const { name, file } = mkTask();
+    lib.setFields(file, { status: 'review', repo, branch: 'task/x', depends_on: '[]' });
+    if (pr) lib.setFields(file, { pr });
+    if (ci) lib.setFields(file, { ci_state: ci });
+    fs.rmSync(path.join(lib.STATE, 'reviewers'), { recursive: true, force: true });
+    const lines: string[] = [];
+    startReviews(cfg as any, (l) => lines.push(l), ((fn: () => void) => fn()) as any, false, { left: 5 });
+    assert.equal(
+      lines.some((l) => l.startsWith(`${name}: starting reviewer`)),
+      starts,
+      `ci=${ci} pr=${pr}: ${lines.join('|')}`,
+    );
+    fs.rmSync(path.join(lib.STATE, 'reviewers'), { recursive: true, force: true });
+  }
+});

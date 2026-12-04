@@ -1369,6 +1369,16 @@ function rulesLines(scope = "the rules", control = CONTROL, root = ROOT) {
   }
   return lines;
 }
+function provenanceTrailers(kind, task, model, effort) {
+  return [
+    `Factory-Task: ${task}`,
+    `Factory-Agent: ${kind}; model=${model || "default"}; effort=${effort || "default"}`
+  ];
+}
+function provenanceLine(kind, task, model, effort) {
+  const [t, a] = provenanceTrailers(kind, task, model, effort);
+  return `Every commit you make must end with these two trailers, each on its own line after a blank line, exactly as written (CI rejects the pull request otherwise): \`${t}\` and \`${a}\`. Add them with \`git commit --trailer "${t}" --trailer "${a}"\` or put them at the end of the message.`;
+}
 
 // packages/sf/src/agents/run.ts
 import fs13 from "node:fs";
@@ -1697,6 +1707,7 @@ function workerPrompt(task, cfg, wt) {
       `Do not create or remove worktrees, do not switch branches, and never touch the main checkout of ${repo}.`,
       cfg.workers.run_tests ? "Run the repository's existing tests and checks before finishing." : "Do not spend time on running tests.",
       "Commit your work on the task branch with clear messages.",
+      provenanceLine("builder", task.name, cfg.workers.model, cfg.workers.effort),
       cfg.git.open_pr ? `Push the branch and open a ${cfg.git.draft_pr ? "draft " : ""}pull request (title = task title, body links the task file and lists assumptions). Report its URL with \`sf-builder result --pr <url>\`.` : "Do not push and do not open a pull request; the branch stays local for human review.",
       'When done, run `sf-builder result --summary "<what you did, how you checked it>"` (with `--pr <url>` if you opened one).'
     );
@@ -2187,7 +2198,13 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
     `   Exception, generated files: a conflicted file is generated when ${cfg.scheduler.ignore?.length ? `it matches one of these globs: ${cfg.scheduler.ignore.join(", ")}, or when ` : ""}git reports \`linguist-generated\` for it (\`git check-attr linguist-generated -- <file>\`). Do not merge such a file by hand: take either side (\`git checkout --ours -- <file>\`), then regenerate it with the repository's own documented command (its README or CLAUDE.md says how; the factory knows no build command) and \`git add\` the result. If there is no documented command, or it fails, run \`git merge --abort\` and stop, as for any conflict you cannot resolve.`,
     "3. Beyond the conflict markers, change only what is needed to make the combined code consistent (for example a call site that the other side renamed). No refactors, no unrelated cleanup, no formatting churn.",
     cfg.workers.run_tests ? "4. Run the repository's tests, typecheck and lint (see package.json scripts and the README) and fix integration problems the merge caused. If a failure also happens on the base branch without your change, say so and leave it." : "4. Do not run the repository's tests; check by reading that the combined code is consistent.",
-    "5. Finish the merge: `git add` the resolved files and run `git commit --no-edit`.",
+    '5. Finish the merge: `git add` the resolved files and run `git commit --no-edit --trailer "<Factory-Task>" --trailer "<Factory-Agent>"` (the two trailers below).',
+    provenanceLine(
+      "resolver",
+      task.name,
+      cfg.resolver.model ?? cfg.workers.model,
+      cfg.resolver.effort ?? cfg.workers.effort
+    ),
     "",
     "Rules:",
     `- Allowed: read and edit files in ${worktree}, run read-only git commands, \`git add\`, \`git commit\`, and the repository's own test, typecheck and lint commands.`,

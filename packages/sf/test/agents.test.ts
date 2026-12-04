@@ -47,6 +47,8 @@ test('workerPrompt: repo, rework, resume and no-repo variants', () => {
   assert.doesNotMatch(p, /rework round|resuming/);
   assert.match(workerPrompt(task({ ...base, rework_round: 2 }), c, '/wt'), /rework round 2/);
   assert.match(workerPrompt({ ...task(base), resuming: true } as Task, c, '/wt'), /paused and is resuming/);
+  assert.match(p, /Factory-Task: T-1/);
+  assert.match(p, /Factory-Agent: builder; model=sonnet; effort=medium/);
   assert.match(workerPrompt(task({}), c, null), /no repo.*the task is then done/);
 });
 
@@ -91,6 +93,8 @@ test('incoming + resolverPrompt against a temp git repo', () => {
   assert.deepEqual(incoming(repo, 'nope', 'task/x'), { mb: '?', log: '(unavailable)' });
   const p = resolverPrompt(task({ branch: 'task/x', repo }), cfg(), 'main', ['a.txt'], 'tip1', inc);
   assert.match(p, /Conflicted files: a\.txt\./);
+  assert.match(p, /Factory-Task: T-1/);
+  assert.match(p, /Factory-Agent: resolver; model=sonnet; effort=medium/);
   assert.match(p, /landed on main/);
   assert.match(p, /generated files/);
   assert.match(p, /\*\*\/dist\/\*\*/);

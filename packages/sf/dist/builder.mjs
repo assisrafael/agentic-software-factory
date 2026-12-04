@@ -918,6 +918,16 @@ function rulesLines(scope = "the rules", control = CONTROL, root = ROOT) {
   }
   return lines;
 }
+function provenanceTrailers(kind, task, model, effort) {
+  return [
+    `Factory-Task: ${task}`,
+    `Factory-Agent: ${kind}; model=${model || "default"}; effort=${effort || "default"}`
+  ];
+}
+function provenanceLine(kind, task, model, effort) {
+  const [t, a] = provenanceTrailers(kind, task, model, effort);
+  return `Every commit you make must end with these two trailers, each on its own line after a blank line, exactly as written (CI rejects the pull request otherwise): \`${t}\` and \`${a}\`. Add them with \`git commit --trailer "${t}" --trailer "${a}"\` or put them at the end of the message.`;
+}
 
 // packages/sf/src/agents/run.ts
 import fs9 from "node:fs";
@@ -1173,6 +1183,7 @@ function workerPrompt(task, cfg, wt) {
       `Do not create or remove worktrees, do not switch branches, and never touch the main checkout of ${repo}.`,
       cfg.workers.run_tests ? "Run the repository's existing tests and checks before finishing." : "Do not spend time on running tests.",
       "Commit your work on the task branch with clear messages.",
+      provenanceLine("builder", task.name, cfg.workers.model, cfg.workers.effort),
       cfg.git.open_pr ? `Push the branch and open a ${cfg.git.draft_pr ? "draft " : ""}pull request (title = task title, body links the task file and lists assumptions). Report its URL with \`sf-builder result --pr <url>\`.` : "Do not push and do not open a pull request; the branch stays local for human review.",
       'When done, run `sf-builder result --summary "<what you did, how you checked it>"` (with `--pr <url>` if you opened one).'
     );

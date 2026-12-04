@@ -20,3 +20,22 @@ export function rulesLines(scope = 'the rules', control: string = CONTROL, root:
   }
   return lines;
 }
+
+/** The two trailers every commit on a task branch carries (gap 10 of docs/GUARDRAILS.md): the task and the agent that wrote it. */
+export function provenanceTrailers(
+  kind: string,
+  task: string,
+  model: string | null | undefined,
+  effort: string | null | undefined,
+): string[] {
+  return [
+    `Factory-Task: ${task}`,
+    `Factory-Agent: ${kind}; model=${model || 'default'}; effort=${effort || 'default'}`,
+  ];
+}
+
+/** Prompt line requiring the trailers on every commit (a CI step rejects a task branch whose commit lacks `Factory-Task`). */
+export function provenanceLine(kind: string, task: string, model?: string | null, effort?: string | null): string {
+  const [t, a] = provenanceTrailers(kind, task, model, effort);
+  return `Every commit you make must end with these two trailers, each on its own line after a blank line, exactly as written (CI rejects the pull request otherwise): \`${t}\` and \`${a}\`. Add them with \`git commit --trailer "${t}" --trailer "${a}"\` or put them at the end of the message.`;
+}

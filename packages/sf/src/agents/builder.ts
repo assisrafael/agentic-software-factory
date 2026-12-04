@@ -21,7 +21,7 @@ import {
   repoOf,
   WORKSPACE,
 } from '../lib.ts';
-import { rulesLines } from './rules.ts';
+import { rulesLines, provenanceLine } from './rules.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import {
@@ -62,6 +62,7 @@ export function workerPrompt(task: TaskWithResume, cfg: Config, wt: string | nul
         ? "Run the repository's existing tests and checks before finishing."
         : 'Do not spend time on running tests.',
       'Commit your work on the task branch with clear messages.',
+      provenanceLine('builder', task.name, cfg.workers.model, cfg.workers.effort),
       cfg.git.open_pr
         ? `Push the branch and open a ${cfg.git.draft_pr ? 'draft ' : ''}pull request (title = task title, body links the task file and lists assumptions). Report its URL with \`sf-builder result --pr <url>\`.`
         : 'Do not push and do not open a pull request; the branch stays local for human review.',

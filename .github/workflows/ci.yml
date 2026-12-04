@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the provenance step walks the PR's commits
 
       # pnpm version comes from "packageManager" in package.json
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -29,6 +31,14 @@ jobs:
 
       - name: Install
         run: pnpm install --frozen-lockfile
+
+      # Provenance (docs/GUARDRAILS.md gap 10): pull requests from task/* branches only
+      - name: Commits carry the task trailer
+        if: github.event_name == 'pull_request'
+        run: |
+          node scripts/check-provenance.mjs "$HEAD_REF" "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
 
       - name: Actions are pinned to a commit SHA
         run: |

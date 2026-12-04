@@ -114,9 +114,14 @@ function ciFindings(lines: string[]): ReviewFinding[] {
 
 /** `### Round N (date) - verdict`, date and verdict optional; returns [full, n, date, verdict] like the old regex. */
 function parseHead(line: string): [string, string, string | undefined, string | undefined] | null {
-  const m = /^### Round (\d+|\?)(.*)$/.exec(line);
-  if (!m?.[1]) return null;
-  let rest = m[2] ?? '';
+  const prefix = '### Round ';
+  if (!line.startsWith(prefix)) return null;
+  let end = prefix.length;
+  while (end < line.length && line.charCodeAt(end) >= 48 && line.charCodeAt(end) <= 57) end++;
+  if (end === prefix.length && line[end] === '?') end++;
+  const num = line.slice(prefix.length, end);
+  if (!num) return null;
+  let rest = line.slice(end);
   let date: string | undefined;
   if (rest.startsWith(' (')) {
     const close = rest.indexOf(')');
@@ -126,9 +131,9 @@ function parseHead(line: string): [string, string, string | undefined, string | 
     }
   }
   const t = rest.trim();
-  if (t === '') return [line, m[1], date, undefined];
+  if (t === '') return [line, num, date, undefined];
   if (!t.startsWith('- ') && t !== '-') return null;
-  return [line, m[1], date, t.slice(1).trim()];
+  return [line, num, date, t.slice(1).trim()];
 }
 
 export function parseReview(markdown: string): ReviewRound[] {

@@ -1009,9 +1009,14 @@ function ciFindings(lines) {
   return out;
 }
 function parseHead(line2) {
-  const m = /^### Round (\d+|\?)(.*)$/.exec(line2);
-  if (!m?.[1]) return null;
-  let rest = m[2] ?? "";
+  const prefix = "### Round ";
+  if (!line2.startsWith(prefix)) return null;
+  let end = prefix.length;
+  while (end < line2.length && line2.charCodeAt(end) >= 48 && line2.charCodeAt(end) <= 57) end++;
+  if (end === prefix.length && line2[end] === "?") end++;
+  const num = line2.slice(prefix.length, end);
+  if (!num) return null;
+  let rest = line2.slice(end);
   let date;
   if (rest.startsWith(" (")) {
     const close = rest.indexOf(")");
@@ -1021,9 +1026,9 @@ function parseHead(line2) {
     }
   }
   const t = rest.trim();
-  if (t === "") return [line2, m[1], date, void 0];
+  if (t === "") return [line2, num, date, void 0];
   if (!t.startsWith("- ") && t !== "-") return null;
-  return [line2, m[1], date, t.slice(1).trim()];
+  return [line2, num, date, t.slice(1).trim()];
 }
 function parseReview(markdown) {
   const body = sectionBody(markdown);

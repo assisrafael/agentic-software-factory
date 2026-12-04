@@ -56,6 +56,7 @@ var DEFAULTS = {
   },
   ci: { max_rounds: 3 },
   budget: { default_max_tokens: null },
+  retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
     max_parallel_reviewers: 2,
@@ -1210,6 +1211,17 @@ function run(cmd, args, opts2 = {}) {
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
 }
+function pushBranch(repo, branch) {
+  try {
+    return git(repo, "push", "origin", branch);
+  } catch (e) {
+    const msg = `${e?.stderr ?? ""}${e instanceof Error ? e.message : ""}`;
+    if (!branch.startsWith("task/") || !/non-fast-forward|fetch first|\[rejected\]/.test(msg)) throw e;
+    const remote = git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split(/\s/)[0];
+    if (!remote) throw e;
+    return git(repo, "push", `--force-with-lease=refs/heads/${branch}:${remote}`, "origin", branch);
+  }
+}
 function setApprovedLabel(repo, pr, label, on = true) {
   if (!label || !pr) return "";
   const gh = (...a) => run("gh", a, { cwd: repo }).trim();
@@ -1832,7 +1844,7 @@ function collectResolvers(cfg, say, act) {
         appendLog2(t.file, `conflicts resolved at ${String(newTip).slice(0, 7)}; the new tip gets a new review`);
         if (t.fm.pr && repo && branch) {
           try {
-            git(repo, "push", "origin", branch);
+            pushBranch(repo, branch);
             appendLog2(t.file, `pushed ${branch} to PR ${t.fm.pr}`);
           } catch (e) {
             appendLog2(t.file, `could not push ${branch}: ${String(e.message).split("\n")[0]}`);

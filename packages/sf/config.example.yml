@@ -49,6 +49,10 @@ scheduler:
 budget:
   default_max_tokens: null      # a project whose agent runs used this many input+output tokens (cache reads excluded) is paused by the dispatcher; a `max_tokens:` in its project.md wins; null = unlimited. Raise the limit, then `project resume`
 
+retention:
+  logs_days: 30                 # `dispatch prune` (run by the dispatcher once a day) removes .dispatcher/logs files of done or cancelled tasks older than this many days; live tasks' logs stay
+  events_max_mb: 20             # events.jsonl above this size is archived to events-<date>.jsonl.gz (metrics and the token budget read the archives too)
+
 human:
   check_timeout_seconds: 20      # a human task's `check:` command is stopped after this long and counts as not passed (run at most once a minute per task)
 

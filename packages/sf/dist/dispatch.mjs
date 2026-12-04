@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
 // packages/sf/src/dispatch.ts
-import fs34 from "node:fs";
+import fs36 from "node:fs";
 import os2 from "node:os";
-import path24 from "node:path";
+import path26 from "node:path";
 
 // packages/core/src/config/defaults.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -53,6 +53,7 @@ var DEFAULTS = {
   },
   ci: { max_rounds: 3 },
   budget: { default_max_tokens: null },
+  retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
     max_parallel_reviewers: 2,
@@ -131,7 +132,7 @@ function loadConfig(configFile) {
     return cfg;
   }
   const sections = cfg;
-  let section = null;
+  let section2 = null;
   for (const raw of text.split("\n")) {
     const line = stripComment(raw).replace(/\s+$/, "");
     if (!line.trim()) continue;
@@ -141,11 +142,11 @@ function loadConfig(configFile) {
     const key = m[2];
     const value = m[3];
     if (indent.length === 0 && value === "") {
-      section = key;
-      sections[section] ??= {};
+      section2 = key;
+      sections[section2] ??= {};
       continue;
     }
-    if (section && indent.length > 0) sections[section][key] = parseScalar(value);
+    if (section2 && indent.length > 0) sections[section2][key] = parseScalar(value);
   }
   cfg.warnings = [];
   for (const [sec, key] of [
@@ -193,9 +194,9 @@ function cleanName(name, max) {
   ).replace(/`/g, "\\'");
   return s.length > max ? `${s.slice(0, max)}\u2026` : s;
 }
-function logNames(list, maxNames = 5, maxLen = 120) {
-  const shown = list.slice(0, maxNames).map((n) => cleanName(n, maxLen));
-  const more = list.length - shown.length;
+function logNames(list2, maxNames = 5, maxLen = 120) {
+  const shown = list2.slice(0, maxNames).map((n) => cleanName(n, maxLen));
+  const more = list2.length - shown.length;
   return shown.join(", ") + (more > 0 ? ` +${more} more` : "");
 }
 
@@ -217,11 +218,11 @@ function setFieldsText(text, fields) {
   const m = text.match(FM);
   if (!m) throw new Error("no frontmatter");
   let block = m[1];
-  for (const [k2, v] of Object.entries(fields)) {
+  for (const [k3, v] of Object.entries(fields)) {
     if (v === null || v === void 0) continue;
-    const re = new RegExp(`^${k2}:.*$`, "m");
-    block = re.test(block) ? block.replace(re, () => `${k2}: ${fmtValue(v)}`) : `${block}
-${k2}: ${fmtValue(v)}`;
+    const re = new RegExp(`^${k3}:.*$`, "m");
+    block = re.test(block) ? block.replace(re, () => `${k3}: ${fmtValue(v)}`) : `${block}
+${k3}: ${fmtValue(v)}`;
   }
   return `---
 ${block}
@@ -242,8 +243,8 @@ ${line}
 `;
   const next = text.indexOf("\n## ", idx + 1);
   const end = next === -1 ? text.length : next;
-  const section = text.slice(idx, end).trimEnd();
-  return `${text.slice(0, idx)}${section}
+  const section2 = text.slice(idx, end).trimEnd();
+  return `${text.slice(0, idx)}${section2}
 ${line}
 ${text.slice(end)}`;
 }
@@ -1242,16 +1243,16 @@ var show = (v) => typeof v === "string" ? v : JSON.stringify(v);
 function addMissingConfigKeys(text) {
   const lines = text.split("\n");
   const present = /* @__PURE__ */ new Map();
-  let section = null;
+  let section2 = null;
   lines.forEach((raw, i) => {
     const line = stripComment(raw).replace(/\s+$/, "");
     const m = line.match(/^(\s*)([A-Za-z0-9_]+):\s*(.*)$/);
     if (!m) return;
     if (m[1].length === 0 && m[3] === "") {
-      section = m[2];
-      present.set(section, present.get(section) ?? { keys: /* @__PURE__ */ new Set(), last: i });
-    } else if (section && m[1].length > 0) {
-      const s = present.get(section);
+      section2 = m[2];
+      present.set(section2, present.get(section2) ?? { keys: /* @__PURE__ */ new Set(), last: i });
+    } else if (section2 && m[1].length > 0) {
+      const s = present.get(section2);
       s.keys.add(m[2]);
       s.last = i;
     }
@@ -1261,12 +1262,12 @@ function addMissingConfigKeys(text) {
   const tail2 = [];
   for (const [sec, keys] of Object.entries(DEFAULTS)) {
     const have = present.get(sec);
-    const missing = Object.entries(keys).filter(([k2]) => !have?.keys.has(k2));
+    const missing = Object.entries(keys).filter(([k3]) => !have?.keys.has(k3));
     if (!missing.length) continue;
-    for (const [k2] of missing) added.push(`${sec}.${k2}`);
-    const rows = missing.map(([k2, v]) => `  # ${k2}: ${show(v)}`);
+    for (const [k3] of missing) added.push(`${sec}.${k3}`);
+    const rows = missing.map(([k3, v]) => `  # ${k3}: ${show(v)}`);
     if (have) inserts.set(have.last, [...inserts.get(have.last) ?? [], ...rows]);
-    else tail2.push("", `# ${sec}:`, ...missing.map(([k2, v]) => `#   ${k2}: ${show(v)}`));
+    else tail2.push("", `# ${sec}:`, ...missing.map(([k3, v]) => `#   ${k3}: ${show(v)}`));
   }
   const out = [];
   lines.forEach((l, i) => {
@@ -1371,6 +1372,92 @@ function migrateFactory(factory, opts2 = {}) {
   return out;
 }
 
+// packages/core/src/graph/index.ts
+var str = (v) => v === void 0 || v === null ? "" : String(v);
+var list = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim()).filter(Boolean);
+function buildGraph(ctx2, opts2 = {}) {
+  const nodes = /* @__PURE__ */ new Map();
+  const edges = [];
+  const node = (type, key, label, extra = {}) => {
+    const id = `${type}:${key}`;
+    if (!nodes.has(id)) nodes.set(id, { id, type, label, ...extra });
+    return id;
+  };
+  const edge = (from, to, type, extra = {}) => {
+    edges.push({ from, to, type, ...extra });
+  };
+  const projects = listProjects(ctx2);
+  const tasks = listTasks(ctx2);
+  for (const p of projects)
+    node("project", p.name, p.title, { projectId: p.id, status: p.status, priority: p.priority });
+  const taskIds = /* @__PURE__ */ new Map();
+  for (const t of tasks) taskIds.set(t.name, node("task", t.name, t.title, { status: str(t.fm.status) }));
+  for (const t of tasks) {
+    const id = taskIds.get(t.name);
+    const fm = t.fm;
+    const n = nodes.get(id);
+    if (t.project) edge(id, `project:${t.project.name}`, "member_of");
+    if (fm.assignee) n.assignee = str(fm.assignee);
+    const repo = str(fm.repo);
+    if (repo) edge(id, node("repo", repo, repo), "in_repo");
+    const branch = str(fm.branch);
+    if (branch) edge(id, node("branch", `${repo}:${branch}`, branch, { repo }), "on_branch");
+    const worktree = str(fm.worktree);
+    if (worktree) edge(id, node("worktree", worktree, worktree), "in_worktree");
+    const pr = str(fm.pr);
+    if (pr) edge(id, node("pr", pr, pr), "has_pr");
+    for (const [field, type] of [
+      ["base_sha", "based_on"],
+      ["reviewed_sha", "reviewed_at"]
+    ]) {
+      const sha = str(fm[field]);
+      if (sha) edge(id, node("commit", sha, sha.slice(0, 7), { repo }), type);
+    }
+    for (const f of list(fm.touches)) edge(id, node("file", `${repo}:${f}`, f, { repo }), "touches");
+    for (const ref of depRefs(t)) {
+      const target = resolveDep(tasks, ref);
+      if (target) edge(id, taskIds.get(target.name), "depends_on");
+      else edge(id, `task:${ref}`, "depends_on", { dangling: true });
+    }
+    const bd = str(fm.blocked_dep);
+    if (bd) {
+      const target = resolveDep(tasks, bd);
+      if (target) edge(id, taskIds.get(target.name), "blocked_by");
+      else edge(id, `task:${bd}`, "blocked_by", { dangling: true });
+    }
+    if (opts2.phaseOf) {
+      const ph = opts2.phaseOf(t);
+      n.phase = ph.phase;
+      if (ph.by) {
+        const target = resolveDep(tasks, ph.by);
+        if (target) edge(id, taskIds.get(target.name), "held_by", { computed: true });
+        else edge(id, `task:${ph.by}`, "held_by", { computed: true, dangling: true });
+      }
+      for (const d of ph.deps ?? []) {
+        const target = resolveDep(tasks, d);
+        if (target) edge(id, taskIds.get(target.name), "waiting_on", { computed: true });
+        else edge(id, `task:${d}`, "waiting_on", { computed: true, dangling: true });
+      }
+    }
+  }
+  return { nodes: [...nodes.values()], edges, computedAt: (opts2.now ?? /* @__PURE__ */ new Date()).toISOString() };
+}
+var dotStr = (s) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]+/g, " ")}"`;
+function graphToDot(g) {
+  const lines = ["digraph factory {", "  rankdir=LR;", '  node [fontname="sans-serif"];'];
+  const known = new Set(g.nodes.map((n) => n.id));
+  for (const n of g.nodes)
+    lines.push(`  ${dotStr(n.id)} [label=${dotStr(n.label)}, shape=${n.type === "task" ? "box" : "ellipse"}];`);
+  for (const id of new Set(g.edges.filter((e) => !known.has(e.to)).map((e) => e.to)))
+    lines.push(`  ${dotStr(id)} [label=${dotStr(id)}, shape=box, style=dashed, color=red];`);
+  for (const e of g.edges) {
+    const style = e.dangling ? ", style=dashed, color=red" : e.computed ? ", style=dashed" : "";
+    lines.push(`  ${dotStr(e.from)} -> ${dotStr(e.to)} [label=${dotStr(e.type)}${style}];`);
+  }
+  lines.push("}");
+  return lines.join("\n") + "\n";
+}
+
 // packages/sf/src/lib.ts
 import fs10 from "node:fs";
 import path9 from "node:path";
@@ -1425,21 +1512,21 @@ function validateEntry(e) {
   const o = e;
   const spec = typeof o.type === "string" ? ENTRY_TYPES[o.type] : void 0;
   if (!spec) return `unknown entry type ${JSON.stringify(o.type)}`;
-  for (const k2 of ["ts", "run"]) if (typeof o[k2] !== "string" || !o[k2]) return `missing ${k2}`;
+  for (const k3 of ["ts", "run"]) if (typeof o[k3] !== "string" || !o[k3]) return `missing ${k3}`;
   if (!isRole(o.role)) return "missing or unknown role";
-  for (const k2 of Object.keys(o))
-    if (!ENVELOPE.includes(k2) && !spec.required.includes(k2) && !spec.optional.includes(k2))
-      return `unknown field ${k2} for ${o.type}`;
-  for (const k2 of spec.required) if (o[k2] === void 0 || o[k2] === "") return `${o.type} needs ${k2}`;
-  for (const k2 of [...spec.required, ...spec.optional]) {
-    const v = o[k2];
+  for (const k3 of Object.keys(o))
+    if (!ENVELOPE.includes(k3) && !spec.required.includes(k3) && !spec.optional.includes(k3))
+      return `unknown field ${k3} for ${o.type}`;
+  for (const k3 of spec.required) if (o[k3] === void 0 || o[k3] === "") return `${o.type} needs ${k3}`;
+  for (const k3 of [...spec.required, ...spec.optional]) {
+    const v = o[k3];
     if (v === void 0) continue;
-    switch (FIELD_KIND[k2]) {
+    switch (FIELD_KIND[k3]) {
       case "text":
-        if (typeof v !== "string" || v.length > MAX_TEXT) return `${k2} is not text of at most ${MAX_TEXT} characters`;
+        if (typeof v !== "string" || v.length > MAX_TEXT) return `${k3} is not text of at most ${MAX_TEXT} characters`;
         break;
       case "ref":
-        if (typeof v !== "string" || v.length > MAX_REF) return `${k2} is not text of at most ${MAX_REF} characters`;
+        if (typeof v !== "string" || v.length > MAX_REF) return `${k3} is not text of at most ${MAX_REF} characters`;
         break;
       case "line":
         if (!Number.isInteger(v) || v < 1 || v > 1e7) return "line is not a positive integer";
@@ -1481,7 +1568,7 @@ function reviewOp(e, round, line) {
   };
 }
 function toOps(e, run2, hasRepo) {
-  const s = (k2) => String(e[k2]);
+  const s = (k3) => String(e[k3]);
   switch (e.type) {
     case "log":
       return [{ log: oneLine(s("text")) }];
@@ -1858,7 +1945,7 @@ var removeRecord = (kind, name) => {
   if (AGENT_ROLES[kind]) consolidateTaskJournal(name, () => {
   });
   fs10.rmSync(recordFile(kind, name), { force: true });
-  if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k2) => readRecord(k2, name))) {
+  if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k3) => readRecord(k3, name))) {
     fs10.rmSync(path9.join(SNAPSHOTS, `${name}.md`), { force: true });
     unlockTask(name);
   }
@@ -1872,10 +1959,10 @@ var listRecords = (kind) => {
 };
 var AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
 var liveAgentCounts = () => Object.fromEntries(
-  AGENT_KINDS.map((k2) => [
-    k2,
-    listRecords(k2).filter((name) => {
-      const r = readRecord(k2, name);
+  AGENT_KINDS.map((k3) => [
+    k3,
+    listRecords(k3).filter((name) => {
+      const r = readRecord(k3, name);
       return r && isAlive(r);
     }).length
   ])
@@ -1893,8 +1980,8 @@ function migrateState() {
   }
 }
 var agentsReady = () => AGENT_KINDS.some(
-  (k2) => listRecords(k2).some((n) => {
-    const r = readRecord(k2, n);
+  (k3) => listRecords(k3).some((n) => {
+    const r = readRecord(k3, n);
     return r && !isAlive(r);
   })
 );
@@ -1968,7 +2055,7 @@ function unlockIdleTasks() {
   for (const t of listTasks2()) {
     try {
       if (fs10.statSync(t.file).mode & 128) continue;
-      if (!Object.keys(AGENT_ROLES).some((k2) => readRecord(k2, t.name))) fs10.chmodSync(t.file, 420);
+      if (!Object.keys(AGENT_ROLES).some((k3) => readRecord(k3, t.name))) fs10.chmodSync(t.file, 420);
     } catch {
     }
   }
@@ -1991,8 +2078,8 @@ function restoreAgentEdits(say) {
     const snap = fs10.readFileSync(path9.join(SNAPSHOTS, f), "utf8");
     const now = fs10.readFileSync(t.file, "utf8");
     if (snap === now) continue;
-    const legacy = Object.keys(AGENT_ROLES).some((k2) => {
-      const r = readRecord(k2, name);
+    const legacy = Object.keys(AGENT_ROLES).some((k3) => {
+      const r = readRecord(k3, name);
       return r && typeof r.run !== "string";
     });
     if (legacy) {
@@ -2019,7 +2106,7 @@ function restoreAgentEdits(say) {
 }
 
 // packages/sf/src/pass.ts
-import fs27 from "node:fs";
+import fs29 from "node:fs";
 
 // packages/sf/src/agents/builder.ts
 import fs14 from "node:fs";
@@ -3337,8 +3424,8 @@ var CHECK_RESULTS = path16.join(STATE, "human-check-results.json");
 var MIN_INTERVAL_MS = 6e4;
 var checkEnv = () => {
   const env = {};
-  for (const k2 of ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "USER", "TMPDIR"])
-    if (process.env[k2] != null) env[k2] = process.env[k2];
+  for (const k3 of ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "USER", "TMPDIR"])
+    if (process.env[k3] != null) env[k3] = process.env[k3];
   env.FACTORY_CONTROL = CONTROL;
   return env;
 };
@@ -3619,8 +3706,8 @@ function authorCheck(cfg, repo) {
     return ok;
   };
 }
-var live = (t) => ["builders", "reviewers", "resolvers"].some((k2) => {
-  const r = readRecord(k2, t.name);
+var live = (t) => ["builders", "reviewers", "resolvers"].some((k3) => {
+  const r = readRecord(k3, t.name);
   return !!r && isAlive(r);
 });
 var prNumber = (pr) => String(pr).replace(/^.*\//, "");
@@ -3864,29 +3951,29 @@ function landPr(t, cfg, repo, branch, base) {
 function resolveConflict(t, cfg, files, say, budget) {
   const worktree = worktreeOf(t, cfg);
   const n = num3(t.fm.conflict_round);
-  const list = logNames(files) || "(see git)";
+  const list2 = logNames(files) || "(see git)";
   if (n >= cfg.merge.max_conflict_rounds) {
     git(worktree, "merge", "--abort");
     say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
     setFields2(t.file, { status: "blocked", blocked_reason: "conflict_limit", updated: ts() });
     appendLog2(
       t.file,
-      `merging the base branch conflicted in ${list}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`
+      `merging the base branch conflicted in ${list2}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`
     );
     return;
   }
   if (budget.left <= 0) {
     git(worktree, "merge", "--abort");
-    say(`${t.name}: merge conflict in ${list}, waiting for a free agent slot`);
+    say(`${t.name}: merge conflict in ${list2}, waiting for a free agent slot`);
     return;
   }
   budget.left--;
-  say(`${t.name}: merge conflict in ${list} -> resolver (round ${n + 1})`);
+  say(`${t.name}: merge conflict in ${list2} -> resolver (round ${n + 1})`);
   event("conflict", t.name, { round: n + 1, files });
   setFields2(t.file, { conflict_round: n + 1, updated: ts() });
   appendLog2(
     t.file,
-    `merging the base branch conflicted in ${list}; started a resolver (round ${n + 1} of ${cfg.merge.max_conflict_rounds})`
+    `merging the base branch conflicted in ${list2}; started a resolver (round ${n + 1} of ${cfg.merge.max_conflict_rounds})`
   );
   try {
     startResolver(t, cfg, files);
@@ -4259,14 +4346,14 @@ function holdForHuman(t, cfg, repo, branch, base, say, act) {
     }
     return false;
   }
-  const list = logNames(hits);
-  say(`${t.name}: approved, but touches protected path(s) ${list}: a person merges it`);
-  if (act.dry || was === list) return true;
+  const list2 = logNames(hits);
+  say(`${t.name}: approved, but touches protected path(s) ${list2}: a person merges it`);
+  if (act.dry || was === list2) return true;
   const err = t.fm.pr ? setApprovedLabel(repo, t.fm.pr, label, true) : "";
-  setFields2(t.file, { human_merge: list, updated: ts() });
+  setFields2(t.file, { human_merge: list2, updated: ts() });
   appendLog2(
     t.file,
-    `touches protected path(s) ${list}; not merged by the dispatcher, a person must merge it${label && t.fm.pr ? ` (PR labeled ${label}${err ? `, but: ${err}` : ""})` : ""}`
+    `touches protected path(s) ${list2}; not merged by the dispatcher, a person must merge it${label && t.fm.pr ? ` (PR labeled ${label}${err ? `, but: ${err}` : ""})` : ""}`
   );
   return true;
 }
@@ -4358,24 +4445,107 @@ function mergeApproved(cfg, say, act, budget) {
 
 // packages/sf/src/metrics.ts
 import fs24 from "node:fs";
-import path17 from "node:path";
+import path18 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
-// packages/sf/src/budget.ts
+// packages/sf/src/prune.ts
 import fs23 from "node:fs";
+import path17 from "node:path";
+import zlib from "node:zlib";
+var DAY_MS = 864e5;
+var STAMP2 = () => path17.join(STATE, "prune.stamp");
+var ARCHIVE = /^events-\d{4}-\d{2}-\d{2}(-\d+)?\.jsonl\.gz$/;
+var archives = () => {
+  try {
+    return fs23.readdirSync(STATE).filter((f) => ARCHIVE.test(f)).sort();
+  } catch {
+    return [];
+  }
+};
+function readEventLines() {
+  const lines = [];
+  const skipped = [];
+  for (const f of archives()) {
+    try {
+      lines.push(
+        ...zlib.gunzipSync(fs23.readFileSync(path17.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
+      );
+    } catch {
+      skipped.push(f);
+    }
+  }
+  try {
+    lines.push(...fs23.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean));
+  } catch {
+  }
+  return { lines, skipped };
+}
+var ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+function prune(cfg, { dryRun = false, now = Date.now() } = {}) {
+  const out = [];
+  const days = Number(cfg.retention.logs_days);
+  const maxMb = Number(cfg.retention.events_max_mb);
+  const finished = listTasks2().filter((t) => t.fm.status === "done" || t.fm.status === "cancelled").map((t) => t.name);
+  let files = [];
+  try {
+    files = fs23.readdirSync(LOGS);
+  } catch {
+  }
+  if (Number.isFinite(days) && days >= 0) {
+    for (const f of files) {
+      if (!finished.some((n) => f.startsWith(`${n}.`))) continue;
+      const p = path17.join(LOGS, f);
+      try {
+        const st = fs23.statSync(p);
+        if (!st.isFile() || now - st.mtimeMs < days * DAY_MS) continue;
+        if (!dryRun) fs23.rmSync(p, { force: true });
+        out.push(`${dryRun ? "would remove" : "removed"} log ${f}`);
+      } catch {
+      }
+    }
+  }
+  if (Number.isFinite(maxMb) && maxMb > 0) {
+    let size = 0;
+    try {
+      size = fs23.statSync(EVENTS).size;
+    } catch {
+    }
+    if (size > maxMb * 1024 * 1024) {
+      let name = `events-${ymd(now)}.jsonl.gz`;
+      for (let n = 2; fs23.existsSync(path17.join(STATE, name)); n++) name = `events-${ymd(now)}-${n}.jsonl.gz`;
+      out.push(`${dryRun ? "would archive" : "archived"} events.jsonl (${(size / 1048576).toFixed(1)} MB) to ${name}`);
+      if (!dryRun) {
+        const tmp = `${EVENTS}.rotating`;
+        fs23.renameSync(EVENTS, tmp);
+        fs23.writeFileSync(path17.join(STATE, name), zlib.gzipSync(fs23.readFileSync(tmp)));
+        fs23.rmSync(tmp, { force: true });
+      }
+    }
+  }
+  return out;
+}
+function pruneIfDue(cfg, now = Date.now()) {
+  let last = 0;
+  try {
+    last = fs23.statSync(STAMP2()).mtimeMs;
+  } catch {
+  }
+  if (now - last < DAY_MS) return [];
+  const out = prune(cfg, { now });
+  fs23.mkdirSync(STATE, { recursive: true });
+  fs23.writeFileSync(STAMP2(), String(now));
+  fs23.utimesSync(STAMP2(), new Date(now), new Date(now));
+  return out.map((l) => `prune: ${l}`);
+}
+
+// packages/sf/src/budget.ts
 var budgetTokens = (u) => u ? (u.in || 0) + (u.out || 0) : 0;
 function projectTokens() {
   const owner = /* @__PURE__ */ new Map();
   for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
   const used = /* @__PURE__ */ new Map();
-  let lines = [];
-  try {
-    lines = fs23.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean);
-  } catch {
-    return used;
-  }
-  for (const l of lines) {
+  for (const l of readEventLines().lines) {
     let e;
     try {
       e = JSON.parse(l);
@@ -4409,11 +4579,9 @@ var reviewOf = (file) => {
   }
 };
 var readEvents = () => {
-  try {
-    return fs24.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
-  } catch {
-    return [];
-  }
+  const { lines, skipped } = readEventLines();
+  if (skipped.length) console.error(`metrics: skipped unreadable event archives: ${skipped.join(", ")}`);
+  return lines.map((l) => JSON.parse(l));
 };
 var dur = (ms) => {
   if (ms == null || Number.isNaN(ms)) return "-";
@@ -4442,11 +4610,11 @@ function compute() {
     const all = (type) => ev.filter((e) => e.type === type);
     const builders = [...all("worker_finished"), ...all("builder_finished")];
     const reviewers = all("reviewer_finished");
-    const usage = (list) => list.map((e) => e.usage).filter((u) => !!u);
-    const tok = (list) => ({
-      in: sum(usage(list).map((u) => u.in + u.cache_read + u.cache_create)),
-      out: sum(usage(list).map((u) => u.out)),
-      turns: sum(usage(list).map((u) => u.turns))
+    const usage = (list2) => list2.map((e) => e.usage).filter((u) => !!u);
+    const tok = (list2) => ({
+      in: sum(usage(list2).map((u) => u.in + u.cache_read + u.cache_create)),
+      out: sum(usage(list2).map((u) => u.out)),
+      turns: sum(usage(list2).map((u) => u.turns))
     });
     const done = first("done");
     const eligible = first("eligible");
@@ -4600,7 +4768,7 @@ function writeMetricsFile(defaultMax = null) {
     fs24.mkdirSync(STATE, { recursive: true });
     const data = compute();
     fs24.writeFileSync(METRICS_MD, render(data, budgetRows(defaultMax)));
-    fs24.writeFileSync(path17.join(STATE, "metrics.tsv"), renderTsv(data));
+    fs24.writeFileSync(path18.join(STATE, "metrics.tsv"), renderTsv(data));
   } catch {
   }
 }
@@ -4623,12 +4791,108 @@ if (process.argv[1] === fileURLToPath2(import.meta.url)) {
   else process.stdout.write(render(data, budgetRows(loadConfig2().budget.default_max_tokens)));
 }
 
-// packages/sf/src/projects.ts
+// packages/sf/src/graph.ts
 import fs26 from "node:fs";
-import path18 from "node:path";
+import path20 from "node:path";
+
+// packages/sf/src/phase.ts
+import fs25 from "node:fs";
+import path19 from "node:path";
+function readPrStates() {
+  try {
+    return JSON.parse(fs25.readFileSync(path19.join(STATE, "pr-state.json"), "utf8"));
+  } catch {
+    return {};
+  }
+}
+var live3 = (kind, name) => {
+  const r = readRecord(kind, name);
+  return !!r && isAlive(r);
+};
+function phaseOf(t, o) {
+  const unmetDeps = depRefs(t).filter((d) => resolveDep(o.tasks, d)?.fm.status !== "done");
+  const inflight = o.inflight ?? inflightFootprints(o.tasks, o.cfg);
+  const ctx2 = {
+    unmetDeps: unmetDeps.map((d) => String(d)),
+    human: isHuman(t),
+    heldBy: t.fm.status === "todo" && !unmetDeps.length ? blockedBy(t, inflight, o.cfg)?.by ?? null : null,
+    agents: {
+      builder: live3("builders", t.name),
+      reviewer: live3("reviewers", t.name),
+      resolver: live3("resolvers", t.name)
+    },
+    pr: (o.prStates ?? readPrStates())[t.name] ?? null,
+    now: o.now
+  };
+  return taskPhase(t, ctx2);
+}
+function phaseLabel(p) {
+  switch (p.phase) {
+    case "waiting_deps":
+      return `waits ${(p.deps ?? []).join(",")}`;
+    case "held":
+      return `held \xB7 overlaps ${p.by}`;
+    case "eligible":
+      return "ready";
+    case "building":
+      return "building";
+    case "awaiting_ci":
+      return "awaiting CI";
+    case "awaiting_review":
+      return "awaiting review";
+    case "reviewing":
+      return "reviewing";
+    case "approved_waiting_merge":
+      return "approved";
+    case "resolving":
+      return p.resolverRunning ? "conflicts \xB7 resolver running" : "conflicts with the base";
+    case "rework_queued":
+      return `${p.reason === "human" ? "feedback \xB7 " : p.reason === "ci" ? "CI \xB7 " : ""}rework queued`;
+    case "human_step":
+      return "your turn";
+    case "blocked":
+      return p.blocked_reason ? `blocked [${p.blocked_reason}]` : "blocked";
+    case "done":
+      return "done";
+    case "cancelled":
+      return "cancelled";
+  }
+}
+
+// packages/sf/src/graph.ts
+var GRAPH_FILE = path20.join(STATE, "graph.json");
+function currentGraph(cfg) {
+  const tasks = listTasks2();
+  const prStates = readPrStates();
+  const inflight = inflightFootprints(tasks, cfg);
+  return buildGraph({ control: CONTROL }, { phaseOf: (t) => phaseOf(t, { tasks, cfg, prStates, inflight }) });
+}
+function writeGraphFile(cfg) {
+  try {
+    fs26.mkdirSync(STATE, { recursive: true });
+    const tmp = `${GRAPH_FILE}.${process.pid}.tmp`;
+    fs26.writeFileSync(tmp, JSON.stringify(currentGraph(cfg), null, 2) + "\n");
+    fs26.renameSync(tmp, GRAPH_FILE);
+  } catch {
+  }
+}
+var graphDot = (cfg) => graphToDot(currentGraph(cfg));
+function graphSummary(g) {
+  const count = (xs) => Object.entries(xs.reduce((m, x) => (m[x.type] = (m[x.type] ?? 0) + 1, m), {})).map(([k3, n]) => `${n} ${k3}`).join(", ");
+  const dangling = g.edges.filter((e) => e.dangling).map((e) => `  ${e.from} -${e.type}-> ${e.to}`);
+  return [
+    `nodes: ${count(g.nodes)}`,
+    `edges: ${count(g.edges)}`,
+    ...dangling.length ? ["dangling:", ...dangling] : []
+  ].join("\n");
+}
+
+// packages/sf/src/projects.ts
+import fs28 from "node:fs";
+import path21 from "node:path";
 
 // packages/sf/src/lint.ts
-import fs25 from "node:fs";
+import fs27 from "node:fs";
 var PROJECT_ID = /^[A-Z]{2,6}$/;
 var PROJECT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 var TASK_NAME = /^([A-Z]{2,6})-(\d{4})-[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -4658,7 +4922,7 @@ function didYouMean(key, names2) {
   return best !== null && bestD <= Math.min(2, Math.floor(best.length / 3)) ? best : null;
 }
 function rawKeys(file) {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(fs25.readFileSync(file, "utf8"));
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(fs27.readFileSync(file, "utf8"));
   if (!m) return [];
   return [...m[1].matchAll(/^([^\s#:][^:]*?)\s*:/gm)].map((x) => x[1]);
 }
@@ -4795,7 +5059,7 @@ function stopAgents(t, outcome) {
     }
     endRun(kind, t.name, rec, { outcome });
     const wt = t.fm.repo ? worktreeOf(t) : void 0;
-    if (kind === "resolvers" && wt && fs26.existsSync(wt)) {
+    if (kind === "resolvers" && wt && fs28.existsSync(wt)) {
       try {
         git(wt, "merge", "--abort");
       } catch {
@@ -4804,10 +5068,10 @@ function stopAgents(t, outcome) {
   }
   return stopped;
 }
-var liveAgentsOf = (t) => AGENT_KINDS.filter((k2) => {
-  const r = readRecord(k2, t.name);
+var liveAgentsOf = (t) => AGENT_KINDS.filter((k3) => {
+  const r = readRecord(k3, t.name);
   return r && isAlive(r);
-}).map((k2) => k2.replace(/s$/, ""));
+}).map((k3) => k3.replace(/s$/, ""));
 function cancelTask(ref) {
   const t = findTask2(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
@@ -4827,7 +5091,7 @@ function cancelTask(ref) {
       notes.push(`could not close the PR (${String(errStderr3(e) || errMessage4(e)).split("\n")[0]})`);
     }
   }
-  if (repo && worktree && fs26.existsSync(worktree)) {
+  if (repo && worktree && fs28.existsSync(worktree)) {
     try {
       git(repo, "worktree", "remove", "--force", worktree);
       notes.push("removed the worktree");
@@ -4915,7 +5179,7 @@ function cloneProjectRepos(p) {
 }
 function approveProject(ref) {
   const p = findProject(ref);
-  const body = fs26.readFileSync(p.file, "utf8");
+  const body = fs28.readFileSync(p.file, "utf8");
   if (/^## Open questions[\s\S]*?^- \[ \]/m.test(body))
     throw new Error(`${p.name} still has unchecked open questions; settle them (or tick them off) in project.md first`);
   if (p.status === "draft") {
@@ -4943,10 +5207,10 @@ function newProject(name, id, priority = "medium", draft = false) {
     throw new Error(`priority is one of ${PRIORITIES.join(", ")}`);
   if (listProjects2().some((p) => p.id === id || p.name === name))
     throw new Error("a project with that name or id exists already");
-  const dir = path18.join(PROJECTS_DIR, name);
-  fs26.mkdirSync(path18.join(dir, "tasks"), { recursive: true });
+  const dir = path21.join(PROJECTS_DIR, name);
+  fs28.mkdirSync(path21.join(dir, "tasks"), { recursive: true });
   createTaskFile2(
-    path18.join(dir, "project.md"),
+    path21.join(dir, "project.md"),
     `---
 id: ${id}
 status: ${draft ? "draft" : "active"}
@@ -4959,7 +5223,7 @@ priority: ${priority}
 What should be true when this project is done.
 `
   );
-  return `${draft ? "draft " : ""}project ${name} (${id}) created in ${dir}; its tasks go in ${path18.join(dir, "tasks")} as ${id}-0001-<slug>.md`;
+  return `${draft ? "draft " : ""}project ${name} (${id}) created in ${dir}; its tasks go in ${path21.join(dir, "tasks")} as ${id}-0001-<slug>.md`;
 }
 function projectProblems() {
   return lint({ control: CONTROL }).filter((f) => f.level === "error").map((f) => `${f.where}: ${f.message}`);
@@ -5025,7 +5289,7 @@ function pass(cfg, dry) {
     }
     const repo = repoOf(t);
     const branch = t.fm.branch;
-    if (!repo || !branch || !fs27.existsSync(repo)) continue;
+    if (!repo || !branch || !fs29.existsSync(repo)) continue;
     const base = baseBranch(repo, cfg);
     if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
       say(`${t.name}: branch ${branch} is gone -> blocked`);
@@ -5201,16 +5465,17 @@ function pass(cfg, dry) {
   }
   if (waiting.length) say(`${waiting.length} task(s) waiting on dependencies (see status)`);
   act(() => writeMetricsFile(cfg.budget.default_max_tokens));
+  act(() => writeGraphFile(cfg));
   return report;
 }
 
 // packages/sf/src/passerror.ts
-import fs28 from "node:fs";
-import path19 from "node:path";
-var ERROR_FILE = path19.join(STATE, "error.json");
+import fs30 from "node:fs";
+import path22 from "node:path";
+var ERROR_FILE = path22.join(STATE, "error.json");
 function readPassError(file = ERROR_FILE) {
   try {
-    const e = JSON.parse(fs28.readFileSync(file, "utf8"));
+    const e = JSON.parse(fs30.readFileSync(file, "utf8"));
     return typeof e?.count === "number" ? e : null;
   } catch {
     return null;
@@ -5220,15 +5485,15 @@ var passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 
 function guardedPass(run2, failures, max, log2, now = () => (/* @__PURE__ */ new Date()).toISOString(), file = ERROR_FILE) {
   try {
     const lines = run2();
-    if (failures > 0 || fs28.existsSync(file)) fs28.rmSync(file, { force: true });
+    if (failures > 0 || fs30.existsSync(file)) fs30.rmSync(file, { force: true });
     return { lines, failures: 0, stop: false };
   } catch (e) {
     const count = failures + 1;
     const message = e instanceof Error ? e.message : String(e);
     log2(`pass failed (${count} in a row): ${e instanceof Error && e.stack || message}`);
     try {
-      fs28.mkdirSync(path19.dirname(file), { recursive: true });
-      fs28.writeFileSync(file, JSON.stringify({ at: now(), count, message }));
+      fs30.mkdirSync(path22.dirname(file), { recursive: true });
+      fs30.writeFileSync(file, JSON.stringify({ at: now(), count, message }));
     } catch {
     }
     const stop = count >= Math.max(1, max);
@@ -5239,7 +5504,7 @@ function guardedPass(run2, failures, max, log2, now = () => (/* @__PURE__ */ new
 }
 
 // packages/sf/src/history.ts
-import fs29 from "node:fs";
+import fs31 from "node:fs";
 var k = (n) => n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 var clock = (ms) => {
   const d = new Date(ms);
@@ -5287,7 +5552,7 @@ function describe(e) {
 function eventsOf(name, file = EVENTS) {
   let lines = [];
   try {
-    lines = fs29.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs31.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return [];
   }
@@ -5332,7 +5597,7 @@ function historyOf(name, taskText, eventsFile = EVENTS) {
 function history2(ref) {
   const t = findTask2(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
-  const items = historyOf(t.name, fs29.readFileSync(t.file, "utf8"));
+  const items = historyOf(t.name, fs31.readFileSync(t.file, "utf8"));
   const done = t.fm.done_via ? ` (done via ${t.fm.done_via})` : "";
   return [
     `${t.name}: ${t.fm.status}${done}`,
@@ -5340,117 +5605,245 @@ function history2(ref) {
   ].join("\n");
 }
 
-// packages/sf/src/phase.ts
-import fs30 from "node:fs";
-import path20 from "node:path";
-function readPrStates() {
-  try {
-    return JSON.parse(fs30.readFileSync(path20.join(STATE, "pr-state.json"), "utf8"));
-  } catch {
-    return {};
-  }
-}
-var live3 = (kind, name) => {
-  const r = readRecord(kind, name);
-  return !!r && isAlive(r);
+// packages/sf/src/trace.ts
+import fs32 from "node:fs";
+var section = (text, heading) => {
+  const m = new RegExp(`^## ${heading}[ \\t]*$`, "mi").exec(text);
+  if (!m) return "";
+  const rest = text.slice(m.index + m[0].length);
+  const end = rest.search(/\n## /);
+  return (end === -1 ? rest : rest.slice(0, end)).trim();
 };
-function phaseOf(t, o) {
-  const unmetDeps = depRefs(t).filter((d) => resolveDep(o.tasks, d)?.fm.status !== "done");
-  const inflight = o.inflight ?? inflightFootprints(o.tasks, o.cfg);
-  const ctx2 = {
-    unmetDeps: unmetDeps.map((d) => String(d)),
-    human: isHuman(t),
-    heldBy: t.fm.status === "todo" && !unmetDeps.length ? blockedBy(t, inflight, o.cfg)?.by ?? null : null,
-    agents: {
-      builder: live3("builders", t.name),
-      reviewer: live3("reviewers", t.name),
-      resolver: live3("resolvers", t.name)
-    },
-    pr: (o.prStates ?? readPrStates())[t.name] ?? null,
-    now: o.now
-  };
-  return taskPhase(t, ctx2);
-}
-function phaseLabel(p) {
-  switch (p.phase) {
-    case "waiting_deps":
-      return `waits ${(p.deps ?? []).join(",")}`;
-    case "held":
-      return `held \xB7 overlaps ${p.by}`;
-    case "eligible":
-      return "ready";
-    case "building":
-      return "building";
-    case "awaiting_ci":
-      return "awaiting CI";
-    case "awaiting_review":
-      return "awaiting review";
-    case "reviewing":
-      return "reviewing";
-    case "approved_waiting_merge":
-      return "approved";
-    case "resolving":
-      return p.resolverRunning ? "conflicts \xB7 resolver running" : "conflicts with the base";
-    case "rework_queued":
-      return `${p.reason === "human" ? "feedback \xB7 " : p.reason === "ci" ? "CI \xB7 " : ""}rework queued`;
-    case "human_step":
-      return "your turn";
-    case "blocked":
-      return p.blocked_reason ? `blocked [${p.blocked_reason}]` : "blocked";
-    case "done":
-      return "done";
-    case "cancelled":
-      return "cancelled";
+var bullets = (s) => s.split("\n").map((l) => /^\s*(?:[-*]|\d+\.)\s+(?:\[[ xX]\]\s+)?(.*\S)\s*$/.exec(l)?.[1]).filter((x) => !!x);
+function eventsOf2(name, file) {
+  let lines;
+  try {
+    lines = fs32.readFileSync(file, "utf8").split("\n").filter(Boolean);
+  } catch {
+    return [];
   }
+  const out = [];
+  for (const l of lines) {
+    try {
+      const e = JSON.parse(l);
+      if (e && e.task === name && typeof e.t === "number") out.push(e);
+    } catch {
+    }
+  }
+  return out;
+}
+var SEP = "";
+function commitsOf(deps, repo, base, branch) {
+  for (const tip of [branch, `origin/${branch}`]) {
+    try {
+      const out = deps.git(repo, [
+        "log",
+        "--reverse",
+        `--format=%H${SEP}%s${SEP}%(trailers:key=Factory-Task,valueonly,separator=%x2c)`,
+        `${base}..${tip}`
+      ]);
+      return out.split("\n").filter(Boolean).map((l) => {
+        const [sha = "", subject = "", trailer = ""] = l.split(SEP);
+        return {
+          sha,
+          subject,
+          factoryTask: trailer.split(",").map((s) => s.trim()).filter(Boolean)
+        };
+      });
+    } catch {
+    }
+  }
+  return null;
+}
+function traceTask(t, deps, repoPath = void 0) {
+  const text = fs32.readFileSync(t.file, "utf8");
+  const fm = t.fm;
+  const str2 = (k3) => fm[k3] === void 0 || fm[k3] === "" ? null : String(fm[k3]);
+  const missing = [];
+  let project = null;
+  if (t.project) {
+    const goal = section(fs32.readFileSync(t.project.file, "utf8"), "Goal");
+    project = { id: t.project.id, title: t.project.title, goal };
+    if (!goal) missing.push("project goal");
+  } else missing.push("project (ad hoc task)");
+  const acceptance = bullets(section(text, "Acceptance criteria"));
+  if (!acceptance.length) missing.push("acceptance criteria");
+  const repo = str2("repo");
+  const branch = str2("branch");
+  const baseSha = str2("base_sha");
+  if (!branch) missing.push("branch");
+  const rounds = parseReview(text);
+  const reviews = rounds.map((r) => ({
+    round: r.round,
+    date: r.date,
+    source: r.source,
+    verdict: r.verdict,
+    mustFix: r.findings.filter((f) => f.severity === "must-fix").length
+  }));
+  if (!reviews.length) missing.push("review rounds");
+  let commits = [];
+  const where = repoPath ?? repo ?? void 0;
+  if (where && branch && baseSha) {
+    const c = commitsOf(deps, where, baseSha, branch);
+    if (c) commits = c;
+    else missing.push("commits (branch not found in the repo)");
+  } else missing.push("commits (no repo, branch or base_sha)");
+  const prUrl = str2("pr");
+  let pr = null;
+  let merge = null;
+  const people = [];
+  if (!prUrl) missing.push("pull request");
+  else {
+    const info = deps.pr(prUrl, where);
+    pr = { url: prUrl, state: info?.state ?? null };
+    if (info?.mergeCommit?.oid) merge = { sha: info.mergeCommit.oid, by: info.mergedBy?.login ?? null };
+    if (!info) missing.push("pull request state (gh unavailable)");
+  }
+  if (!merge && String(fm.status) === "done" && prUrl) missing.push("merge commit");
+  if (!merge && String(fm.status) !== "done") missing.push("merge (not merged yet)");
+  const ci = { state: str2("ci_state"), rounds: Number(fm.ci_round) || 0 };
+  if (!ci.state) missing.push("CI state");
+  const runs = [];
+  const events = eventsOf2(t.name, deps.eventsFile);
+  for (const e of events) {
+    if (!e.type.endsWith("_finished")) continue;
+    const u = e.usage ?? null;
+    runs.push({
+      role: e.type.replace(/_finished$/, "").replace("worker", "builder"),
+      at: e.t,
+      seconds: typeof e.wall_ms === "number" ? Math.round(e.wall_ms / 1e3) : null,
+      models: u?.models ?? [],
+      tokensIn: u?.in ?? 0,
+      tokensOut: u?.out ?? 0
+    });
+  }
+  if (!runs.length) missing.push("agent runs (no events)");
+  const totals = runs.reduce((a, r) => ({ in: a.in + r.tokensIn, out: a.out + r.tokensOut }), { in: 0, out: 0 });
+  if (t.project) {
+    const ptext = fs32.readFileSync(t.project.file, "utf8");
+    const line = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
+    if (line) people.push(`project approved by a person (project approve): ${line.slice(2).trim()}`);
+  }
+  for (const e of events)
+    if (e.type === "done" && e.via === "done_by_hand") people.push("task closed by a person (task done)");
+  if (fm.human_merge) people.push("PR held for a human merge (protected paths)");
+  if (str2("done_via") === "merged_by_person") people.push(`PR merged by ${merge?.by ?? "a person"} on GitHub`);
+  return {
+    task: t.name,
+    title: t.title,
+    status: String(fm.status ?? ""),
+    doneVia: str2("done_via"),
+    project,
+    acceptance,
+    repo,
+    branch,
+    baseSha,
+    pr,
+    ci,
+    reviews,
+    commits,
+    merge,
+    runs,
+    totals,
+    people,
+    missing
+  };
+}
+var realDeps = () => ({
+  git: (repo, args) => run("git", ["-C", repo, ...args], { stderr: "ignore" }).trim(),
+  pr: (url, repo) => {
+    try {
+      return JSON.parse(
+        run("gh", ["pr", "view", url, "--json", "state,mergeCommit,mergedBy"], { cwd: repo, stderr: "ignore" })
+      );
+    } catch {
+      return null;
+    }
+  },
+  eventsFile: EVENTS
+});
+var k2 = (n) => n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+function formatTrace(r) {
+  const out = [`${r.task}: ${r.title}`, `status: ${r.status}${r.doneVia ? ` (done via ${r.doneVia})` : ""}`];
+  out.push("", `project: ${r.project ? `${r.project.id} ${r.project.title}` : "-"}`);
+  if (r.project?.goal) out.push(`goal: ${r.project.goal.replace(/\s+/g, " ")}`);
+  out.push("", "acceptance criteria:", ...r.acceptance.length ? r.acceptance.map((a) => `  - ${a}`) : ["  -"]);
+  out.push("", `repo: ${r.repo ?? "-"}  branch: ${r.branch ?? "-"}  base: ${r.baseSha?.slice(0, 7) ?? "-"}`);
+  out.push(`PR: ${r.pr ? `${r.pr.url}${r.pr.state ? ` (${r.pr.state})` : ""}` : "-"}`);
+  out.push(`CI: ${r.ci.state ?? "-"}, ${r.ci.rounds} failed round${r.ci.rounds === 1 ? "" : "s"}`);
+  out.push("", "reviews:");
+  if (!r.reviews.length) out.push("  -");
+  for (const v of r.reviews)
+    out.push(`  round ${v.round ?? "?"} ${v.date} ${v.source}: ${v.verdict || "no verdict"}, ${v.mustFix} must-fix`);
+  out.push("", "commits:");
+  if (!r.commits.length) out.push("  -");
+  for (const c of r.commits)
+    out.push(`  ${c.sha.slice(0, 7)} ${c.subject}  [Factory-Task: ${c.factoryTask.join(",") || "none"}]`);
+  out.push("", `merge: ${r.merge ? `${r.merge.sha.slice(0, 7)}${r.merge.by ? ` by ${r.merge.by}` : ""}` : "-"}`);
+  out.push("", "runs:");
+  if (!r.runs.length) out.push("  -");
+  for (const u of r.runs)
+    out.push(
+      `  ${u.role} ${u.seconds ?? "?"}s: ${u.models.join(",") || "unknown model"}, ${k2(u.tokensIn)} in / ${k2(u.tokensOut)} out`
+    );
+  if (r.runs.length) out.push(`  total: ${k2(r.totals.in)} in / ${k2(r.totals.out)} out`);
+  out.push("", "people:", ...r.people.length ? r.people.map((p) => `  - ${p}`) : ["  -"]);
+  if (r.missing.length) out.push("", `missing: ${r.missing.join("; ")}`);
+  return out.join("\n");
+}
+function traceOf(ref, deps = realDeps()) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  return traceTask(t, deps, repoOf(t));
 }
 
 // packages/sf/src/init.ts
-import fs31 from "node:fs";
-import path21 from "node:path";
+import fs33 from "node:fs";
+import path23 from "node:path";
 var GITIGNORE_LINES = [".repos/", ".worktrees/", ".dispatcher/"];
 function workspaceFor(folder, env) {
-  if (env.FACTORY_WORKSPACE) return path21.resolve(env.FACTORY_WORKSPACE);
-  for (let d = folder; ; d = path21.dirname(d)) {
-    if (fs31.existsSync(path21.join(d, ".repos"))) return d;
-    if (path21.dirname(d) === d) return folder;
+  if (env.FACTORY_WORKSPACE) return path23.resolve(env.FACTORY_WORKSPACE);
+  for (let d = folder; ; d = path23.dirname(d)) {
+    if (fs33.existsSync(path23.join(d, ".repos"))) return d;
+    if (path23.dirname(d) === d) return folder;
   }
 }
 function initFactory(folder, pluginRoot, env = process.env, repos = []) {
-  folder = path21.resolve(folder);
+  folder = path23.resolve(folder);
   const workspace = workspaceFor(folder, env);
-  const rel = (p) => path21.relative(process.cwd(), p) || ".";
+  const rel = (p) => path23.relative(process.cwd(), p) || ".";
   const done = [];
   const dir = (p) => {
-    if (fs31.existsSync(p)) return;
-    fs31.mkdirSync(p, { recursive: true });
+    if (fs33.existsSync(p)) return;
+    fs33.mkdirSync(p, { recursive: true });
     done.push(`created ${rel(p)}/`);
   };
   const file = (p, content) => {
-    if (fs31.existsSync(p)) return;
-    fs31.mkdirSync(path21.dirname(p), { recursive: true });
-    fs31.writeFileSync(p, content(), { mode: 420 });
+    if (fs33.existsSync(p)) return;
+    fs33.mkdirSync(path23.dirname(p), { recursive: true });
+    fs33.writeFileSync(p, content(), { mode: 420 });
     done.push(`created ${rel(p)}`);
   };
-  const template = (name) => () => fs31.readFileSync(path21.join(pluginRoot, name), "utf8");
+  const template = (name) => () => fs33.readFileSync(path23.join(pluginRoot, name), "utf8");
   dir(folder);
-  file(path21.join(folder, "config.yml"), template("config.example.yml"));
-  dir(path21.join(folder, "projects"));
-  dir(path21.join(folder, "tasks"));
-  file(path21.join(folder, "RULES.md"), template("templates/RULES.md"));
-  file(path21.join(folder, ".factory-version"), () => `${FORMAT_VERSION}
+  file(path23.join(folder, "config.yml"), template("config.example.yml"));
+  dir(path23.join(folder, "projects"));
+  dir(path23.join(folder, "tasks"));
+  file(path23.join(folder, "RULES.md"), template("templates/RULES.md"));
+  file(path23.join(folder, ".factory-version"), () => `${FORMAT_VERSION}
 `);
-  dir(path21.join(workspace, ".repos"));
+  dir(path23.join(workspace, ".repos"));
   for (const url of repos) {
     const r = cloneRepo(url, workspace);
     if (r.cloned) done.push(`cloned ${url} into ${rel(r.path)}`);
   }
-  const gi = path21.join(workspace, ".gitignore");
-  const have = fs31.existsSync(gi) ? fs31.readFileSync(gi, "utf8") : "";
+  const gi = path23.join(workspace, ".gitignore");
+  const have = fs33.existsSync(gi) ? fs33.readFileSync(gi, "utf8") : "";
   const present = new Set(have.split(/\r?\n/).map((l) => l.trim().replace(/^\//, "")));
   const missing = GITIGNORE_LINES.filter((l) => !present.has(l) && !present.has(l.replace(/\/$/, "")));
   if (missing.length) {
     const sep = have && !have.endsWith("\n") ? "\n" : "";
-    fs31.writeFileSync(gi, `${have}${sep}${missing.join("\n")}
+    fs33.writeFileSync(gi, `${have}${sep}${missing.join("\n")}
 `);
     done.push(`${have ? "updated" : "created"} ${rel(gi)} (${missing.join(", ")})`);
   }
@@ -5458,8 +5851,8 @@ function initFactory(folder, pluginRoot, env = process.env, repos = []) {
 }
 
 // packages/sf/src/doctor.ts
-import fs32 from "node:fs";
-import path22 from "node:path";
+import fs34 from "node:fs";
+import path24 from "node:path";
 import { spawnSync as spawnSync2 } from "node:child_process";
 function sh(cmd, args, cwd) {
   const r = spawnSync2(cmd, args, { cwd, encoding: "utf8", timeout: 2e4 });
@@ -5472,11 +5865,11 @@ ${r.stderr ?? ""}`.trim(),
   };
 }
 function onPath(cmd) {
-  const dirs = cmd.includes("/") ? [""] : (process.env.PATH ?? "").split(path22.delimiter);
+  const dirs = cmd.includes("/") ? [""] : (process.env.PATH ?? "").split(path24.delimiter);
   return dirs.some((d) => {
     try {
-      const f = d ? path22.join(d, cmd) : cmd;
-      return fs32.statSync(f).isFile() && (fs32.accessSync(f, fs32.constants.X_OK), true);
+      const f = d ? path24.join(d, cmd) : cmd;
+      return fs34.statSync(f).isFile() && (fs34.accessSync(f, fs34.constants.X_OK), true);
     } catch {
       return false;
     }
@@ -5579,15 +5972,15 @@ function doctor(i) {
   if (d.restartFailure) add("dispatcher restart", "fail", d.restartFailure[0] ?? "self-update restart failed");
   else if (d.restartFile)
     add("dispatcher restart", "warn", "a restart marker is present (restart in progress or unconfirmed)");
-  const reposDir = path22.join(i.workspace, ".repos");
+  const reposDir = path24.join(i.workspace, ".repos");
   let repos = [];
   try {
-    repos = fs32.readdirSync(reposDir).sort();
+    repos = fs34.readdirSync(reposDir).sort();
   } catch {
   }
   for (const r of repos) {
-    const dir = path22.join(reposDir, r);
-    if (!fs32.existsSync(path22.join(dir, ".githooks"))) continue;
+    const dir = path24.join(reposDir, r);
+    if (!fs34.existsSync(path24.join(dir, ".githooks"))) continue;
     const hp = sh("git", ["-C", dir, "config", "--get", "core.hooksPath"]);
     const val = hp.status === 0 ? hp.out.trim() : "";
     if (val === ".githooks") add(`repo ${r}`, "ok", "core.hooksPath is .githooks");
@@ -5606,15 +5999,15 @@ function formatChecks(checks) {
 var exitCode = (checks) => checks.some((c) => c.level === "fail") ? 1 : 0;
 function engineRange(pluginRoot) {
   try {
-    return JSON.parse(fs32.readFileSync(path22.join(pluginRoot, "package.json"), "utf8")).engines?.node ?? null;
+    return JSON.parse(fs34.readFileSync(path24.join(pluginRoot, "package.json"), "utf8")).engines?.node ?? null;
   } catch {
     return null;
   }
 }
 
 // packages/sf/src/selfupdate.ts
-import fs33 from "node:fs";
-import path23 from "node:path";
+import fs35 from "node:fs";
+import path25 from "node:path";
 import crypto from "node:crypto";
 import { execFileSync as execFileSync3, spawn as spawn2 } from "node:child_process";
 function createUpdater(deps) {
@@ -5685,47 +6078,47 @@ function createUpdater(deps) {
     }
   };
 }
-var walk = (dir, ext) => fs33.existsSync(dir) ? fs33.readdirSync(dir, { withFileTypes: true }).flatMap(
-  (d) => d.isDirectory() ? walk(path23.join(dir, d.name), ext) : d.name.endsWith(ext) ? [path23.join(dir, d.name)] : []
+var walk = (dir, ext) => fs35.existsSync(dir) ? fs35.readdirSync(dir, { withFileTypes: true }).flatMap(
+  (d) => d.isDirectory() ? walk(path25.join(dir, d.name), ext) : d.name.endsWith(ext) ? [path25.join(dir, d.name)] : []
 ) : [];
 function readSnapshot(pluginRoot) {
-  const meta = JSON.parse(fs33.readFileSync(path23.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"));
+  const meta = JSON.parse(fs35.readFileSync(path25.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"));
   const h = crypto.createHash("sha1");
-  for (const f of walk(path23.join(pluginRoot, "dist"), ".mjs").sort()) {
-    h.update(path23.basename(f));
-    h.update(fs33.readFileSync(f));
+  for (const f of walk(path25.join(pluginRoot, "dist"), ".mjs").sort()) {
+    h.update(path25.basename(f));
+    h.update(fs35.readFileSync(f));
   }
   return { version: String(meta.version ?? ""), hash: h.digest("hex") };
 }
-var newest = (files) => files.reduce((m, f) => Math.max(m, fs33.statSync(f).mtimeMs), 0);
-var srcFiles = (pluginRoot) => walk(path23.join(pluginRoot, "src"), ".ts").filter((f) => !f.endsWith(".test.ts"));
+var newest = (files) => files.reduce((m, f) => Math.max(m, fs35.statSync(f).mtimeMs), 0);
+var srcFiles = (pluginRoot) => walk(path25.join(pluginRoot, "src"), ".ts").filter((f) => !f.endsWith(".test.ts"));
 var sourcesStamp = (pluginRoot) => newest(srcFiles(pluginRoot));
 function sourcesNewer(pluginRoot) {
   const src = srcFiles(pluginRoot);
-  const dist = walk(path23.join(pluginRoot, "dist"), ".mjs");
+  const dist = walk(path25.join(pluginRoot, "dist"), ".mjs");
   if (!src.length || !dist.length) return false;
   return newest(src) > newest(dist);
 }
 var RESTART_STALE_MS = 2 * 6e4;
 function writeRestartMark(file, info, now = /* @__PURE__ */ new Date()) {
-  fs33.mkdirSync(path23.dirname(file), { recursive: true });
+  fs35.mkdirSync(path25.dirname(file), { recursive: true });
   const mark = { ...info, at: now.toISOString() };
   const tmp = `${file}.${process.pid}.tmp`;
-  fs33.writeFileSync(tmp, JSON.stringify(mark));
-  fs33.renameSync(tmp, file);
+  fs35.writeFileSync(tmp, JSON.stringify(mark));
+  fs35.renameSync(tmp, file);
 }
 function readRestartMark(file) {
   try {
-    const m = JSON.parse(fs33.readFileSync(file, "utf8"));
+    const m = JSON.parse(fs35.readFileSync(file, "utf8"));
     return m && typeof m.at === "string" ? m : null;
   } catch {
-    return fs33.existsSync(file) ? { from: { version: "?", hash: "" }, to: { version: "?", hash: "" }, at: "" } : null;
+    return fs35.existsSync(file) ? { from: { version: "?", hash: "" }, to: { version: "?", hash: "" }, at: "" } : null;
   }
 }
-var confirmRestart = (file) => fs33.rmSync(file, { force: true });
+var confirmRestart = (file) => fs35.rmSync(file, { force: true });
 function logTail(logFile, n = 5) {
   try {
-    return fs33.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
+    return fs35.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
   } catch {
     return [];
   }
@@ -5743,23 +6136,23 @@ function restartFailure(file, logFile, live4, now = Date.now()) {
     ...tail2
   ];
 }
-function realDeps(opts2) {
-  const repoRoot = path23.resolve(opts2.pluginRoot, "..", "..");
+function realDeps2(opts2) {
+  const repoRoot = path25.resolve(opts2.pluginRoot, "..", "..");
   return {
     read: () => readSnapshot(opts2.pluginRoot),
     srcNewer: () => sourcesNewer(opts2.pluginRoot),
     srcStamp: () => sourcesStamp(opts2.pluginRoot),
-    canBuild: () => fs33.existsSync(path23.join(opts2.pluginRoot, "build.mjs")) && fs33.existsSync(path23.join(repoRoot, "node_modules", ".bin", "esbuild")),
+    canBuild: () => fs35.existsSync(path25.join(opts2.pluginRoot, "build.mjs")) && fs35.existsSync(path25.join(repoRoot, "node_modules", ".bin", "esbuild")),
     build: () => {
       execFileSync3("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });
     },
     liveAgents: opts2.liveAgents,
     log: opts2.log,
-    restartPending: () => fs33.existsSync(opts2.restartFile),
+    restartPending: () => fs35.existsSync(opts2.restartFile),
     markRestart: (info) => writeRestartMark(opts2.restartFile, info),
     restart: () => {
       opts2.releaseLock();
-      const out = fs33.openSync(opts2.logFile, "a");
+      const out = fs35.openSync(opts2.logFile, "a");
       const child = spawn2(process.execPath, [process.argv[1], "run"], {
         detached: true,
         stdio: ["ignore", out, out],
@@ -5776,32 +6169,32 @@ function realDeps(opts2) {
 var exitWhenIdle = (cfg, open) => cfg.dispatcher.exit_when_idle === true && !open();
 
 // packages/sf/src/dispatch.ts
-var STOP = path24.join(STATE, "stop");
+var STOP = path26.join(STATE, "stop");
 var BEAT_FRESH_S = 90;
-var RESTART_FILE = path24.join(STATE, "restart.json");
+var RESTART_FILE = path26.join(STATE, "restart.json");
 var errCode = (e) => e?.code;
 var errMessage6 = (e) => e instanceof Error ? e.message : String(e);
 function lockHolder() {
   let l;
   try {
-    l = JSON.parse(fs34.readFileSync(LOCK, "utf8"));
+    l = JSON.parse(fs36.readFileSync(LOCK, "utf8"));
   } catch {
     return null;
   }
   if (l.host === os2.hostname()) return isAlive(l.pid) ? l : null;
   let hb = NaN;
   try {
-    hb = Number(fs34.readFileSync(BEAT, "utf8"));
+    hb = Number(fs36.readFileSync(BEAT, "utf8"));
   } catch {
   }
   return !Number.isNaN(hb) && Date.now() / 1e3 - hb < BEAT_FRESH_S ? l : null;
 }
 function acquireLock() {
-  fs34.mkdirSync(STATE, { recursive: true });
+  fs36.mkdirSync(STATE, { recursive: true });
   const mine = JSON.stringify({ pid: process.pid, started: Date.now(), host: os2.hostname() });
   for (let tries = 0; ; tries++) {
     try {
-      fs34.writeFileSync(LOCK, mine, { flag: "wx" });
+      fs36.writeFileSync(LOCK, mine, { flag: "wx" });
       break;
     } catch (e) {
       if (errCode(e) !== "EEXIST" || tries > 2) throw e;
@@ -5810,17 +6203,17 @@ function acquireLock() {
         console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`);
         process.exit(1);
       }
-      fs34.rmSync(LOCK, { force: true });
+      fs36.rmSync(LOCK, { force: true });
     }
   }
-  fs34.rmSync(STOP, { force: true });
+  fs36.rmSync(STOP, { force: true });
   beat();
   const release = () => {
     try {
-      const l = JSON.parse(fs34.readFileSync(LOCK, "utf8"));
+      const l = JSON.parse(fs36.readFileSync(LOCK, "utf8"));
       if (l.pid === process.pid) {
-        fs34.unlinkSync(LOCK);
-        fs34.rmSync(BEAT, { force: true });
+        fs36.unlinkSync(LOCK);
+        fs36.rmSync(BEAT, { force: true });
       }
     } catch {
     }
@@ -5830,14 +6223,14 @@ function acquireLock() {
 }
 var beat = () => {
   try {
-    fs34.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
+    fs36.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
   } catch {
   }
 };
 var log = (s) => console.log(`[${ts()}] ${s}`);
 var cfgStamp = () => {
   try {
-    return fs34.statSync(CONFIG_FILE).mtimeMs;
+    return fs36.statSync(CONFIG_FILE).mtimeMs;
   } catch {
     return 0;
   }
@@ -5851,7 +6244,7 @@ async function main() {
     const cfg = loadConfig2();
     const pe = readPassError();
     if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
-    const rf = restartFailure(RESTART_FILE, path24.join(STATE, "dispatcher.log"), h !== null);
+    const rf = restartFailure(RESTART_FILE, path26.join(STATE, "dispatcher.log"), h !== null);
     if (rf) console.log(`ERROR: ${rf.join("\n  ")}`);
     const all = listTasks2();
     const prStates = readPrStates();
@@ -5934,13 +6327,13 @@ async function main() {
       dispatcher: {
         running: h !== null,
         pid: h?.pid,
-        lockFile: fs34.existsSync(LOCK),
+        lockFile: fs36.existsSync(LOCK),
         passError: (() => {
           const pe = readPassError();
           return pe ? passErrorLine(pe) : null;
         })(),
-        restartFailure: restartFailure(RESTART_FILE, path24.join(STATE, "dispatcher.log"), h !== null),
-        restartFile: fs34.existsSync(RESTART_FILE)
+        restartFailure: restartFailure(RESTART_FILE, path26.join(STATE, "dispatcher.log"), h !== null),
+        restartFile: fs36.existsSync(RESTART_FILE)
       }
     });
     console.log(
@@ -5958,6 +6351,28 @@ async function main() {
     const ok = !hasErrors(findings);
     console.log(args.includes("--json") ? JSON.stringify({ ok, findings }, null, 2) : formatFindings(findings));
     process.exit(ok ? 0 : 1);
+  }
+  if (cmd === "graph") {
+    const args = process.argv.slice(3);
+    if (args.length > 1 || args.some((a) => a !== "--json" && a !== "--dot")) {
+      console.error("usage: dispatch.mjs graph [--json | --dot]");
+      process.exit(2);
+    }
+    const cfg = loadConfig2();
+    if (args[0] === "--dot") process.stdout.write(graphDot(cfg));
+    else if (args[0] === "--json") console.log(JSON.stringify(currentGraph(cfg), null, 2));
+    else console.log(graphSummary(currentGraph(cfg)));
+    return;
+  }
+  if (cmd === "prune") {
+    const args = process.argv.slice(3);
+    if (args.some((a) => a !== "--dry-run")) {
+      console.error("usage: dispatch.mjs prune [--dry-run]");
+      process.exit(2);
+    }
+    const out = prune(loadConfig2(), { dryRun: args.includes("--dry-run") });
+    console.log(out.length ? out.join("\n") : "nothing to prune");
+    return;
   }
   if (cmd === "repo") {
     try {
@@ -6014,6 +6429,20 @@ async function main() {
     }
     return;
   }
+  if (cmd === "trace") {
+    try {
+      const args = process.argv.slice(3);
+      const json = args.includes("--json");
+      const rest = args.filter((a) => a !== "--json");
+      if (rest.length !== 1) throw new Error("usage: dispatch.mjs trace <task> [--json]");
+      const tr = traceOf(rest[0]);
+      console.log(json ? JSON.stringify(tr, null, 2) : formatTrace(tr));
+    } catch (e) {
+      console.error(errMessage6(e));
+      process.exit(2);
+    }
+    return;
+  }
   if (cmd === "resolve") {
     try {
       console.log(resolveNow(process.argv[3], loadConfig2()));
@@ -6029,8 +6458,8 @@ async function main() {
       console.log("dispatcher not running");
       return;
     }
-    fs34.mkdirSync(STATE, { recursive: true });
-    fs34.writeFileSync(STOP, String(Date.now()));
+    fs36.mkdirSync(STATE, { recursive: true });
+    fs36.writeFileSync(STOP, String(Date.now()));
     if (h.host === os2.hostname()) process.kill(h.pid, "SIGTERM");
     console.log(
       `stop requested for the dispatcher (pid ${h.pid}${h.host === os2.hostname() ? "" : `, in container ${h.host}`}); running agents keep going unless their container exits`
@@ -6049,7 +6478,7 @@ async function main() {
   }
   if (cmd !== "run" && cmd !== "once") {
     console.error(
-      "usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|repo|cancel|task|history|project]"
+      "usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|graph|repo|prune|cancel|task|history|trace|project]"
     );
     process.exit(2);
   }
@@ -6060,11 +6489,11 @@ async function main() {
   if (cmd === "run") {
     try {
       updater = createUpdater(
-        realDeps({
+        realDeps2({
           pluginRoot: ROOT,
           liveAgents,
-          releaseLock: () => fs34.rmSync(LOCK, { force: true }),
-          logFile: path24.join(STATE, "dispatcher.log"),
+          releaseLock: () => fs36.rmSync(LOCK, { force: true }),
+          logFile: path26.join(STATE, "dispatcher.log"),
           restartFile: RESTART_FILE,
           log
         })
@@ -6082,10 +6511,15 @@ async function main() {
     failures = o.failures;
     if (o.failures === 0) confirmRestart(RESTART_FILE);
     for (const l of o.lines) log(l);
+    try {
+      for (const l of pruneIfDue(cfg)) log(l);
+    } catch (e) {
+      log(`prune failed: ${errMessage6(e)}`);
+    }
     if (o.stop) process.exit(1);
     if (cmd === "once") break;
-    if (fs34.existsSync(STOP)) {
-      fs34.rmSync(STOP, { force: true });
+    if (fs36.existsSync(STOP)) {
+      fs36.rmSync(STOP, { force: true });
       log("stop requested; exiting");
       break;
     }
@@ -6095,12 +6529,12 @@ async function main() {
     }
     const stamp = cfgStamp();
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 6e4;
-    fs34.mkdirSync(STATE, { recursive: true });
-    for (const k2 of AGENT_KINDS) fs34.mkdirSync(path24.join(STATE, k2), { recursive: true });
+    fs36.mkdirSync(STATE, { recursive: true });
+    for (const k3 of AGENT_KINDS) fs36.mkdirSync(path26.join(STATE, k3), { recursive: true });
     await sleepUntil(end, {
       beat,
-      shouldWake: () => agentsReady() || fs34.existsSync(STOP) || cfgStamp() !== stamp,
-      watch: [STATE, path24.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k2) => path24.join(STATE, k2))]
+      shouldWake: () => agentsReady() || fs36.existsSync(STOP) || cfgStamp() !== stamp,
+      watch: [STATE, path26.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k3) => path26.join(STATE, k3))]
     });
   }
 }

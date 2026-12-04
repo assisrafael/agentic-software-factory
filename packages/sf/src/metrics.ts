@@ -10,8 +10,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EVENTS, METRICS_MD, STATE, listProjects, listTasks, loadConfig } from './lib.ts';
+import { METRICS_MD, STATE, listProjects, listTasks, loadConfig } from './lib.ts';
 import { logRecords, parseReview, recordCounts, reviewCounts } from '@software-factory/core';
+import { readEventLines } from './prune.ts';
 import { isHuman } from './human.ts';
 import { projectTokens, projectLimit } from './budget.ts';
 
@@ -122,15 +123,9 @@ const reviewOf = (file: string | undefined) => {
 };
 
 const readEvents = (): FactoryEvent[] => {
-  try {
-    return fs
-      .readFileSync(EVENTS, 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((l) => JSON.parse(l));
-  } catch {
-    return [];
-  }
+  const { lines, skipped } = readEventLines();
+  if (skipped.length) console.error(`metrics: skipped unreadable event archives: ${skipped.join(', ')}`);
+  return lines.map((l) => JSON.parse(l));
 };
 
 const dur = (ms: number | null | undefined): string => {

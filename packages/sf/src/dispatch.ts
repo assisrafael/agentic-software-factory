@@ -8,9 +8,12 @@
 //        node src/dispatch.ts migrate [--dry-run]  upgrade the factory folder to the current format
 //        node src/dispatch.ts doctor [--json]    check tools, credentials, config and dispatcher state; exit 1 on a fail
 //        node src/dispatch.ts lint [--json]      check projects and tasks against the field registry; exit 1 on an error
+//        node src/dispatch.ts graph [--json|--dot]  the projects/tasks/repos/PRs/files graph (read-only projection)
+//        node src/dispatch.ts prune [--dry-run]  remove old logs of finished tasks, archive a big events.jsonl
 //        node src/dispatch.ts cancel <task>
 //        node src/dispatch.ts task done <task>   close a human task (assignee: human)
 //        node src/dispatch.ts history <task>     timeline of a task: events and Log lines, oldest first
+//        node src/dispatch.ts trace <task> [--json]  the chain from requirement to merge: goal, criteria, PR, CI, reviews, commits, merge, runs, people
 //        node src/dispatch.ts resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
 //        node src/dispatch.ts project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
 
@@ -46,10 +49,13 @@ import * as proj from './projects.ts';
 import { resolveNow } from './merge.ts';
 import { doneHumanTask } from './human.ts';
 import { history } from './history.ts';
+import { traceOf, formatTrace } from './trace.ts';
 import { overlapMode, inflightFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { lint, hasErrors, formatFindings } from './lint.ts';
+import { prune, pruneIfDue } from './prune.ts';
 import { initFactory } from './init.ts';
+import { currentGraph, graphDot, graphSummary } from './graph.ts';
 import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
 import { cloneRepo } from '@software-factory/core';
 import { createUpdater, realDeps, confirmRestart, restartFailure } from './selfupdate.ts';
@@ -259,6 +265,28 @@ async function main(): Promise<void> {
     console.log(args.includes('--json') ? JSON.stringify({ ok, findings }, null, 2) : formatFindings(findings));
     process.exit(ok ? 0 : 1);
   }
+  if (cmd === 'graph') {
+    const args = process.argv.slice(3);
+    if (args.length > 1 || args.some((a) => a !== '--json' && a !== '--dot')) {
+      console.error('usage: dispatch.mjs graph [--json | --dot]');
+      process.exit(2);
+    }
+    const cfg = loadConfig();
+    if (args[0] === '--dot') process.stdout.write(graphDot(cfg));
+    else if (args[0] === '--json') console.log(JSON.stringify(currentGraph(cfg), null, 2));
+    else console.log(graphSummary(currentGraph(cfg)));
+    return;
+  }
+  if (cmd === 'prune') {
+    const args = process.argv.slice(3);
+    if (args.some((a) => a !== '--dry-run')) {
+      console.error('usage: dispatch.mjs prune [--dry-run]');
+      process.exit(2);
+    }
+    const out = prune(loadConfig(), { dryRun: args.includes('--dry-run') });
+    console.log(out.length ? out.join('\n') : 'nothing to prune');
+    return;
+  }
   if (cmd === 'repo') {
     try {
       if (process.argv[3] !== 'clone' || !process.argv[4])
@@ -314,6 +342,20 @@ async function main(): Promise<void> {
     }
     return;
   }
+  if (cmd === 'trace') {
+    try {
+      const args = process.argv.slice(3);
+      const json = args.includes('--json');
+      const rest = args.filter((a) => a !== '--json');
+      if (rest.length !== 1) throw new Error('usage: dispatch.mjs trace <task> [--json]');
+      const tr = traceOf(rest[0]);
+      console.log(json ? JSON.stringify(tr, null, 2) : formatTrace(tr));
+    } catch (e) {
+      console.error(errMessage(e));
+      process.exit(2);
+    }
+    return;
+  }
   if (cmd === 'resolve') {
     try {
       console.log(resolveNow(process.argv[3], loadConfig()));
@@ -349,7 +391,7 @@ async function main(): Promise<void> {
   }
   if (cmd !== 'run' && cmd !== 'once') {
     console.error(
-      'usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|repo|cancel|task|history|project]',
+      'usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|graph|repo|prune|cancel|task|history|trace|project]',
     );
     process.exit(2);
   }
@@ -384,6 +426,11 @@ async function main(): Promise<void> {
     // also runs for `once` and a dispatcher that did not just restart: removing a missing marker is harmless
     if (o.failures === 0) confirmRestart(RESTART_FILE); // the new code got through a pass
     for (const l of o.lines) log(l);
+    try {
+      for (const l of pruneIfDue(cfg)) log(l);
+    } catch (e) {
+      log(`prune failed: ${errMessage(e)}`);
+    }
     if (o.stop) process.exit(1);
     if (cmd === 'once') break;
     if (fs.existsSync(STOP)) {

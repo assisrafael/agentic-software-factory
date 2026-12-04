@@ -106,6 +106,7 @@ import path2 from "node:path";
 
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
+var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
 
 // packages/core/src/tasks/files.ts
 var projectsDir = (ctx) => path2.join(ctx.control, "projects");
@@ -156,6 +157,377 @@ function listTasks(ctx) {
   for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null));
   return tasks;
 }
+
+// packages/core/src/tasks/fields.ts
+var T = ["task"];
+var P = ["project"];
+var TP = ["task", "project"];
+var TASK_STATUSES = ["todo", "doing", "review", "done", "blocked", "cancelled"];
+var REVIEW_VERDICTS = ["pending", "approved", "changes_requested", "sent_back", "failed"];
+var REWORK_REASONS = ["review", "human", "ci"];
+var MERGE_MODES = ["auto", "manual"];
+var OVERLAP_MODES = ["serialize", "off"];
+var CI_STATES = ["green", "pending", "red"];
+var FIELDS = [
+  // identity and planning (people and the planner)
+  {
+    name: "id",
+    scope: P,
+    type: "string",
+    owner: "human",
+    writtenBy: "planner, `sf-planner`",
+    description: "Project id: 2 to 6 capital letters, unique, fixed."
+  },
+  {
+    name: "status",
+    scope: TP,
+    type: "enum",
+    values: [...TASK_STATUSES, ...PROJECT_STATUSES.filter((s) => !TASK_STATUSES.includes(s))],
+    owner: "dispatcher",
+    writtenBy: "dispatcher, builder (via journal), people",
+    description: "Task: todo, doing, review, done, blocked, cancelled. Project: draft, planning, active, paused, done, cancelled."
+  },
+  {
+    name: "priority",
+    scope: P,
+    type: "enum",
+    values: PRIORITIES,
+    owner: "human",
+    writtenBy: "person or planner",
+    description: "Project priority; critical is picked first."
+  },
+  {
+    name: "repo",
+    scope: T,
+    type: "string",
+    owner: "human",
+    writtenBy: "person or planner",
+    description: "Repo the task changes: a folder under `.repos/`, a GitHub URL or `.`. Omitted for research or writing tasks."
+  },
+  {
+    name: "repos",
+    scope: P,
+    type: "list",
+    owner: "human",
+    writtenBy: "person or planner",
+    description: "Repos the project uses; missing ones are cloned when the project is approved."
+  },
+  {
+    name: "depends_on",
+    scope: T,
+    type: "list",
+    owner: "human",
+    writtenBy: "person or planner",
+    description: "Task names that must be done first."
+  },
+  {
+    name: "touches",
+    scope: T,
+    type: "list",
+    owner: "agent",
+    writtenBy: "person, planner or scout",
+    description: "Files, directories or globs the task will edit; overlapping tasks run one at a time."
+  },
+  {
+    name: "assignee",
+    scope: T,
+    type: "enum",
+    values: ["agent", "human"],
+    owner: "human",
+    writtenBy: "person or planner",
+    description: "`human` marks a step only a person can do."
+  },
+  {
+    name: "check",
+    scope: T,
+    type: "string",
+    owner: "human",
+    writtenBy: "person or planner",
+    description: "Human tasks only: a shell command whose exit 0 completes the task."
+  },
+  {
+    name: "merge",
+    scope: TP,
+    type: "enum",
+    values: MERGE_MODES,
+    owner: "human",
+    writtenBy: "person",
+    description: "Overrides `merge.mode` for the task or project."
+  },
+  {
+    name: "overlap",
+    scope: TP,
+    type: "enum",
+    values: OVERLAP_MODES,
+    owner: "human",
+    writtenBy: "person",
+    description: "Overrides `scheduler.overlap` for the task or project."
+  },
+  {
+    name: "protected_paths",
+    scope: TP,
+    type: "list",
+    owner: "human",
+    writtenBy: "person",
+    description: "Globs a PR may not change without a human merge, added to `merge.protected_paths`."
+  },
+  {
+    name: "max_tokens",
+    scope: P,
+    type: "number",
+    owner: "human",
+    writtenBy: "person",
+    description: "Token budget of the project (input plus output); overrides `budget.default_max_tokens`."
+  },
+  {
+    name: "change",
+    scope: P,
+    type: "enum",
+    values: ["draft", "planning"],
+    owner: "dispatcher",
+    writtenBy: "projects, planner",
+    description: "A requested change to an active project: `draft` while it is being written, `planning` once approved."
+  },
+  // task lifecycle (dispatcher)
+  {
+    name: "branch",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "builder start",
+    description: "The task branch."
+  },
+  {
+    name: "base_sha",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "builder start",
+    description: "The base branch commit the task branch started from."
+  },
+  {
+    name: "started",
+    scope: T,
+    type: "timestamp",
+    owner: "dispatcher",
+    writtenBy: "builder start",
+    description: "When the builder last started."
+  },
+  {
+    name: "updated",
+    scope: T,
+    type: "timestamp",
+    owner: "dispatcher",
+    writtenBy: "every writer",
+    description: "When the dispatcher last changed the task; `stale_doing_hours` counts from it."
+  },
+  {
+    name: "pr",
+    scope: T,
+    type: "string",
+    owner: "agent",
+    writtenBy: "builder (`sf-builder result --pr`)",
+    description: "URL of the pull request."
+  },
+  {
+    name: "resume",
+    scope: T,
+    type: "boolean",
+    owner: "dispatcher",
+    writtenBy: "project resume, builder start",
+    description: "The task was running when its project was paused; the builder continues instead of restarting."
+  },
+  {
+    name: "scouted",
+    scope: T,
+    type: "boolean",
+    owner: "dispatcher",
+    writtenBy: "scout",
+    description: "A scout already guessed `touches` (or failed); it is not scouted again."
+  },
+  {
+    name: "blocked_reason",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "dispatcher, journal",
+    description: "Code explaining `status: blocked` (see docs/TAXONOMY.md); cleared when the task leaves `blocked`."
+  },
+  {
+    name: "blocked_dep",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "pass",
+    description: "The cancelled dependency that blocked the task."
+  },
+  // retries (self-healing)
+  {
+    name: "retries",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "builder",
+    description: "Automatic builder retries after a transient failure; reset when the task reaches review."
+  },
+  {
+    name: "retry_after",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "builder",
+    description: "Epoch milliseconds before which a retry does not start (backoff)."
+  },
+  {
+    name: "review_retries",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "reviewer",
+    description: "Automatic re-reviews after a transient reviewer failure."
+  },
+  // review and rework
+  {
+    name: "review_verdict",
+    scope: T,
+    type: "enum",
+    values: REVIEW_VERDICTS,
+    owner: "agent",
+    writtenBy: "reviewer (journal), dispatcher",
+    description: "Outcome of the latest review."
+  },
+  {
+    name: "reviewed_sha",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "reviewer, merge",
+    description: "The branch tip that was last reviewed."
+  },
+  {
+    name: "rework_round",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "reviewer, feedback",
+    description: "Rework rounds sent back by review or human feedback."
+  },
+  {
+    name: "rework_reason",
+    scope: T,
+    type: "enum",
+    values: REWORK_REASONS,
+    owner: "dispatcher",
+    writtenBy: "reviewer, feedback, merge",
+    description: "Why the task went back to the builder."
+  },
+  {
+    name: "feedback_at",
+    scope: T,
+    type: "timestamp",
+    owner: "dispatcher",
+    writtenBy: "feedback",
+    description: "Time of the latest PR feedback already handled."
+  },
+  {
+    name: "feedback_threads",
+    scope: T,
+    type: "list",
+    owner: "dispatcher",
+    writtenBy: "feedback",
+    description: "Ids of the PR review threads already sent to the builder."
+  },
+  // merge and CI
+  {
+    name: "conflict_round",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Resolver rounds spent on merge conflicts."
+  },
+  {
+    name: "merge_attempts",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Failed merge attempts; `merge.max_attempts` blocks the task."
+  },
+  {
+    name: "human_merge",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Protected files that hold the PR for a human merge."
+  },
+  {
+    name: "ci_state",
+    scope: T,
+    type: "enum",
+    values: CI_STATES,
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "State of the PR checks at the last pass."
+  },
+  {
+    name: "ci_round",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Rework rounds caused by red CI; `ci.max_rounds` blocks the task."
+  },
+  {
+    name: "ci_rerun_sha",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "The tip whose failed CI jobs were already rerun once."
+  },
+  {
+    name: "ci_rerun_at",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Epoch milliseconds of that rerun."
+  },
+  {
+    name: "ci_seen",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: 'The tip for which "no checks configured" was already noted.'
+  }
+];
+var FIELD_NAMES = new Set(FIELDS.map((f) => f.name));
+var EVENT_SPECS = {
+  eligible: "A task became eligible to start (first time seen).",
+  status: "A task changed status (`from`, `to`).",
+  done: "A task finished (`why`, plus merge stats).",
+  sent_back: "A task went back to the builder (`reason`, `round`).",
+  builder_started: "A builder started (`round`, `reason`).",
+  scout_started: "A scout started.",
+  review_started: "A reviewer started (`round`, `sha`).",
+  resolver_started: "A conflict resolver started (`files`, `round`).",
+  planner_started: "A project planner started.",
+  conflict: "The PR conflicts with the base (`round`, `files`).",
+  synced: "The base branch was merged into the task branch.",
+  journal_applied: "Entries of an agent journal were applied (`entries`).",
+  journal_dropped: "Entries of an agent journal were dropped (`entries`, `reasons`).",
+  task_edit_reverted: "An agent edit of a task file was reverted (`fields`, `role`).",
+  builder_finished: "A builder run ended, with usage.",
+  reviewer_finished: "A reviewer run ended, with usage.",
+  scout_finished: "A scout run ended, with usage.",
+  resolver_finished: "A resolver run ended, with usage.",
+  planner_finished: "A planner run ended, with usage.",
+  worker_finished: "Legacy name of `builder_finished`; still read by metrics."
+};
+var EVENT_TYPES = Object.keys(EVENT_SPECS);
 
 // packages/core/src/locations/index.ts
 import fs3 from "node:fs";

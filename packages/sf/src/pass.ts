@@ -2,6 +2,7 @@
 // approved branches, then start reviewers, scouts and builders for what is ready.
 
 import fs from 'node:fs';
+import { logNames } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
 import type { Act, Say } from './lib.ts';
 import {
@@ -278,7 +279,7 @@ export function pass(cfg: Config, dry: boolean): string[] {
     }
     const held = blockedBy(t, inflight, cfg);
     if (held) {
-      say(`${t.name}: held, overlaps ${held.by} (${held.on})`);
+      say(`${t.name}: held, overlaps ${held.by} (${logNames([held.on])})`);
       continue;
     }
     if (budget.left <= 0) {

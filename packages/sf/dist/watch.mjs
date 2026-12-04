@@ -198,6 +198,36 @@ var init_config = __esm({
   }
 });
 
+// packages/core/src/redact.ts
+function redact(text, env = process.env) {
+  let out = text;
+  for (const [name, value] of Object.entries(env)) {
+    if (value && value.length >= 8 && /(?:_TOKEN|_SECRET|_KEY)$/.test(name)) out = out.split(value).join(R);
+  }
+  for (const re of PATTERNS) out = out.replace(re, R);
+  out = out.replace(
+    /\b(Authorization:?\s*)?\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi,
+    (m, a, s) => a || /^Bearer$/i.test(s) ? `${a ?? ""}${s} ${R}` : m
+  );
+  out = out.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, `$1${R}@`);
+  out = out.replace(/([?&;\s](?:access_token|token|auth|key|password)=)[^\s&#"'`]+/gi, `$1${R}`);
+  return out;
+}
+var R, PATTERNS;
+var init_redact = __esm({
+  "packages/core/src/redact.ts"() {
+    "use strict";
+    R = "[redacted]";
+    PATTERNS = [
+      /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+      /\bgithub_pat_[A-Za-z0-9_]{10,}/g,
+      /\bgh[pousr]_[A-Za-z0-9]{10,}/g,
+      /\bsk-ant-[A-Za-z0-9_-]{8,}/g,
+      /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g
+    ];
+  }
+});
+
 // packages/core/src/tasks/frontmatter.ts
 function parseFrontmatter(text) {
   const m = text.match(FM);
@@ -229,7 +259,7 @@ function ts(d = /* @__PURE__ */ new Date()) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 function appendLogText(text, msg2) {
-  const line2 = `- ${ts()} ${msg2}`;
+  const line2 = `- ${ts()} ${redact(msg2)}`;
   const idx = text.indexOf("\n## Log");
   if (idx === -1) return `${text.trimEnd()}
 
@@ -248,10 +278,11 @@ function appendHistoryText(text, line2) {
   let out = `${text.trimEnd()}
 `;
   if (!out.includes("\n## History")) out += "\n## History\n";
-  return `${out}- ${ts()} ${line2}
+  return `${out}- ${ts()} ${redact(line2)}
 `;
 }
-function appendReviewText(text, entry) {
+function appendReviewText(text, rawEntry) {
+  const entry = redact(rawEntry);
   const idx = text.search(/^## Review[ \t]*$/m);
   if (idx === -1) return `${text.trimEnd()}
 
@@ -272,6 +303,7 @@ var init_frontmatter = __esm({
   "packages/core/src/tasks/frontmatter.ts"() {
     "use strict";
     init_parse();
+    init_redact();
     FM = /^---\n([\s\S]*?)\n---/;
     fmtValue = (v) => Array.isArray(v) ? `[${v.join(", ")}]` : String(v);
   }
@@ -597,6 +629,7 @@ var init_src = __esm({
     init_locations();
     init_format();
     init_migrate();
+    init_redact();
   }
 });
 

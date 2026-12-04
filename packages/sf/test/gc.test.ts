@@ -16,10 +16,13 @@ sh('init', '-q', '-b', 'main');
 sh('config', 'user.email', 't@t');
 sh('config', 'user.name', 't');
 sh('commit', '-q', '--allow-empty', '-m', 'init');
-for (const b of ['task/P-0001-done', 'task/P-0002-doing', 'task/P-0003-unmerged']) sh('branch', b);
+for (const b of ['task/P-0004-squashed', 'task/P-0001-done', 'task/P-0002-doing', 'task/P-0003-unmerged']) sh('branch', b);
 sh('checkout', '-q', 'task/P-0003-unmerged');
 sh('commit', '-q', '--allow-empty', '-m', 'work');
+sh('checkout', '-q', 'task/P-0004-squashed');
+sh('commit', '-q', '--allow-empty', '-m', 'squashed work');
 sh('checkout', '-q', 'main');
+sh('commit', '-q', '--allow-empty', '-m', 'squash of P-0004');
 const wtDir = path.join(tmp, '.worktrees');
 fs.mkdirSync(wtDir);
 sh('worktree', 'add', '-q', path.join(wtDir, 'P-0001-done'), 'task/P-0001-done');
@@ -34,8 +37,9 @@ for (const [n, st] of [
   ['P-0001-done', 'done'],
   ['P-0002-doing', 'doing'],
   ['P-0003-unmerged', 'cancelled'],
+  ['P-0004-squashed', 'done'],
 ])
-  fs.writeFileSync(path.join(tdir, `${n}.md`), `---\nstatus: ${st}\nrepo: ${repo}\n---\n\n# ${n}\n`);
+  fs.writeFileSync(path.join(tdir, `${n}.md`), `---\nstatus: ${st}\n${st === 'done' ? 'done_via: merged_by_person\n' : ''}repo: ${repo}\n---\n\n# ${n}\n`);
 for (const f of [
   'journal/P-0001-done.jsonl',
   'journal/P-0001-done.offset',
@@ -80,6 +84,7 @@ test('removes finished leftovers, keeps live and unmerged', () => {
   gc(cfg());
   const branches = sh('branch', '--format=%(refname:short)').split('\n');
   assert.ok(!branches.includes('task/P-0001-done'));
+  assert.ok(!branches.includes('task/P-0004-squashed'), 'squash-merged done task branch goes');
   assert.ok(branches.includes('task/P-0003-unmerged'), 'unmerged commits stay');
   assert.ok(branches.includes('task/P-0002-doing'), 'live task stays');
   assert.ok(!fs.existsSync(path.join(wtDir, 'P-0001-done')));
@@ -95,4 +100,17 @@ test('removes finished leftovers, keeps live and unmerged', () => {
 
 test('a second run has nothing to do', () => {
   assert.deepEqual(gc(cfg()), []);
+});
+
+test('a dirty worktree of a finished task is kept, in dry-run too', () => {
+  sh('branch', 'task/P-0005-dirty');
+  const wt = path.join(wtDir, 'P-0005-dirty');
+  sh('worktree', 'add', '-q', wt, 'task/P-0005-dirty');
+  fs.writeFileSync(path.join(wt, 'x.txt'), 'x');
+  fs.writeFileSync(path.join(tdir, 'P-0005-dirty.md'), `---\nstatus: cancelled\nrepo: ${repo}\n---\n\n# d\n`);
+  for (const dry of [true, false]) {
+    const out = gc(cfg(), { dryRun: dry });
+    assert.ok(out.some((l) => l.includes('kept worktree') && l.includes('P-0005-dirty')));
+    assert.ok(fs.existsSync(wt));
+  }
 });

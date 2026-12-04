@@ -4926,6 +4926,12 @@ function pruneIfDue(cfg, now = Date.now()) {
   fs23.utimesSync(STAMP2(), new Date(now), new Date(now));
   return out.map((l) => `prune: ${l}`);
 }
+var PAST = {
+  remove: "removed",
+  delete: "deleted",
+  prune: "pruned",
+  drop: "dropped"
+};
 var rotateLog = (file, maxMb, dryRun, now, out) => {
   let size = 0;
   try {
@@ -4946,7 +4952,7 @@ var rotateLog = (file, maxMb, dryRun, now, out) => {
 };
 function gc(cfg, { dryRun = false, now = Date.now() } = {}) {
   const out = [];
-  const say = (verb, what) => out.push(`${dryRun ? `would ${verb}` : `${verb}${verb.endsWith("e") ? "d" : "ed"}`} ${what}`);
+  const say = (verb, what) => out.push(`${dryRun ? `would ${verb}` : PAST[verb] ?? verb} ${what}`);
   const tasks = listTasks2();
   const isFinished = (s) => s === "done" || s === "cancelled";
   const finished = tasks.filter((t) => isFinished(t.fm.status));
@@ -4963,18 +4969,20 @@ function gc(cfg, { dryRun = false, now = Date.now() } = {}) {
     if (repo && fs23.existsSync(repo)) repos.set(repo, [...repos.get(repo) ?? [], t.name]);
   }
   for (const [repo, names2] of repos) {
+    const removedWts = /* @__PURE__ */ new Set();
     try {
       for (const t of finished.filter((x) => names2.includes(x.name))) {
         const wt = worktreeOf(t, cfg);
         if (!fs23.existsSync(wt)) continue;
-        if (dryRun) say("remove", `worktree ${wt}`);
-        else
-          try {
-            git(repo, "worktree", "remove", wt);
-            say("remove", `worktree ${wt}`);
-          } catch {
-            out.push(`kept worktree ${wt} (not clean)`);
-          }
+        try {
+          if (dryRun) {
+            if (git(wt, "status", "--porcelain")) throw new Error("dirty");
+          } else git(repo, "worktree", "remove", wt);
+          removedWts.add(fs23.realpathSync(wt));
+          say("remove", `worktree ${wt}`);
+        } catch {
+          out.push(`kept worktree ${wt} (not clean)`);
+        }
       }
       const stale2 = git(repo, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("prunable")).length;
       if (stale2) {
@@ -4982,14 +4990,25 @@ function gc(cfg, { dryRun = false, now = Date.now() } = {}) {
         say("prune", `${stale2} stale worktree entr${stale2 === 1 ? "y" : "ies"} of ${repo}`);
       }
       const base = baseBranch(repo, cfg);
-      const merged = git(repo, "branch", "--merged", base, "--format=%(refname:short)").split("\n").filter((b) => b.startsWith(prefix) && b !== base);
-      const checkedOut = git(repo, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("branch ")).map((l) => l.slice("branch refs/heads/".length));
-      for (const b of merged) {
+      const checkedOut = [];
+      let cur = "";
+      for (const l of git(repo, "worktree", "list", "--porcelain").split("\n")) {
+        if (l.startsWith("worktree ")) cur = l.slice(9);
+        else if (l.startsWith("branch ") && !(dryRun && removedWts.has(cur))) checkedOut.push(l.slice(18));
+      }
+      const ancestors = new Set(
+        git(repo, "branch", "--merged", base, "--format=%(refname:short)").split("\n")
+      );
+      const branches = git(repo, "branch", "--list", `${prefix}*`, "--format=%(refname:short)").split("\n").filter((b) => b && b !== base);
+      for (const b of branches) {
         const name = b.slice(prefix.length);
-        if (live4.has(name) || (dryRun ? false : checkedOut.includes(b))) continue;
+        if (live4.has(name) || checkedOut.includes(b)) continue;
+        const t = finished.find((x) => x.name === name);
+        const landed = ancestors.has(b) || t?.fm.status === "done" && String(t.fm.done_via ?? "").startsWith("merged");
+        if (!landed) continue;
         if (!dryRun) {
           try {
-            git(repo, "branch", "-d", b);
+            git(repo, "branch", "-D", b);
           } catch {
             continue;
           }

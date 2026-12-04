@@ -116,6 +116,13 @@ export function pruneIfDue(cfg: Config, now = Date.now()): string[] {
   return out.map((l) => `prune: ${l}`);
 }
 
+const PAST: Record<string, string> = {
+  remove: 'removed',
+  delete: 'deleted',
+  prune: 'pruned',
+  drop: 'dropped',
+};
+
 const rotateLog = (file: string, maxMb: number, dryRun: boolean, now: number, out: string[]): void => {
   let size = 0;
   try {
@@ -145,7 +152,7 @@ const rotateLog = (file: string, maxMb: number, dryRun: boolean, now: number, ou
 export function gc(cfg: Config, { dryRun = false, now = Date.now() } = {}): string[] {
   const out: string[] = [];
   const say = (verb: string, what: string) =>
-    out.push(`${dryRun ? `would ${verb}` : `${verb}${verb.endsWith('e') ? 'd' : 'ed'}`} ${what}`);
+    out.push(`${dryRun ? `would ${verb}` : PAST[verb] ?? verb} ${what}`);
   const tasks = listTasks();
   const isFinished = (s: unknown) => s === 'done' || s === 'cancelled';
   const finished = tasks.filter((t) => isFinished(t.fm.status));
@@ -165,18 +172,20 @@ export function gc(cfg: Config, { dryRun = false, now = Date.now() } = {}): stri
     if (repo && fs.existsSync(repo)) repos.set(repo, [...(repos.get(repo) ?? []), t.name]);
   }
   for (const [repo, names] of repos) {
+    const removedWts = new Set<string>();
     try {
       for (const t of finished.filter((x) => names.includes(x.name))) {
         const wt = worktreeOf(t, cfg);
         if (!fs.existsSync(wt)) continue;
-        if (dryRun) say('remove', `worktree ${wt}`);
-        else
-          try {
-            git(repo, 'worktree', 'remove', wt); // refuses a dirty worktree
-            say('remove', `worktree ${wt}`);
-          } catch {
-            out.push(`kept worktree ${wt} (not clean)`);
-          }
+        try {
+          if (dryRun) {
+            if (git(wt, 'status', '--porcelain')) throw new Error('dirty');
+          } else git(repo, 'worktree', 'remove', wt); // refuses a dirty worktree
+          removedWts.add(fs.realpathSync(wt));
+          say('remove', `worktree ${wt}`);
+        } catch {
+          out.push(`kept worktree ${wt} (not clean)`);
+        }
       }
       const stale = git(repo, 'worktree', 'list', '--porcelain')
         .split('\n')
@@ -186,19 +195,29 @@ export function gc(cfg: Config, { dryRun = false, now = Date.now() } = {}): stri
         say('prune', `${stale} stale worktree entr${stale === 1 ? 'y' : 'ies'} of ${repo}`);
       }
       const base = baseBranch(repo, cfg);
-      const merged = git(repo, 'branch', '--merged', base, '--format=%(refname:short)')
+      // branches still checked out in a worktree that stays (a dry run has not removed the others yet)
+      const checkedOut: string[] = [];
+      let cur = '';
+      for (const l of git(repo, 'worktree', 'list', '--porcelain').split('\n')) {
+        if (l.startsWith('worktree ')) cur = l.slice(9);
+        else if (l.startsWith('branch ') && !(dryRun && removedWts.has(cur))) checkedOut.push(l.slice(18));
+      }
+      const ancestors = new Set(
+        git(repo, 'branch', '--merged', base, '--format=%(refname:short)').split('\n'),
+      );
+      const branches = git(repo, 'branch', '--list', `${prefix}*`, '--format=%(refname:short)')
         .split('\n')
-        .filter((b) => b.startsWith(prefix) && b !== base);
-      const checkedOut = git(repo, 'worktree', 'list', '--porcelain')
-        .split('\n')
-        .filter((l) => l.startsWith('branch '))
-        .map((l) => l.slice('branch refs/heads/'.length));
-      for (const b of merged) {
+        .filter((b) => b && b !== base);
+      for (const b of branches) {
         const name = b.slice(prefix.length);
-        if (live.has(name) || (dryRun ? false : checkedOut.includes(b))) continue;
+        if (live.has(name) || checkedOut.includes(b)) continue;
+        // a squash or rebase merge leaves the branch off main's ancestry: a done task merged on GitHub has landed
+        const t = finished.find((x) => x.name === name);
+        const landed = ancestors.has(b) || (t?.fm.status === 'done' && String(t.fm.done_via ?? '').startsWith('merged'));
+        if (!landed) continue;
         if (!dryRun) {
           try {
-            git(repo, 'branch', '-d', b); // -d refuses an unmerged branch
+            git(repo, 'branch', '-D', b);
           } catch {
             continue;
           }

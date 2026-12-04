@@ -36,6 +36,16 @@ The factory already is a graph; it is stored as files and strings.
 4. **Knowledge is trapped in prose.** Assumptions, review findings and decisions cannot be linked to the files or commits they concern.
 5. **Cross-repo and cross-project links** exist (`depends_on`, `repos:`) but have no overview.
 
+## Implemented: the graph projection
+
+Gaps 1 to 3 and 5 are covered by a generated, read-only projection (`buildGraph` in `packages/core/src/graph/`):
+
+- `dispatch graph` prints a summary; `--json` the full graph (`{ nodes, edges, computedAt }`); `--dot` Graphviz DOT (`dispatch graph --dot | dot -Tsvg`).
+- The pass writes `.dispatcher/graph.json` atomically; `view graph` serves it to the sidebar (or builds it when no pass has run yet).
+- Nodes: `project`, `task`, `repo`, `branch`, `worktree`, `pr`, `commit`, `file`. Edges: `member_of`, `depends_on`, `blocked_by`, `in_repo`, `on_branch`, `in_worktree`, `has_pr`, `based_on`, `reviewed_at`, `touches`, and the computed `held_by` and `waiting_on` (from `taskPhase`, marked `computed`).
+- An edge whose target does not exist (a renamed or missing task) carries `dangling: true`.
+- Nothing reads the graph to decide anything; markdown, git and GitHub stay the sources of truth. Agent runs, checks and typed findings (gap 4) are not in it yet.
+
 ## Direction (proposal, not decided)
 
 - Keep markdown, git and GitHub as the sources of truth. Do not add a database.

@@ -2,6 +2,7 @@
 // Claude Code mod (mods/dispatcher-status), so both show the same thing.
 //
 //   node src/view.ts json     the view as JSON
+//   node src/view.ts graph    the graph projection (.dispatcher/graph.json) as JSON
 //   node src/view.ts pause | resume | start | stop      -> { "message": "..." }
 //   node src/view.ts task <name | id prefix>             one task file, read-only -> DetailView or { "error" }
 //   node src/view.ts done <task>                        close a human task (the sidebar's DONE button) -> { "message" }
@@ -42,6 +43,7 @@ import { projectTokens, projectLimit } from './budget.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
 import { restartFailure } from './selfupdate.ts';
+import { currentGraph, readGraphFile } from './graph.ts';
 import { isHuman, CHECK_RESULTS, doneHumanTask } from './human.ts';
 
 const STOP = path.join(STATE, 'stop');
@@ -592,12 +594,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     start: startDispatcher,
   };
   if (cmd === 'json') console.log(JSON.stringify(buildView()));
+  else if (cmd === 'graph') console.log(readGraphFile()?.trim() ?? JSON.stringify(currentGraph(loadConfig())));
   else if (cmd === 'task') console.log(JSON.stringify(taskDetail(process.argv[3])));
   else if (cmd === 'project') console.log(JSON.stringify(projectDetail(process.argv[3])));
   else if (cmd === 'done') console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
-    console.error('usage: view [json|pause|resume|start|stop|task <name>|done <task>|project <id or name>]');
+    console.error('usage: view [json|graph|pause|resume|start|stop|task <name>|done <task>|project <id or name>]');
     process.exit(2);
   }
 }

@@ -40,6 +40,7 @@ import { isHuman, collectHumanChecks } from './human.ts';
 import { mergeApproved } from './merge.ts';
 import { inflightFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
+import { writeGraphFile } from './graph.ts';
 import { enforceTokenBudgets } from './projects.ts';
 import { activeHold, breakerFailure, hhmm } from './agents/run.ts';
 
@@ -312,5 +313,6 @@ export function pass(cfg: Config, dry: boolean): string[] {
   if (waiting.length) say(`${waiting.length} task(s) waiting on dependencies (see status)`);
 
   act(() => writeMetricsFile(cfg.budget.default_max_tokens));
+  act(() => writeGraphFile(cfg));
   return report;
 }

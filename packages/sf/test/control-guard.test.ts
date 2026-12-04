@@ -245,6 +245,35 @@ test('a 444 snapshot can be refreshed and is not stale', () => {
   lib.restoreAgentEdits((l) => lines.push(l));
   assert.deepEqual(lines, []);
   assert.match(fs.readFileSync(file, 'utf8'), /updated: z/);
+  // independent of the uid (root ignores mode bits): the refreshed snapshot is a fresh 644 file
+  assert.equal(fs.statSync(path.join(lib.SNAPSHOTS, `${name}.md`)).mode & 0o777, 0o644);
+});
+
+test('a failed snapshot refresh does not make restoreAgentEdits revert the factory write', (t) => {
+  const { name, file } = mkTask();
+  const hash = lib.snapshotTask(name);
+  record('builders', name, { pid: process.pid, started: Date.now(), run: 'r1', snapHash: hash });
+  const snap = path.join(lib.SNAPSHOTS, `${name}.md`);
+  lib.setSnapshotSay(() => {});
+  const real = fs.writeFileSync;
+  const realRm = fs.rmSync;
+  // the snapshot write fails whatever the uid (root ignores mode bits)
+  const stub = t.mock.method(fs, 'writeFileSync', ((f: any, ...a: any[]) => {
+    if (f === snap) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return (real as any)(f, ...a);
+  }) as any);
+  // the old snapshot stays in place (the removal fails too), as on a mount that denies the write
+  const rm = t.mock.method(fs, 'rmSync', ((f: any, ...a: any[]) => {
+    if (f === snap) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return (realRm as any)(f, ...a);
+  }) as any);
+  lib.setFields(file, { updated: 'FACTORY-WRITE' });
+  rm.mock.restore();
+  stub.mock.restore();
+  const lines: string[] = [];
+  lib.restoreAgentEdits((l) => lines.push(l));
+  assert.deepEqual(lines, []);
+  assert.match(fs.readFileSync(file, 'utf8'), /updated: FACTORY-WRITE/);
 });
 
 test('a snapshot failure inside spawnClaude leaves no child and no record', () => {

@@ -181,12 +181,14 @@ const refreshSnapshot = (file: string): void => {
     return; /* the task file is gone */
   }
   try {
-    const h = writeSnapshot(file, text);
-    // the last factory write, kept in the agent records: the backstop compares against it, not a copy that can go stale
+    // the last factory write, kept in the agent records first (independent of the snapshot write): the backstop
+    // compares against it, so a snapshot that fails to refresh is seen as stale instead of reverting the write
+    const h = hashOf(text);
     for (const kind of Object.keys(AGENT_ROLES)) {
       const r = readRecord(kind, name);
       if (r) fs.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
     }
+    writeSnapshot(file, text);
   } catch (e) {
     event('task_edit_reverted', name, { fields: [], role: null, error: `snapshot refresh failed: ${errMessage(e)}` });
     snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);

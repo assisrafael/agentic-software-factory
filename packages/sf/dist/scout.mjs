@@ -1045,11 +1045,12 @@ var refreshSnapshot = (file) => {
     return;
   }
   try {
-    const h = writeSnapshot(file, text);
+    const h = hashOf(text);
     for (const kind of Object.keys(AGENT_ROLES)) {
       const r = readRecord(kind, name);
       if (r) fs6.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
     }
+    writeSnapshot(file, text);
   } catch (e) {
     event("task_edit_reverted", name, { fields: [], role: null, error: `snapshot refresh failed: ${errMessage(e)}` });
     snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);

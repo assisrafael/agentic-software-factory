@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // packages/sf/src/dispatch.ts
-import fs35 from "node:fs";
+import fs36 from "node:fs";
 import os2 from "node:os";
 import path25 from "node:path";
 
@@ -131,7 +131,7 @@ function loadConfig(configFile) {
     return cfg;
   }
   const sections = cfg;
-  let section = null;
+  let section2 = null;
   for (const raw of text.split("\n")) {
     const line = stripComment(raw).replace(/\s+$/, "");
     if (!line.trim()) continue;
@@ -141,11 +141,11 @@ function loadConfig(configFile) {
     const key = m[2];
     const value = m[3];
     if (indent.length === 0 && value === "") {
-      section = key;
-      sections[section] ??= {};
+      section2 = key;
+      sections[section2] ??= {};
       continue;
     }
-    if (section && indent.length > 0) sections[section][key] = parseScalar(value);
+    if (section2 && indent.length > 0) sections[section2][key] = parseScalar(value);
   }
   cfg.warnings = [];
   for (const [sec, key] of [
@@ -217,11 +217,11 @@ function setFieldsText(text, fields) {
   const m = text.match(FM);
   if (!m) throw new Error("no frontmatter");
   let block = m[1];
-  for (const [k2, v] of Object.entries(fields)) {
+  for (const [k3, v] of Object.entries(fields)) {
     if (v === null || v === void 0) continue;
-    const re = new RegExp(`^${k2}:.*$`, "m");
-    block = re.test(block) ? block.replace(re, () => `${k2}: ${fmtValue(v)}`) : `${block}
-${k2}: ${fmtValue(v)}`;
+    const re = new RegExp(`^${k3}:.*$`, "m");
+    block = re.test(block) ? block.replace(re, () => `${k3}: ${fmtValue(v)}`) : `${block}
+${k3}: ${fmtValue(v)}`;
   }
   return `---
 ${block}
@@ -242,8 +242,8 @@ ${line}
 `;
   const next = text.indexOf("\n## ", idx + 1);
   const end = next === -1 ? text.length : next;
-  const section = text.slice(idx, end).trimEnd();
-  return `${text.slice(0, idx)}${section}
+  const section2 = text.slice(idx, end).trimEnd();
+  return `${text.slice(0, idx)}${section2}
 ${line}
 ${text.slice(end)}`;
 }
@@ -1195,16 +1195,16 @@ var show = (v) => typeof v === "string" ? v : JSON.stringify(v);
 function addMissingConfigKeys(text) {
   const lines = text.split("\n");
   const present = /* @__PURE__ */ new Map();
-  let section = null;
+  let section2 = null;
   lines.forEach((raw, i) => {
     const line = stripComment(raw).replace(/\s+$/, "");
     const m = line.match(/^(\s*)([A-Za-z0-9_]+):\s*(.*)$/);
     if (!m) return;
     if (m[1].length === 0 && m[3] === "") {
-      section = m[2];
-      present.set(section, present.get(section) ?? { keys: /* @__PURE__ */ new Set(), last: i });
-    } else if (section && m[1].length > 0) {
-      const s = present.get(section);
+      section2 = m[2];
+      present.set(section2, present.get(section2) ?? { keys: /* @__PURE__ */ new Set(), last: i });
+    } else if (section2 && m[1].length > 0) {
+      const s = present.get(section2);
       s.keys.add(m[2]);
       s.last = i;
     }
@@ -1214,12 +1214,12 @@ function addMissingConfigKeys(text) {
   const tail2 = [];
   for (const [sec, keys] of Object.entries(DEFAULTS)) {
     const have = present.get(sec);
-    const missing = Object.entries(keys).filter(([k2]) => !have?.keys.has(k2));
+    const missing = Object.entries(keys).filter(([k3]) => !have?.keys.has(k3));
     if (!missing.length) continue;
-    for (const [k2] of missing) added.push(`${sec}.${k2}`);
-    const rows = missing.map(([k2, v]) => `  # ${k2}: ${show(v)}`);
+    for (const [k3] of missing) added.push(`${sec}.${k3}`);
+    const rows = missing.map(([k3, v]) => `  # ${k3}: ${show(v)}`);
     if (have) inserts.set(have.last, [...inserts.get(have.last) ?? [], ...rows]);
-    else tail2.push("", `# ${sec}:`, ...missing.map(([k2, v]) => `#   ${k2}: ${show(v)}`));
+    else tail2.push("", `# ${sec}:`, ...missing.map(([k3, v]) => `#   ${k3}: ${show(v)}`));
   }
   const out = [];
   lines.forEach((l, i) => {
@@ -1463,21 +1463,21 @@ function validateEntry(e) {
   const o = e;
   const spec = typeof o.type === "string" ? ENTRY_TYPES[o.type] : void 0;
   if (!spec) return `unknown entry type ${JSON.stringify(o.type)}`;
-  for (const k2 of ["ts", "run"]) if (typeof o[k2] !== "string" || !o[k2]) return `missing ${k2}`;
+  for (const k3 of ["ts", "run"]) if (typeof o[k3] !== "string" || !o[k3]) return `missing ${k3}`;
   if (!isRole(o.role)) return "missing or unknown role";
-  for (const k2 of Object.keys(o))
-    if (!ENVELOPE.includes(k2) && !spec.required.includes(k2) && !spec.optional.includes(k2))
-      return `unknown field ${k2} for ${o.type}`;
-  for (const k2 of spec.required) if (o[k2] === void 0 || o[k2] === "") return `${o.type} needs ${k2}`;
-  for (const k2 of [...spec.required, ...spec.optional]) {
-    const v = o[k2];
+  for (const k3 of Object.keys(o))
+    if (!ENVELOPE.includes(k3) && !spec.required.includes(k3) && !spec.optional.includes(k3))
+      return `unknown field ${k3} for ${o.type}`;
+  for (const k3 of spec.required) if (o[k3] === void 0 || o[k3] === "") return `${o.type} needs ${k3}`;
+  for (const k3 of [...spec.required, ...spec.optional]) {
+    const v = o[k3];
     if (v === void 0) continue;
-    switch (FIELD_KIND[k2]) {
+    switch (FIELD_KIND[k3]) {
       case "text":
-        if (typeof v !== "string" || v.length > MAX_TEXT) return `${k2} is not text of at most ${MAX_TEXT} characters`;
+        if (typeof v !== "string" || v.length > MAX_TEXT) return `${k3} is not text of at most ${MAX_TEXT} characters`;
         break;
       case "ref":
-        if (typeof v !== "string" || v.length > MAX_REF) return `${k2} is not text of at most ${MAX_REF} characters`;
+        if (typeof v !== "string" || v.length > MAX_REF) return `${k3} is not text of at most ${MAX_REF} characters`;
         break;
       case "line":
         if (!Number.isInteger(v) || v < 1 || v > 1e7) return "line is not a positive integer";
@@ -1519,7 +1519,7 @@ function reviewOp(e, round, line) {
   };
 }
 function toOps(e, run2, hasRepo) {
-  const s = (k2) => String(e[k2]);
+  const s = (k3) => String(e[k3]);
   switch (e.type) {
     case "log":
       return [{ log: oneLine(s("text")) }];
@@ -1894,7 +1894,7 @@ var removeRecord = (kind, name) => {
   if (AGENT_ROLES[kind]) consolidateTaskJournal(name, () => {
   });
   fs10.rmSync(recordFile(kind, name), { force: true });
-  if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k2) => readRecord(k2, name))) {
+  if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k3) => readRecord(k3, name))) {
     fs10.rmSync(path9.join(SNAPSHOTS, `${name}.md`), { force: true });
     unlockTask(name);
   }
@@ -1908,10 +1908,10 @@ var listRecords = (kind) => {
 };
 var AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
 var liveAgentCounts = () => Object.fromEntries(
-  AGENT_KINDS.map((k2) => [
-    k2,
-    listRecords(k2).filter((name) => {
-      const r = readRecord(k2, name);
+  AGENT_KINDS.map((k3) => [
+    k3,
+    listRecords(k3).filter((name) => {
+      const r = readRecord(k3, name);
       return r && isAlive(r);
     }).length
   ])
@@ -1929,8 +1929,8 @@ function migrateState() {
   }
 }
 var agentsReady = () => AGENT_KINDS.some(
-  (k2) => listRecords(k2).some((n) => {
-    const r = readRecord(k2, n);
+  (k3) => listRecords(k3).some((n) => {
+    const r = readRecord(k3, n);
     return r && !isAlive(r);
   })
 );
@@ -2004,7 +2004,7 @@ function unlockIdleTasks() {
   for (const t of listTasks2()) {
     try {
       if (fs10.statSync(t.file).mode & 128) continue;
-      if (!Object.keys(AGENT_ROLES).some((k2) => readRecord(k2, t.name))) fs10.chmodSync(t.file, 420);
+      if (!Object.keys(AGENT_ROLES).some((k3) => readRecord(k3, t.name))) fs10.chmodSync(t.file, 420);
     } catch {
     }
   }
@@ -2027,8 +2027,8 @@ function restoreAgentEdits(say) {
     const snap = fs10.readFileSync(path9.join(SNAPSHOTS, f), "utf8");
     const now = fs10.readFileSync(t.file, "utf8");
     if (snap === now) continue;
-    const legacy = Object.keys(AGENT_ROLES).some((k2) => {
-      const r = readRecord(k2, name);
+    const legacy = Object.keys(AGENT_ROLES).some((k3) => {
+      const r = readRecord(k3, name);
       return r && typeof r.run !== "string";
     });
     if (legacy) {
@@ -3373,8 +3373,8 @@ var CHECK_RESULTS = path16.join(STATE, "human-check-results.json");
 var MIN_INTERVAL_MS = 6e4;
 var checkEnv = () => {
   const env = {};
-  for (const k2 of ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "USER", "TMPDIR"])
-    if (process.env[k2] != null) env[k2] = process.env[k2];
+  for (const k3 of ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "USER", "TMPDIR"])
+    if (process.env[k3] != null) env[k3] = process.env[k3];
   env.FACTORY_CONTROL = CONTROL;
   return env;
 };
@@ -3655,8 +3655,8 @@ function authorCheck(cfg, repo) {
     return ok;
   };
 }
-var live = (t) => ["builders", "reviewers", "resolvers"].some((k2) => {
-  const r = readRecord(k2, t.name);
+var live = (t) => ["builders", "reviewers", "resolvers"].some((k3) => {
+  const r = readRecord(k3, t.name);
   return !!r && isAlive(r);
 });
 var prNumber = (pr) => String(pr).replace(/^.*\//, "");
@@ -4736,7 +4736,7 @@ function writeGraphFile(cfg) {
 }
 var graphDot = (cfg) => graphToDot(currentGraph(cfg));
 function graphSummary(g) {
-  const count = (xs) => Object.entries(xs.reduce((m, x) => (m[x.type] = (m[x.type] ?? 0) + 1, m), {})).map(([k2, n]) => `${n} ${k2}`).join(", ");
+  const count = (xs) => Object.entries(xs.reduce((m, x) => (m[x.type] = (m[x.type] ?? 0) + 1, m), {})).map(([k3, n]) => `${n} ${k3}`).join(", ");
   const dangling = g.edges.filter((e) => e.dangling).map((e) => `  ${e.from} -${e.type}-> ${e.to}`);
   return [
     `nodes: ${count(g.nodes)}`,
@@ -4926,10 +4926,10 @@ function stopAgents(t, outcome) {
   }
   return stopped;
 }
-var liveAgentsOf = (t) => AGENT_KINDS.filter((k2) => {
-  const r = readRecord(k2, t.name);
+var liveAgentsOf = (t) => AGENT_KINDS.filter((k3) => {
+  const r = readRecord(k3, t.name);
   return r && isAlive(r);
-}).map((k2) => k2.replace(/s$/, ""));
+}).map((k3) => k3.replace(/s$/, ""));
 function cancelTask(ref) {
   const t = findTask2(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
@@ -5463,14 +5463,206 @@ function history2(ref) {
   ].join("\n");
 }
 
-// packages/sf/src/init.ts
+// packages/sf/src/trace.ts
 import fs32 from "node:fs";
+var section = (text, heading) => {
+  const m = new RegExp(`^## ${heading}[ \\t]*$`, "mi").exec(text);
+  if (!m) return "";
+  const rest = text.slice(m.index + m[0].length);
+  const end = rest.search(/\n## /);
+  return (end === -1 ? rest : rest.slice(0, end)).trim();
+};
+var bullets = (s) => s.split("\n").map((l) => /^\s*(?:[-*]|\d+\.)\s+(?:\[[ xX]\]\s+)?(.*\S)\s*$/.exec(l)?.[1]).filter((x) => !!x);
+function eventsOf2(name, file) {
+  let lines;
+  try {
+    lines = fs32.readFileSync(file, "utf8").split("\n").filter(Boolean);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const l of lines) {
+    try {
+      const e = JSON.parse(l);
+      if (e && e.task === name && typeof e.t === "number") out.push(e);
+    } catch {
+    }
+  }
+  return out;
+}
+var SEP = "";
+function commitsOf(deps, repo, base, branch) {
+  for (const tip of [branch, `origin/${branch}`]) {
+    try {
+      const out = deps.git(repo, [
+        "log",
+        "--reverse",
+        `--format=%H${SEP}%s${SEP}%(trailers:key=Factory-Task,valueonly,separator=%x2c)`,
+        `${base}..${tip}`
+      ]);
+      return out.split("\n").filter(Boolean).map((l) => {
+        const [sha = "", subject = "", trailer = ""] = l.split(SEP);
+        return {
+          sha,
+          subject,
+          factoryTask: trailer.split(",").map((s) => s.trim()).filter(Boolean)
+        };
+      });
+    } catch {
+    }
+  }
+  return null;
+}
+function traceTask(t, deps, repoPath = void 0) {
+  const text = fs32.readFileSync(t.file, "utf8");
+  const fm = t.fm;
+  const str2 = (k3) => fm[k3] === void 0 || fm[k3] === "" ? null : String(fm[k3]);
+  const missing = [];
+  let project = null;
+  if (t.project) {
+    const goal = section(fs32.readFileSync(t.project.file, "utf8"), "Goal");
+    project = { id: t.project.id, title: t.project.title, goal };
+    if (!goal) missing.push("project goal");
+  } else missing.push("project (ad hoc task)");
+  const acceptance = bullets(section(text, "Acceptance criteria"));
+  if (!acceptance.length) missing.push("acceptance criteria");
+  const repo = str2("repo");
+  const branch = str2("branch");
+  const baseSha = str2("base_sha");
+  if (!branch) missing.push("branch");
+  const rounds = parseReview(text);
+  const reviews = rounds.map((r) => ({
+    round: r.round,
+    date: r.date,
+    source: r.source,
+    verdict: r.verdict,
+    mustFix: r.findings.filter((f) => f.severity === "must-fix").length
+  }));
+  if (!reviews.length) missing.push("review rounds");
+  let commits = [];
+  const where = repoPath ?? repo ?? void 0;
+  if (where && branch && baseSha) {
+    const c = commitsOf(deps, where, baseSha, branch);
+    if (c) commits = c;
+    else missing.push("commits (branch not found in the repo)");
+  } else missing.push("commits (no repo, branch or base_sha)");
+  const prUrl = str2("pr");
+  let pr = null;
+  let merge = null;
+  const people = [];
+  if (!prUrl) missing.push("pull request");
+  else {
+    const info = deps.pr(prUrl, where);
+    pr = { url: prUrl, state: info?.state ?? null };
+    if (info?.mergeCommit?.oid) merge = { sha: info.mergeCommit.oid, by: info.mergedBy?.login ?? null };
+    if (!info) missing.push("pull request state (gh unavailable)");
+  }
+  if (!merge && String(fm.status) === "done" && prUrl) missing.push("merge commit");
+  if (!merge && String(fm.status) !== "done") missing.push("merge (not merged yet)");
+  const ci = { state: str2("ci_state"), rounds: Number(fm.ci_round) || 0 };
+  if (!ci.state) missing.push("CI state");
+  const runs = [];
+  const events = eventsOf2(t.name, deps.eventsFile);
+  for (const e of events) {
+    if (!e.type.endsWith("_finished")) continue;
+    const u = e.usage ?? null;
+    runs.push({
+      role: e.type.replace(/_finished$/, "").replace("worker", "builder"),
+      at: e.t,
+      seconds: typeof e.wall_ms === "number" ? Math.round(e.wall_ms / 1e3) : null,
+      models: u?.models ?? [],
+      tokensIn: u?.in ?? 0,
+      tokensOut: u?.out ?? 0
+    });
+  }
+  if (!runs.length) missing.push("agent runs (no events)");
+  const totals = runs.reduce((a, r) => ({ in: a.in + r.tokensIn, out: a.out + r.tokensOut }), { in: 0, out: 0 });
+  if (t.project) {
+    const ptext = fs32.readFileSync(t.project.file, "utf8");
+    const line = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
+    if (line) people.push(`project approved by a person (project approve): ${line.slice(2).trim()}`);
+  }
+  for (const e of events)
+    if (e.type === "done" && e.via === "done_by_hand") people.push("task closed by a person (task done)");
+  if (fm.human_merge) people.push("PR held for a human merge (protected paths)");
+  if (str2("done_via") === "merged_by_person") people.push(`PR merged by ${merge?.by ?? "a person"} on GitHub`);
+  return {
+    task: t.name,
+    title: t.title,
+    status: String(fm.status ?? ""),
+    doneVia: str2("done_via"),
+    project,
+    acceptance,
+    repo,
+    branch,
+    baseSha,
+    pr,
+    ci,
+    reviews,
+    commits,
+    merge,
+    runs,
+    totals,
+    people,
+    missing
+  };
+}
+var realDeps = () => ({
+  git: (repo, args) => run("git", ["-C", repo, ...args], { stderr: "ignore" }).trim(),
+  pr: (url, repo) => {
+    try {
+      return JSON.parse(
+        run("gh", ["pr", "view", url, "--json", "state,mergeCommit,mergedBy"], { cwd: repo, stderr: "ignore" })
+      );
+    } catch {
+      return null;
+    }
+  },
+  eventsFile: EVENTS
+});
+var k2 = (n) => n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+function formatTrace(r) {
+  const out = [`${r.task}: ${r.title}`, `status: ${r.status}${r.doneVia ? ` (done via ${r.doneVia})` : ""}`];
+  out.push("", `project: ${r.project ? `${r.project.id} ${r.project.title}` : "-"}`);
+  if (r.project?.goal) out.push(`goal: ${r.project.goal.replace(/\s+/g, " ")}`);
+  out.push("", "acceptance criteria:", ...r.acceptance.length ? r.acceptance.map((a) => `  - ${a}`) : ["  -"]);
+  out.push("", `repo: ${r.repo ?? "-"}  branch: ${r.branch ?? "-"}  base: ${r.baseSha?.slice(0, 7) ?? "-"}`);
+  out.push(`PR: ${r.pr ? `${r.pr.url}${r.pr.state ? ` (${r.pr.state})` : ""}` : "-"}`);
+  out.push(`CI: ${r.ci.state ?? "-"}, ${r.ci.rounds} failed round${r.ci.rounds === 1 ? "" : "s"}`);
+  out.push("", "reviews:");
+  if (!r.reviews.length) out.push("  -");
+  for (const v of r.reviews)
+    out.push(`  round ${v.round ?? "?"} ${v.date} ${v.source}: ${v.verdict || "no verdict"}, ${v.mustFix} must-fix`);
+  out.push("", "commits:");
+  if (!r.commits.length) out.push("  -");
+  for (const c of r.commits)
+    out.push(`  ${c.sha.slice(0, 7)} ${c.subject}  [Factory-Task: ${c.factoryTask.join(",") || "none"}]`);
+  out.push("", `merge: ${r.merge ? `${r.merge.sha.slice(0, 7)}${r.merge.by ? ` by ${r.merge.by}` : ""}` : "-"}`);
+  out.push("", "runs:");
+  if (!r.runs.length) out.push("  -");
+  for (const u of r.runs)
+    out.push(
+      `  ${u.role} ${u.seconds ?? "?"}s: ${u.models.join(",") || "unknown model"}, ${k2(u.tokensIn)} in / ${k2(u.tokensOut)} out`
+    );
+  if (r.runs.length) out.push(`  total: ${k2(r.totals.in)} in / ${k2(r.totals.out)} out`);
+  out.push("", "people:", ...r.people.length ? r.people.map((p) => `  - ${p}`) : ["  -"]);
+  if (r.missing.length) out.push("", `missing: ${r.missing.join("; ")}`);
+  return out.join("\n");
+}
+function traceOf(ref, deps = realDeps()) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  return traceTask(t, deps, repoOf(t));
+}
+
+// packages/sf/src/init.ts
+import fs33 from "node:fs";
 import path22 from "node:path";
 var GITIGNORE_LINES = [".repos/", ".worktrees/", ".dispatcher/"];
 function workspaceFor(folder, env) {
   if (env.FACTORY_WORKSPACE) return path22.resolve(env.FACTORY_WORKSPACE);
   for (let d = folder; ; d = path22.dirname(d)) {
-    if (fs32.existsSync(path22.join(d, ".repos"))) return d;
+    if (fs33.existsSync(path22.join(d, ".repos"))) return d;
     if (path22.dirname(d) === d) return folder;
   }
 }
@@ -5480,17 +5672,17 @@ function initFactory(folder, pluginRoot, env = process.env, repos = []) {
   const rel = (p) => path22.relative(process.cwd(), p) || ".";
   const done = [];
   const dir = (p) => {
-    if (fs32.existsSync(p)) return;
-    fs32.mkdirSync(p, { recursive: true });
+    if (fs33.existsSync(p)) return;
+    fs33.mkdirSync(p, { recursive: true });
     done.push(`created ${rel(p)}/`);
   };
   const file = (p, content) => {
-    if (fs32.existsSync(p)) return;
-    fs32.mkdirSync(path22.dirname(p), { recursive: true });
-    fs32.writeFileSync(p, content(), { mode: 420 });
+    if (fs33.existsSync(p)) return;
+    fs33.mkdirSync(path22.dirname(p), { recursive: true });
+    fs33.writeFileSync(p, content(), { mode: 420 });
     done.push(`created ${rel(p)}`);
   };
-  const template = (name) => () => fs32.readFileSync(path22.join(pluginRoot, name), "utf8");
+  const template = (name) => () => fs33.readFileSync(path22.join(pluginRoot, name), "utf8");
   dir(folder);
   file(path22.join(folder, "config.yml"), template("config.example.yml"));
   dir(path22.join(folder, "projects"));
@@ -5504,12 +5696,12 @@ function initFactory(folder, pluginRoot, env = process.env, repos = []) {
     if (r.cloned) done.push(`cloned ${url} into ${rel(r.path)}`);
   }
   const gi = path22.join(workspace, ".gitignore");
-  const have = fs32.existsSync(gi) ? fs32.readFileSync(gi, "utf8") : "";
+  const have = fs33.existsSync(gi) ? fs33.readFileSync(gi, "utf8") : "";
   const present = new Set(have.split(/\r?\n/).map((l) => l.trim().replace(/^\//, "")));
   const missing = GITIGNORE_LINES.filter((l) => !present.has(l) && !present.has(l.replace(/\/$/, "")));
   if (missing.length) {
     const sep = have && !have.endsWith("\n") ? "\n" : "";
-    fs32.writeFileSync(gi, `${have}${sep}${missing.join("\n")}
+    fs33.writeFileSync(gi, `${have}${sep}${missing.join("\n")}
 `);
     done.push(`${have ? "updated" : "created"} ${rel(gi)} (${missing.join(", ")})`);
   }
@@ -5517,7 +5709,7 @@ function initFactory(folder, pluginRoot, env = process.env, repos = []) {
 }
 
 // packages/sf/src/doctor.ts
-import fs33 from "node:fs";
+import fs34 from "node:fs";
 import path23 from "node:path";
 import { spawnSync as spawnSync2 } from "node:child_process";
 function sh(cmd, args, cwd) {
@@ -5535,7 +5727,7 @@ function onPath(cmd) {
   return dirs.some((d) => {
     try {
       const f = d ? path23.join(d, cmd) : cmd;
-      return fs33.statSync(f).isFile() && (fs33.accessSync(f, fs33.constants.X_OK), true);
+      return fs34.statSync(f).isFile() && (fs34.accessSync(f, fs34.constants.X_OK), true);
     } catch {
       return false;
     }
@@ -5641,12 +5833,12 @@ function doctor(i) {
   const reposDir = path23.join(i.workspace, ".repos");
   let repos = [];
   try {
-    repos = fs33.readdirSync(reposDir).sort();
+    repos = fs34.readdirSync(reposDir).sort();
   } catch {
   }
   for (const r of repos) {
     const dir = path23.join(reposDir, r);
-    if (!fs33.existsSync(path23.join(dir, ".githooks"))) continue;
+    if (!fs34.existsSync(path23.join(dir, ".githooks"))) continue;
     const hp = sh("git", ["-C", dir, "config", "--get", "core.hooksPath"]);
     const val = hp.status === 0 ? hp.out.trim() : "";
     if (val === ".githooks") add(`repo ${r}`, "ok", "core.hooksPath is .githooks");
@@ -5665,14 +5857,14 @@ function formatChecks(checks) {
 var exitCode = (checks) => checks.some((c) => c.level === "fail") ? 1 : 0;
 function engineRange(pluginRoot) {
   try {
-    return JSON.parse(fs33.readFileSync(path23.join(pluginRoot, "package.json"), "utf8")).engines?.node ?? null;
+    return JSON.parse(fs34.readFileSync(path23.join(pluginRoot, "package.json"), "utf8")).engines?.node ?? null;
   } catch {
     return null;
   }
 }
 
 // packages/sf/src/selfupdate.ts
-import fs34 from "node:fs";
+import fs35 from "node:fs";
 import path24 from "node:path";
 import crypto from "node:crypto";
 import { execFileSync as execFileSync3, spawn as spawn2 } from "node:child_process";
@@ -5744,19 +5936,19 @@ function createUpdater(deps) {
     }
   };
 }
-var walk = (dir, ext) => fs34.existsSync(dir) ? fs34.readdirSync(dir, { withFileTypes: true }).flatMap(
+var walk = (dir, ext) => fs35.existsSync(dir) ? fs35.readdirSync(dir, { withFileTypes: true }).flatMap(
   (d) => d.isDirectory() ? walk(path24.join(dir, d.name), ext) : d.name.endsWith(ext) ? [path24.join(dir, d.name)] : []
 ) : [];
 function readSnapshot(pluginRoot) {
-  const meta = JSON.parse(fs34.readFileSync(path24.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"));
+  const meta = JSON.parse(fs35.readFileSync(path24.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"));
   const h = crypto.createHash("sha1");
   for (const f of walk(path24.join(pluginRoot, "dist"), ".mjs").sort()) {
     h.update(path24.basename(f));
-    h.update(fs34.readFileSync(f));
+    h.update(fs35.readFileSync(f));
   }
   return { version: String(meta.version ?? ""), hash: h.digest("hex") };
 }
-var newest = (files) => files.reduce((m, f) => Math.max(m, fs34.statSync(f).mtimeMs), 0);
+var newest = (files) => files.reduce((m, f) => Math.max(m, fs35.statSync(f).mtimeMs), 0);
 var srcFiles = (pluginRoot) => walk(path24.join(pluginRoot, "src"), ".ts").filter((f) => !f.endsWith(".test.ts"));
 var sourcesStamp = (pluginRoot) => newest(srcFiles(pluginRoot));
 function sourcesNewer(pluginRoot) {
@@ -5767,24 +5959,24 @@ function sourcesNewer(pluginRoot) {
 }
 var RESTART_STALE_MS = 2 * 6e4;
 function writeRestartMark(file, info, now = /* @__PURE__ */ new Date()) {
-  fs34.mkdirSync(path24.dirname(file), { recursive: true });
+  fs35.mkdirSync(path24.dirname(file), { recursive: true });
   const mark = { ...info, at: now.toISOString() };
   const tmp = `${file}.${process.pid}.tmp`;
-  fs34.writeFileSync(tmp, JSON.stringify(mark));
-  fs34.renameSync(tmp, file);
+  fs35.writeFileSync(tmp, JSON.stringify(mark));
+  fs35.renameSync(tmp, file);
 }
 function readRestartMark(file) {
   try {
-    const m = JSON.parse(fs34.readFileSync(file, "utf8"));
+    const m = JSON.parse(fs35.readFileSync(file, "utf8"));
     return m && typeof m.at === "string" ? m : null;
   } catch {
-    return fs34.existsSync(file) ? { from: { version: "?", hash: "" }, to: { version: "?", hash: "" }, at: "" } : null;
+    return fs35.existsSync(file) ? { from: { version: "?", hash: "" }, to: { version: "?", hash: "" }, at: "" } : null;
   }
 }
-var confirmRestart = (file) => fs34.rmSync(file, { force: true });
+var confirmRestart = (file) => fs35.rmSync(file, { force: true });
 function logTail(logFile, n = 5) {
   try {
-    return fs34.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
+    return fs35.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
   } catch {
     return [];
   }
@@ -5802,23 +5994,23 @@ function restartFailure(file, logFile, live4, now = Date.now()) {
     ...tail2
   ];
 }
-function realDeps(opts2) {
+function realDeps2(opts2) {
   const repoRoot = path24.resolve(opts2.pluginRoot, "..", "..");
   return {
     read: () => readSnapshot(opts2.pluginRoot),
     srcNewer: () => sourcesNewer(opts2.pluginRoot),
     srcStamp: () => sourcesStamp(opts2.pluginRoot),
-    canBuild: () => fs34.existsSync(path24.join(opts2.pluginRoot, "build.mjs")) && fs34.existsSync(path24.join(repoRoot, "node_modules", ".bin", "esbuild")),
+    canBuild: () => fs35.existsSync(path24.join(opts2.pluginRoot, "build.mjs")) && fs35.existsSync(path24.join(repoRoot, "node_modules", ".bin", "esbuild")),
     build: () => {
       execFileSync3("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });
     },
     liveAgents: opts2.liveAgents,
     log: opts2.log,
-    restartPending: () => fs34.existsSync(opts2.restartFile),
+    restartPending: () => fs35.existsSync(opts2.restartFile),
     markRestart: (info) => writeRestartMark(opts2.restartFile, info),
     restart: () => {
       opts2.releaseLock();
-      const out = fs34.openSync(opts2.logFile, "a");
+      const out = fs35.openSync(opts2.logFile, "a");
       const child = spawn2(process.execPath, [process.argv[1], "run"], {
         detached: true,
         stdio: ["ignore", out, out],
@@ -5843,24 +6035,24 @@ var errMessage6 = (e) => e instanceof Error ? e.message : String(e);
 function lockHolder() {
   let l;
   try {
-    l = JSON.parse(fs35.readFileSync(LOCK, "utf8"));
+    l = JSON.parse(fs36.readFileSync(LOCK, "utf8"));
   } catch {
     return null;
   }
   if (l.host === os2.hostname()) return isAlive(l.pid) ? l : null;
   let hb = NaN;
   try {
-    hb = Number(fs35.readFileSync(BEAT, "utf8"));
+    hb = Number(fs36.readFileSync(BEAT, "utf8"));
   } catch {
   }
   return !Number.isNaN(hb) && Date.now() / 1e3 - hb < BEAT_FRESH_S ? l : null;
 }
 function acquireLock() {
-  fs35.mkdirSync(STATE, { recursive: true });
+  fs36.mkdirSync(STATE, { recursive: true });
   const mine = JSON.stringify({ pid: process.pid, started: Date.now(), host: os2.hostname() });
   for (let tries = 0; ; tries++) {
     try {
-      fs35.writeFileSync(LOCK, mine, { flag: "wx" });
+      fs36.writeFileSync(LOCK, mine, { flag: "wx" });
       break;
     } catch (e) {
       if (errCode(e) !== "EEXIST" || tries > 2) throw e;
@@ -5869,17 +6061,17 @@ function acquireLock() {
         console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`);
         process.exit(1);
       }
-      fs35.rmSync(LOCK, { force: true });
+      fs36.rmSync(LOCK, { force: true });
     }
   }
-  fs35.rmSync(STOP, { force: true });
+  fs36.rmSync(STOP, { force: true });
   beat();
   const release = () => {
     try {
-      const l = JSON.parse(fs35.readFileSync(LOCK, "utf8"));
+      const l = JSON.parse(fs36.readFileSync(LOCK, "utf8"));
       if (l.pid === process.pid) {
-        fs35.unlinkSync(LOCK);
-        fs35.rmSync(BEAT, { force: true });
+        fs36.unlinkSync(LOCK);
+        fs36.rmSync(BEAT, { force: true });
       }
     } catch {
     }
@@ -5889,14 +6081,14 @@ function acquireLock() {
 }
 var beat = () => {
   try {
-    fs35.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
+    fs36.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
   } catch {
   }
 };
 var log = (s) => console.log(`[${ts()}] ${s}`);
 var cfgStamp = () => {
   try {
-    return fs35.statSync(CONFIG_FILE).mtimeMs;
+    return fs36.statSync(CONFIG_FILE).mtimeMs;
   } catch {
     return 0;
   }
@@ -5993,13 +6185,13 @@ async function main() {
       dispatcher: {
         running: h !== null,
         pid: h?.pid,
-        lockFile: fs35.existsSync(LOCK),
+        lockFile: fs36.existsSync(LOCK),
         passError: (() => {
           const pe = readPassError();
           return pe ? passErrorLine(pe) : null;
         })(),
         restartFailure: restartFailure(RESTART_FILE, path25.join(STATE, "dispatcher.log"), h !== null),
-        restartFile: fs35.existsSync(RESTART_FILE)
+        restartFile: fs36.existsSync(RESTART_FILE)
       }
     });
     console.log(
@@ -6085,6 +6277,20 @@ async function main() {
     }
     return;
   }
+  if (cmd === "trace") {
+    try {
+      const args = process.argv.slice(3);
+      const json = args.includes("--json");
+      const rest = args.filter((a) => a !== "--json");
+      if (rest.length !== 1) throw new Error("usage: dispatch.mjs trace <task> [--json]");
+      const tr = traceOf(rest[0]);
+      console.log(json ? JSON.stringify(tr, null, 2) : formatTrace(tr));
+    } catch (e) {
+      console.error(errMessage6(e));
+      process.exit(2);
+    }
+    return;
+  }
   if (cmd === "resolve") {
     try {
       console.log(resolveNow(process.argv[3], loadConfig2()));
@@ -6100,8 +6306,8 @@ async function main() {
       console.log("dispatcher not running");
       return;
     }
-    fs35.mkdirSync(STATE, { recursive: true });
-    fs35.writeFileSync(STOP, String(Date.now()));
+    fs36.mkdirSync(STATE, { recursive: true });
+    fs36.writeFileSync(STOP, String(Date.now()));
     if (h.host === os2.hostname()) process.kill(h.pid, "SIGTERM");
     console.log(
       `stop requested for the dispatcher (pid ${h.pid}${h.host === os2.hostname() ? "" : `, in container ${h.host}`}); running agents keep going unless their container exits`
@@ -6120,7 +6326,7 @@ async function main() {
   }
   if (cmd !== "run" && cmd !== "once") {
     console.error(
-      "usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|graph|repo|cancel|task|history|project]"
+      "usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|graph|repo|cancel|task|history|trace|project]"
     );
     process.exit(2);
   }
@@ -6131,10 +6337,10 @@ async function main() {
   if (cmd === "run") {
     try {
       updater = createUpdater(
-        realDeps({
+        realDeps2({
           pluginRoot: ROOT,
           liveAgents,
-          releaseLock: () => fs35.rmSync(LOCK, { force: true }),
+          releaseLock: () => fs36.rmSync(LOCK, { force: true }),
           logFile: path25.join(STATE, "dispatcher.log"),
           restartFile: RESTART_FILE,
           log
@@ -6155,8 +6361,8 @@ async function main() {
     for (const l of o.lines) log(l);
     if (o.stop) process.exit(1);
     if (cmd === "once") break;
-    if (fs35.existsSync(STOP)) {
-      fs35.rmSync(STOP, { force: true });
+    if (fs36.existsSync(STOP)) {
+      fs36.rmSync(STOP, { force: true });
       log("stop requested; exiting");
       break;
     }
@@ -6166,12 +6372,12 @@ async function main() {
     }
     const stamp = cfgStamp();
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 6e4;
-    fs35.mkdirSync(STATE, { recursive: true });
-    for (const k2 of AGENT_KINDS) fs35.mkdirSync(path25.join(STATE, k2), { recursive: true });
+    fs36.mkdirSync(STATE, { recursive: true });
+    for (const k3 of AGENT_KINDS) fs36.mkdirSync(path25.join(STATE, k3), { recursive: true });
     await sleepUntil(end, {
       beat,
-      shouldWake: () => agentsReady() || fs35.existsSync(STOP) || cfgStamp() !== stamp,
-      watch: [STATE, path25.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k2) => path25.join(STATE, k2))]
+      shouldWake: () => agentsReady() || fs36.existsSync(STOP) || cfgStamp() !== stamp,
+      watch: [STATE, path25.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k3) => path25.join(STATE, k3))]
     });
   }
 }

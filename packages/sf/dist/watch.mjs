@@ -149,7 +149,7 @@ function loadConfig(configFile) {
     return cfg;
   }
   const sections = cfg;
-  let section = null;
+  let section2 = null;
   for (const raw of text.split("\n")) {
     const line2 = stripComment(raw).replace(/\s+$/, "");
     if (!line2.trim()) continue;
@@ -159,11 +159,11 @@ function loadConfig(configFile) {
     const key2 = m[2];
     const value = m[3];
     if (indent.length === 0 && value === "") {
-      section = key2;
-      sections[section] ??= {};
+      section2 = key2;
+      sections[section2] ??= {};
       continue;
     }
-    if (section && indent.length > 0) sections[section][key2] = parseScalar(value);
+    if (section2 && indent.length > 0) sections[section2][key2] = parseScalar(value);
   }
   cfg.warnings = [];
   for (const [sec, key2] of [
@@ -244,11 +244,11 @@ function setFieldsText(text, fields) {
   const m = text.match(FM);
   if (!m) throw new Error("no frontmatter");
   let block = m[1];
-  for (const [k, v] of Object.entries(fields)) {
+  for (const [k2, v] of Object.entries(fields)) {
     if (v === null || v === void 0) continue;
-    const re = new RegExp(`^${k}:.*$`, "m");
-    block = re.test(block) ? block.replace(re, () => `${k}: ${fmtValue(v)}`) : `${block}
-${k}: ${fmtValue(v)}`;
+    const re = new RegExp(`^${k2}:.*$`, "m");
+    block = re.test(block) ? block.replace(re, () => `${k2}: ${fmtValue(v)}`) : `${block}
+${k2}: ${fmtValue(v)}`;
   }
   return `---
 ${block}
@@ -269,8 +269,8 @@ ${line2}
 `;
   const next = text.indexOf("\n## ", idx + 1);
   const end = next === -1 ? text.length : next;
-  const section = text.slice(idx, end).trimEnd();
-  return `${text.slice(0, idx)}${section}
+  const section2 = text.slice(idx, end).trimEnd();
+  return `${text.slice(0, idx)}${section2}
 ${line2}
 ${text.slice(end)}`;
 }
@@ -1543,10 +1543,10 @@ var init_lib = __esm({
     };
     AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
     liveAgentCounts = () => Object.fromEntries(
-      AGENT_KINDS.map((k) => [
-        k,
-        listRecords(k).filter((name) => {
-          const r = readRecord(k, name);
+      AGENT_KINDS.map((k2) => [
+        k2,
+        listRecords(k2).filter((name) => {
+          const r = readRecord(k2, name);
           return r && isAlive(r);
         }).length
       ])
@@ -1950,6 +1950,206 @@ var init_graph2 = __esm({
   }
 });
 
+// packages/sf/src/trace.ts
+import fs16 from "node:fs";
+function eventsOf(name, file) {
+  let lines;
+  try {
+    lines = fs16.readFileSync(file, "utf8").split("\n").filter(Boolean);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const l of lines) {
+    try {
+      const e = JSON.parse(l);
+      if (e && e.task === name && typeof e.t === "number") out.push(e);
+    } catch {
+    }
+  }
+  return out;
+}
+function commitsOf(deps, repo, base, branch) {
+  for (const tip of [branch, `origin/${branch}`]) {
+    try {
+      const out = deps.git(repo, [
+        "log",
+        "--reverse",
+        `--format=%H${SEP}%s${SEP}%(trailers:key=Factory-Task,valueonly,separator=%x2c)`,
+        `${base}..${tip}`
+      ]);
+      return out.split("\n").filter(Boolean).map((l) => {
+        const [sha = "", subject = "", trailer = ""] = l.split(SEP);
+        return {
+          sha,
+          subject,
+          factoryTask: trailer.split(",").map((s) => s.trim()).filter(Boolean)
+        };
+      });
+    } catch {
+    }
+  }
+  return null;
+}
+function traceTask(t, deps, repoPath = void 0) {
+  const text = fs16.readFileSync(t.file, "utf8");
+  const fm = t.fm;
+  const str2 = (k2) => fm[k2] === void 0 || fm[k2] === "" ? null : String(fm[k2]);
+  const missing = [];
+  let project = null;
+  if (t.project) {
+    const goal = section(fs16.readFileSync(t.project.file, "utf8"), "Goal");
+    project = { id: t.project.id, title: t.project.title, goal };
+    if (!goal) missing.push("project goal");
+  } else missing.push("project (ad hoc task)");
+  const acceptance = bullets(section(text, "Acceptance criteria"));
+  if (!acceptance.length) missing.push("acceptance criteria");
+  const repo = str2("repo");
+  const branch = str2("branch");
+  const baseSha = str2("base_sha");
+  if (!branch) missing.push("branch");
+  const rounds = parseReview(text);
+  const reviews = rounds.map((r) => ({
+    round: r.round,
+    date: r.date,
+    source: r.source,
+    verdict: r.verdict,
+    mustFix: r.findings.filter((f) => f.severity === "must-fix").length
+  }));
+  if (!reviews.length) missing.push("review rounds");
+  let commits = [];
+  const where = repoPath ?? repo ?? void 0;
+  if (where && branch && baseSha) {
+    const c = commitsOf(deps, where, baseSha, branch);
+    if (c) commits = c;
+    else missing.push("commits (branch not found in the repo)");
+  } else missing.push("commits (no repo, branch or base_sha)");
+  const prUrl = str2("pr");
+  let pr = null;
+  let merge = null;
+  const people = [];
+  if (!prUrl) missing.push("pull request");
+  else {
+    const info = deps.pr(prUrl, where);
+    pr = { url: prUrl, state: info?.state ?? null };
+    if (info?.mergeCommit?.oid) merge = { sha: info.mergeCommit.oid, by: info.mergedBy?.login ?? null };
+    if (!info) missing.push("pull request state (gh unavailable)");
+  }
+  if (!merge && String(fm.status) === "done" && prUrl) missing.push("merge commit");
+  if (!merge && String(fm.status) !== "done") missing.push("merge (not merged yet)");
+  const ci = { state: str2("ci_state"), rounds: Number(fm.ci_round) || 0 };
+  if (!ci.state) missing.push("CI state");
+  const runs = [];
+  const events = eventsOf(t.name, deps.eventsFile);
+  for (const e of events) {
+    if (!e.type.endsWith("_finished")) continue;
+    const u = e.usage ?? null;
+    runs.push({
+      role: e.type.replace(/_finished$/, "").replace("worker", "builder"),
+      at: e.t,
+      seconds: typeof e.wall_ms === "number" ? Math.round(e.wall_ms / 1e3) : null,
+      models: u?.models ?? [],
+      tokensIn: u?.in ?? 0,
+      tokensOut: u?.out ?? 0
+    });
+  }
+  if (!runs.length) missing.push("agent runs (no events)");
+  const totals = runs.reduce((a, r) => ({ in: a.in + r.tokensIn, out: a.out + r.tokensOut }), { in: 0, out: 0 });
+  if (t.project) {
+    const ptext = fs16.readFileSync(t.project.file, "utf8");
+    const line2 = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
+    if (line2) people.push(`project approved by a person (project approve): ${line2.slice(2).trim()}`);
+  }
+  for (const e of events)
+    if (e.type === "done" && e.via === "done_by_hand") people.push("task closed by a person (task done)");
+  if (fm.human_merge) people.push("PR held for a human merge (protected paths)");
+  if (str2("done_via") === "merged_by_person") people.push(`PR merged by ${merge?.by ?? "a person"} on GitHub`);
+  return {
+    task: t.name,
+    title: t.title,
+    status: String(fm.status ?? ""),
+    doneVia: str2("done_via"),
+    project,
+    acceptance,
+    repo,
+    branch,
+    baseSha,
+    pr,
+    ci,
+    reviews,
+    commits,
+    merge,
+    runs,
+    totals,
+    people,
+    missing
+  };
+}
+function formatTrace(r) {
+  const out = [`${r.task}: ${r.title}`, `status: ${r.status}${r.doneVia ? ` (done via ${r.doneVia})` : ""}`];
+  out.push("", `project: ${r.project ? `${r.project.id} ${r.project.title}` : "-"}`);
+  if (r.project?.goal) out.push(`goal: ${r.project.goal.replace(/\s+/g, " ")}`);
+  out.push("", "acceptance criteria:", ...r.acceptance.length ? r.acceptance.map((a) => `  - ${a}`) : ["  -"]);
+  out.push("", `repo: ${r.repo ?? "-"}  branch: ${r.branch ?? "-"}  base: ${r.baseSha?.slice(0, 7) ?? "-"}`);
+  out.push(`PR: ${r.pr ? `${r.pr.url}${r.pr.state ? ` (${r.pr.state})` : ""}` : "-"}`);
+  out.push(`CI: ${r.ci.state ?? "-"}, ${r.ci.rounds} failed round${r.ci.rounds === 1 ? "" : "s"}`);
+  out.push("", "reviews:");
+  if (!r.reviews.length) out.push("  -");
+  for (const v of r.reviews)
+    out.push(`  round ${v.round ?? "?"} ${v.date} ${v.source}: ${v.verdict || "no verdict"}, ${v.mustFix} must-fix`);
+  out.push("", "commits:");
+  if (!r.commits.length) out.push("  -");
+  for (const c of r.commits)
+    out.push(`  ${c.sha.slice(0, 7)} ${c.subject}  [Factory-Task: ${c.factoryTask.join(",") || "none"}]`);
+  out.push("", `merge: ${r.merge ? `${r.merge.sha.slice(0, 7)}${r.merge.by ? ` by ${r.merge.by}` : ""}` : "-"}`);
+  out.push("", "runs:");
+  if (!r.runs.length) out.push("  -");
+  for (const u of r.runs)
+    out.push(
+      `  ${u.role} ${u.seconds ?? "?"}s: ${u.models.join(",") || "unknown model"}, ${k(u.tokensIn)} in / ${k(u.tokensOut)} out`
+    );
+  if (r.runs.length) out.push(`  total: ${k(r.totals.in)} in / ${k(r.totals.out)} out`);
+  out.push("", "people:", ...r.people.length ? r.people.map((p) => `  - ${p}`) : ["  -"]);
+  if (r.missing.length) out.push("", `missing: ${r.missing.join("; ")}`);
+  return out.join("\n");
+}
+function traceOf(ref, deps = realDeps()) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  return traceTask(t, deps, repoOf(t));
+}
+var section, bullets, SEP, realDeps, k;
+var init_trace = __esm({
+  "packages/sf/src/trace.ts"() {
+    "use strict";
+    init_src();
+    init_lib();
+    section = (text, heading) => {
+      const m = new RegExp(`^## ${heading}[ \\t]*$`, "mi").exec(text);
+      if (!m) return "";
+      const rest = text.slice(m.index + m[0].length);
+      const end = rest.search(/\n## /);
+      return (end === -1 ? rest : rest.slice(0, end)).trim();
+    };
+    bullets = (s) => s.split("\n").map((l) => /^\s*(?:[-*]|\d+\.)\s+(?:\[[ xX]\]\s+)?(.*\S)\s*$/.exec(l)?.[1]).filter((x) => !!x);
+    SEP = "";
+    realDeps = () => ({
+      git: (repo, args2) => run("git", ["-C", repo, ...args2], { stderr: "ignore" }).trim(),
+      pr: (url, repo) => {
+        try {
+          return JSON.parse(
+            run("gh", ["pr", "view", url, "--json", "state,mergeCommit,mergedBy"], { cwd: repo, stderr: "ignore" })
+          );
+        } catch {
+          return null;
+        }
+      },
+      eventsFile: EVENTS
+    });
+    k = (n) => n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+  }
+});
+
 // packages/sf/src/view.ts
 var view_exports = {};
 __export(view_exports, {
@@ -1964,9 +2164,10 @@ __export(view_exports, {
   requestStop: () => requestStop,
   setPaused: () => setPaused,
   startDispatcher: () => startDispatcher,
-  taskDetail: () => taskDetail
+  taskDetail: () => taskDetail,
+  traceText: () => traceText
 });
-import fs16 from "node:fs";
+import fs17 from "node:fs";
 import path13 from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -1988,7 +2189,7 @@ function metricsByTask() {
 function reviewOf(file) {
   const rounds = (() => {
     try {
-      return parseReview(fs16.readFileSync(file, "utf8"));
+      return parseReview(fs17.readFileSync(file, "utf8"));
     } catch {
       return [];
     }
@@ -2065,7 +2266,7 @@ function buildView(now = Date.now()) {
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
     let mtime = 0;
     try {
-      mtime = fs16.statSync(t.file).mtimeMs;
+      mtime = fs17.statSync(t.file).mtimeMs;
     } catch {
     }
     const m = by.get(t.name);
@@ -2224,18 +2425,18 @@ function detail(kind, name, title, project, file) {
   let text;
   let mtime = 0;
   try {
-    text = fs16.readFileSync(file, "utf8");
-    mtime = fs16.statSync(file).mtimeMs;
+    text = fs17.readFileSync(file, "utf8");
+    mtime = fs17.statSync(file).mtimeMs;
   } catch {
     return { error: `cannot read ${kind} "${name}"` };
   }
   const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
   const frontmatter = {};
-  for (const [k, v] of Object.entries(m ? parseFrontmatter(`---
+  for (const [k2, v] of Object.entries(m ? parseFrontmatter(`---
 ${m[1]}
 ---
 `) : {}))
-    frontmatter[clean(k)] = clean(fmtValue(v));
+    frontmatter[clean(k2)] = clean(fmtValue(v));
   let body = cleanBody(m ? text.slice(m[0].length) : text);
   if (Buffer.byteLength(body) > MAX_BODY)
     body = `${Buffer.from(body).subarray(0, MAX_BODY).toString("utf8").replace(/\uFFFD$/, "")}
@@ -2267,6 +2468,14 @@ function taskDetail(query) {
   d.checkFailing = d.canDone ? failingCheck(t) : "";
   return d;
 }
+function traceText(query) {
+  if (!plainName(query)) return { error: `not a task name: "${clean(query)}"` };
+  try {
+    return { trace: formatTrace(traceOf(String(query))) };
+  } catch (e) {
+    return { error: clean(e.message) };
+  }
+}
 function canMarkDone(t, tasks) {
   return isHuman(t) && t.fm.status === "todo" && depRefs(t).every((d) => resolveDep(tasks, d)?.fm.status === "done");
 }
@@ -2293,7 +2502,7 @@ function setPaused(paused) {
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
   if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
     return `could not find dispatcher.paused in ${CONFIG_FILE}`;
-  fs16.writeFileSync(file, out);
+  fs17.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
 function markDone(ref) {
@@ -2311,22 +2520,22 @@ function markDone(ref) {
 function requestStop() {
   const v = buildView();
   if (!v.running) return "dispatcher is not running";
-  fs16.mkdirSync(STATE, { recursive: true });
-  fs16.writeFileSync(STOP, String(Date.now()));
+  fs17.mkdirSync(STATE, { recursive: true });
+  fs17.writeFileSync(STOP, String(Date.now()));
   return "stop requested (within 15 s); running agents keep going";
 }
 function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs16.statSync(path13.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs17.statSync(path13.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
-  fs16.mkdirSync(STATE, { recursive: true });
-  const out = fs16.openSync(LOG, "a");
+  fs17.mkdirSync(STATE, { recursive: true });
+  const out = fs17.openSync(LOG, "a");
   const here = path13.dirname(fileURLToPath3(import.meta.url));
-  const dispatcher = [path13.join(here, "dispatch.mjs"), path13.join(here, "dispatch.ts")].find((f) => fs16.existsSync(f)) ?? path13.join(here, "dispatch.mjs");
+  const dispatcher = [path13.join(here, "dispatch.mjs"), path13.join(here, "dispatch.ts")].find((f) => fs17.existsSync(f)) ?? path13.join(here, "dispatch.mjs");
   const child = spawn(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,
@@ -2348,6 +2557,7 @@ var init_view = __esm({
     init_passerror();
     init_selfupdate();
     init_graph2();
+    init_trace();
     init_human();
     STOP = path13.join(STATE, "stop");
     LOG = path13.join(STATE, "dispatcher.log");
@@ -2362,7 +2572,7 @@ var init_view = __esm({
     };
     agentsLine = (v) => {
       const a = v.agents ?? { total: 0 };
-      const parts = Object.entries(KIND).filter(([k]) => (a[k] ?? 0) > 0).map(([k, w]) => `${a[k]} ${w}${(a[k] ?? 0) > 1 ? "s" : ""}`);
+      const parts = Object.entries(KIND).filter(([k2]) => (a[k2] ?? 0) > 0).map(([k2, w]) => `${a[k2]} ${w}${(a[k2] ?? 0) > 1 ? "s" : ""}`);
       return [`agents ${a.total}/${v.maxAgents}`, ...parts].join(" \xB7 ");
     };
     age = (s) => s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}m`;
@@ -2370,7 +2580,7 @@ var init_view = __esm({
     fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
     readText = (f) => {
       try {
-        return fs16.readFileSync(f, "utf8");
+        return fs17.readFileSync(f, "utf8");
       } catch {
         return "";
       }
@@ -2395,11 +2605,14 @@ var init_view = __esm({
       if (cmd === "json") console.log(JSON.stringify(buildView()));
       else if (cmd === "graph") console.log(readGraphFile()?.trim() ?? JSON.stringify(currentGraph(loadConfig2())));
       else if (cmd === "task") console.log(JSON.stringify(taskDetail(process.argv[3])));
+      else if (cmd === "trace") console.log(JSON.stringify(traceText(process.argv[3])));
       else if (cmd === "project") console.log(JSON.stringify(projectDetail(process.argv[3])));
       else if (cmd === "done") console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
       else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
       else {
-        console.error("usage: view [json|graph|pause|resume|start|stop|task <name>|done <task>|project <id or name>]");
+        console.error(
+          "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|project <id or name>]"
+        );
         process.exit(2);
       }
     }
@@ -2519,7 +2732,7 @@ function draw() {
   const cols = process.stdout.columns || 44;
   const lines = process.stdout.rows || 24;
   const c = v.counts;
-  const cn = (k) => c[k] ?? 0;
+  const cn = (k2) => c[k2] ?? 0;
   const out = [];
   const dotc = v.paused ? YEL : v.running ? GRN : RED;
   out.push(
@@ -2584,9 +2797,9 @@ function draw() {
   }
   process.stdout.write(`\x1B[H\x1B[J${out.slice(0, lines - 1).join("\n")}`);
 }
-function key(k) {
-  if (k !== "x" && k !== "q") confirm = "";
-  switch (k) {
+function key(k2) {
+  if (k2 !== "x" && k2 !== "q") confirm = "";
+  switch (k2) {
     case "q":
     case "":
       process.exit(0);
@@ -2650,10 +2863,10 @@ if (process.stdin.isTTY) {
   process.stdin.setRawMode(true);
   process.stdin.resume();
   process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (k) => {
+  process.stdin.on("data", (k2) => {
     msg = "";
     try {
-      key(k);
+      key(k2);
     } catch (e) {
       msg = errorHeadline(e);
       logError("watch", e);

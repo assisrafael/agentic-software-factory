@@ -237,12 +237,21 @@ export function commandTimeoutMs(long = false): number {
 export function run(
   cmd: 'git' | 'gh',
   args: string[],
-  opts: { cwd?: string; long?: boolean; maxBuffer?: number; stderr?: 'pipe' | 'ignore' } = {},
+  opts: {
+    cwd?: string;
+    long?: boolean;
+    maxBuffer?: number;
+    stderr?: 'pipe' | 'ignore';
+    input?: string;
+    env?: NodeJS.ProcessEnv;
+  } = {},
 ): string {
   return execFileSync(cmd, args, {
     cwd: opts.cwd,
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', opts.stderr ?? 'pipe'],
+    stdio: [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', opts.stderr ?? 'pipe'],
+    ...(opts.input === undefined ? {} : { input: opts.input }),
+    ...(opts.env ? { env: opts.env } : {}),
     timeout: commandTimeoutMs(opts.long),
     killSignal: 'SIGKILL',
     ...(opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),

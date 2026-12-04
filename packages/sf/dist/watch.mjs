@@ -1481,7 +1481,9 @@ function run(cmd, args2, opts2 = {}) {
   return execFileSync(cmd, args2, {
     cwd: opts2.cwd,
     encoding: "utf8",
-    stdio: ["ignore", "pipe", opts2.stderr ?? "pipe"],
+    stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
+    ...opts2.input === void 0 ? {} : { input: opts2.input },
+    ...opts2.env ? { env: opts2.env } : {},
     timeout: commandTimeoutMs(opts2.long),
     killSignal: "SIGKILL",
     ...opts2.maxBuffer ? { maxBuffer: opts2.maxBuffer } : {}

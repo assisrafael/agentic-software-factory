@@ -1784,7 +1784,9 @@ function run(cmd, args, opts2 = {}) {
   return execFileSync2(cmd, args, {
     cwd: opts2.cwd,
     encoding: "utf8",
-    stdio: ["ignore", "pipe", opts2.stderr ?? "pipe"],
+    stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
+    ...opts2.input === void 0 ? {} : { input: opts2.input },
+    ...opts2.env ? { env: opts2.env } : {},
     timeout: commandTimeoutMs(opts2.long),
     killSignal: "SIGKILL",
     ...opts2.maxBuffer ? { maxBuffer: opts2.maxBuffer } : {}
@@ -2147,7 +2149,96 @@ function provenanceTrailers(kind, task, model, effort) {
 }
 function provenanceLine(kind, task, model, effort) {
   const [t, a] = provenanceTrailers(kind, task, model, effort);
-  return `Every commit you make must end with these two trailers, each on its own line after a blank line, exactly as written (CI rejects the pull request otherwise): \`${t}\` and \`${a}\`. Add them with \`git commit --trailer "${t}" --trailer "${a}"\` or put them at the end of the message.`;
+  return `Every commit you make must end with these two trailers, each on its own line after a blank line, exactly as written (CI rejects the pull request otherwise): \`${t}\` and \`${a}\`. Every trailer, including any \`Co-Authored-By\` line you are asked to add, goes in this same final block with no blank line between them: the block is the last paragraph of the message (CI reads only the last paragraph, so a \`Co-Authored-By\` after a blank line hides \`Factory-Task\`). Add them with \`git commit --trailer "${t}" --trailer "${a}" --trailer "Co-Authored-By: ..."\` (drop the last \`--trailer\` when you have no such line) or put them together at the end of the message.`;
+}
+
+// scripts/provenance-trailers.mjs
+function taskTrailers(message) {
+  const paragraphs = message.replace(/\s+$/, "").split(/\n\s*\n/);
+  const last = paragraphs.length > 1 ? paragraphs[paragraphs.length - 1] : "";
+  return last.split("\n").map((l) => /^Factory-Task:[ \t]*(.*?)[ \t]*$/i.exec(l)).filter(Boolean).map((m) => m[1]);
+}
+var TRAILER_LINE = /^[A-Za-z][A-Za-z0-9-]*:[ \t]*\S/;
+var FACTORY_LINE = /^(Factory-[A-Za-z-]+|Co-Authored-By):/i;
+function normaliseTrailers(message, task) {
+  const paragraphs = message.replace(/\s+$/, "").split(/\n\s*\n/);
+  const lines = [];
+  const isTrailers = (p) => p.split("\n").every((l) => TRAILER_LINE.test(l));
+  while (paragraphs.length > 1) {
+    const p = paragraphs[paragraphs.length - 1];
+    if (!isTrailers(p) || !p.split("\n").some((l) => FACTORY_LINE.test(l))) break;
+    paragraphs.pop();
+    lines.unshift(...p.split("\n"));
+  }
+  if (!lines.some((l) => /^Factory-Task:/i.test(l))) lines.unshift(`Factory-Task: ${task}`);
+  const out = `${paragraphs.join("\n\n")}
+
+${lines.join("\n")}
+`;
+  const same = out === message || out === message.replace(/\s+$/, "") + "\n";
+  return { message: same ? message : out, changed: !same };
+}
+
+// packages/sf/src/agents/provenance.ts
+var taskOk = (message, task) => {
+  const found = taskTrailers(message);
+  return found.length > 0 && found.every((v) => v === task);
+};
+function fixBranchProvenance(repo, branch, base, task, baseBranch2) {
+  const out = { rewritten: [], pushedBad: [] };
+  if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) return out;
+  const not = baseBranch2 ? [baseBranch2, `origin/${baseBranch2}`].filter((r) => gitOk(repo, "rev-parse", "--verify", `${r}^{commit}`)) : [];
+  const range = [
+    "rev-list",
+    "--reverse",
+    "--topo-order",
+    `${base}..${branch}`,
+    ...not.length ? ["--not", ...not] : []
+  ];
+  const shas = git(repo, ...range).split("\n").filter(Boolean);
+  const map = /* @__PURE__ */ new Map();
+  const pushed = (sha) => git(repo, "branch", "-r", "--contains", sha) !== "";
+  for (const sha of shas) {
+    const parents = git(repo, "rev-list", "--parents", "-n", "1", sha).split(" ").slice(1);
+    const newParents = parents.map((p) => map.get(p) ?? p);
+    const isMerge = parents.length > 1;
+    const message = git(repo, "log", "-1", "--format=%B", sha);
+    let next = message;
+    if (!isMerge && !taskOk(message, task)) {
+      if (pushed(sha)) {
+        out.pushedBad.push(sha.slice(0, 7));
+      } else {
+        const fixed = normaliseTrailers(
+          message,
+          task
+        );
+        if (fixed.changed && taskOk(fixed.message, task)) next = fixed.message;
+      }
+    }
+    if (next === message && newParents.every((p, i) => p === parents[i])) continue;
+    const fmt = (f) => git(repo, "log", "-1", `--format=${f}`, sha);
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: fmt("%an"),
+      GIT_AUTHOR_EMAIL: fmt("%ae"),
+      GIT_AUTHOR_DATE: fmt("%aI"),
+      GIT_COMMITTER_NAME: fmt("%cn"),
+      GIT_COMMITTER_EMAIL: fmt("%ce"),
+      GIT_COMMITTER_DATE: fmt("%cI")
+    };
+    const tree = git(repo, "rev-parse", `${sha}^{tree}`);
+    const args = ["-C", repo, "commit-tree", tree, ...newParents.flatMap((p) => ["-p", p])];
+    const created = commitTree(args, next, env);
+    map.set(sha, created);
+    if (next !== message) out.rewritten.push(sha.slice(0, 7));
+  }
+  const tip = git(repo, "rev-parse", branch);
+  const newTip = map.get(tip);
+  if (newTip) git(repo, "update-ref", `refs/heads/${branch}`, newTip, tip);
+  return out;
+}
+function commitTree(args, message, env) {
+  return run("git", args, { input: message, env }).trim();
 }
 
 // packages/sf/src/agents/run.ts
@@ -2579,12 +2670,34 @@ function startBuilder(task, cfg) {
     }
   });
 }
+function checkProvenance(t, cfg) {
+  const { repo, branch, base_sha: base } = t.fm;
+  if (!repo || !branch || !base) return;
+  const dir = repoOf(t);
+  if (!dir) return;
+  try {
+    const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
+    if (r.rewritten.length)
+      appendLog2(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(", ")} (message only)`);
+    if (r.pushedBad.length) {
+      appendLogOnce2(
+        t.file,
+        `commits ${r.pushedBad.join(", ")} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`
+      );
+      if (t.fm.status !== "done" && t.fm.status !== "blocked")
+        setFields2(t.file, { status: "blocked", blocked_reason: "needs_human", updated: ts() });
+    }
+  } catch (e) {
+    appendLogOnce2(t.file, `provenance check failed: ${String(e.message).split("\n")[0]}`);
+  }
+}
 function collectBuilders(tasks, cfg, say, act) {
   for (const t of tasks) {
     if (t.fm.status !== "doing") {
       const w0 = readBuilder(t.name);
       if (w0 && !isAlive(w0))
         act(() => {
+          checkProvenance(t, cfg);
           endRun("builders", t.name, w0, { outcome: t.fm.status });
           if (Number(t.fm.retries) > 0 && t.fm.status === "review") setFields2(t.file, { retries: 0 });
         });
@@ -3048,6 +3161,7 @@ function collectResolvers(cfg, say, act) {
     const newTip = repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
     const resolved = !timedOut && !inProgress && newTip !== rec.tip;
     act(() => {
+      if (resolved) checkProvenance(t, cfg);
       endRun(KIND2, name, rec, { resolved, timed_out: timedOut });
       if (resolved) {
         appendLog2(t.file, `conflicts resolved at ${String(newTip).slice(0, 7)}; the new tip gets a new review`);

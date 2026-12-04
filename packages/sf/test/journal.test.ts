@@ -40,6 +40,7 @@ test('every entry type is applied once, in order; a second pass adds nothing', (
   assert.match(once, /review_verdict: approved/);
   assert.match(once, /reviewed_sha: a{40}/);
   assert.match(once, /status: blocked/);
+  assert.match(once, /blocked_reason: needs_human/);
   assert.match(once, /pr: https:\/\/x\/pr\/1/);
   assert.match(once, /assumption: multi line/);
   assert.match(once, /## Result\n\ndid it/);

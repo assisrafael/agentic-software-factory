@@ -672,6 +672,8 @@ function setFields2(file, fields) {
     if (fields.status !== before)
       event("status", path6.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
+  if (fields.status && fields.status !== "blocked" && !("blocked_reason" in fields) && /^blocked_reason:/m.test(fs7.readFileSync(file, "utf8")))
+    fields = { ...fields, blocked_reason: "" };
   setFields(file, fields);
   refreshSnapshot(file);
 }
@@ -1090,7 +1092,7 @@ function buildView(now = Date.now()) {
     const m = by.get(t.name);
     const last = logOf(t);
     let info = describe(t, now, mtime, cfg);
-    if (st === "blocked") info = `! ${last}`;
+    if (st === "blocked") info = `! ${t.fm.blocked_reason ? `[${clean(String(t.fm.blocked_reason))}] ` : ""}${last}`;
     else if (st === "cancelled") info = "cancelled";
     else if (st === "todo" && t.project && t.project.status === "paused") info = "project paused";
     else if (st === "todo")
@@ -1134,6 +1136,7 @@ function buildView(now = Date.now()) {
       overlap,
       unmet,
       last,
+      blockedReason: st === "blocked" ? clean(String(t.fm.blocked_reason ?? "")) : "",
       info: clean(info),
       stats: m && m.turns > 0 ? `${m.turns}t ${kf(m.in)}/${kf(m.out)}` : "",
       workSeconds: m ? m.work / 1e3 : 0
@@ -1143,7 +1146,8 @@ function buildView(now = Date.now()) {
   const attention = [...humanLines];
   const notes = [];
   for (const r of rows) {
-    if (r.status === "blocked") attention.push(`${r.name} blocked: ${r.last}`);
+    if (r.status === "blocked")
+      attention.push(`${r.name} blocked${r.blockedReason ? ` (${r.blockedReason})` : ""}: ${r.last}`);
     if (r.status !== "review") continue;
     if (r.verdict === "approved" && r.humanMerge)
       attention.push(`${r.name} approved, touches protected paths (${r.humanMerge}): merge it by hand`);

@@ -644,7 +644,10 @@ PR: ${s("pr")}` : "")) },
         { set: { status: hasRepo ? "review" : "done", ...e.pr ? { pr: s("pr") } : {}, updated: ts() } }
       ];
     default:
-      return run2.role === "builder" ? [{ set: { status: "blocked", updated: ts() } }, { log: `blocked: ${oneLine(s("reason"))}` }] : [{ log: `${run2.role} blocked: ${oneLine(s("reason"))}` }];
+      return run2.role === "builder" ? [
+        { set: { status: "blocked", blocked_reason: "needs_human", updated: ts() } },
+        { log: `blocked: ${oneLine(s("reason"))}` }
+      ] : [{ log: `${run2.role} blocked: ${oneLine(s("reason"))}` }];
   }
 }
 function readOffset(file) {
@@ -763,6 +766,8 @@ function setFields2(file, fields) {
     if (fields.status !== before)
       event("status", path6.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
+  if (fields.status && fields.status !== "blocked" && !("blocked_reason" in fields) && /^blocked_reason:/m.test(fs7.readFileSync(file, "utf8")))
+    fields = { ...fields, blocked_reason: "" };
   setFields(file, fields);
   refreshSnapshot(file);
 }
@@ -1305,7 +1310,7 @@ function startBuilder(task, cfg) {
     addDirs: repo ? [ROOT, CONTROL, repo] : [ROOT, CONTROL],
     logName: `${name}.log`,
     onError: (e) => {
-      setFields2(task.file, { status: "blocked", updated: ts() });
+      setFields2(task.file, { status: "blocked", blocked_reason: "start_failed", updated: ts() });
       appendLog2(task.file, `builder failed to start: ${e.message}`);
     }
   });
@@ -1331,7 +1336,7 @@ function collectBuilders(tasks, cfg, say, act) {
               process.kill(-w.pid, "SIGTERM");
             } catch {
             }
-            setFields2(t.file, { status: "blocked", updated: ts() });
+            setFields2(t.file, { status: "blocked", blocked_reason: "builder_timeout", updated: ts() });
             appendLog2(t.file, `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`);
             endRun("builders", t.name, w, { outcome: "timeout" });
           });
@@ -1372,7 +1377,7 @@ function collectBuilders(tasks, cfg, say, act) {
       );
       act(() => {
         breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || "no message"}`);
-        setFields2(t.file, { status: "blocked", updated: ts() });
+        setFields2(t.file, { status: "blocked", blocked_reason: "builder_failed", updated: ts() });
         appendLog2(
           t.file,
           `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`

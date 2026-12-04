@@ -644,7 +644,10 @@ PR: ${s("pr")}` : "")) },
         { set: { status: hasRepo ? "review" : "done", ...e.pr ? { pr: s("pr") } : {}, updated: ts() } }
       ];
     default:
-      return run2.role === "builder" ? [{ set: { status: "blocked", updated: ts() } }, { log: `blocked: ${oneLine(s("reason"))}` }] : [{ log: `${run2.role} blocked: ${oneLine(s("reason"))}` }];
+      return run2.role === "builder" ? [
+        { set: { status: "blocked", blocked_reason: "needs_human", updated: ts() } },
+        { log: `blocked: ${oneLine(s("reason"))}` }
+      ] : [{ log: `${run2.role} blocked: ${oneLine(s("reason"))}` }];
   }
 }
 function readOffset(file) {
@@ -766,6 +769,8 @@ function setFields2(file, fields) {
     if (fields.status !== before)
       event("status", path6.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
+  if (fields.status && fields.status !== "blocked" && !("blocked_reason" in fields) && /^blocked_reason:/m.test(fs7.readFileSync(file, "utf8")))
+    fields = { ...fields, blocked_reason: "" };
   setFields(file, fields);
   refreshSnapshot(file);
 }
@@ -1314,7 +1319,12 @@ function collectReviews(cfg, say, act) {
       if (outcome === "blocked") {
         say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
         act(() => {
-          setFields2(t.file, { status: "blocked", reviewed_sha: rec.sha, updated: ts() });
+          setFields2(t.file, {
+            status: "blocked",
+            blocked_reason: "rework_limit",
+            reviewed_sha: rec.sha,
+            updated: ts()
+          });
           appendLog2(
             t.file,
             `review still requests changes after ${round} rework round(s); see ## Review, needs a human`
@@ -1369,7 +1379,7 @@ function startReviews(cfg, say, act, dry, budget) {
       if (t.fm.review_verdict === "sent_back") {
         say(`${t.name}: rework made no new commits -> blocked`);
         act(() => {
-          setFields2(t.file, { status: "blocked", updated: ts() });
+          setFields2(t.file, { status: "blocked", blocked_reason: "no_commits", updated: ts() });
           appendLog2(t.file, "rework finished without new commits; see ## Review");
         });
       }

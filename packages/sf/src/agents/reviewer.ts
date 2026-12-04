@@ -186,7 +186,12 @@ export function collectReviews(cfg: Config, say: Say, act: Act): void {
       if (outcome === 'blocked') {
         say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
         act(() => {
-          setFields(t.file, { status: 'blocked', reviewed_sha: rec.sha, updated: ts() });
+          setFields(t.file, {
+            status: 'blocked',
+            blocked_reason: 'rework_limit',
+            reviewed_sha: rec.sha,
+            updated: ts(),
+          });
           appendLog(
             t.file,
             `review still requests changes after ${round} rework round(s); see ## Review, needs a human`,
@@ -244,7 +249,7 @@ export function startReviews(cfg: Config, say: Say, act: Act, dry: boolean, budg
       if (t.fm.review_verdict === 'sent_back') {
         say(`${t.name}: rework made no new commits -> blocked`);
         act(() => {
-          setFields(t.file, { status: 'blocked', updated: ts() });
+          setFields(t.file, { status: 'blocked', blocked_reason: 'no_commits', updated: ts() });
           appendLog(t.file, 'rework finished without new commits; see ## Review');
         });
       }

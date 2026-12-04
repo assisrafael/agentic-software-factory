@@ -413,6 +413,7 @@ export function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): boolean {
       say(`${t.name}: human feedback on PR ${pr} after ${round} rework round(s) -> blocked`);
       setFields(t.file, {
         status: 'blocked',
+        blocked_reason: 'rework_limit',
         review_verdict: 'changes_requested',
         feedback_at: fb.at,
         feedback_threads: threads,

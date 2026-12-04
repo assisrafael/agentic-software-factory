@@ -73,7 +73,7 @@ function resolveConflict(t: Task, cfg: Config, files: string[], say: Say, budget
   if (n >= cfg.merge.max_conflict_rounds) {
     git(worktree, 'merge', '--abort');
     say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
-    setFields(t.file, { status: 'blocked', updated: ts() });
+    setFields(t.file, { status: 'blocked', blocked_reason: 'conflict_limit', updated: ts() });
     appendLog(
       t.file,
       `merging the base branch conflicted in ${list}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`,
@@ -346,6 +346,7 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
     say(`${t.name}: CI red on PR ${pr} after ${round} CI round(s) -> blocked`);
     setFields(t.file, {
       status: 'blocked',
+      blocked_reason: 'ci_limit',
       review_verdict: 'changes_requested',
       updated: ts(),
     });
@@ -585,7 +586,7 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
     if (num(t.fm.merge_attempts) >= cfg.merge.max_attempts) {
       say(`${t.name}: merge failed ${t.fm.merge_attempts} times -> blocked`);
       act(() => {
-        setFields(t.file, { status: 'blocked', updated: ts() });
+        setFields(t.file, { status: 'blocked', blocked_reason: 'merge_attempts', updated: ts() });
         appendLog(t.file, `could not fast-forward ${base} after ${t.fm.merge_attempts} attempts; needs a human`);
       });
       continue;

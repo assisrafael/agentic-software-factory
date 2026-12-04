@@ -10,7 +10,7 @@ Values the engine reads or writes. Anything outside these lists is free text.
 | `doing` | A builder owns it |
 | `review` | Branch or PR ready; reviewer, then merge (or a human) |
 | `done` | Merged into the base branch, or non-repo task delivered |
-| `blocked` | Cannot proceed; reason only in the Log |
+| `blocked` | Cannot proceed; `blocked_reason` holds the code (below), the Log the detail |
 | `cancelled` | Stopped by a human; never restarts |
 
 | Project `status` | Meaning |
@@ -66,9 +66,29 @@ Values the engine reads or writes. Anything outside these lists is free text.
 - **`FACTORY_CONTROL`:** the environment variable that points at the factory folder. Kept as a compatibility name; the code identifier `CONTROL` keeps it too.
 - **Control copy:** the dispatcher-owned copy of a task or project file in the factory folder, as opposed to the copy a builder's worktree holds (see `CLAUDE.md`). Only the control copy is read by the dispatcher.
 
+## Blocked reasons
+
+`blocked_reason` is set with `status: blocked` and cleared when the task leaves `blocked`. `status`, the sidebar and the watch view show it next to blocked tasks.
+
+| Code | Set when |
+|---|---|
+| `dep_cancelled` | A dependency was cancelled (`blocked_dep` names it) |
+| `builder_failed` | The builder exited without a final status |
+| `builder_timeout` | The builder ran past `workers.max_task_hours` |
+| `no_commits` | The branch has no commits, or a rework added none |
+| `branch_gone` | The branch no longer exists and was not merged |
+| `pr_closed` | The PR was closed without merging |
+| `conflict_limit` | `merge.max_conflict_rounds` reached |
+| `merge_attempts` | `merge.max_attempts` reached |
+| `rework_limit` | `reviewer.max_rework_rounds` reached (review or human feedback) |
+| `ci_limit` | `ci.max_rounds` reached |
+| `repo_unusable` | The task's repo is missing or unusable |
+| `start_failed` | The builder could not be started |
+| `needs_human` | The builder reported `blocked` itself |
+
 ## Gaps
 
-1. **`blocked` is overloaded.** Cancelled dependency (`blocked_dep`), dead builder, builder timeout, conflict limit, merge-attempt limit, closed PR, review failure, needs a human. Only free text tells them apart. A `blocked_reason` code (and a matching view filter) would let tooling react.
+1. **`blocked` is overloaded.** Resolved for tooling by the `blocked_reason` code (see "Blocked reasons"); a matching view filter is still open.
 2. **`review` is overloaded.** Awaiting a reviewer, approved and waiting, resolving, feedback queued. It is derived from `review_verdict`, `reviewed_sha`, agent records and PR state, so no single field answers "what is this task waiting for?".
 3. **`done` means two things.** Merged (code) and delivered (non-repo).
 4. **Log prefixes and event types are conventions.** No schema; new event types appear in code only.

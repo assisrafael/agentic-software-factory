@@ -884,7 +884,10 @@ PR: ${s("pr")}` : "")) },
         { set: { status: hasRepo ? "review" : "done", ...e.pr ? { pr: s("pr") } : {}, updated: ts() } }
       ];
     default:
-      return run2.role === "builder" ? [{ set: { status: "blocked", updated: ts() } }, { log: `blocked: ${oneLine(s("reason"))}` }] : [{ log: `${run2.role} blocked: ${oneLine(s("reason"))}` }];
+      return run2.role === "builder" ? [
+        { set: { status: "blocked", blocked_reason: "needs_human", updated: ts() } },
+        { log: `blocked: ${oneLine(s("reason"))}` }
+      ] : [{ log: `${run2.role} blocked: ${oneLine(s("reason"))}` }];
   }
 }
 function readOffset(file) {
@@ -1031,6 +1034,8 @@ function setFields2(file, fields) {
     if (fields.status !== before)
       event("status", path9.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
+  if (fields.status && fields.status !== "blocked" && !("blocked_reason" in fields) && /^blocked_reason:/m.test(fs10.readFileSync(file, "utf8")))
+    fields = { ...fields, blocked_reason: "" };
   setFields(file, fields);
   refreshSnapshot(file);
 }
@@ -1842,7 +1847,7 @@ function startBuilder(task, cfg) {
     addDirs: repo ? [ROOT, CONTROL, repo] : [ROOT, CONTROL],
     logName: `${name}.log`,
     onError: (e) => {
-      setFields2(task.file, { status: "blocked", updated: ts() });
+      setFields2(task.file, { status: "blocked", blocked_reason: "start_failed", updated: ts() });
       appendLog2(task.file, `builder failed to start: ${e.message}`);
     }
   });
@@ -1868,7 +1873,7 @@ function collectBuilders(tasks, cfg, say, act) {
               process.kill(-w.pid, "SIGTERM");
             } catch {
             }
-            setFields2(t.file, { status: "blocked", updated: ts() });
+            setFields2(t.file, { status: "blocked", blocked_reason: "builder_timeout", updated: ts() });
             appendLog2(t.file, `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`);
             endRun("builders", t.name, w, { outcome: "timeout" });
           });
@@ -1909,7 +1914,7 @@ function collectBuilders(tasks, cfg, say, act) {
       );
       act(() => {
         breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || "no message"}`);
-        setFields2(t.file, { status: "blocked", updated: ts() });
+        setFields2(t.file, { status: "blocked", blocked_reason: "builder_failed", updated: ts() });
         appendLog2(
           t.file,
           `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`
@@ -2121,7 +2126,12 @@ function collectReviews(cfg, say, act) {
       if (outcome === "blocked") {
         say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
         act(() => {
-          setFields2(t.file, { status: "blocked", reviewed_sha: rec.sha, updated: ts() });
+          setFields2(t.file, {
+            status: "blocked",
+            blocked_reason: "rework_limit",
+            reviewed_sha: rec.sha,
+            updated: ts()
+          });
           appendLog2(
             t.file,
             `review still requests changes after ${round} rework round(s); see ## Review, needs a human`
@@ -2176,7 +2186,7 @@ function startReviews(cfg, say, act, dry, budget) {
       if (t.fm.review_verdict === "sent_back") {
         say(`${t.name}: rework made no new commits -> blocked`);
         act(() => {
-          setFields2(t.file, { status: "blocked", updated: ts() });
+          setFields2(t.file, { status: "blocked", blocked_reason: "no_commits", updated: ts() });
           appendLog2(t.file, "rework finished without new commits; see ## Review");
         });
       }
@@ -3170,6 +3180,7 @@ function feedbackFor(cfg, t, say, act) {
       say(`${t.name}: human feedback on PR ${pr} after ${round} rework round(s) -> blocked`);
       setFields2(t.file, {
         status: "blocked",
+        blocked_reason: "rework_limit",
         review_verdict: "changes_requested",
         feedback_at: fb.at,
         feedback_threads: threads,
@@ -3228,7 +3239,7 @@ function resolveConflict(t, cfg, files, say, budget) {
   if (n >= cfg.merge.max_conflict_rounds) {
     git(worktree, "merge", "--abort");
     say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
-    setFields2(t.file, { status: "blocked", updated: ts() });
+    setFields2(t.file, { status: "blocked", blocked_reason: "conflict_limit", updated: ts() });
     appendLog2(
       t.file,
       `merging the base branch conflicted in ${list}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`
@@ -3462,6 +3473,7 @@ function sendBackRed(t, cfg, ci, tip, say) {
     say(`${t.name}: CI red on PR ${pr} after ${round} CI round(s) -> blocked`);
     setFields2(t.file, {
       status: "blocked",
+      blocked_reason: "ci_limit",
       review_verdict: "changes_requested",
       updated: ts()
     });
@@ -3662,7 +3674,7 @@ function mergeApproved(cfg, say, act, budget) {
     if (num3(t.fm.merge_attempts) >= cfg.merge.max_attempts) {
       say(`${t.name}: merge failed ${t.fm.merge_attempts} times -> blocked`);
       act(() => {
-        setFields2(t.file, { status: "blocked", updated: ts() });
+        setFields2(t.file, { status: "blocked", blocked_reason: "merge_attempts", updated: ts() });
         appendLog2(t.file, `could not fast-forward ${base} after ${t.fm.merge_attempts} attempts; needs a human`);
       });
       continue;
@@ -4228,7 +4240,7 @@ function pass(cfg, dry) {
       } else if (state === "CLOSED") {
         say(`${t.name}: PR closed unmerged -> blocked`);
         act(() => {
-          setFields2(t.file, { status: "blocked", updated: ts() });
+          setFields2(t.file, { status: "blocked", blocked_reason: "pr_closed", updated: ts() });
           appendLog2(t.file, "PR closed without merging");
         });
       }
@@ -4241,7 +4253,7 @@ function pass(cfg, dry) {
     if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
       say(`${t.name}: branch ${branch} is gone -> blocked`);
       act(() => {
-        setFields2(t.file, { status: "blocked", updated: ts() });
+        setFields2(t.file, { status: "blocked", blocked_reason: "branch_gone", updated: ts() });
         appendLog2(t.file, `branch ${branch} no longer exists and was not recorded as merged`);
       });
       continue;
@@ -4250,7 +4262,7 @@ function pass(cfg, dry) {
     if (tip === t.fm.base_sha) {
       say(`${t.name}: branch has no commits -> blocked`);
       act(() => {
-        setFields2(t.file, { status: "blocked", updated: ts() });
+        setFields2(t.file, { status: "blocked", blocked_reason: "no_commits", updated: ts() });
         appendLog2(t.file, "builder finished but the branch has no commits");
       });
     } else if (gitOk(repo, "merge-base", "--is-ancestor", branch, base)) {
@@ -4301,7 +4313,12 @@ function pass(cfg, dry) {
       if (gone) {
         say(`${t.name}: depends on ${gone.name}, which was cancelled -> blocked`);
         act(() => {
-          setFields2(t.file, { status: "blocked", blocked_dep: gone.name, updated: ts() });
+          setFields2(t.file, {
+            status: "blocked",
+            blocked_reason: "dep_cancelled",
+            blocked_dep: gone.name,
+            updated: ts()
+          });
           appendLog2(
             t.file,
             `blocked: it depends on ${gone.name}, which was cancelled; change depends_on or cancel this task, it resumes by itself once it no longer depends on it`
@@ -4340,7 +4357,7 @@ function pass(cfg, dry) {
     if (repoErr) {
       say(`${t.name}: ${repoErr} -> blocked`);
       act(() => {
-        setFields2(t.file, { status: "blocked", updated: ts() });
+        setFields2(t.file, { status: "blocked", blocked_reason: "repo_unusable", updated: ts() });
         appendLogOnce2(t.file, repoErr);
       });
       continue;
@@ -4399,7 +4416,7 @@ function pass(cfg, dry) {
         startBuilder(t, cfg);
       } catch (e) {
         breakerFailure(cfg, `could not start ${t.name}: ${errMessage5(e)}`);
-        setFields2(t.file, { status: "blocked", updated: ts() });
+        setFields2(t.file, { status: "blocked", blocked_reason: "start_failed", updated: ts() });
         appendLogOnce2(t.file, `dispatcher could not start the task: ${errMessage5(e)}`);
         say(`${t.name}: could not start -> blocked (${errMessage5(e)})`);
       }

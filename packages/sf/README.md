@@ -61,7 +61,7 @@ A step only a person can do (grant a token permission, enable Pages) is a task w
 | `doing` | A builder owns it right now |
 | `review` | The branch (or PR) is ready. A reviewer examines it; once approved, the dispatcher merges it (or it waits for you, see `merge.mode`) |
 | `done` | PR or branch merged into the base branch, or non-repo task delivered |
-| `blocked` | Cannot proceed; reason recorded in the Log |
+| `blocked` | Cannot proceed; `blocked_reason` holds a code (list in `docs/TAXONOMY.md`), the Log the detail |
 | `cancelled` | Stopped by a human with `cancel <task>`; never restarts |
 
 Builders and reviewers never merge a task into the base branch (a conflict resolver finishes a merge of the base branch into the task branch, in its worktree). With `merge.mode: auto` the dispatcher itself lands approved branches (see "Merging" below); with `manual`, or for a task with `merge: manual` in its frontmatter, only you move a task from `review` to `done` by merging. Because worktrees branch from the base branch, a dependent task only starts after its dependencies are merged.

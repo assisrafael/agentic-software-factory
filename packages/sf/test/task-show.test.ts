@@ -101,6 +101,7 @@ test('task show', () => {
     }) + '\n',
   );
   const s = showTask('AL-0001');
+  assert.ok(s.phase);
   assert.equal(s.blocked_reason, 'builder_failed');
   assert.match(s.blocked_log!, /blocked: builder ended/);
   assert.equal(s.rounds.rework, 2);
@@ -108,6 +109,7 @@ test('task show', () => {
   assert.equal(s.last_run!.is_error, true);
   assert.deepEqual(s.last_run!.permission_denials, ['Bash: x']);
   const text = formatShow(s);
+  assert.match(text, /\(phase /);
   assert.match(text, /blocked reason: builder_failed/);
   assert.match(text, /result: ran out/);
   JSON.parse(JSON.stringify(s));

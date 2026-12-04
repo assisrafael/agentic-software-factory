@@ -6286,7 +6286,8 @@ function showTask(ref) {
   const n = (k3) => Number(fm[k3]) || 0;
   const text = fs33.readFileSync(t.file, "utf8");
   const prUrl = fm.pr ? String(fm.pr) : null;
-  const ps = readPrStates()[t.name];
+  const prStates = readPrStates();
+  const ps = prStates[t.name];
   const prState = ps == null ? null : typeof ps === "string" ? ps : String(ps.state ?? "") || null;
   const live4 = [];
   for (const k3 of AGENT_KINDS) {
@@ -6306,7 +6307,7 @@ function showTask(ref) {
   return {
     task: t.name,
     status,
-    phase: fm.phase ? String(fm.phase) : null,
+    phase: phaseLabel(phaseOf(t, { tasks: listTasks2(), cfg, prStates })),
     blocked_reason: status === "blocked" && fm.blocked_reason ? redact(String(fm.blocked_reason)) : null,
     blocked_log: status === "blocked" ? redact(blockedLogLine(text) ?? "") || null : null,
     rounds: {
@@ -6331,7 +6332,7 @@ function formatShow(s) {
   o.push(
     `rounds: rework ${r.rework}, CI ${r.ci}, conflict ${r.conflict}, merge attempts ${r.merge_attempts}, retries ${r.retries}`
   );
-  o.push(`PR: ${s.pr ? `${s.pr.url}${s.pr.state ? ` (${s.pr.state})` : ""}` : "-"}  CI: ${s.ci_state ?? "-"}`);
+  o.push(`PR: ${s.pr ? `${s.pr.url}${s.pr.state ? ` (mergeable: ${s.pr.state})` : ""}` : "-"}  CI: ${s.ci_state ?? "-"}`);
   o.push(
     `live agents: ${s.live_agents.length ? s.live_agents.map((a) => `${a.kind} (pid ${a.pid})`).join(", ") : "none"}`
   );

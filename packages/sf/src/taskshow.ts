@@ -4,8 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { redact } from '@software-factory/core';
-import { AGENT_KINDS, EVENTS, LOGS, findTask, isAlive, loadConfig, readRecord, run, worktreeOf } from './lib.ts';
-import { readPrStates } from './phase.ts';
+import { AGENT_KINDS, EVENTS, LOGS, findTask, isAlive, listTasks, loadConfig, readRecord, run, worktreeOf } from './lib.ts';
+import { phaseLabel, phaseOf, readPrStates } from './phase.ts';
 
 type Ev = Record<string, unknown> & { t: number; type: string };
 interface UsageLike {
@@ -94,7 +94,8 @@ export function showTask(ref: string | undefined): TaskShow {
   const n = (k: string): number => Number(fm[k]) || 0;
   const text = fs.readFileSync(t.file, 'utf8');
   const prUrl = fm.pr ? String(fm.pr) : null;
-  const ps = readPrStates()[t.name] as unknown;
+  const prStates = readPrStates();
+  const ps = prStates[t.name] as unknown;
   const prState =
     ps == null ? null : typeof ps === 'string' ? ps : String((ps as { state?: unknown }).state ?? '') || null;
   const live: TaskShow['live_agents'] = [];
@@ -116,7 +117,7 @@ export function showTask(ref: string | undefined): TaskShow {
   return {
     task: t.name,
     status,
-    phase: fm.phase ? String(fm.phase) : null,
+    phase: phaseLabel(phaseOf(t, { tasks: listTasks(), cfg, prStates })),
     blocked_reason: status === 'blocked' && fm.blocked_reason ? redact(String(fm.blocked_reason)) : null,
     blocked_log: status === 'blocked' ? redact(blockedLogLine(text) ?? '') || null : null,
     rounds: {
@@ -142,7 +143,7 @@ export function formatShow(s: TaskShow): string {
   o.push(
     `rounds: rework ${r.rework}, CI ${r.ci}, conflict ${r.conflict}, merge attempts ${r.merge_attempts}, retries ${r.retries}`,
   );
-  o.push(`PR: ${s.pr ? `${s.pr.url}${s.pr.state ? ` (${s.pr.state})` : ''}` : '-'}  CI: ${s.ci_state ?? '-'}`);
+  o.push(`PR: ${s.pr ? `${s.pr.url}${s.pr.state ? ` (mergeable: ${s.pr.state})` : ''}` : '-'}  CI: ${s.ci_state ?? '-'}`);
   o.push(
     `live agents: ${s.live_agents.length ? s.live_agents.map((a) => `${a.kind} (pid ${a.pid})`).join(', ') : 'none'}`,
   );

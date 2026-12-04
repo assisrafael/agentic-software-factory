@@ -26,6 +26,7 @@ import {
 import { rulesLines, provenanceLine } from './rules.ts';
 import { fixBranchProvenance } from './provenance.ts';
 import { publishTask } from './publish.ts';
+import { runSetup } from './repocmds.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import {
@@ -150,6 +151,14 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
         from = sp.ref;
         warn = sp.warn;
         git(repo, 'worktree', 'add', '-b', branch, wt, from);
+      }
+      try {
+        runSetup(task, cfg, wt); // the repo's `setup:` command, once per new worktree
+      } catch (e) {
+        // undo the worktree (and the branch just made) so the next start runs setup again
+        gitOk(repo, 'worktree', 'remove', '--force', wt);
+        if (!branchExists) gitOk(repo, 'branch', '-D', branch);
+        throw new Error(`setup failed: ${(e as Error).message}`);
       }
     }
     fields.branch = branch;

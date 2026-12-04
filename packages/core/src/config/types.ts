@@ -39,6 +39,10 @@ export interface Config {
   /** Whose PR comments may steer a builder: `collaborators` (write access or more), `any`, or a list of logins. */
   feedback: { authors: string | string[] };
   ci: { max_rounds: number };
+  /** Per repo (key: folder name under `.repos/`, or `.` for the workspace): a shell command run in a new worktree. */
+  setup: Record<string, string>;
+  /** Per repo: shell commands run in the worktree after the builder's result and before the push. */
+  fixups: Record<string, string[]>;
   /** Token budget per project: input+output tokens of its agent runs (cache reads excluded); null = unlimited. */
   budget: { default_max_tokens: Nullable<number> };
   /** Housekeeping of `.dispatcher/`: logs of finished tasks older than `logs_days` are removed; `events.jsonl` over `events_max_mb` is archived. */

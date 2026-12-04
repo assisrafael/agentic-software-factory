@@ -1,6 +1,6 @@
 // packages/sf/src/agents/builder.ts
 import fs11 from "node:fs";
-import path11 from "node:path";
+import path12 from "node:path";
 
 // packages/sf/src/lib.ts
 import fs7 from "node:fs";
@@ -69,6 +69,8 @@ var DEFAULTS = {
     ignore: ["**/dist/**"]
   },
   ci: { max_rounds: 3 },
+  setup: {},
+  fixups: {},
   budget: { default_max_tokens: null },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
@@ -153,10 +155,11 @@ function loadConfig(configFile) {
   for (const raw of text.split("\n")) {
     const line = stripComment(raw).replace(/\s+$/, "");
     if (!line.trim()) continue;
-    const m = line.match(/^(\s*)([A-Za-z0-9_]+):\s*(.*)$/);
+    const m = line.match(/^(\s*)([A-Za-z0-9_]+|"[^"]+"|'[^']+'|[A-Za-z0-9_.-]+):\s*(.*)$/);
     if (!m) continue;
     const indent = m[1];
-    const key = m[2];
+    const rawKey = m[2];
+    const key = /^(["']).*\1$/.test(rawKey) ? rawKey.slice(1, -1) : rawKey;
     const value = m[3];
     if (indent.length === 0 && value === "") {
       section2 = key;
@@ -182,6 +185,19 @@ function loadConfig(configFile) {
   if (!Array.isArray(allow) || !allow.every((x) => typeof x === "string")) {
     cfg.warnings.push('config: human.check_allow must be a flow list like [gh api, "test "]; using the defaults');
     cfg.human.check_allow = [...DEFAULTS.human.check_allow];
+  }
+  for (const [sec, want] of [
+    ["setup", "a command string"],
+    ["fixups", "a list like [pnpm format, pnpm build]"]
+  ]) {
+    const map = cfg[sec];
+    for (const [repo, v] of Object.entries(map)) {
+      const ok = sec === "setup" ? typeof v === "string" && v.trim() !== "" : Array.isArray(v) && v.every((x) => typeof x === "string");
+      if (!ok) {
+        if (v !== null) cfg.warnings.push(`config: ${sec}.${repo} must be ${want}; ignoring it`);
+        delete map[repo];
+      }
+    }
   }
   return cfg;
 }
@@ -1571,9 +1587,84 @@ function commitTree(args, message, env) {
 
 // packages/sf/src/agents/publish.ts
 import fs9 from "node:fs";
+import path9 from "node:path";
+
+// packages/sf/src/agents/repocmds.ts
 import path8 from "node:path";
+import { execFileSync as execFileSync2 } from "node:child_process";
+function repoKey(t) {
+  const dir = repoOf(t);
+  if (!dir) return void 0;
+  const abs2 = path8.resolve(dir);
+  return abs2 === path8.resolve(WORKSPACE) ? "." : path8.basename(abs2);
+}
+var CMD_FACTOR = 10;
+function runCommand(cmd, cwd) {
+  try {
+    withHeartbeat(
+      () => execFileSync2("sh", ["-c", cmd], {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: commandTimeoutMs() * CMD_FACTOR,
+        killSignal: "SIGKILL",
+        maxBuffer: 16 * 1024 * 1024
+      })
+    );
+  } catch (e) {
+    const x = e;
+    const out = `${String(x.stderr ?? "")}
+${String(x.stdout ?? "")}`.trim().split("\n").filter(Boolean).slice(-3);
+    throw new Error(`\`${cmd}\` failed: ${out.join(" | ") || String(x.message ?? e).split("\n")[0]}`);
+  }
+}
+function runSetup(t, cfg, wt) {
+  const key = repoKey(t);
+  const cmd = key === void 0 ? void 0 : cfg.setup[key];
+  if (cmd) runCommand(cmd, wt);
+}
+function runFixups(t, cfg, dir) {
+  const key = repoKey(t);
+  const cmds = (key === void 0 ? void 0 : cfg.fixups[key]) ?? [];
+  const failures = [];
+  if (!cmds.length || dir === repoOf(t)) return { failures, committed: false };
+  for (const cmd of cmds) {
+    try {
+      runCommand(cmd, dir);
+    } catch (e) {
+      failures.push(e.message);
+    }
+  }
+  let committed = false;
+  if (git(dir, "status", "--porcelain")) {
+    const [tr, ag] = provenanceTrailers("builder", t.name, cfg.workers.model, cfg.workers.effort);
+    git(dir, "add", "-A");
+    git(
+      dir,
+      "-c",
+      "user.name=software-factory",
+      "-c",
+      "user.email=factory@localhost",
+      "commit",
+      "-q",
+      "-m",
+      "chore: fixups",
+      "--trailer",
+      tr,
+      "--trailer",
+      ag
+    );
+    committed = true;
+  }
+  return { failures, committed };
+}
+
+// packages/sf/src/agents/publish.ts
 var firstLine = (e) => String(e?.stderr || (e instanceof Error ? e.message : e)).split("\n")[0];
-function beforePush(_t, _cfg, _dir) {
+function beforePush(t, cfg, dir) {
+  const { failures, committed } = runFixups(t, cfg, dir);
+  if (committed) appendLog2(t.file, "dispatcher committed the fixups changes as `chore: fixups`");
+  for (const f of failures) appendLogOnce2(t.file, `fixup failed (pushing anyway): ${f}`);
 }
 var section = (text, heading) => {
   const m = new RegExp(`^## ${heading}[ \\t]*\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, "m").exec(text);
@@ -1583,8 +1674,8 @@ function prText(t, repo) {
   const text = fs9.readFileSync(t.file, "utf8");
   const title = /^# (.+)$/m.exec(text)?.[1]?.trim() || t.name;
   const assumptions = section(text, "Log").split("\n").filter((l) => /^- \S+ \S+ assumption: /.test(l)).map((l) => `- ${l.replace(/^- \S+ \S+ assumption: /, "")}`);
-  const rel = path8.relative(repo, t.file);
-  const link = rel && !rel.startsWith("..") && !path8.isAbsolute(rel) ? rel : portablePath(t.file);
+  const rel = path9.relative(repo, t.file);
+  const link = rel && !rel.startsWith("..") && !path9.isAbsolute(rel) ? rel : portablePath(t.file);
   const body = [
     `Task file: \`${link}\``,
     "",
@@ -1669,21 +1760,21 @@ function publishTask(t, cfg) {
 
 // packages/sf/src/agents/run.ts
 import fs10 from "node:fs";
-import path10 from "node:path";
+import path11 from "node:path";
 import { spawn as spawn2 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 // packages/sf/src/agents/guard.ts
-import path9 from "node:path";
+import path10 from "node:path";
 var CONTROL_PATHS = ["projects", "tasks", "config.yml", ".dispatcher"];
-var abs = (p) => `/${path9.resolve(p)}`;
+var abs = (p) => `/${path10.resolve(p)}`;
 function denyRules(control, role) {
   const rules = [];
   for (const p of CONTROL_PATHS) {
-    const target = abs(path9.join(control, p));
+    const target = abs(path10.join(control, p));
     rules.push(`Edit(${target})`, `Edit(${target}/**)`);
   }
-  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path9.resolve(ROOT)}/dist/*)`);
+  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path10.resolve(ROOT)}/dist/*)`);
   for (const r of ROLES) if (r !== role) rules.push(`Bash(sf-${r}:*)`, `Bash(sf-${r} *)`);
   return rules;
 }
@@ -1695,12 +1786,12 @@ var agentExits = new EventEmitter();
 // packages/sf/src/agents/run.ts
 var ROLE_CLIS = ["builder", "reviewer", "resolver", "planner"];
 function roleBin() {
-  const dir = path10.join(STATE, "bin");
+  const dir = path11.join(STATE, "bin");
   fs10.mkdirSync(dir, { recursive: true });
   for (const r of ROLE_CLIS) {
-    const file = path10.join(dir, `sf-${r}`);
+    const file = path11.join(dir, `sf-${r}`);
     const body = `#!/bin/sh
-exec "${process.execPath}" "${path10.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
+exec "${process.execPath}" "${path11.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
 `;
     let cur = "";
     try {
@@ -1725,9 +1816,9 @@ function spawnClaude({
   meta = {},
   onError
 }) {
-  fs10.mkdirSync(path10.join(STATE, kind), { recursive: true });
+  fs10.mkdirSync(path11.join(STATE, kind), { recursive: true });
   fs10.mkdirSync(LOGS, { recursive: true });
-  const logPath = path10.join(LOGS, logName);
+  const logPath = path11.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
   const err = fs10.openSync(logPath, "a");
   const out = fs10.openSync(outPath, "w");
@@ -1747,7 +1838,7 @@ function spawnClaude({
     FACTORY_RUN: run2,
     FACTORY_JOURNAL: journalFile(name),
     FACTORY_CONTROL: CONTROL,
-    PATH: `${roleBin()}${path10.delimiter}${process.env.PATH ?? ""}`
+    PATH: `${roleBin()}${path11.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
   let snapHash = null;
   if (role) {
@@ -1847,7 +1938,7 @@ function keepFailedOutput(outPath) {
     return null;
   }
 }
-var LIMIT_FILE = path10.join(STATE, "limit");
+var LIMIT_FILE = path11.join(STATE, "limit");
 var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
 var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
@@ -1897,7 +1988,7 @@ function holdForLimit(msg) {
   return until;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path10.join(STATE, "breaker.json");
+var BREAKER_FILE = path11.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
     return JSON.parse(fs10.readFileSync(BREAKER_FILE, "utf8"));
@@ -1986,7 +2077,7 @@ function workerPrompt(task, cfg, wt) {
   return lines.join("\n");
 }
 function worktreePlan(workspace, cfg, name) {
-  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path11.resolve(workspace, cfg.git.worktree_dir, name) };
+  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path12.resolve(workspace, cfg.git.worktree_dir, name) };
 }
 function builderExitDecision(cls, cfg, t) {
   return retryable(cls) && retriesLeft(cfg, t) ? "retry" : "blocked";
@@ -2014,13 +2105,20 @@ function startBuilder(task, cfg) {
     const branchExists = gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`);
     let from = base;
     if (!fs11.existsSync(wt)) {
-      fs11.mkdirSync(path11.dirname(wt), { recursive: true });
+      fs11.mkdirSync(path12.dirname(wt), { recursive: true });
       if (branchExists) git(repo, "worktree", "add", wt, branch);
       else {
         const sp = startPoint(repo, cfg, base);
         from = sp.ref;
         warn = sp.warn;
         git(repo, "worktree", "add", "-b", branch, wt, from);
+      }
+      try {
+        runSetup(task, cfg, wt);
+      } catch (e) {
+        gitOk(repo, "worktree", "remove", "--force", wt);
+        if (!branchExists) gitOk(repo, "branch", "-D", branch);
+        throw new Error(`setup failed: ${e.message}`);
       }
     }
     fields.branch = branch;
@@ -2172,7 +2270,7 @@ function recoverFailures(tasks, cfg, say, act) {
     const n = (Number(t.fm.retries) || 0) + 1;
     if (t.fm.status === "blocked") {
       if (readBuilder(t.name)) continue;
-      const out = path11.join(LOGS, `${t.name}.out.json`);
+      const out = path12.join(LOGS, `${t.name}.out.json`);
       const cls = fs11.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const startFailure = /dispatcher could not start the task|builder failed to start/.test(lastLog(t));
       if (cls.kind === "limit" && untouched(t, ranAt(out))) {
@@ -2195,7 +2293,7 @@ function recoverFailures(tasks, cfg, say, act) {
       }
     } else if (t.fm.status === "review" && t.fm.review_verdict === "failed") {
       if (readRecord("reviewers", t.name)) continue;
-      const out = path11.join(LOGS, `${t.name}.review.out.json`);
+      const out = path12.join(LOGS, `${t.name}.review.out.json`);
       const cls = fs11.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const r = (Number(t.fm.review_retries) || 0) + 1;
       if (!(cls.kind === "limit" || retryable(cls) && retriesLeft(cfg, t, "review_retries")) || !untouched(t, ranAt(out)))

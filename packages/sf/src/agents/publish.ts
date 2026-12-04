@@ -19,13 +19,19 @@ import {
   ts,
 } from '../lib.ts';
 import type { Task } from '../lib.ts';
+import { runFixups } from './repocmds.ts';
 
 const firstLine = (e: unknown): string =>
   String((e as { stderr?: unknown } | null)?.stderr || (e instanceof Error ? e.message : e)).split('\n')[0] as string;
 
-/** Hook point for the fixups step (formatting, `dist/`, trailers): runs on the branch just before it is pushed. */
-export function beforePush(_t: Task, _cfg: Config, _dir: string): void {
-  /* nothing yet */
+/**
+ * The fixups step (formatting, `dist/`): the repo's declared `fixups:` run in the worktree just before the push and
+ * their changes are committed as `chore: fixups`. A failing fixup is logged and the push goes on (CI is the check).
+ */
+export function beforePush(t: Task, cfg: Config, dir: string): void {
+  const { failures, committed } = runFixups(t, cfg, dir);
+  if (committed) appendLog(t.file, 'dispatcher committed the fixups changes as `chore: fixups`');
+  for (const f of failures) appendLogOnce(t.file, `fixup failed (pushing anyway): ${f}`);
 }
 
 const section = (text: string, heading: string): string => {

@@ -77,6 +77,23 @@ recovery:
 ci:
   max_rounds: 3                 # red-CI rework rounds (a red PR goes back to the builder) before the task is `blocked`; a failure that passes on one rerun does not count
 
+# Commands the engine runs per repo, declared here and never guessed. The key is the repo's folder name under
+# `.repos/`, or "." for the workspace itself (the repo of a task's `repo:`). Default: none, nothing is run.
+# Run through `sh -c`, killed after 10x dispatcher.command_timeout_seconds. Example:
+#
+#   setup:
+#     ".": pnpm install --frozen-lockfile --prefer-offline
+#   fixups:
+#     ".": [pnpm format, pnpm build]
+#
+# setup: one command run once, in a new worktree, when the engine creates it. A failure makes the task `blocked`
+#   (`start_failed`, the reason in its Log), and the worktree is removed so the next start runs it again.
+# fixups: commands run in order in the worktree after the builder's result and before the push. Whatever they change
+#   is committed as `chore: fixups` with the factory trailers. A failing fixup is logged and the push goes on (CI
+#   stays the check), so a broken fixup never strands a finished task.
+setup: {}
+fixups: {}
+
 feedback:
   authors: collaborators        # whose PR reviews and comments become must-fix work for a builder: collaborators = users with write access or more on the repo | any = everyone not a bot | a list of logins, e.g. [alice, bob]; anyone else is ignored and logged once
 

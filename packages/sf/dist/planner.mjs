@@ -1007,6 +1007,11 @@ var EVENTS = path6.join(STATE, "events.jsonl");
 var ELIGIBLE = path6.join(STATE, "eligible.json");
 var JOURNAL = path6.join(STATE, "journal");
 var METRICS_MD = path6.join(STATE, "metrics.md");
+var portablePath = (p) => {
+  if (!p) return "(none)";
+  const rel = path6.relative(CONTROL, p);
+  return rel && !rel.startsWith("..") && !path6.isAbsolute(rel) ? `<factory>/${rel}` : path6.basename(p);
+};
 function event(type, task, data = {}) {
   try {
     fs6.mkdirSync(STATE, { recursive: true });
@@ -1118,6 +1123,7 @@ var listRecords = (kind) => {
   }
 };
 var AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
+var taskMap = (tasks = listTasks2()) => new Map(tasks.map((t) => [t.name, t]));
 var AGENT_ROLES = {
   builders: "builder",
   reviewers: "reviewer",
@@ -1125,9 +1131,9 @@ var AGENT_ROLES = {
   planners: "planner"
 };
 var journalFile = (task) => path6.join(JOURNAL, `${task}.jsonl`);
-function consolidateTaskJournal(name, say) {
+function consolidateTaskJournal(name, say, byName) {
   if (!fs6.existsSync(journalFile(name))) return;
-  const t = listTasks2().find((x) => x.name === name);
+  const t = (byName ?? taskMap()).get(name);
   if (!t) return;
   const runs = {};
   for (const [kind, role] of Object.entries(AGENT_ROLES)) {
@@ -1160,8 +1166,8 @@ function consolidateTaskJournal(name, say) {
     say(`${name}: could not apply the journal: ${errMessage(e)}`);
   }
 }
-function snapshotTask(name) {
-  const t = listTasks2().find((x) => x.name === name);
+function snapshotTask(name, byName) {
+  const t = (byName ?? taskMap()).get(name);
   if (!t) return null;
   fs6.mkdirSync(SNAPSHOTS, { recursive: true });
   return writeSnapshot(t.file, fs6.readFileSync(t.file, "utf8"));
@@ -1170,13 +1176,13 @@ var taskAgentAlive = (name) => AGENT_KINDS.some((k) => {
   const r = readRecord(k, name);
   return !!r && isAlive(r);
 });
-var taskFile = (name) => listTasks2().find((x) => x.name === name)?.file;
-function lockTask(name) {
-  const f = taskFile(name);
+var taskFile = (name, byName) => (byName ?? taskMap()).get(name)?.file;
+function lockTask(name, byName) {
+  const f = taskFile(name, byName);
   if (f) fs6.chmodSync(f, 292);
 }
-function unlockTask(name) {
-  const f = taskFile(name);
+function unlockTask(name, byName) {
+  const f = taskFile(name, byName);
   if (f && !(fs6.statSync(f).mode & 128)) fs6.chmodSync(f, 420);
 }
 
@@ -1561,7 +1567,7 @@ function collectPlanners(cfg, say, act) {
     if (timedOut || !fresh.length || bad.length) {
       const why = timedOut ? "timed out" : !fresh.length ? "wrote no task files" : `bad task file(s): ${bad.join(", ")}`;
       say(`${name}: planning failed (${why}) -> back to draft`);
-      act(() => revert(p, `${why} (log: ${rec.log})`));
+      act(() => revert(p, `${why} (log: ${portablePath(rec.log)})`));
       continue;
     }
     say(`${name}: planner wrote ${fresh.length} task(s) -> paused for your review`);

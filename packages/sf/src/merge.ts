@@ -37,6 +37,7 @@ import {
   setHoldState,
   repoOf,
   worktreeOf,
+  mergeModeOf,
   run,
 } from './lib.ts';
 
@@ -390,7 +391,7 @@ function pushUnseenTip(t: Task, repo: string, branch: string, tip: string, v: Pr
   if (pushTip(t, repo, branch)) return v;
   appendLog(t.file, `pushed ${branch}: GitHub had ${head.slice(0, 7)}, the tip is ${tip.slice(0, 7)}`);
   try {
-    return readView(repo, String(t.fm.pr));
+    return readView(repo, String(t.fm.pr), true);
   } catch {
     return v;
   }
@@ -560,7 +561,7 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
     const worktree = worktreeOf(t, cfg);
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch) continue;
     // merge mode: the task's `merge:`, else its project's, else `merge.mode` in config.yml
-    if (String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode) !== 'auto') continue;
+    if (mergeModeOf(t, cfg) !== 'auto') continue;
     if (t.fm.review_verdict !== 'approved') continue;
     if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
     const tip = git(repo, 'rev-parse', branch);

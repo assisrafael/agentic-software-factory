@@ -1149,6 +1149,11 @@ function repoOf(t, workspace = WORKSPACE) {
   const r = resolveRepo(String(ref), workspace);
   return r.path || String(ref);
 }
+var portablePath = (p) => {
+  if (!p) return "(none)";
+  const rel = path6.relative(CONTROL, p);
+  return rel && !rel.startsWith("..") && !path6.isAbsolute(rel) ? `<factory>/${rel}` : path6.basename(p);
+};
 var loadConfig2 = () => loadConfig(CONFIG_FILE);
 function event(type, task, data = {}) {
   try {
@@ -1212,13 +1217,24 @@ function appendLogOnce2(file, msg) {
 }
 var errMessage = (e) => e instanceof Error ? e.message : String(e);
 var LONG_FACTOR = 3;
+var timeoutCache = null;
 function commandTimeoutMs(long = false) {
-  let s = 120;
+  let key = "";
   try {
-    s = loadConfig2().dispatcher.command_timeout_seconds;
+    const st = fs7.statSync(CONFIG_FILE);
+    key = `${st.mtimeMs}:${st.size}`;
   } catch {
   }
-  if (!(s > 0)) s = 120;
+  if (!timeoutCache || timeoutCache.key !== key) {
+    let s2 = 120;
+    try {
+      s2 = loadConfig2().dispatcher.command_timeout_seconds;
+    } catch {
+    }
+    if (!(s2 > 0)) s2 = 120;
+    timeoutCache = { key, s: s2 };
+  }
+  const s = timeoutCache.s;
   return Math.round(s * 1e3 * (long ? LONG_FACTOR : 1));
 }
 var beatEnabled = false;
@@ -1348,6 +1364,7 @@ var removeRecord = (kind, name) => {
     unlockTask(name);
   }
 };
+var taskMap = (tasks = listTasks2()) => new Map(tasks.map((t) => [t.name, t]));
 var AGENT_ROLES = {
   builders: "builder",
   reviewers: "reviewer",
@@ -1355,9 +1372,9 @@ var AGENT_ROLES = {
   planners: "planner"
 };
 var journalFile = (task) => path6.join(JOURNAL, `${task}.jsonl`);
-function consolidateTaskJournal(name, say) {
+function consolidateTaskJournal(name, say, byName) {
   if (!fs7.existsSync(journalFile(name))) return;
-  const t = listTasks2().find((x) => x.name === name);
+  const t = (byName ?? taskMap()).get(name);
   if (!t) return;
   const runs = {};
   for (const [kind, role] of Object.entries(AGENT_ROLES)) {
@@ -1390,19 +1407,19 @@ function consolidateTaskJournal(name, say) {
     say(`${name}: could not apply the journal: ${errMessage(e)}`);
   }
 }
-function snapshotTask(name) {
-  const t = listTasks2().find((x) => x.name === name);
+function snapshotTask(name, byName) {
+  const t = (byName ?? taskMap()).get(name);
   if (!t) return null;
   fs7.mkdirSync(SNAPSHOTS, { recursive: true });
   return writeSnapshot(t.file, fs7.readFileSync(t.file, "utf8"));
 }
-var taskFile = (name) => listTasks2().find((x) => x.name === name)?.file;
-function lockTask(name) {
-  const f = taskFile(name);
+var taskFile = (name, byName) => (byName ?? taskMap()).get(name)?.file;
+function lockTask(name, byName) {
+  const f = taskFile(name, byName);
   if (f) fs7.chmodSync(f, 292);
 }
-function unlockTask(name) {
-  const f = taskFile(name);
+function unlockTask(name, byName) {
+  const f = taskFile(name, byName);
   if (f && !(fs7.statSync(f).mode & 128)) fs7.chmodSync(f, 420);
 }
 
@@ -1976,14 +1993,14 @@ function collectBuilders(tasks, cfg, say, act) {
         continue;
       }
       say(
-        `${t.name}: builder exited without finishing -> blocked (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`
+        `${t.name}: builder exited without finishing -> blocked (${cls.kind}: ${cls.message || "no message"}; log: ${portablePath(w.log)})`
       );
       act(() => {
         breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || "no message"}`);
         setFields2(t.file, { status: "blocked", blocked_reason: "builder_failed", updated: ts() });
         appendLog2(
           t.file,
-          `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${w.log})`
+          `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${portablePath(w.log)})`
         );
         endRun("builders", t.name, w, { outcome: "no_result" });
       });

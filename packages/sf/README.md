@@ -135,7 +135,7 @@ node dist/watch.mjs [seconds]      # live dashboard for a terminal sidebar (see 
 
 A scheduling pass that throws is logged and retried on the next poll. The consecutive failures are counted in `.dispatcher/error.json` (`{ at, count, message }`), shown under NEEDS YOU (sidebar, watch view) and in `status`, and cleared by the first good pass. After `dispatcher.max_pass_failures` (default 10) in a row the dispatcher logs why and exits non-zero; an error before the loop starts also exits non-zero.
 
-Every `git` and `gh` call the engine makes goes through one helper (`run` in `src/lib.ts`) that kills the call after `dispatcher.command_timeout_seconds` (default 120; `git push`, `gh pr merge` and `gh run view --log-failed` get 3x as much). A timeout is an ordinary failure of that call: the caller's existing `catch` logs it once (a merge in progress is aborted), so a stalled network or credential prompt cannot freeze the single-threaded dispatcher.
+Every `git` and `gh` call the engine makes goes through one helper (`run` in `src/lib.ts`) that kills the call after `dispatcher.command_timeout_seconds` (default 120; `git push`, `gh pr merge` and `gh run view --log-failed` get 3x as much). A timeout is an ordinary failure of that call: the caller's existing `catch` logs it once (a merge in progress is aborted), so a stalled network or credential prompt cannot freeze the single-threaded dispatcher. The setting is cached and re-read only when `config.yml` changes.
 
 **Idle:** the dispatcher stays up when no task is left to do, until `stop` or the stop file, so a task added later starts without a restart. An idle dispatcher costs no tokens: only agents spend tokens, a pass is deterministic, with no open task it makes no `git` or `gh` call (tested in `test/idle.test.ts`), and the sleep is event-driven. `dispatcher.exit_when_idle: true` makes it exit instead when nothing is left (for smoke tests and CI; default `false`). `/sf:task:add` and `/sf:project:resume` say when no dispatcher is running.
 
@@ -192,7 +192,7 @@ It reads `isDraft` and `labels` from the same `gh pr view` call as the signals p
 
 ## The PR signals pass and CI
 
-One pass (`prSignals` in `src/merge.ts`, helpers in `src/ci.ts`, human feedback in `src/feedback.ts`) reads each PR itself, in every merge mode, with no agent. For each task in `review` with a `pr` and no agent running it makes one call, `gh pr view <pr> --json mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid`, and routes the task, in this order:
+One pass (`prSignals` in `src/merge.ts`, helpers in `src/ci.ts`, human feedback in `src/feedback.ts`) reads each PR itself, in every merge mode, with no agent. For each task in `review` with a `pr` and no agent running it makes one call, `gh pr view <pr> --json mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state`, and routes the task, in this order:
 
 | Signal | Action |
 |---|---|
@@ -374,3 +374,10 @@ Tunable values live in `config.yml` in the factory folder (template and document
 **One agent per task at a time.** A reviewer, resolver or planner is not started while any agent record of the task is alive (the builder included), and an agent start either snapshots, locks and records, or leaves no child.
 
 **Agents do not edit the task file.** Their prompts say so and give the role's verbs. A task file an agent edited directly is restored on the next pass from `.dispatcher/snapshots/<task>.md` (a copy refreshed by every write the factory makes while an agent runs; the agent record keeps the hash of that last write, and a stale copy is reported, never restored) and the Log says which frontmatter fields were reverted (event `task_edit_reverted`); a hand edit during a run is reverted the same way. The dispatcher no longer trusts `status`, `pr` or `review_verdict` written by an agent. Compatibility: an agent started before this change (its record has no `run`) still writes the file the old way and is read once, not reverted; this fallback goes one release later.
+
+## Housekeeping notes
+
+- The PR view (`gh pr view`, including `state`) is read once per PR per pass and shared by merge detection and the signals pass; only a view a push made stale is re-read.
+- A finished task's journal and offset files are removed when it finishes (`gc` archives the task itself).
+- Log lines that name a log file write it as `<factory>/.dispatcher/logs/...`, never an absolute machine path.
+- The reviewer's approval Log line says `merging` when the task's effective merge mode is `auto` and `held for your merge` otherwise.

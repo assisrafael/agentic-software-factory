@@ -88,8 +88,9 @@ export function globRe(g: string): RegExp {
 // Which of these paths does the repo mark `linguist-generated`? Asked to git itself, one call.
 function markedGenerated(t: Task, paths: string[]): Set<string> {
   const out = new Set<string>();
-  const { worktree } = t.fm as Record<string, string | undefined>;
-  const dir = worktree && fs.existsSync(worktree) ? worktree : repoOf(t);
+  const repo = repoOf(t);
+  const wt = repo ? worktreeOf(t) : undefined;
+  const dir = wt && fs.existsSync(wt) ? wt : repo;
   if (!paths.length || !dir || !fs.existsSync(dir)) return out;
   try {
     const parts = git(dir, 'check-attr', '-z', 'linguist-generated', '--', ...paths).split('\0');

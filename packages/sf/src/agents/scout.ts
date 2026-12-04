@@ -18,6 +18,7 @@ import {
   event,
   listTasks,
   repoOf,
+  portablePath,
 } from '../lib.ts';
 import type { AgentRecord, Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
@@ -161,7 +162,7 @@ export function collectScouts(cfg: Config, say: (msg: string) => void, act: (fn:
         setFields(t.file, { scouted: true, updated: ts() });
         appendLog(
           t.file,
-          `scout ${timedOut ? 'timed out' : 'gave no usable answer'} (log: ${rec.log}); scheduling without a footprint`,
+          `scout ${timedOut ? 'timed out' : 'gave no usable answer'} (log: ${portablePath(rec.log)}); scheduling without a footprint`,
         );
       });
     }

@@ -468,3 +468,33 @@ test('6. no limit never pauses; budget.default_max_tokens applies when the proje
   );
   assert.equal(pstatus(), 'paused');
 });
+
+test('5. start_failed: a builder that cannot be spawned blocks the task (onError path)', async () => {
+  write('p', 'P-0001-a', todo);
+  pass(cfg((c) => (c.workers.claude_command = path.join(root, 'no-such-claude'))), false);
+  for (let i = 0; i < 50 && status('P-0001-a') !== 'blocked'; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(status('P-0001-a'), 'blocked');
+  assert.equal(find('P-0001-a').fm.blocked_reason, 'start_failed');
+  removeRecord('builders', 'P-0001-a');
+  sh(repo, 'worktree', 'remove', '--force', path.join(root, '.worktrees', 'P-0001-a'));
+  sh(repo, 'branch', '-D', 'task/P-0001-a');
+});
+
+test('5. start_failed: startBuilder throwing blocks the task (pass path)', () => {
+  write('p', 'P-0001-a', `status: todo\nrepo: ${repo}\nbranch: task/P-0001-a`);
+  // the worktree path exists as a plain file, so creating the worktree throws
+  fs.mkdirSync(path.join(root, '.worktrees'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.worktrees', 'P-0001-a'), 'x');
+  try {
+    pass(cfg(), false);
+    assert.equal(status('P-0001-a'), 'blocked');
+    assert.equal(find('P-0001-a').fm.blocked_reason, 'start_failed');
+  } finally {
+    fs.rmSync(path.join(root, '.worktrees', 'P-0001-a'), { force: true });
+    try {
+      sh(repo, 'branch', '-D', 'task/P-0001-a');
+    } catch {
+      /* none */
+    }
+  }
+});

@@ -44,7 +44,7 @@ import { activeHold, hhmm } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
 import { restartFailure } from './selfupdate.ts';
 import { currentGraph, readGraphFile } from './graph.ts';
-import { traceOf } from './trace.ts';
+import { formatTrace, traceOf } from './trace.ts';
 import { isHuman, CHECK_RESULTS, doneHumanTask } from './human.ts';
 
 const STOP = path.join(STATE, 'stop');
@@ -439,8 +439,6 @@ type Detail =
       phase?: string;
       /** tasks only: the output line of a failing `check:`, '' when it passes or has none */
       checkFailing?: string;
-      /** tasks only: the requirement-to-merge chain (the Trace section) */
-      trace?: unknown;
     }
   | { error: string };
 
@@ -496,12 +494,17 @@ export function taskDetail(query: unknown): Detail {
   d.phase = phaseLabel(phaseOf(t, { tasks, cfg: loadConfig() }));
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : '';
-  try {
-    d.trace = traceOf(t.name);
-  } catch {
-    /* the Trace section is optional */
-  }
   return d;
+}
+
+// The Trace section, read on demand (it runs git and gh, so taskDetail does not).
+export function traceText(query: unknown): { trace: string } | { error: string } {
+  if (!plainName(query)) return { error: `not a task name: "${clean(query)}"` };
+  try {
+    return { trace: formatTrace(traceOf(String(query))) };
+  } catch (e) {
+    return { error: clean((e as Error).message) };
+  }
 }
 
 // The person's turn: an open human task whose dependencies are all done (the NEEDS YOU condition).
@@ -604,11 +607,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (cmd === 'json') console.log(JSON.stringify(buildView()));
   else if (cmd === 'graph') console.log(readGraphFile()?.trim() ?? JSON.stringify(currentGraph(loadConfig())));
   else if (cmd === 'task') console.log(JSON.stringify(taskDetail(process.argv[3])));
+  else if (cmd === 'trace') console.log(JSON.stringify(traceText(process.argv[3])));
   else if (cmd === 'project') console.log(JSON.stringify(projectDetail(process.argv[3])));
   else if (cmd === 'done') console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
-    console.error('usage: view [json|graph|pause|resume|start|stop|task <name>|done <task>|project <id or name>]');
+    console.error(
+      'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|project <id or name>]',
+    );
     process.exit(2);
   }
 }

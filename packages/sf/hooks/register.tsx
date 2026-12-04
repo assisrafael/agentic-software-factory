@@ -89,9 +89,11 @@ const noItem: TaskViewState = {
   error: '',
   gone: false,
   confirmDone: false,
+  trace: '',
+  traceOpen: false,
 };
 // Change the tag when TaskViewState's fields change.
-const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-2' });
+const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-3' });
 
 const COLOR: Record<string, string> = {
   doing: 'cyan',
@@ -252,6 +254,19 @@ async function loadItem($: EngineInterface) {
   });
 }
 
+// Read the Trace section only when the person opens it: it runs git and gh.
+async function loadTrace($: EngineInterface, name: string) {
+  let text: string;
+  try {
+    const ran = await runView($, ['trace', name], 60000);
+    const out = ran.exitCode === 0 ? JSON.parse(ran.stdout) : { error: headline(ran.stderr.trim()) };
+    text = 'trace' in out ? out.trace : `Trace failed: ${out.error}`;
+  } catch (error) {
+    text = `Trace failed: ${String(error).slice(0, 200)}`;
+  }
+  await update($, taskView, (s) => (s.open && s.name === name ? { ...s, trace: text } : s));
+}
+
 // Open the details overlay for a task or project; where no pane can be seated the press does nothing visible.
 async function openItem($: EngineInterface, kind: 'task' | 'project', name: string) {
   await update($, taskView, () => ({ ...noItem, open: true, kind, name }));
@@ -355,6 +370,24 @@ export const register: Register = (on) => {
                 onPress={() => update($, taskView, (s) => ({ ...s, confirmDone: true }))}
               />
             )}
+          </Box>
+        )}
+        {d?.kind === 'task' && (
+          <Box flexDirection="column">
+            <Button
+              key="trace"
+              label={t.traceOpen ? '▾ Trace' : '▸ Trace'}
+              plain
+              onPress={async () => {
+                const open = !t.traceOpen;
+                await update($, taskView, (s) => ({ ...s, traceOpen: open }));
+                if (open && t.trace === '') {
+                  await update($, taskView, (s) => ({ ...s, trace: 'Loading…' }));
+                  await loadTrace($, t.name);
+                }
+              }}
+            />
+            {t.traceOpen && t.trace !== '' && <Text dimColor>{t.trace}</Text>}
           </Box>
         )}
         <Text> </Text>

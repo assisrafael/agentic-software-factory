@@ -5579,14 +5579,13 @@ function traceTask(t, deps, repoPath = void 0) {
   const totals = runs.reduce((a, r) => ({ in: a.in + r.tokensIn, out: a.out + r.tokensOut }), { in: 0, out: 0 });
   if (t.project) {
     const ptext = fs32.readFileSync(t.project.file, "utf8");
-    if (/^- .*(status: planning|change approved)/m.test(ptext))
-      people.push("project approved by a person (project approve)");
+    const line = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
+    if (line) people.push(`project approved by a person (project approve): ${line.slice(2).trim()}`);
   }
   for (const e of events)
     if (e.type === "done" && e.via === "done_by_hand") people.push("task closed by a person (task done)");
   if (fm.human_merge) people.push("PR held for a human merge (protected paths)");
-  if (str2("done_via") === "merged_by_person" || merge?.by)
-    people.push(`PR merged by ${merge?.by ?? "a person"} on GitHub`);
+  if (str2("done_via") === "merged_by_person") people.push(`PR merged by ${merge?.by ?? "a person"} on GitHub`);
   return {
     task: t.name,
     title: t.title,

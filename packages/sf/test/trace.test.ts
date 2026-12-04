@@ -17,6 +17,10 @@ w(
   '---\nid: AL\nstatus: active\npriority: high\n---\n# Alpha\n\n## Goal\nShip the thing.\n\n## History\n- 2026-01-01 10:00 status: planning\n',
 );
 w(
+  'projects/alpha/tasks/AL-0003-auto.md',
+  '---\nstatus: done\ndone_via: merged_by_dispatcher\nrepo: /r\nbranch: task/AL-0003-auto\nbase_sha: abc1234\npr: https://x/pull/3\n---\n\n# Auto\n',
+);
+w(
   'projects/alpha/tasks/AL-0001-full.md',
   '---\nstatus: done\ndone_via: merged_by_person\nrepo: /r\nbranch: task/AL-0001-full\nbase_sha: abc1234\npr: https://x/pull/1\nci_state: green\nci_round: 1\n---\n\n# Full\n\n## Goal\nDo.\n\n## Acceptance criteria\n- Tests pass\n- Docs updated\n\n## Review\n\n### Round 1 (2026-01-02) - changes_requested\n- **must-fix** `a.ts:1` broken\n\n### Round 2 (2026-01-03) - approved\n',
 );
@@ -78,4 +82,14 @@ test('a task with missing parts says what is missing', () => {
 
 test('unknown task throws', () => {
   assert.throws(() => traceOf('NOPE-1', deps), /no task/);
+});
+
+test('a PR merged by the dispatcher lists no merging person', () => {
+  const r = traceOf('AL-0003', deps);
+  assert.ok(!r.people.some((p) => p.includes('merged by')));
+});
+
+test('the approval entry shows the history line it matched', () => {
+  const r = traceOf('AL-0001', deps);
+  assert.ok(r.people.some((p) => p.includes('2026-01-01 10:00 status: planning')));
 });

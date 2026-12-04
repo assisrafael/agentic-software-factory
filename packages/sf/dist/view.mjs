@@ -204,11 +204,11 @@ function setFieldsText(text, fields) {
   const m = text.match(FM);
   if (!m) throw new Error("no frontmatter");
   let block = m[1];
-  for (const [k, v] of Object.entries(fields)) {
+  for (const [k2, v] of Object.entries(fields)) {
     if (v === null || v === void 0) continue;
-    const re = new RegExp(`^${k}:.*$`, "m");
-    block = re.test(block) ? block.replace(re, () => `${k}: ${fmtValue(v)}`) : `${block}
-${k}: ${fmtValue(v)}`;
+    const re = new RegExp(`^${k2}:.*$`, "m");
+    block = re.test(block) ? block.replace(re, () => `${k2}: ${fmtValue(v)}`) : `${block}
+${k2}: ${fmtValue(v)}`;
   }
   return `---
 ${block}
@@ -1351,10 +1351,10 @@ var listRecords = (kind) => {
 };
 var AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
 var liveAgentCounts = () => Object.fromEntries(
-  AGENT_KINDS.map((k) => [
-    k,
-    listRecords(k).filter((name) => {
-      const r = readRecord(k, name);
+  AGENT_KINDS.map((k2) => [
+    k2,
+    listRecords(k2).filter((name) => {
+      const r = readRecord(k2, name);
       return r && isAlive(r);
     }).length
   ])
@@ -1735,7 +1735,7 @@ function commitsOf(deps, repo, base, branch) {
 function traceTask(t, deps, repoPath = void 0) {
   const text = fs15.readFileSync(t.file, "utf8");
   const fm = t.fm;
-  const str2 = (k) => fm[k] === void 0 || fm[k] === "" ? null : String(fm[k]);
+  const str2 = (k2) => fm[k2] === void 0 || fm[k2] === "" ? null : String(fm[k2]);
   const missing = [];
   let project = null;
   if (t.project) {
@@ -1798,14 +1798,13 @@ function traceTask(t, deps, repoPath = void 0) {
   const totals = runs.reduce((a, r) => ({ in: a.in + r.tokensIn, out: a.out + r.tokensOut }), { in: 0, out: 0 });
   if (t.project) {
     const ptext = fs15.readFileSync(t.project.file, "utf8");
-    if (/^- .*(status: planning|change approved)/m.test(ptext))
-      people.push("project approved by a person (project approve)");
+    const line = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
+    if (line) people.push(`project approved by a person (project approve): ${line.slice(2).trim()}`);
   }
   for (const e of events)
     if (e.type === "done" && e.via === "done_by_hand") people.push("task closed by a person (task done)");
   if (fm.human_merge) people.push("PR held for a human merge (protected paths)");
-  if (str2("done_via") === "merged_by_person" || merge?.by)
-    people.push(`PR merged by ${merge?.by ?? "a person"} on GitHub`);
+  if (str2("done_via") === "merged_by_person") people.push(`PR merged by ${merge?.by ?? "a person"} on GitHub`);
   return {
     task: t.name,
     title: t.title,
@@ -1840,6 +1839,35 @@ var realDeps = () => ({
   },
   eventsFile: EVENTS
 });
+var k = (n) => n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+function formatTrace(r) {
+  const out = [`${r.task}: ${r.title}`, `status: ${r.status}${r.doneVia ? ` (done via ${r.doneVia})` : ""}`];
+  out.push("", `project: ${r.project ? `${r.project.id} ${r.project.title}` : "-"}`);
+  if (r.project?.goal) out.push(`goal: ${r.project.goal.replace(/\s+/g, " ")}`);
+  out.push("", "acceptance criteria:", ...r.acceptance.length ? r.acceptance.map((a) => `  - ${a}`) : ["  -"]);
+  out.push("", `repo: ${r.repo ?? "-"}  branch: ${r.branch ?? "-"}  base: ${r.baseSha?.slice(0, 7) ?? "-"}`);
+  out.push(`PR: ${r.pr ? `${r.pr.url}${r.pr.state ? ` (${r.pr.state})` : ""}` : "-"}`);
+  out.push(`CI: ${r.ci.state ?? "-"}, ${r.ci.rounds} failed round${r.ci.rounds === 1 ? "" : "s"}`);
+  out.push("", "reviews:");
+  if (!r.reviews.length) out.push("  -");
+  for (const v of r.reviews)
+    out.push(`  round ${v.round ?? "?"} ${v.date} ${v.source}: ${v.verdict || "no verdict"}, ${v.mustFix} must-fix`);
+  out.push("", "commits:");
+  if (!r.commits.length) out.push("  -");
+  for (const c of r.commits)
+    out.push(`  ${c.sha.slice(0, 7)} ${c.subject}  [Factory-Task: ${c.factoryTask.join(",") || "none"}]`);
+  out.push("", `merge: ${r.merge ? `${r.merge.sha.slice(0, 7)}${r.merge.by ? ` by ${r.merge.by}` : ""}` : "-"}`);
+  out.push("", "runs:");
+  if (!r.runs.length) out.push("  -");
+  for (const u of r.runs)
+    out.push(
+      `  ${u.role} ${u.seconds ?? "?"}s: ${u.models.join(",") || "unknown model"}, ${k(u.tokensIn)} in / ${k(u.tokensOut)} out`
+    );
+  if (r.runs.length) out.push(`  total: ${k(r.totals.in)} in / ${k(r.totals.out)} out`);
+  out.push("", "people:", ...r.people.length ? r.people.map((p) => `  - ${p}`) : ["  -"]);
+  if (r.missing.length) out.push("", `missing: ${r.missing.join("; ")}`);
+  return out.join("\n");
+}
 function traceOf(ref, deps = realDeps()) {
   const t = findTask2(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
@@ -1860,7 +1888,7 @@ var KIND = {
 };
 var agentsLine = (v) => {
   const a = v.agents ?? { total: 0 };
-  const parts = Object.entries(KIND).filter(([k]) => (a[k] ?? 0) > 0).map(([k, w]) => `${a[k]} ${w}${(a[k] ?? 0) > 1 ? "s" : ""}`);
+  const parts = Object.entries(KIND).filter(([k2]) => (a[k2] ?? 0) > 0).map(([k2, w]) => `${a[k2]} ${w}${(a[k2] ?? 0) > 1 ? "s" : ""}`);
   return [`agents ${a.total}/${v.maxAgents}`, ...parts].join(" \xB7 ");
 };
 var age = (s) => s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}m`;
@@ -2137,11 +2165,11 @@ function detail(kind, name, title, project, file) {
   }
   const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
   const frontmatter = {};
-  for (const [k, v] of Object.entries(m ? parseFrontmatter(`---
+  for (const [k2, v] of Object.entries(m ? parseFrontmatter(`---
 ${m[1]}
 ---
 `) : {}))
-    frontmatter[clean(k)] = clean(fmtValue(v));
+    frontmatter[clean(k2)] = clean(fmtValue(v));
   let body = cleanBody(m ? text.slice(m[0].length) : text);
   if (Buffer.byteLength(body) > MAX_BODY)
     body = `${Buffer.from(body).subarray(0, MAX_BODY).toString("utf8").replace(/\uFFFD$/, "")}
@@ -2172,11 +2200,15 @@ function taskDetail(query) {
   d.phase = phaseLabel(phaseOf(t, { tasks, cfg: loadConfig2() }));
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : "";
-  try {
-    d.trace = traceOf(t.name);
-  } catch {
-  }
   return d;
+}
+function traceText(query) {
+  if (!plainName(query)) return { error: `not a task name: "${clean(query)}"` };
+  try {
+    return { trace: formatTrace(traceOf(String(query))) };
+  } catch (e) {
+    return { error: clean(e.message) };
+  }
 }
 function canMarkDone(t, tasks) {
   return isHuman(t) && t.fm.status === "todo" && depRefs(t).every((d) => resolveDep(tasks, d)?.fm.status === "done");
@@ -2262,11 +2294,14 @@ if (process.argv[1] === fileURLToPath2(import.meta.url)) {
   if (cmd === "json") console.log(JSON.stringify(buildView()));
   else if (cmd === "graph") console.log(readGraphFile()?.trim() ?? JSON.stringify(currentGraph(loadConfig2())));
   else if (cmd === "task") console.log(JSON.stringify(taskDetail(process.argv[3])));
+  else if (cmd === "trace") console.log(JSON.stringify(traceText(process.argv[3])));
   else if (cmd === "project") console.log(JSON.stringify(projectDetail(process.argv[3])));
   else if (cmd === "done") console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
-    console.error("usage: view [json|graph|pause|resume|start|stop|task <name>|done <task>|project <id or name>]");
+    console.error(
+      "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|project <id or name>]"
+    );
     process.exit(2);
   }
 }
@@ -2282,5 +2317,6 @@ export {
   requestStop,
   setPaused,
   startDispatcher,
-  taskDetail
+  taskDetail,
+  traceText
 };

@@ -25,7 +25,7 @@ w('projects/alpha/tasks/AL-0010-tenth.md', '---\nstatus: todo\n---\n\n# Tenth ta
 w('projects/alpha/tasks/AL-0011-big.md', `---\nstatus: todo\n---\n\n# Big\n\n${'x'.repeat(300 * 1024)}\n`);
 w('tasks/ADHOC-0001-x.md', '---\nstatus: todo\n---\n\n# Ad hoc\n');
 process.env.FACTORY_CONTROL = control;
-const { taskDetail, projectDetail } = await import('../src/view.ts');
+const { taskDetail, projectDetail, traceText } = await import('../src/view.ts');
 
 const snapshot = () =>
   fs
@@ -113,4 +113,12 @@ test('the CLI prints JSON, exits 0 on errors and writes nothing', () => {
   assert.ok(run('task', '../x').error);
   assert.ok(run('task').error);
   assert.equal(snapshot(), before);
+});
+
+test('taskDetail carries no trace; traceText answers on demand', () => {
+  const d = taskDetail('AL-0002') as Record<string, unknown>;
+  assert.equal('trace' in d, false);
+  const t = traceText('AL-0002') as { trace: string };
+  assert.match(t.trace, /AL-0002/);
+  assert.ok('error' in (traceText('nope-x') as object));
 });

@@ -95,6 +95,9 @@ export type TaskViewState = {
   gone: boolean
   /** the DONE button waits for a second press */
   confirmDone: boolean
+  /** the Trace section: '' = not asked for, else the text (or the error) of \`view trace\` */
+  trace: string
+  traceOpen: boolean
 }
 
 declare module 'claude-code' {

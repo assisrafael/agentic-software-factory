@@ -87,7 +87,7 @@ export function lastRunOf(name: string, eventsFile = EVENTS): LastRun | null {
 }
 
 /** The last `## Log` line that mentions the block, or null. */
-function blockedLogLine(text: string): string | null {
+export function blockedLogLine(text: string): string | null {
   const idx = text.indexOf('\n## Log');
   if (idx === -1) return null;
   const lines = text

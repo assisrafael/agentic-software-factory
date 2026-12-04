@@ -41,6 +41,7 @@ import {
   retriesLeft,
   backoffMs,
   breakerFailure,
+  readSessionId,
 } from './run.ts';
 import type { RunClass } from './run.ts';
 
@@ -227,6 +228,7 @@ export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act):
           if (checkProvenance(t, cfg) && t.fm.status === 'review' && !publishTask(t, cfg)) return;
           endRun('builders', t.name, w0, { outcome: t.fm.status });
           if (Number(t.fm.retries) > 0 && t.fm.status === 'review') setFields(t.file, { retries: 0 });
+          if (t.fm.nudged && t.fm.status === 'review') setFields(t.file, { nudged: '' });
         });
       continue;
     }
@@ -274,6 +276,34 @@ export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act):
             `builder ended on a ${cls.kind} failure (${cls.message}); back to todo, retry ${n} of ${cfg.recovery.max_retries}`,
           );
           endRun('builders', t.name, w, { outcome: cls.kind });
+        });
+        continue;
+      }
+      const session = cls.kind === 'ok' && !t.fm.nudged && w.out ? readSessionId(w.out) : null;
+      if (session && w.cwd) {
+        // ended ok but reported neither `result` nor `blocked`: resume the same session once with a nudge
+        say(`${t.name}: builder ended without reporting -> resumed once with a nudge`);
+        act(() => {
+          setFields(t.file, { nudged: true, updated: ts() });
+          appendLog(t.file, 'builder ended ok without calling `sf-builder result` or `blocked`; resumed it once');
+          endRun('builders', t.name, w, { outcome: 'no_result_resumed' });
+          spawnClaude({
+            kind: 'builders',
+            name: t.name,
+            cwd: w.cwd as string,
+            cfg,
+            model: cfg.workers.model,
+            effort: cfg.workers.effort,
+            prompt:
+              'You ended without reporting. Call `sf-builder result --summary "<what you did, how you checked it>"` if the work is done, or `sf-builder blocked --reason "<why>"` if progress is impossible. Do nothing else.',
+            addDirs: repoOf(t) ? [ROOT, CONTROL, repoOf(t) as string] : [ROOT, CONTROL],
+            logName: `${t.name}.log`,
+            resumeSession: session,
+            onError: (e: Error) => {
+              setFields(t.file, { status: 'blocked', blocked_reason: 'start_failed', updated: ts() });
+              appendLog(t.file, `builder failed to resume: ${e.message}`);
+            },
+          });
         });
         continue;
       }

@@ -702,6 +702,14 @@ var FIELDS = [
     description: "Automatic builder retries after a transient failure; reset when the task reaches review."
   },
   {
+    name: "nudged",
+    scope: T,
+    type: "boolean",
+    owner: "dispatcher",
+    writtenBy: "builder",
+    description: "The builder ended ok without reporting `result` or `blocked` and was resumed once with a nudge; a second such exit blocks. Cleared when the task reaches review."
+  },
+  {
     name: "retry_after",
     scope: T,
     type: "number",
@@ -1862,6 +1870,7 @@ function spawnClaude({
   addDirs,
   logName,
   meta = {},
+  resumeSession,
   onError
 }) {
   fs11.mkdirSync(path12.join(STATE, kind), { recursive: true });
@@ -1871,6 +1880,7 @@ function spawnClaude({
   const err = fs11.openSync(logPath, "a");
   const out = fs11.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
+  if (resumeSession) args.push("--resume", resumeSession);
   for (const d of addDirs) args.push("--add-dir", d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
     args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
@@ -2005,6 +2015,15 @@ function classifyRun(outPath) {
   if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg))
     return { kind: "transient", message: msg || String(o.terminal_reason) };
   return { kind: "error", message: msg };
+}
+function readSessionId(outPath) {
+  try {
+    const d = JSON.parse(fs11.readFileSync(outPath, "utf8"));
+    const o = Array.isArray(d) ? d[d.length - 1] : d;
+    return typeof o?.session_id === "string" && /^[\w-]+$/.test(o.session_id) ? o.session_id : null;
+  } catch {
+    return null;
+  }
 }
 function readLimit(outPath) {
   const c = classifyRun(outPath);
@@ -2226,6 +2245,7 @@ function collectBuilders(tasks, cfg, say, act) {
           if (checkProvenance(t, cfg) && t.fm.status === "review" && !publishTask(t, cfg)) return;
           endRun("builders", t.name, w0, { outcome: t.fm.status });
           if (Number(t.fm.retries) > 0 && t.fm.status === "review") setFields2(t.file, { retries: 0 });
+          if (t.fm.nudged && t.fm.status === "review") setFields2(t.file, { nudged: "" });
         });
       continue;
     }
@@ -2272,6 +2292,32 @@ function collectBuilders(tasks, cfg, say, act) {
             `builder ended on a ${cls.kind} failure (${cls.message}); back to todo, retry ${n} of ${cfg.recovery.max_retries}`
           );
           endRun("builders", t.name, w, { outcome: cls.kind });
+        });
+        continue;
+      }
+      const session = cls.kind === "ok" && !t.fm.nudged && w.out ? readSessionId(w.out) : null;
+      if (session && w.cwd) {
+        say(`${t.name}: builder ended without reporting -> resumed once with a nudge`);
+        act(() => {
+          setFields2(t.file, { nudged: true, updated: ts() });
+          appendLog2(t.file, "builder ended ok without calling `sf-builder result` or `blocked`; resumed it once");
+          endRun("builders", t.name, w, { outcome: "no_result_resumed" });
+          spawnClaude({
+            kind: "builders",
+            name: t.name,
+            cwd: w.cwd,
+            cfg,
+            model: cfg.workers.model,
+            effort: cfg.workers.effort,
+            prompt: 'You ended without reporting. Call `sf-builder result --summary "<what you did, how you checked it>"` if the work is done, or `sf-builder blocked --reason "<why>"` if progress is impossible. Do nothing else.',
+            addDirs: repoOf(t) ? [ROOT, CONTROL, repoOf(t)] : [ROOT, CONTROL],
+            logName: `${t.name}.log`,
+            resumeSession: session,
+            onError: (e) => {
+              setFields2(t.file, { status: "blocked", blocked_reason: "start_failed", updated: ts() });
+              appendLog2(t.file, `builder failed to resume: ${e.message}`);
+            }
+          });
         });
         continue;
       }

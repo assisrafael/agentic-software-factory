@@ -702,6 +702,14 @@ var FIELDS = [
     description: "Automatic builder retries after a transient failure; reset when the task reaches review."
   },
   {
+    name: "nudged",
+    scope: T,
+    type: "boolean",
+    owner: "dispatcher",
+    writtenBy: "builder",
+    description: "The builder ended ok without reporting `result` or `blocked` and was resumed once with a nudge; a second such exit blocks. Cleared when the task reaches review."
+  },
+  {
     name: "retry_after",
     scope: T,
     type: "number",
@@ -1705,6 +1713,7 @@ function spawnClaude({
   addDirs,
   logName,
   meta = {},
+  resumeSession,
   onError
 }) {
   fs10.mkdirSync(path10.join(STATE, kind), { recursive: true });
@@ -1714,6 +1723,7 @@ function spawnClaude({
   const err = fs10.openSync(logPath, "a");
   const out = fs10.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
+  if (resumeSession) args.push("--resume", resumeSession);
   for (const d of addDirs) args.push("--add-dir", d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
     args.push("--allowedTools", cfg.workers.allowed_tools.join(","));

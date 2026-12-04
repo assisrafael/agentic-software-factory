@@ -109,6 +109,66 @@ test('1. with recovery off, a builder that exited without a final status is bloc
   assert.equal(find('P-0001-a').fm.blocked_reason, 'builder_failed');
 });
 
+const okRun = (name: string, extra: Record<string, unknown> = {}) => {
+  fs.mkdirSync(path.join(STATE, 'builders'), { recursive: true });
+  const outFile = path.join(root, `${name}.out.json`);
+  fs.writeFileSync(outFile, JSON.stringify({ is_error: false, result: 'done', session_id: 'sess-123' }));
+  fs.writeFileSync(
+    path.join(STATE, 'builders', `${name}.json`),
+    JSON.stringify({ pid: 2 ** 22 - 1, started: Date.now(), log: 'x.log', out: outFile, cwd: repo, ...extra }),
+  );
+};
+const stamp = () => new Date().toISOString().slice(0, 16).replace('T', ' ');
+
+test('1. a builder that ended ok without a result is resumed once, then a second time it is blocked', () => {
+  write('p', 'P-0001-a', `status: doing\nrepo: ${repo}\nupdated: ${stamp()}`);
+  okRun('P-0001-a');
+  const out = pass(cfg(), false);
+  assert.ok(has(out, /P-0001-a: builder ended without reporting -> resumed once/), out.join('\n'));
+  assert.equal(status('P-0001-a'), 'doing');
+  assert.equal(find('P-0001-a').fm.nudged, true);
+  const rec = readRecord('builders', 'P-0001-a')!;
+  assert.ok(rec && rec.run, 'a new run is recorded');
+  try {
+    process.kill(-(rec.pid as number), 'SIGKILL');
+  } catch {
+    /* gone */
+  }
+  // the resumed run also ends without reporting
+  okRun('P-0001-a');
+  const out2 = pass(cfg(), false);
+  assert.ok(has(out2, /builder exited without finishing -> blocked/), out2.join('\n'));
+  assert.equal(status('P-0001-a'), 'blocked');
+});
+
+test('1. the resume passes --resume <session_id> to claude', () => {
+  const argsFile = path.join(root, 'args.txt');
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\necho "$@" > ${argsFile}\nsleep 5\n`, { mode: 0o755 });
+  try {
+    write('p', 'P-0001-a', `status: doing\nrepo: ${repo}\nupdated: ${stamp()}`);
+    okRun('P-0001-a');
+    pass(cfg(), false);
+    const rec = readRecord('builders', 'P-0001-a')!;
+    for (let i = 0; i < 50 && !fs.existsSync(argsFile); i++) execFileSync('sleep', ['0.1']);
+    assert.match(fs.readFileSync(argsFile, 'utf8'), /--resume sess-123/);
+    try {
+      process.kill(-(rec.pid as number), 'SIGKILL');
+    } catch {
+      /* gone */
+    }
+  } finally {
+    fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nsleep 5\n', { mode: 0o755 });
+  }
+});
+
+test('1. a builder that reported (review) is not resumed', () => {
+  write('p', 'P-0001-a', `status: review\nrepo: ${repo}\nupdated: ${stamp()}`);
+  okRun('P-0001-a');
+  const out = pass(cfg(), false);
+  assert.ok(!has(out, /resumed once/), out.join('\n'));
+  assert.notEqual(find('P-0001-a').fm.nudged, true);
+});
+
 test('1. a live builder past max_task_hours is stopped and the task blocked', () => {
   write('p', 'P-0001-a', `status: doing\nrepo: ${repo}`);
   const child = execFileSync('sh', ['-c', 'sleep 30 >/dev/null 2>&1 & echo $!'], { encoding: 'utf8' }).trim();

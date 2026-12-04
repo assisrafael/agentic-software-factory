@@ -7,7 +7,7 @@ import { EVENT_SPECS, FIELDS } from '../packages/core/src/tasks/fields.ts';
 
 export const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'FIELDS.md');
 
-const cell = (s) => String(s).replace(/\|/g, '\\|');
+const cell = (s) => String(s).replace(/[\\|]/g, (c) => `\\${c}`);
 const list = (v) => (v ? v.map((x) => `\`${x}\``).join(', ') : '');
 
 export function render() {

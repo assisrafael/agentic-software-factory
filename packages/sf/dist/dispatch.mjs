@@ -5476,6 +5476,47 @@ function cancelTask(ref) {
   appendLog2(t.file, `cancelled by a human${notes.length ? `: ${notes.join("; ")}` : ""}`);
   return `${t.name} cancelled${notes.length ? ` (${notes.join("; ")})` : ""}`;
 }
+var RETRY_COUNTERS = ["rework_round", "ci_round", "conflict_round", "merge_attempts", "retries"];
+var RETRY_CLEARED = ["blocked_reason", "blocked_dep", "retry_after"];
+function retryTask(ref, opts2 = {}) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  if (String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human")
+    throw new Error(`${t.name} is a human task; close it with task done`);
+  if (FINISHED.includes(String(t.fm.status))) throw new Error(`${t.name} is already ${t.fm.status}`);
+  const live4 = liveAgentsOf(t);
+  if (live4.length) throw new Error(`${t.name} has a live agent (${live4.join(", ")}); stop it first`);
+  if (t.fm.status !== "blocked") throw new Error(`${t.name} is ${t.fm.status}, not blocked`);
+  const keys = [...RETRY_CLEARED, ...opts2.resetRounds ? RETRY_COUNTERS : []];
+  updateTask2(t.file, [
+    {
+      edit: (text) => {
+        const m = text.match(/^---\n([\s\S]*?)\n---/);
+        const fm = m ? m[1] : "";
+        if (!/^status: blocked$/m.test(fm)) throw new Error(`${t.name} changed status meanwhile; retry again`);
+        const present = Object.fromEntries(
+          keys.filter((k3) => new RegExp(`^${k3}:`, "m").test(fm)).map((k3) => [k3, opts2.resetRounds && RETRY_COUNTERS.includes(k3) ? 0 : ""])
+        );
+        return setFieldsText(text, { ...present, status: "todo", updated: ts() });
+      }
+    },
+    { log: `retried by a person${opts2.resetRounds ? " (rounds reset)" : ""}` }
+  ]);
+  return `${t.name} back to todo${opts2.resetRounds ? " (rounds reset)" : ""}`;
+}
+function retryAll(reason, opts2 = {}) {
+  if (!reason) throw new Error("--all needs --reason <blocked_reason>");
+  const out = [];
+  for (const t of listTasks2()) {
+    if (t.fm.status !== "blocked" || String(t.fm.blocked_reason ?? "") !== reason) continue;
+    try {
+      out.push(retryTask(t.name, opts2));
+    } catch (e) {
+      out.push(`${t.name}: skipped (${e instanceof Error ? e.message : String(e)})`);
+    }
+  }
+  return out.length ? out.join("\n") : `no blocked task with reason ${reason}`;
+}
 function setProjectStatus(p, status) {
   updateTask2(p.file, [{ set: { status } }, { history: `status: ${status}` }]);
 }
@@ -6785,7 +6826,25 @@ async function main() {
   }
   if (cmd === "task") {
     try {
-      if (process.argv[3] !== "done") throw new Error("usage: dispatch.mjs task done <task>");
+      const sub = process.argv[3];
+      if (sub === "retry" || sub === "unblock") {
+        const args = process.argv.slice(4);
+        const resetRounds = args.includes("--reset-rounds");
+        const ri = args.indexOf("--reason");
+        const reason = ri >= 0 ? args[ri + 1] : void 0;
+        const skip = /* @__PURE__ */ new Set(["--reset-rounds", "--keep-branch", "--all", "--reason", reason]);
+        const task = args.find((a) => !skip.has(a));
+        const usage = "usage: dispatch.mjs task retry <task> [--reset-rounds] [--keep-branch] | --all --reason <blocked_reason>";
+        if (args.includes("--all") && task) throw new Error(`--all takes no <task> (got ${task}); ${usage}`);
+        if (args.includes("--all")) console.log(retryAll(reason, { resetRounds }));
+        else if (!task) throw new Error(usage);
+        else console.log(retryTask(task, { resetRounds }));
+        return;
+      }
+      if (sub !== "done")
+        throw new Error(
+          "usage: dispatch.mjs task done <task> | retry <task> [--reset-rounds] [--keep-branch] | retry --all --reason <r>"
+        );
       console.log(doneHumanTask(process.argv[4]));
     } catch (e) {
       console.error(errMessage6(e));

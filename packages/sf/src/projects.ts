@@ -37,7 +37,7 @@ import { endRun } from './agents/run.ts';
 import { projectTokens, projectLimit } from './budget.ts';
 import type { Config } from '@software-factory/core';
 import type { Act, Say } from './lib.ts';
-import { cloneMissingRepos } from '@software-factory/core';
+import { cloneMissingRepos, setFieldsText } from '@software-factory/core';
 
 const FINISHED = ['done', 'cancelled'];
 const ID_RE = /^[A-Z]{2,6}$/;
@@ -137,6 +137,58 @@ export function cancelTask(ref: string | undefined): string {
   setFields(t.file, { status: 'cancelled', updated: ts() });
   appendLog(t.file, `cancelled by a human${notes.length ? `: ${notes.join('; ')}` : ''}`);
   return `${t.name} cancelled${notes.length ? ` (${notes.join('; ')})` : ''}`;
+}
+
+const RETRY_COUNTERS = ['rework_round', 'ci_round', 'conflict_round', 'merge_attempts', 'retries'];
+const RETRY_CLEARED = ['blocked_reason', 'blocked_dep', 'retry_after'];
+
+/** Puts one blocked task back to `todo` (cleared block fields; `reset` also zeroes the round counters). */
+export function retryTask(ref: string | undefined, opts: { resetRounds?: boolean } = {}): string {
+  const t = findTask(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  if (
+    String(t.fm.assignee ?? 'agent')
+      .trim()
+      .toLowerCase() === 'human'
+  )
+    throw new Error(`${t.name} is a human task; close it with task done`);
+  if (FINISHED.includes(String(t.fm.status))) throw new Error(`${t.name} is already ${t.fm.status}`);
+  const live = liveAgentsOf(t);
+  if (live.length) throw new Error(`${t.name} has a live agent (${live.join(', ')}); stop it first`);
+  if (t.fm.status !== 'blocked') throw new Error(`${t.name} is ${t.fm.status}, not blocked`);
+  const keys = [...RETRY_CLEARED, ...(opts.resetRounds ? RETRY_COUNTERS : [])];
+  updateTask(t.file, [
+    {
+      edit: (text) => {
+        const m = text.match(/^---\n([\s\S]*?)\n---/);
+        const fm = m ? (m[1] as string) : '';
+        if (!/^status: blocked$/m.test(fm)) throw new Error(`${t.name} changed status meanwhile; retry again`);
+        const present = Object.fromEntries(
+          keys
+            .filter((k) => new RegExp(`^${k}:`, 'm').test(fm))
+            .map((k) => [k, opts.resetRounds && RETRY_COUNTERS.includes(k) ? 0 : '']),
+        );
+        return setFieldsText(text, { ...present, status: 'todo', updated: ts() });
+      },
+    },
+    { log: `retried by a person${opts.resetRounds ? ' (rounds reset)' : ''}` },
+  ]);
+  return `${t.name} back to todo${opts.resetRounds ? ' (rounds reset)' : ''}`;
+}
+
+/** Retries every blocked task whose blocked_reason is `reason`. */
+export function retryAll(reason: string | undefined, opts: { resetRounds?: boolean } = {}): string {
+  if (!reason) throw new Error('--all needs --reason <blocked_reason>');
+  const out: string[] = [];
+  for (const t of listTasks()) {
+    if (t.fm.status !== 'blocked' || String(t.fm.blocked_reason ?? '') !== reason) continue;
+    try {
+      out.push(retryTask(t.name, opts));
+    } catch (e) {
+      out.push(`${t.name}: skipped (${e instanceof Error ? e.message : String(e)})`);
+    }
+  }
+  return out.length ? out.join('\n') : `no blocked task with reason ${reason}`;
 }
 
 function setProjectStatus(p: Project, status: string): void {

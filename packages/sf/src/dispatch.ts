@@ -321,7 +321,26 @@ async function main(): Promise<void> {
   }
   if (cmd === 'task') {
     try {
-      if (process.argv[3] !== 'done') throw new Error('usage: dispatch.mjs task done <task>');
+      const sub = process.argv[3];
+      if (sub === 'retry' || sub === 'unblock') {
+        const args = process.argv.slice(4);
+        const resetRounds = args.includes('--reset-rounds');
+        const ri = args.indexOf('--reason');
+        const reason = ri >= 0 ? args[ri + 1] : undefined;
+        const skip = new Set(['--reset-rounds', '--keep-branch', '--all', '--reason', reason]);
+        const task = args.find((a) => !skip.has(a));
+        const usage =
+          'usage: dispatch.mjs task retry <task> [--reset-rounds] [--keep-branch] | --all --reason <blocked_reason>';
+        if (args.includes('--all') && task) throw new Error(`--all takes no <task> (got ${task}); ${usage}`);
+        if (args.includes('--all')) console.log(proj.retryAll(reason, { resetRounds }));
+        else if (!task) throw new Error(usage);
+        else console.log(proj.retryTask(task, { resetRounds }));
+        return;
+      }
+      if (sub !== 'done')
+        throw new Error(
+          'usage: dispatch.mjs task done <task> | retry <task> [--reset-rounds] [--keep-branch] | retry --all --reason <r>',
+        );
       console.log(doneHumanTask(process.argv[4]));
     } catch (e) {
       console.error(errMessage(e));

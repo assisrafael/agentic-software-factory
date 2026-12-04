@@ -35,6 +35,7 @@ The plugin gives you:
 | `/sf:project:done <id>`, `/sf:project:cancel <id>` | Close a finished project, or cancel one (its tasks must be finished or cancelled first). |
 | `/sf:task:cancel <task>` | Cancel one task. |
 | `/sf:task:done <task>` | Close a human task (`assignee: human`) once you have done the step. |
+| `/sf:task:retry <task> [--reset-rounds]` | Put a blocked task back to `todo` (`--all --reason <blocked_reason>` for every task blocked for that reason). |
 | `/sf:task:resolve <task>` | Bring the base branch into a task's branch and PR now; a resolver handles conflicts. Works with any merge mode. |
 | `/sf:dispatcher:start` | Start the dispatcher in the background. |
 | `/sf:dispatcher:pause`, `/sf:dispatcher:resume` | Hold or release new agents; running ones finish. |

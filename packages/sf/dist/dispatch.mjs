@@ -1918,7 +1918,8 @@ function baseBranch(repo, cfg) {
 function finish(t, cfg, why, via) {
   let stats = {};
   try {
-    const { repo: repo2, branch, base_sha: from } = t.fm;
+    const { branch, base_sha: from } = t.fm;
+    const repo2 = repoOf(t);
     if (repo2 && branch && from) {
       const num4 = git(repo2, "diff", "--numstat", from, branch).split("\n").filter(Boolean).map((l) => l.split("	"));
       stats = {
@@ -2724,10 +2725,9 @@ function startBuilder(task, cfg) {
   });
 }
 function checkProvenance(t, cfg) {
-  const { repo, branch, base_sha: base } = t.fm;
-  if (!repo || !branch || !base) return;
+  const { branch, base_sha: base } = t.fm;
   const dir = repoOf(t);
-  if (!dir) return;
+  if (!dir || !branch || !base) return;
   try {
     const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
     if (r.rewritten.length)
@@ -2921,7 +2921,8 @@ function reviewPrompt(task, cfg, tip) {
   ].join("\n");
 }
 function startReviewer(task, cfg) {
-  const { repo, branch } = task.fm;
+  const { branch } = task.fm;
+  const repo = repoOf(task);
   const worktree = worktreeOf(task, cfg);
   if (!fs15.existsSync(worktree)) throw new Error("worktree missing: <worktree>");
   const tip = git(repo, "rev-parse", branch);
@@ -3158,7 +3159,8 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
 }
 function startResolver(task, cfg, files) {
   if (taskAgentAlive(task.name)) throw new Error("another agent of this task is still running");
-  const { repo, branch } = task.fm;
+  const { branch } = task.fm;
+  const repo = repoOf(task);
   const worktree = worktreeOf(task, cfg);
   const base = baseBranch(repo, cfg);
   const tip = git(repo, "rev-parse", branch);
@@ -3210,7 +3212,8 @@ function collectResolvers(cfg, say, act) {
         const until = holdForLimit(limit);
         appendLog2(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
-    const { repo, branch } = t.fm;
+    const branch = t.fm.branch;
+    const repo = repoOf(t);
     const worktree = repo ? worktreeOf(t, cfg) : void 0;
     const inProgress = worktree && fs16.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
     const newTip = repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
@@ -5241,12 +5244,13 @@ function cancelTask(ref) {
   const notes = [];
   const stopped = stopAgents(t, "cancelled");
   if (stopped.length) notes.push(`stopped ${stopped.join(", ")}`);
-  const { repo, branch, pr } = t.fm;
+  const { branch, pr } = t.fm;
+  const repo = repoOf(t);
   const worktree = repo ? worktreeOf(t) : void 0;
   if (pr) {
     try {
       run("gh", ["pr", "close", String(pr), "--delete-branch", "--comment", "Task cancelled in the factory."], {
-        cwd: repo || void 0
+        cwd: repo
       });
       notes.push("closed the PR");
     } catch (e) {

@@ -1,0 +1,72 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+
+const control = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-prune-'));
+process.env.FACTORY_CONTROL = control;
+const state = path.join(control, '.dispatcher');
+const logs = path.join(state, 'logs');
+fs.mkdirSync(logs, { recursive: true });
+const tdir = path.join(control, 'projects', 'p', 'tasks');
+fs.mkdirSync(tdir, { recursive: true });
+fs.writeFileSync(path.join(control, 'projects', 'p', 'project.md'), '---\nid: P\nstatus: active\n---\n\n# p\n');
+for (const [n, st] of [
+  ['P-0001-done', 'done'],
+  ['P-0002-doing', 'doing'],
+])
+  fs.writeFileSync(path.join(tdir, `${n}.md`), `---\nstatus: ${st}\n---\n\n# ${n}\n`);
+
+const { loadConfig } = await import('../src/lib.ts');
+const { prune, pruneIfDue, readEventLines } = await import('../src/prune.ts');
+const { compute } = await import('../src/metrics.ts');
+
+const old = (f: string) => {
+  const t = new Date(Date.now() - 60 * 86400e3);
+  fs.writeFileSync(path.join(logs, f), 'x');
+  fs.utimesSync(path.join(logs, f), t, t);
+};
+
+test('old logs of done tasks go, live and recent ones stay', () => {
+  old('P-0001-done.log');
+  old('P-0001-done.out.json');
+  old('P-0002-doing.log');
+  fs.writeFileSync(path.join(logs, 'P-0001-done.review.log'), 'recent');
+  const cfg = loadConfig();
+  assert.equal(prune(cfg, { dryRun: true }).length, 2);
+  assert.ok(fs.existsSync(path.join(logs, 'P-0001-done.log')), 'dry run removes nothing');
+  prune(cfg);
+  assert.deepEqual(fs.readdirSync(logs).sort(), ['P-0001-done.review.log', 'P-0002-doing.log']);
+});
+
+test('events.jsonl rotates and metrics still totals the archive', () => {
+  const ev = (type: string, task: string, data = {}) => JSON.stringify({ t: 1, at: 'a', type, task, ...data });
+  const first = [ev('eligible', 'P-0001-done'), ev('builder_started', 'P-0001-done')].join('\n') + '\n';
+  fs.writeFileSync(path.join(state, 'events.jsonl'), first);
+  const cfg = loadConfig();
+  cfg.retention.events_max_mb = 0.0001; // ~100 bytes
+  const out = prune(cfg);
+  assert.match(out.join('\n'), /archived events\.jsonl/);
+  assert.equal(fs.existsSync(path.join(state, 'events.jsonl')), false);
+  const gz = fs.readdirSync(state).filter((f) => /^events-.*\.jsonl\.gz$/.test(f));
+  assert.equal(gz.length, 1);
+  assert.equal(zlib.gunzipSync(fs.readFileSync(path.join(state, gz[0]!))).toString(), first);
+  fs.writeFileSync(path.join(state, 'events.jsonl'), ev('eligible', 'P-0002-doing') + '\n');
+  assert.equal(readEventLines().lines.length, 3);
+  assert.equal(compute().rows.length, 2, 'rows from the archive and the live file');
+  fs.writeFileSync(path.join(state, 'events-2000-01-01.jsonl.gz'), 'not gzip');
+  assert.deepEqual(readEventLines().skipped, ['events-2000-01-01.jsonl.gz']);
+  fs.rmSync(path.join(state, 'events-2000-01-01.jsonl.gz'));
+});
+
+test('pruneIfDue runs once a day', () => {
+  const cfg = loadConfig();
+  const now = Date.now();
+  pruneIfDue(cfg, now);
+  old('P-0001-done.log');
+  assert.deepEqual(pruneIfDue(cfg, now + 3600e3), []);
+  assert.equal(fs.existsSync(path.join(logs, 'P-0001-done.log')), true);
+  assert.equal(pruneIfDue(cfg, now + 25 * 3600e3).length, 1);
+});

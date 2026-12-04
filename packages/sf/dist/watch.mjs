@@ -66,6 +66,7 @@ var init_defaults = __esm({
       },
       ci: { max_rounds: 3 },
       budget: { default_max_tokens: null },
+      retention: { logs_days: 30, events_max_mb: 20 },
       reviewer: {
         enabled: true,
         max_parallel_reviewers: 2,
@@ -751,20 +752,51 @@ var init_overlap = __esm({
   }
 });
 
-// packages/sf/src/budget.ts
+// packages/sf/src/prune.ts
 import fs8 from "node:fs";
+import path7 from "node:path";
+import zlib from "node:zlib";
+function readEventLines() {
+  const lines = [];
+  const skipped = [];
+  for (const f of archives()) {
+    try {
+      lines.push(
+        ...zlib.gunzipSync(fs8.readFileSync(path7.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
+      );
+    } catch {
+      skipped.push(f);
+    }
+  }
+  try {
+    lines.push(...fs8.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean));
+  } catch {
+  }
+  return { lines, skipped };
+}
+var ARCHIVE, archives;
+var init_prune = __esm({
+  "packages/sf/src/prune.ts"() {
+    "use strict";
+    init_lib();
+    ARCHIVE = /^events-\d{4}-\d{2}-\d{2}(-\d+)?\.jsonl\.gz$/;
+    archives = () => {
+      try {
+        return fs8.readdirSync(STATE).filter((f) => ARCHIVE.test(f)).sort();
+      } catch {
+        return [];
+      }
+    };
+  }
+});
+
+// packages/sf/src/budget.ts
 function projectTokens() {
   const owner = /* @__PURE__ */ new Map();
   for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
   const used = /* @__PURE__ */ new Map();
-  let lines = [];
-  try {
-    lines = fs8.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean);
-  } catch {
-    return used;
-  }
-  for (const l of lines) {
+  for (const l of readEventLines().lines) {
     let e;
     try {
       e = JSON.parse(l);
@@ -786,6 +818,7 @@ var init_budget = __esm({
   "packages/sf/src/budget.ts"() {
     "use strict";
     init_lib();
+    init_prune();
     budgetTokens = (u) => u ? (u.in || 0) + (u.out || 0) : 0;
   }
 });
@@ -811,7 +844,7 @@ var init_wake = __esm({
 
 // packages/sf/src/agents/run.ts
 import fs9 from "node:fs";
-import path7 from "node:path";
+import path8 from "node:path";
 function limitHold() {
   try {
     const h = JSON.parse(fs9.readFileSync(LIMIT_FILE, "utf8"));
@@ -841,9 +874,9 @@ var init_run = __esm({
     init_lib();
     init_guard();
     init_wake();
-    LIMIT_FILE = path7.join(STATE, "limit");
+    LIMIT_FILE = path8.join(STATE, "limit");
     hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-    BREAKER_FILE = path7.join(STATE, "breaker.json");
+    BREAKER_FILE = path8.join(STATE, "breaker.json");
     readBreaker = () => {
       try {
         return JSON.parse(fs9.readFileSync(BREAKER_FILE, "utf8"));
@@ -863,7 +896,7 @@ var init_run = __esm({
 
 // packages/sf/src/passerror.ts
 import fs10 from "node:fs";
-import path8 from "node:path";
+import path9 from "node:path";
 function readPassError(file = ERROR_FILE) {
   try {
     const e = JSON.parse(fs10.readFileSync(file, "utf8"));
@@ -877,7 +910,7 @@ var init_passerror = __esm({
   "packages/sf/src/passerror.ts"() {
     "use strict";
     init_lib();
-    ERROR_FILE = path8.join(STATE, "error.json");
+    ERROR_FILE = path9.join(STATE, "error.json");
     passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 1 ? "" : "s"} in a row (last ${e.at}): ${e.message}`;
   }
 });
@@ -921,7 +954,7 @@ var init_selfupdate = __esm({
 });
 
 // packages/sf/src/human.ts
-import path9 from "node:path";
+import path10 from "node:path";
 function doneHumanTask(ref) {
   const t = findTask2(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
@@ -938,8 +971,8 @@ var init_human = __esm({
     "use strict";
     init_lib();
     isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
-    CHECKS = path9.join(STATE, "human-checks.json");
-    CHECK_RESULTS = path9.join(STATE, "human-check-results.json");
+    CHECKS = path10.join(STATE, "human-checks.json");
+    CHECK_RESULTS = path10.join(STATE, "human-check-results.json");
   }
 });
 
@@ -960,13 +993,13 @@ __export(view_exports, {
   taskDetail: () => taskDetail
 });
 import fs12 from "node:fs";
-import path10 from "node:path";
+import path11 from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
   const total = { work: 0, turns: 0, in: 0, out: 0 };
-  for (const l of readText(path10.join(STATE, "metrics.tsv")).split("\n")) {
+  for (const l of readText(path11.join(STATE, "metrics.tsv")).split("\n")) {
     const f = l.split("	");
     if (f.length < 7) continue;
     const m = { work: Number(f[2]) + Number(f[3]), turns: Number(f[4]), in: Number(f[5]), out: Number(f[6]) };
@@ -1026,7 +1059,7 @@ function buildView(now = Date.now()) {
   const tasks = listTasks2();
   let prStates = {};
   try {
-    prStates = JSON.parse(readText(path10.join(STATE, "pr-state.json")));
+    prStates = JSON.parse(readText(path11.join(STATE, "pr-state.json")));
   } catch {
   }
   const status = new Map(tasks.map((t) => [t.name, t.fm.status]));
@@ -1133,7 +1166,7 @@ function buildView(now = Date.now()) {
   if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
   const passError = readPassError();
   if (passError) attention.unshift(passErrorLine(passError));
-  const restartFailed = restartFailure(path10.join(STATE, "restart.json"), LOG, running, now);
+  const restartFailed = restartFailure(path11.join(STATE, "restart.json"), LOG, running, now);
   if (restartFailed) attention.unshift(clean(restartFailed.join(" | ")));
   if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
   else if (!running && active > 0) attention.push("dispatcher is not running, work is waiting");
@@ -1309,14 +1342,14 @@ function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs12.statSync(path10.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs12.statSync(path11.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
   fs12.mkdirSync(STATE, { recursive: true });
   const out = fs12.openSync(LOG, "a");
-  const here = path10.dirname(fileURLToPath3(import.meta.url));
-  const dispatcher = [path10.join(here, "dispatch.mjs"), path10.join(here, "dispatch.ts")].find((f) => fs12.existsSync(f)) ?? path10.join(here, "dispatch.mjs");
+  const here = path11.dirname(fileURLToPath3(import.meta.url));
+  const dispatcher = [path11.join(here, "dispatch.mjs"), path11.join(here, "dispatch.ts")].find((f) => fs12.existsSync(f)) ?? path11.join(here, "dispatch.mjs");
   const child = spawn(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,
@@ -1337,8 +1370,8 @@ var init_view = __esm({
     init_passerror();
     init_selfupdate();
     init_human();
-    STOP = path10.join(STATE, "stop");
-    LOG = path10.join(STATE, "dispatcher.log");
+    STOP = path11.join(STATE, "stop");
+    LOG = path11.join(STATE, "dispatcher.log");
     clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
     short = (n) => (/^\d+/.exec(n) || [n])[0];
     KIND = {

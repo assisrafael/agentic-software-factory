@@ -7,6 +7,7 @@
 //        node src/dispatch.ts init [folder]      scaffold a factory folder (idempotent, never overwrites)
 //        node src/dispatch.ts migrate [--dry-run]  upgrade the factory folder to the current format
 //        node src/dispatch.ts doctor [--json]    check tools, credentials, config and dispatcher state; exit 1 on a fail
+//        node src/dispatch.ts prune [--dry-run]  remove old logs of finished tasks, archive a big events.jsonl
 //        node src/dispatch.ts cancel <task>
 //        node src/dispatch.ts task done <task>   close a human task (assignee: human)
 //        node src/dispatch.ts resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
@@ -43,6 +44,7 @@ import { readBuilder } from './agents/builder.ts';
 import * as proj from './projects.ts';
 import { resolveNow } from './merge.ts';
 import { doneHumanTask } from './human.ts';
+import { prune, pruneIfDue } from './prune.ts';
 import { overlapMode } from './overlap.ts';
 import { initFactory } from './init.ts';
 import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
@@ -238,6 +240,16 @@ async function main(): Promise<void> {
     );
     process.exit(exitCode(checks));
   }
+  if (cmd === 'prune') {
+    const args = process.argv.slice(3);
+    if (args.some((a) => a !== '--dry-run')) {
+      console.error('usage: dispatch.mjs prune [--dry-run]');
+      process.exit(2);
+    }
+    const out = prune(loadConfig(), { dryRun: args.includes('--dry-run') });
+    console.log(out.length ? out.join('\n') : 'nothing to prune');
+    return;
+  }
   if (cmd === 'repo') {
     try {
       if (process.argv[3] !== 'clone' || !process.argv[4])
@@ -318,7 +330,9 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd !== 'run' && cmd !== 'once') {
-    console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|repo|cancel|task|project]');
+    console.error(
+      'usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|repo|prune|cancel|task|project]',
+    );
     process.exit(2);
   }
   acquireLock();
@@ -352,6 +366,11 @@ async function main(): Promise<void> {
     // also runs for `once` and a dispatcher that did not just restart: removing a missing marker is harmless
     if (o.failures === 0) confirmRestart(RESTART_FILE); // the new code got through a pass
     for (const l of o.lines) log(l);
+    try {
+      for (const l of pruneIfDue(cfg)) log(l);
+    } catch (e) {
+      log(`prune failed: ${errMessage(e)}`);
+    }
     if (o.stop) process.exit(1);
     if (cmd === 'once') break;
     if (fs.existsSync(STOP)) {

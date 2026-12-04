@@ -1730,7 +1730,13 @@ function readUsage(outPath) {
       in: u.input_tokens ?? 0,
       out: u.output_tokens ?? 0,
       cache_read: u.cache_read_input_tokens ?? 0,
-      cache_create: u.cache_creation_input_tokens ?? 0
+      cache_create: u.cache_creation_input_tokens ?? 0,
+      result: o.result == null ? null : redact(String(o.result)).slice(0, 500),
+      permission_denials: (Array.isArray(o.permission_denials) ? o.permission_denials : []).slice(0, 10).map((x) => {
+        const input = typeof x.tool_input === "string" ? x.tool_input : JSON.stringify(x.tool_input ?? "");
+        return redact(`${x.tool_name ?? "?"}: ${input}`).slice(0, 200);
+      }),
+      cost_usd: typeof o.total_cost_usd === "number" ? o.total_cost_usd : null
     };
   } catch {
     return null;

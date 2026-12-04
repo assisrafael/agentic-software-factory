@@ -192,6 +192,9 @@ test('readUsage extracts tokens, turns and models; null when unreadable', () => 
   assert.deepEqual(u, {
     turns: 4,
     api_ms: 10,
+    result: null,
+    permission_denials: [],
+    cost_usd: null,
     is_error: false,
     subtype: 'success',
     models: ['claude-x'],

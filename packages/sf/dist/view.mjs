@@ -1951,7 +1951,12 @@ function traceTask(t, deps, repoPath = void 0) {
       seconds: typeof e.wall_ms === "number" ? Math.round(e.wall_ms / 1e3) : null,
       models: u?.models ?? [],
       tokensIn: u?.in ?? 0,
-      tokensOut: u?.out ?? 0
+      tokensOut: u?.out ?? 0,
+      ...u?.is_error !== void 0 ? { isError: u.is_error } : {},
+      ...u?.subtype ? { subtype: u.subtype } : {},
+      ...u?.result != null ? { result: u.result } : {},
+      ...u?.permission_denials?.length ? { permissionDenials: u.permission_denials } : {},
+      ...typeof u?.cost_usd === "number" ? { costUsd: u.cost_usd } : {}
     });
   }
   if (!runs.length) missing.push("agent runs (no events)");
@@ -2019,10 +2024,15 @@ function formatTrace(r) {
   out.push("", `merge: ${r.merge ? `${r.merge.sha.slice(0, 7)}${r.merge.by ? ` by ${r.merge.by}` : ""}` : "-"}`);
   out.push("", "runs:");
   if (!r.runs.length) out.push("  -");
-  for (const u of r.runs)
+  for (const u of r.runs) {
+    const cost = typeof u.costUsd === "number" ? `, $${u.costUsd.toFixed(2)}` : "";
+    const err = u.isError ? `, ERROR${u.subtype ? ` (${u.subtype})` : ""}` : "";
     out.push(
-      `  ${u.role} ${u.seconds ?? "?"}s: ${u.models.join(",") || "unknown model"}, ${k(u.tokensIn)} in / ${k(u.tokensOut)} out`
+      `  ${u.role} ${u.seconds ?? "?"}s: ${u.models.join(",") || "unknown model"}, ${k(u.tokensIn)} in / ${k(u.tokensOut)} out${cost}${err}`
     );
+    if (u.permissionDenials?.length) out.push(`    permission denials: ${u.permissionDenials.join("; ")}`);
+    if (u.result) out.push(`    result: ${u.result.replace(/\s+/g, " ").slice(0, 200)}`);
+  }
   if (r.runs.length) out.push(`  total: ${k(r.totals.in)} in / ${k(r.totals.out)} out`);
   out.push("", "people:", ...r.people.length ? r.people.map((p) => `  - ${p}`) : ["  -"]);
   if (r.missing.length) out.push("", `missing: ${r.missing.join("; ")}`);

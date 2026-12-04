@@ -10,6 +10,6 @@ The dispatcher is the script `${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs` (the plug
 2. Run `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs dry-run` and keep its output.
 3. Start the dispatcher detached, so it survives this session and does not use it:
    `mkdir -p .dispatcher && setsid nohup node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs run >> .dispatcher/dispatcher.log 2>&1 &`
-4. Reply in two or three lines: that it started, which tasks the dry run says it will start first, and where to look (`node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs status`, `.dispatcher/dispatcher.log`, `.dispatcher/logs/<task>.log`), and mention `node ${CLAUDE_PLUGIN_ROOT}/dist/watch.mjs` for a live view in a terminal split. Do not wait for it, poll it, or watch it.
+4. Reply in two or three lines: that it started, which tasks the dry run says it will start first, and where to look (`node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs status`, `.dispatcher/dispatcher.log`, `task show <task>` / `task logs <task>` for a task's last run (raw: `.dispatcher/logs/<task>.out.json`)), and mention `node ${CLAUDE_PLUGIN_ROOT}/dist/watch.mjs` for a live view in a terminal split. Do not wait for it, poll it, or watch it.
 
 To stop it: `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs stop`.

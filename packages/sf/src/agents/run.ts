@@ -24,6 +24,7 @@ import {
 import type { AgentRecord, Task } from '../lib.ts';
 import { denyRules } from './guard.ts';
 import { agentExits } from '../wake.ts';
+import { redact } from '@software-factory/core';
 import type { Config, EventType } from '@software-factory/core';
 
 export type RunKind = 'limit' | 'transient' | 'crash' | 'error' | 'ok';
@@ -41,6 +42,12 @@ export interface Usage {
   out: number;
   cache_read: number;
   cache_create: number;
+  /** The run's final message, first 500 characters, redacted. */
+  result: string | null;
+  /** Tools the run was denied, `tool: input`, at most 10, redacted. */
+  permission_denials: string[];
+  /** `total_cost_usd` of the result. */
+  cost_usd: number | null;
 }
 export interface SpawnOptions {
   kind: string;
@@ -62,6 +69,8 @@ interface ClaudeResult {
   num_turns?: number;
   duration_api_ms?: number;
   subtype?: string;
+  total_cost_usd?: number;
+  permission_denials?: { tool_name?: string; tool_input?: unknown }[];
   modelUsage?: Record<string, unknown>;
   usage?: {
     input_tokens?: number;
@@ -200,6 +209,12 @@ export function readUsage(outPath: string): Usage | null {
       out: u.output_tokens ?? 0,
       cache_read: u.cache_read_input_tokens ?? 0,
       cache_create: u.cache_creation_input_tokens ?? 0,
+      result: o.result == null ? null : redact(String(o.result)).slice(0, 500),
+      permission_denials: (Array.isArray(o.permission_denials) ? o.permission_denials : []).slice(0, 10).map((x) => {
+        const input = typeof x.tool_input === 'string' ? x.tool_input : JSON.stringify(x.tool_input ?? '');
+        return redact(`${x.tool_name ?? '?'}: ${input}`).slice(0, 200);
+      }),
+      cost_usd: typeof o.total_cost_usd === 'number' ? o.total_cost_usd : null,
     };
   } catch {
     return null;

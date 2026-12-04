@@ -2601,7 +2601,6 @@ function limitHold() {
   try {
     const h = JSON.parse(fs13.readFileSync(LIMIT_FILE, "utf8"));
     if (Date.now() < h.until) return h;
-    fs13.rmSync(LIMIT_FILE, { force: true });
   } catch {
   }
   return null;
@@ -2624,7 +2623,10 @@ var writeBreaker = (b) => {
 };
 function breakerFailure(cfg, message) {
   if (!cfg.recovery.enabled) return;
-  const b = readBreaker();
+  let b = readBreaker();
+  if (b.until && Date.now() >= b.until) {
+    b = { failures: Math.max(0, cfg.recovery.breaker_failures - 1), message: b.message };
+  }
   b.failures = (b.failures || 0) + 1;
   b.message = String(message).slice(0, 160);
   if (b.failures >= cfg.recovery.breaker_failures) b.until = Date.now() + cfg.recovery.breaker_minutes * 6e4;
@@ -2634,12 +2636,9 @@ function breakerSuccess() {
   const b = readBreaker();
   if (b.failures || b.until) writeBreaker({ failures: 0 });
 }
-function breakerHold(cfg) {
+function breakerHold(_cfg) {
   const b = readBreaker();
-  if (!b.until) return null;
-  if (Date.now() < b.until) return b;
-  writeBreaker({ failures: Math.max(0, cfg.recovery.breaker_failures - 1), message: b.message });
-  return null;
+  return b.until && Date.now() < b.until ? b : null;
 }
 function activeHold(cfg) {
   const l = limitHold();
@@ -4483,7 +4482,7 @@ function prSignals(cfg, say, act, budget) {
     if (!act.dry && !cfg.dispatcher.paused) v = pushUnseenTip(t, repo, branch, tip, v);
     const approved = t.fm.review_verdict === "approved" && t.fm.reviewed_sha === tip;
     guardPr(t, cfg, repo, tip, v, act);
-    if (approved) recordPrState(t.name, String(v.mergeable ?? ""), t.fm.reviewed_sha);
+    if (approved && !act.dry) recordPrState(t.name, String(v.mergeable ?? ""), t.fm.reviewed_sha);
     const mark = (state) => {
       if (t.fm.ci_state !== state && !act.dry) setFields2(t.file, { ci_state: state });
     };

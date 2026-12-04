@@ -124,7 +124,7 @@ test('resetAt parses "resets <time> (UTC)", rolls to tomorrow, else half an hour
   assert.equal(hhmm(Date.UTC(2026, 11, 2, 22, 31)), '22:31 UTC');
 });
 
-test('usage-limit hold: written, active, then expired and removed', () => {
+test('usage-limit hold: written, active, then expired (ignored, left in place)', () => {
   const limitFile = path.join(STATE, 'limit');
   fs.rmSync(limitFile, { force: true });
   assert.equal(limitHold(), null);
@@ -136,7 +136,7 @@ test('usage-limit hold: written, active, then expired and removed', () => {
   assert.equal(activeHold(cfg())?.why, 'usage limit');
   fs.writeFileSync(limitFile, JSON.stringify({ until: Date.now() - 1, message: 'old' }));
   assert.equal(limitHold(), null);
-  assert.equal(fs.existsSync(limitFile), false);
+  assert.equal(fs.existsSync(limitFile), true, 'a read never deletes');
 });
 
 test('circuit breaker: opens after N failures, half-opens, resets on success; limit does not count', () => {
@@ -154,7 +154,7 @@ test('circuit breaker: opens after N failures, half-opens, resets on success; li
   // expiry half-opens: one more failure reopens at once
   fs.writeFileSync(file, JSON.stringify({ failures: 3, until: Date.now() - 1, message: 'c' }));
   assert.equal(breakerHold(c), null);
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).failures, 2);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).failures, 3, 'a read never rewrites');
   breakerFailure(c, 'd');
   assert.ok(breakerHold(c));
   // a good run resets it

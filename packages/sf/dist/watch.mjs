@@ -1979,17 +1979,13 @@ function limitHold() {
   try {
     const h = JSON.parse(fs12.readFileSync(LIMIT_FILE, "utf8"));
     if (Date.now() < h.until) return h;
-    fs12.rmSync(LIMIT_FILE, { force: true });
   } catch {
   }
   return null;
 }
-function breakerHold(cfg) {
+function breakerHold(_cfg) {
   const b = readBreaker();
-  if (!b.until) return null;
-  if (Date.now() < b.until) return b;
-  writeBreaker({ failures: Math.max(0, cfg.recovery.breaker_failures - 1), message: b.message });
-  return null;
+  return b.until && Date.now() < b.until ? b : null;
 }
 function activeHold(cfg) {
   const l = limitHold();
@@ -1997,7 +1993,7 @@ function activeHold(cfg) {
   const b = breakerHold(cfg);
   return b ? { ...b, why: "circuit breaker open after repeated failures" } : null;
 }
-var LIMIT_FILE, hhmm, BREAKER_FILE, readBreaker, writeBreaker;
+var LIMIT_FILE, hhmm, BREAKER_FILE, readBreaker;
 var init_run = __esm({
   "packages/sf/src/agents/run.ts"() {
     "use strict";
@@ -2012,13 +2008,6 @@ var init_run = __esm({
         return JSON.parse(fs12.readFileSync(BREAKER_FILE, "utf8"));
       } catch {
         return { failures: 0 };
-      }
-    };
-    writeBreaker = (b) => {
-      try {
-        fs12.mkdirSync(STATE, { recursive: true });
-        fs12.writeFileSync(BREAKER_FILE, JSON.stringify(b));
-      } catch {
       }
     };
   }

@@ -320,8 +320,7 @@ export function holdForLimit(msg: string): number {
 export function limitHold(): { until: number; message: string; at?: number } | null {
   try {
     const h = JSON.parse(fs.readFileSync(LIMIT_FILE, 'utf8'));
-    if (Date.now() < h.until) return h;
-    fs.rmSync(LIMIT_FILE, { force: true });
+    if (Date.now() < h.until) return h; // an expired file is ignored, never deleted here: reads stay write-free
   } catch {
     /* none */
   }
@@ -361,7 +360,11 @@ const writeBreaker = (b: Breaker): void => {
 
 export function breakerFailure(cfg: Config, message: unknown): void {
   if (!cfg.recovery.enabled) return;
-  const b = readBreaker();
+  let b = readBreaker();
+  // an expired breaker is half-open: one more failure reopens it
+  if (b.until && Date.now() >= b.until) {
+    b = { failures: Math.max(0, cfg.recovery.breaker_failures - 1), message: b.message };
+  }
   b.failures = (b.failures || 0) + 1;
   b.message = String(message).slice(0, 160);
   if (b.failures >= cfg.recovery.breaker_failures) b.until = Date.now() + cfg.recovery.breaker_minutes * 60e3;
@@ -373,13 +376,11 @@ export function breakerSuccess(): void {
   if (b.failures || b.until) writeBreaker({ failures: 0 });
 }
 
-// The open breaker ({ until, message }), or null. An expired one half-opens: one more failure reopens it.
-export function breakerHold(cfg: Config): Breaker | null {
+// The open breaker ({ until, message }), or null. Read-only (dry-run and view call it); an expired
+// breaker half-opens inside breakerFailure, which is the only place that needs the change.
+export function breakerHold(_cfg: Config): Breaker | null {
   const b = readBreaker();
-  if (!b.until) return null;
-  if (Date.now() < b.until) return b;
-  writeBreaker({ failures: Math.max(0, cfg.recovery.breaker_failures - 1), message: b.message });
-  return null;
+  return b.until && Date.now() < b.until ? b : null;
 }
 
 // What holds new agents now: a usage limit, else an open breaker; null when nothing does.

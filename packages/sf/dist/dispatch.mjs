@@ -6332,7 +6332,9 @@ function formatShow(s) {
   o.push(
     `rounds: rework ${r.rework}, CI ${r.ci}, conflict ${r.conflict}, merge attempts ${r.merge_attempts}, retries ${r.retries}`
   );
-  o.push(`PR: ${s.pr ? `${s.pr.url}${s.pr.state ? ` (mergeable: ${s.pr.state})` : ""}` : "-"}  CI: ${s.ci_state ?? "-"}`);
+  o.push(
+    `PR: ${s.pr ? `${s.pr.url}${s.pr.state ? ` (mergeable: ${s.pr.state})` : ""}` : "-"}  CI: ${s.ci_state ?? "-"}`
+  );
   o.push(
     `live agents: ${s.live_agents.length ? s.live_agents.map((a) => `${a.kind} (pid ${a.pid})`).join(", ") : "none"}`
   );

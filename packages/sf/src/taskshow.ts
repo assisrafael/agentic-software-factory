@@ -4,7 +4,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { redact } from '@software-factory/core';
-import { AGENT_KINDS, EVENTS, LOGS, findTask, isAlive, listTasks, loadConfig, readRecord, run, worktreeOf } from './lib.ts';
+import {
+  AGENT_KINDS,
+  EVENTS,
+  LOGS,
+  findTask,
+  isAlive,
+  listTasks,
+  loadConfig,
+  readRecord,
+  run,
+  worktreeOf,
+} from './lib.ts';
 import { phaseLabel, phaseOf, readPrStates } from './phase.ts';
 
 type Ev = Record<string, unknown> & { t: number; type: string };
@@ -143,7 +154,9 @@ export function formatShow(s: TaskShow): string {
   o.push(
     `rounds: rework ${r.rework}, CI ${r.ci}, conflict ${r.conflict}, merge attempts ${r.merge_attempts}, retries ${r.retries}`,
   );
-  o.push(`PR: ${s.pr ? `${s.pr.url}${s.pr.state ? ` (mergeable: ${s.pr.state})` : ''}` : '-'}  CI: ${s.ci_state ?? '-'}`);
+  o.push(
+    `PR: ${s.pr ? `${s.pr.url}${s.pr.state ? ` (mergeable: ${s.pr.state})` : ''}` : '-'}  CI: ${s.ci_state ?? '-'}`,
+  );
   o.push(
     `live agents: ${s.live_agents.length ? s.live_agents.map((a) => `${a.kind} (pid ${a.pid})`).join(', ') : 'none'}`,
   );

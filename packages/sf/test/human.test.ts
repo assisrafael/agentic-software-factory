@@ -23,16 +23,17 @@ const started = path.join(root, 'claude.started');
 fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\necho "$@" >> ${started}\nsleep 5\n`, { mode: 0o755 });
 
 const { pass } = await import('../src/pass.ts');
-const { collectHumanChecks, doneHumanTask } = await import('../src/human.ts');
+const { collectHumanChecks, doneHumanTask, checkRefusal } = await import('../src/human.ts');
 const { listTasks, readTask } = await import('../src/lib.ts');
 const { compute, render } = await import('../src/metrics.ts');
-const { markDone, taskDetail } = await import('../src/view.ts');
+const { markDone, taskDetail, buildView } = await import('../src/view.ts');
 const { doneProject } = await import('../src/projects.ts');
 
 const cfg = () => {
   const c = structuredClone(DEFAULTS) as any;
   c.workers.claude_command = path.join(bin, 'claude');
   c.scheduler.scout = true;
+  c.human.check_allow.push('echo', 'sleep', 'touch'); // test-only probes
   return c;
 };
 const write = (name: string, fm: string) =>
@@ -62,10 +63,10 @@ test('a human task starts no agent, takes no slot and its dependents wait', () =
 test('a passing check completes the task, failing or timed-out ones do not', () => {
   const c = cfg();
   c.human.check_timeout_seconds = 1;
-  write('P-0010-ok', 'status: todo\nassignee: human\ncheck: echo all good; echo more');
-  write('P-0011-fail', 'status: todo\nassignee: human\ncheck: echo nope; exit 3');
+  write('P-0010-ok', 'status: todo\nassignee: human\ncheck: echo all good');
+  write('P-0011-fail', 'status: todo\nassignee: human\ncheck: test -n ""');
   write('P-0012-slow', 'status: todo\nassignee: human\ncheck: sleep 5');
-  write('P-0013-blocked-dep', 'status: todo\nassignee: human\ndepends_on: [P-0011]\ncheck: true');
+  write('P-0013-blocked-dep', 'status: todo\nassignee: human\ndepends_on: [P-0011]\ncheck: test -z ""');
   const said: string[] = [];
   collectHumanChecks(c, (m) => said.push(m), act);
   assert.equal(status('P-0010-ok'), 'done');
@@ -78,7 +79,7 @@ test('a passing check completes the task, failing or timed-out ones do not', () 
   // rate limit: a second run within a minute does not run the checks again
   fs.writeFileSync(
     path.join(tasksDir, 'P-0011-fail.md'),
-    fs.readFileSync(path.join(tasksDir, 'P-0011-fail.md'), 'utf8').replace('exit 3', 'exit 0'),
+    fs.readFileSync(path.join(tasksDir, 'P-0011-fail.md'), 'utf8').replace('check: test -n ""', 'check: test -z ""'),
   );
   collectHumanChecks(c, () => {}, act);
   assert.equal(status('P-0011-fail'), 'todo');
@@ -91,12 +92,11 @@ test('a passing check completes the task, failing or timed-out ones do not', () 
 
 test('a check runs in the factory folder without inherited secrets', () => {
   process.env.SF_TEST_SECRET = 'hunter2';
-  write(
-    'P-0020-env',
-    'status: todo\nassignee: human\ncheck: test -z "$SF_TEST_SECRET" && test "$(pwd -P)" = "$(cd $FACTORY_CONTROL && pwd -P)"',
-  );
+  write('P-0020-env', 'status: todo\nassignee: human\ncheck: test -z "$SF_TEST_SECRET"');
+  write('P-0021-cwd', 'status: todo\nassignee: human\ncheck: test -f projects/p/project.md');
   collectHumanChecks(cfg(), () => {}, act);
   assert.equal(status('P-0020-env'), 'done');
+  assert.equal(status('P-0021-cwd'), 'done');
   delete process.env.SF_TEST_SECRET;
 });
 
@@ -188,7 +188,7 @@ test('a check does not run while its project is paused, and runs once it is acti
 test('sidebar DONE: view action and the data behind the button', () => {
   const file = (n: string) => path.join(tasksDir, `${n}.md`);
   write('P-0060-dep', 'status: todo');
-  write('P-0061-human', 'status: todo\nassignee: human\ndepends_on: [P-0060]\ncheck: exit 1');
+  write('P-0061-human', 'status: todo\nassignee: human\ndepends_on: [P-0060]\ncheck: test -n ""');
   write('P-0062-agent', 'status: todo');
   write('P-0063-fin', 'status: done\nassignee: human');
   fs.writeFileSync(
@@ -219,4 +219,59 @@ test('sidebar DONE: view action and the data behind the button', () => {
   assert.equal(status('P-0061-human'), 'done');
   assert.match(fs.readFileSync(file('P-0061-human'), 'utf8'), /done by the human/);
   assert.equal(d('P-0061-human').canDone, false);
+});
+
+test('checkRefusal: allowed probes pass, writes, chains and substitutions are refused', () => {
+  const allow = DEFAULTS.human.check_allow;
+  for (const ok of [
+    'gh api repos/o/r/pages',
+    'gh api repos/o/r/pages | jq .url | head -1',
+    'gh repo view o/r',
+    'gh run list --limit 1 | grep success | wc -l',
+    'git ls-remote origin',
+    'test -f x',
+    '[ -f x ]',
+    'curl -fsS https://example.com',
+    'dig example.com',
+    'nslookup example.com',
+  ])
+    assert.equal(checkRefusal(ok, allow), null, ok);
+  for (const bad of [
+    'rm -rf /',
+    'test -f x; rm y',
+    'test -f x && rm y',
+    'test -f x || rm y',
+    'test "$(rm y)" = a',
+    'test `rm y`',
+    'test -f x > out',
+    'gh api x | sh',
+    'gh api x | tee f',
+    'gh api -X DELETE repos/o/r',
+    'curl -fsS https://x -o f',
+    'test -f x &',
+    'test -f x\nrm y',
+    'digx example.com',
+    '',
+  ])
+    assert.notEqual(checkRefusal(bad, allow), null, bad);
+});
+
+test('a refused check never runs, is logged once and shows in NEEDS YOU', () => {
+  for (const f of fs.readdirSync(tasksDir)) fs.rmSync(path.join(tasksDir, f));
+  const marker = path.join(root, 'refused.ran');
+  write('P-0070-rm', `status: todo\nassignee: human\ncheck: touch ${marker}; rm -f ${marker}`);
+  write('P-0071-sub', `status: todo\nassignee: human\ncheck: test "$(touch ${marker})" = ""`);
+  fs.rmSync(path.join(control, '.dispatcher/human-checks.json'), { force: true });
+  const said: string[] = [];
+  collectHumanChecks(cfg(), (m) => said.push(m), act);
+  collectHumanChecks(cfg(), (m) => said.push(m), act);
+  assert.equal(fs.existsSync(marker), false);
+  for (const n of ['P-0070-rm', 'P-0071-sub']) {
+    assert.equal(status(n), 'todo');
+    const log = fs.readFileSync(path.join(tasksDir, `${n}.md`), 'utf8');
+    assert.equal(log.match(/check not run/g)?.length, 1, log);
+  }
+  assert.equal(said.filter((l) => l.includes('check not run')).length, 2);
+  const line = buildView(Date.now()).attention.find((a: string) => a.startsWith('P-0070'));
+  assert.match(String(line), /check not allowed: close it with \/sf:task:done/);
 });

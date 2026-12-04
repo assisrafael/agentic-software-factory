@@ -40,6 +40,32 @@ const checkEnv = (): NodeJS.ProcessEnv => {
   return env;
 };
 
+const PIPE_OK = ['grep', 'jq', 'head', 'wc'];
+export const NOT_ALLOWED = 'check not allowed: close it with /sf:task:done';
+
+// Why a planner-written check may not run, or null when it matches the allow-list. Deliberately conservative:
+// a refused character is refused even inside quotes. Not a shell parser; it only lets known read-only probes through.
+export function checkRefusal(command: string, allow: string[]): string | null {
+  const cmd = command.trim();
+  const bad = /;|&|`|\$\(|<|>|\n|\r|\|\|/.exec(cmd);
+  if (bad) return `contains "${bad[0] === '\n' || bad[0] === '\r' ? 'a newline' : bad[0]}"`;
+  const [head, ...rest] = cmd.split('|').map((s) => s.trim());
+  const first = head ?? '';
+  const ok = allow.some((p) => {
+    if (!p.trim() || !first.startsWith(p)) return false;
+    return /\s$/.test(p) || first.length === p.length || /\s/.test(first[p.length] ?? '');
+  });
+  if (!ok) return 'does not start with an allowed command';
+  for (const seg of rest)
+    if (!PIPE_OK.includes(seg.split(/\s+/)[0] ?? '')) return `pipes into "${seg.split(/\s+/)[0]}"`;
+  // `gh api` can write: only plain reads
+  if (/^gh api\b/.test(first) && /(^|\s)(-X|--method|-f|-F|--field|--raw-field|--input)\b/.test(first))
+    return 'gh api with a write option';
+  if (/^curl\b/.test(first) && /(^|\s)(-o|-O|--output|-X|--request|-d|--data\S*|-T|--upload-file)(\s|$)/.test(first))
+    return 'curl with an output or write option';
+  return null;
+}
+
 export interface CheckResult {
   ok: boolean;
   line: string;
@@ -91,6 +117,17 @@ export function collectHumanChecks(cfg: Config, say: Say, act: Act): void {
     if (!runnable(t)) {
       // the planner wrote this command: it runs only once a person made the project active
       waiting.push(t.name);
+      continue;
+    }
+    const refusal = checkRefusal(String(t.fm.check), cfg.human.check_allow);
+    if (refusal) {
+      if (act.dry) say(`${t.name}: its check would not run (${refusal})`);
+      else if (results[t.name] !== NOT_ALLOWED) {
+        // once: the stored result marks it as already said
+        results[t.name] = NOT_ALLOWED;
+        say(`${t.name}: check not run, ${refusal}`);
+        appendLog(t.file, `check not run (${refusal}); a person closes this with /sf:task:done`);
+      }
       continue;
     }
     if (Date.now() - (last[t.name] ?? 0) < MIN_INTERVAL_MS) continue;

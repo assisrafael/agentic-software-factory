@@ -52,7 +52,20 @@ var init_defaults = __esm({
         pr_method: "squash"
       },
       feedback: { authors: "collaborators" },
-      human: { check_timeout_seconds: 20 },
+      human: {
+        check_timeout_seconds: 20,
+        check_allow: [
+          "gh api",
+          "gh repo view",
+          "gh run list",
+          "git ls-remote",
+          "test ",
+          "[ ",
+          "curl -fsS",
+          "dig",
+          "nslookup"
+        ]
+      },
       planner: { model: null, effort: null, max_minutes: 20 },
       resolver: { model: null, effort: null, max_minutes: 20 },
       scheduler: {
@@ -965,7 +978,7 @@ function doneHumanTask(ref) {
   appendLog2(t.file, "done by the human");
   return `${t.name} done`;
 }
-var isHuman, CHECKS, CHECK_RESULTS;
+var isHuman, CHECKS, CHECK_RESULTS, NOT_ALLOWED;
 var init_human = __esm({
   "packages/sf/src/human.ts"() {
     "use strict";
@@ -973,6 +986,7 @@ var init_human = __esm({
     isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
     CHECKS = path9.join(STATE, "human-checks.json");
     CHECK_RESULTS = path9.join(STATE, "human-check-results.json");
+    NOT_ALLOWED = "check not allowed: close it with /sf:task:done";
   }
 });
 
@@ -1115,7 +1129,7 @@ function buildView(now = Date.now()) {
       const failing = t.fm.check && t.name in checkResults ? checkResults[t.name] : void 0;
       humanLines.push(
         clean(
-          `${id} needs you: ${t.title || t.name} \xB7 /sf:task:done ${id}${t.fm.check ? ` \xB7 check: ${String(t.fm.check)}` : ""}${failing != null ? ` \xB7 check failing${failing ? `: ${failing}` : ""}` : ""}`
+          `${id} needs you: ${t.title || t.name} \xB7 /sf:task:done ${id}${t.fm.check ? ` \xB7 check: ${String(t.fm.check)}` : ""}${failing === NOT_ALLOWED ? ` \xB7 ${failing}` : failing != null ? ` \xB7 check failing${failing ? `: ${failing}` : ""}` : ""}`
         )
       );
       info = t.project && t.project.status === "paused" ? "project paused" : "your turn";

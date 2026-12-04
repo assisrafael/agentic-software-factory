@@ -40,7 +40,7 @@ import { projectTokens, projectLimit } from './budget.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
 import { restartFailure } from './selfupdate.ts';
-import { isHuman, CHECK_RESULTS, doneHumanTask } from './human.ts';
+import { isHuman, CHECK_RESULTS, NOT_ALLOWED, doneHumanTask } from './human.ts';
 
 const STOP = path.join(STATE, 'stop');
 const LOG = path.join(STATE, 'dispatcher.log');
@@ -256,7 +256,7 @@ export function buildView(now = Date.now()) {
         const failing = t.fm.check && t.name in checkResults ? checkResults[t.name] : undefined;
         humanLines.push(
           clean(
-            `${id} needs you: ${t.title || t.name} · /sf:task:done ${id}${t.fm.check ? ` · check: ${String(t.fm.check)}` : ''}${failing != null ? ` · check failing${failing ? `: ${failing}` : ''}` : ''}`,
+            `${id} needs you: ${t.title || t.name} · /sf:task:done ${id}${t.fm.check ? ` · check: ${String(t.fm.check)}` : ''}${failing === NOT_ALLOWED ? ` · ${failing}` : failing != null ? ` · check failing${failing ? `: ${failing}` : ''}` : ''}`,
           ),
         );
         info = t.project && t.project.status === 'paused' ? 'project paused' : 'your turn';

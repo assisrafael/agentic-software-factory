@@ -39,7 +39,20 @@ var DEFAULTS = {
     pr_method: "squash"
   },
   feedback: { authors: "collaborators" },
-  human: { check_timeout_seconds: 20 },
+  human: {
+    check_timeout_seconds: 20,
+    check_allow: [
+      "gh api",
+      "gh repo view",
+      "gh run list",
+      "git ls-remote",
+      "test ",
+      "[ ",
+      "curl -fsS",
+      "dig",
+      "nslookup"
+    ]
+  },
   planner: { model: null, effort: null, max_minutes: 20 },
   resolver: { model: null, effort: null, max_minutes: 20 },
   scheduler: {
@@ -2593,7 +2606,7 @@ function plannerPrompt(p, existing) {
     "- Prefer splitting the work so independent tasks own separate files; a task that does not need a shared file should not edit it.",
     "- Details say what and why, with the constraints and decisions from the plan; leave the how to the builder unless the plan decided it. Acceptance criteria are checkable (a command that passes, a behavior to observe).",
     `- Do not invent scope: every task must trace to the plan's goal or milestones, and nothing in "Non-goals" may be planned.`,
-    '- Human steps: a step only a person can do (repository or organization settings, enabling a service such as GitHub Pages, secrets and tokens or their permissions, DNS, accounts, approvals) becomes its own task with `assignee: human`, placed before the work that needs it. Its Details are a clear numbered instruction list. When it can be tested from a shell, add a `--check` command that exits 0 once the step is done (for example `--check "gh api repos/<owner>/<repo>/pages"`). Tasks that need the step list it in `depends_on`. Do not invent human steps the plan does not require, and never give a human task a `repo`.',
+    '- Human steps: a step only a person can do (repository or organization settings, enabling a service such as GitHub Pages, secrets and tokens or their permissions, DNS, accounts, approvals) becomes its own task with `assignee: human`, placed before the work that needs it. Its Details are a clear numbered instruction list. When it can be tested from a shell, add a `--check` command that exits 0 once the step is done (for example `--check "gh api repos/<owner>/<repo>/pages"`). A check runs only if it matches the allow-list `human.check_allow`: it starts with `gh api` (reads only), `gh repo view`, `gh run list`, `git ls-remote`, `test `, `[ `, `curl -fsS` (no output or write options), `dig` or `nslookup`; it has no `;`, `&&`, `||`, `&`, backtick, `$(`, redirection or newline, and pipes only into `grep`, `jq`, `head` or `wc`. Otherwise leave the check out: the person closes the task by hand. Tasks that need the step list it in `depends_on`. Do not invent human steps the plan does not require, and never give a human task a `repo`.',
     "",
     "Rules:",
     `- Allowed: read files in the repos, ${ROOT} and ${CONTROL}, and create tasks with \`sf-planner task add\`. Do not write or edit any file yourself (not the tasks folder, not project.md), do not run git commands that change anything, do not create worktrees or branches.`,
@@ -2703,6 +2716,27 @@ var checkEnv = () => {
   env.FACTORY_CONTROL = CONTROL;
   return env;
 };
+var PIPE_OK = ["grep", "jq", "head", "wc"];
+var NOT_ALLOWED = "check not allowed: close it with /sf:task:done";
+function checkRefusal(command, allow) {
+  const cmd = command.trim();
+  const bad = /;|&|`|\$\(|<|>|\n|\r|\|\|/.exec(cmd);
+  if (bad) return `contains "${bad[0] === "\n" || bad[0] === "\r" ? "a newline" : bad[0]}"`;
+  const [head, ...rest] = cmd.split("|").map((s) => s.trim());
+  const first = head ?? "";
+  const ok = allow.some((p) => {
+    if (!p.trim() || !first.startsWith(p)) return false;
+    return /\s$/.test(p) || first.length === p.length || /\s/.test(first[p.length] ?? "");
+  });
+  if (!ok) return "does not start with an allowed command";
+  for (const seg of rest)
+    if (!PIPE_OK.includes(seg.split(/\s+/)[0] ?? "")) return `pipes into "${seg.split(/\s+/)[0]}"`;
+  if (/^gh api\b/.test(first) && /(^|\s)(-X|--method|-f|-F|--field|--raw-field|--input)\b/.test(first))
+    return "gh api with a write option";
+  if (/^curl\b/.test(first) && /(^|\s)(-o|-O|--output|-X|--request|-d|--data\S*|-T|--upload-file)(\s|$)/.test(first))
+    return "curl with an output or write option";
+  return null;
+}
 function runCheck(command, timeoutSeconds) {
   const r = spawnSync("/bin/sh", ["-c", command], {
     cwd: CONTROL,
@@ -2740,6 +2774,16 @@ function collectHumanChecks(cfg, say, act) {
     if (depRefs(t).some((d) => resolveDep(tasks, d)?.fm.status !== "done")) continue;
     if (!runnable(t)) {
       waiting.push(t.name);
+      continue;
+    }
+    const refusal = checkRefusal(String(t.fm.check), cfg.human.check_allow);
+    if (refusal) {
+      if (act.dry) say(`${t.name}: its check would not run (${refusal})`);
+      else if (results[t.name] !== NOT_ALLOWED) {
+        results[t.name] = NOT_ALLOWED;
+        say(`${t.name}: check not run, ${refusal}`);
+        appendLog2(t.file, `check not run (${refusal}); a person closes this with /sf:task:done`);
+      }
       continue;
     }
     if (Date.now() - (last[t.name] ?? 0) < MIN_INTERVAL_MS) continue;

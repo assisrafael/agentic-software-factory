@@ -41,7 +41,7 @@ export interface Config {
   ci: { max_rounds: number };
   /** Token budget per project: input+output tokens of its agent runs (cache reads excluded); null = unlimited. */
   budget: { default_max_tokens: Nullable<number> };
-  human: { check_timeout_seconds: number };
+  human: { check_timeout_seconds: number; check_allow: string[] };
   planner: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number };
   resolver: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number };
   scheduler: {

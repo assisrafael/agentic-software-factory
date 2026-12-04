@@ -347,7 +347,7 @@ Builders do not force-push: `auto` denies `git push --force-with-lease`. The eng
 
 - If something is unclear, make a reasonable assumption and proceed. Record every assumption in the Log. The format is exact, so tools can list them: a Log line `- YYYY-MM-DD HH:MM assumption: <text>` (from `sf-builder assumption`) or `- YYYY-MM-DD HH:MM decision: <text>` (from `sf-builder decision`, for a choice between alternatives). Core's `logRecords(markdown)` parses them; `view` exposes `assumptions` and `decisions` per task, the sidebar overlay lists them, and `metrics` counts them per task. The planner reports decisions the same way; the plan's own decisions live in `project.md` `## Decisions`.
 - Set `blocked` only when progress is impossible (missing access, missing repo, failing dependency, contradictory requirements). Write the reason and what is needed in the Log.
-- A human unblocks by editing the task and setting `status: todo`.
+- A person unblocks with `/sf:task:retry <task> [--reset-rounds]` (`dispatch.mjs task retry|unblock <task> [--reset-rounds] [--keep-branch]`): it goes through the writer lock, refuses while an agent of the task is live and for a human or finished task, sets `status: todo`, clears `blocked_reason`, `blocked_dep` and `retry_after`, and logs "retried by a person". `--reset-rounds` also zeroes `rework_round`, `ci_round`, `conflict_round`, `merge_attempts` and `retries`. The branch and worktree are kept either way (`--keep-branch` is accepted for clarity). `task retry --all --reason <blocked_reason>` retries every blocked task with that reason. A hand edit while the dispatcher runs is reverted.
 
 ## Writing back
 

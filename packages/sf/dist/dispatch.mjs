@@ -2,6 +2,7 @@
 
 // packages/sf/src/dispatch.ts
 import fs38 from "node:fs";
+import { spawn as spawn4 } from "node:child_process";
 import os2 from "node:os";
 import path27 from "node:path";
 
@@ -6711,7 +6712,9 @@ var COMMANDS = [
     usage: "status [--open] [--json] [--summary] [--project <id>]",
     doc: "dispatcher state and tasks; --open hides done and cancelled"
   },
+  { name: "start", usage: "start", doc: "start the dispatcher detached; returns at once" },
   { name: "stop", usage: "stop", doc: "stop the dispatcher" },
+  { name: "restart", usage: "restart [--wait <s>]", doc: "stop, wait, start, confirm by heartbeat" },
   { name: "init", usage: "init [folder] [--repo <url>]...", doc: "scaffold a factory folder" },
   { name: "migrate", usage: "migrate [--dry-run]", doc: "upgrade the factory folder to the current format" },
   { name: "doctor", usage: "doctor [--json]", doc: "check tools, credentials, config and dispatcher state" },
@@ -7164,6 +7167,61 @@ var cfgStamp = () => {
   }
 };
 var stillOpen = () => listProjects2().some(isPlanning) || listTasks2().some((t) => ["todo", "doing", "review"].includes(String(t.fm.status)));
+function requestStop(h) {
+  fs38.mkdirSync(STATE, { recursive: true });
+  fs38.writeFileSync(STOP, String(Date.now()));
+  if (h.host === os2.hostname()) {
+    try {
+      process.kill(h.pid, "SIGTERM");
+    } catch {
+    }
+  }
+  return `stop requested for the dispatcher (pid ${h.pid}${h.host === os2.hostname() ? "" : `, in container ${h.host}`}); running agents keep going unless their container exits`;
+}
+function startDetached() {
+  fs38.mkdirSync(STATE, { recursive: true });
+  const out = fs38.openSync(path27.join(STATE, "dispatcher.log"), "a");
+  const child = spawn4(process.execPath, [...process.execArgv, process.argv[1], "run"], {
+    cwd: process.cwd(),
+    env: process.env,
+    detached: true,
+    stdio: ["ignore", out, out]
+  });
+  child.unref();
+  fs38.closeSync(out);
+  return child.pid;
+}
+var sleepMs2 = (ms) => new Promise((r) => setTimeout(r, ms));
+async function restartDispatcher(waitMs) {
+  const old = lockHolder();
+  if (old) {
+    requestStop(old);
+    const until2 = Date.now() + waitMs;
+    while (lockHolder()) {
+      if (Date.now() >= until2)
+        return {
+          ok: false,
+          message: `dispatcher (pid ${old.pid}) still running after ${waitMs / 1e3} s; not starting a second one`
+        };
+      await sleepMs2(200);
+    }
+  }
+  const pid = startDetached();
+  const until = Date.now() + Math.max(waitMs, 5e3);
+  while (Date.now() < until) {
+    const h = lockHolder();
+    let beatOk = false;
+    try {
+      beatOk = Date.now() / 1e3 - Number(fs38.readFileSync(BEAT, "utf8")) < HEARTBEAT_FRESH_S;
+    } catch {
+    }
+    if (h && h.pid === pid && beatOk)
+      return { ok: true, message: `dispatcher restarted (pid ${pid}); it runs the code on disk` };
+    if (pid !== void 0 && !isAlive(pid)) break;
+    await sleepMs2(200);
+  }
+  return { ok: false, message: `dispatcher did not start (pid ${pid}); see ${path27.join(STATE, "dispatcher.log")}` };
+}
 async function main() {
   const cmd = process.argv[2] || "run";
   if (cmd === "status") {
@@ -7438,17 +7496,33 @@ async function main() {
   }
   if (cmd === "stop") {
     const h = lockHolder();
-    if (!h) {
-      console.log("dispatcher not running");
+    console.log(h ? requestStop(h) : "dispatcher not running");
+    return;
+  }
+  if (cmd === "start" || cmd === "restart") {
+    const problem2 = formatProblem(CONTROL);
+    if (problem2) {
+      console.error(problem2);
+      process.exit(1);
+    }
+    if (cmd === "start") {
+      const h = lockHolder();
+      if (h) {
+        console.log(`dispatcher already running (pid ${h.pid})`);
+        return;
+      }
+      console.log(`dispatcher started (pid ${startDetached()})`);
       return;
     }
-    fs38.mkdirSync(STATE, { recursive: true });
-    fs38.writeFileSync(STOP, String(Date.now()));
-    if (h.host === os2.hostname()) process.kill(h.pid, "SIGTERM");
-    console.log(
-      `stop requested for the dispatcher (pid ${h.pid}${h.host === os2.hostname() ? "" : `, in container ${h.host}`}); running agents keep going unless their container exits`
-    );
-    return;
+    const wi = process.argv.indexOf("--wait");
+    const waitS = wi > 0 ? Number(process.argv[wi + 1]) : 30;
+    if (!Number.isFinite(waitS) || waitS < 0) {
+      console.error("usage: dispatch.mjs restart [--wait <seconds>]");
+      process.exit(2);
+    }
+    const r = await restartDispatcher(waitS * 1e3);
+    (r.ok ? console.log : console.error)(r.message);
+    process.exit(r.ok ? 0 : 1);
   }
   const problem = formatProblem(CONTROL);
   if (problem) {
@@ -7526,3 +7600,6 @@ main().catch((e) => {
   console.error(`dispatcher failed: ${e instanceof Error && e.stack || errMessage6(e)}`);
   process.exit(1);
 });
+export {
+  restartDispatcher
+};

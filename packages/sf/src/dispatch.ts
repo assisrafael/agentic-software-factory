@@ -7,6 +7,7 @@
 //        node src/dispatch.ts status [--open] [--json] [--summary] [--project <id>]
 
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { formatProblem, migrateFactory } from '@software-factory/core';
@@ -132,6 +133,70 @@ const cfgStamp = () => {
 };
 const stillOpen = () =>
   listProjects().some(isPlanning) || listTasks().some((t) => ['todo', 'doing', 'review'].includes(String(t.fm.status)));
+
+// Ask the dispatcher to stop: the stop file (also honored from another container) and, on this host, SIGTERM.
+function requestStop(h: LockInfo): string {
+  fs.mkdirSync(STATE, { recursive: true });
+  fs.writeFileSync(STOP, String(Date.now()));
+  if (h.host === os.hostname()) {
+    try {
+      process.kill(h.pid, 'SIGTERM');
+    } catch {
+      /* already gone */
+    }
+  }
+  return `stop requested for the dispatcher (pid ${h.pid}${h.host === os.hostname() ? '' : `, in container ${h.host}`}); running agents keep going unless their container exits`;
+}
+
+// Start `run` detached from this process (it survives the session); returns the pid at once.
+function startDetached(): number | undefined {
+  fs.mkdirSync(STATE, { recursive: true });
+  const out = fs.openSync(path.join(STATE, 'dispatcher.log'), 'a');
+  const child = spawn(process.execPath, [...process.execArgv, process.argv[1]!, 'run'], {
+    cwd: process.cwd(),
+    env: process.env,
+    detached: true,
+    stdio: ['ignore', out, out],
+  });
+  child.unref();
+  fs.closeSync(out);
+  return child.pid;
+}
+
+const sleepMs = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+// Stop, wait for the lock to free, start, confirm by the new process holding the lock with a fresh heartbeat.
+export async function restartDispatcher(waitMs: number): Promise<{ ok: boolean; message: string }> {
+  const old = lockHolder();
+  if (old) {
+    requestStop(old);
+    const until = Date.now() + waitMs;
+    while (lockHolder()) {
+      if (Date.now() >= until)
+        return {
+          ok: false,
+          message: `dispatcher (pid ${old.pid}) still running after ${waitMs / 1000} s; not starting a second one`,
+        };
+      await sleepMs(200);
+    }
+  }
+  const pid = startDetached();
+  const until = Date.now() + Math.max(waitMs, 5000);
+  while (Date.now() < until) {
+    const h = lockHolder();
+    let beatOk = false;
+    try {
+      beatOk = Date.now() / 1000 - Number(fs.readFileSync(BEAT, 'utf8')) < HEARTBEAT_FRESH_S;
+    } catch {
+      /* none */
+    }
+    if (h && h.pid === pid && beatOk)
+      return { ok: true, message: `dispatcher restarted (pid ${pid}); it runs the code on disk` };
+    if (pid !== undefined && !isAlive(pid)) break;
+    await sleepMs(200);
+  }
+  return { ok: false, message: `dispatcher did not start (pid ${pid}); see ${path.join(STATE, 'dispatcher.log')}` };
+}
 
 import { exitWhenIdle } from './idle.ts';
 
@@ -412,17 +477,33 @@ async function main(): Promise<void> {
   }
   if (cmd === 'stop') {
     const h = lockHolder();
-    if (!h) {
-      console.log('dispatcher not running');
+    console.log(h ? requestStop(h) : 'dispatcher not running');
+    return;
+  }
+  if (cmd === 'start' || cmd === 'restart') {
+    const problem = formatProblem(CONTROL);
+    if (problem) {
+      console.error(problem);
+      process.exit(1);
+    }
+    if (cmd === 'start') {
+      const h = lockHolder();
+      if (h) {
+        console.log(`dispatcher already running (pid ${h.pid})`);
+        return;
+      }
+      console.log(`dispatcher started (pid ${startDetached()})`);
       return;
     }
-    fs.mkdirSync(STATE, { recursive: true });
-    fs.writeFileSync(STOP, String(Date.now())); // honored within ~15s, also from another container
-    if (h.host === os.hostname()) process.kill(h.pid, 'SIGTERM');
-    console.log(
-      `stop requested for the dispatcher (pid ${h.pid}${h.host === os.hostname() ? '' : `, in container ${h.host}`}); running agents keep going unless their container exits`,
-    );
-    return;
+    const wi = process.argv.indexOf('--wait');
+    const waitS = wi > 0 ? Number(process.argv[wi + 1]) : 30;
+    if (!Number.isFinite(waitS) || waitS < 0) {
+      console.error('usage: dispatch.mjs restart [--wait <seconds>]');
+      process.exit(2);
+    }
+    const r = await restartDispatcher(waitS * 1000);
+    (r.ok ? console.log : console.error)(r.message);
+    process.exit(r.ok ? 0 : 1);
   }
   const problem = formatProblem(CONTROL);
   if (problem) {

@@ -131,6 +131,8 @@ node dist/dispatch.mjs lint [--json]     # check projects and tasks (`/sf:lint`)
 node dist/dispatch.mjs doctor [--json]   # check the environment (`/sf:doctor`): one `ok`/`warn`/`fail` line per check, exit 1 on a fail. Checks: Node against `engines`; `git`, `gh`, `pnpm` and `workers.claude_command` on PATH; `gh auth status` (account and token type; warns on a classic token or `admin:*`/`delete_repo` scopes, and recommends a fine-grained token with contents and pull requests only); git identity; factory format current (a pending migration warns); `config.yml` warnings; dispatcher state (running, stale lock, error file, unconfirmed or failed restart); `core.hooksPath` of each `.repos/` repo that has `.githooks`. `--json` prints `{ok, checks:[{name, level, message}]}`
 node dist/dispatch.mjs repo clone <url|name>   # clone a GitHub URL into .repos/<name>; skipped when it exists (a bare name must already exist)
 node dist/dispatch.mjs resolve <task>   # merge the base into a task's branch now; a resolver handles conflicts
+node dist/dispatch.mjs start     # start `run` detached (survives the session), return at once; prints the pid, or `already running`
+node dist/dispatch.mjs restart [--wait 30]   # stop, wait up to --wait seconds for the lock to free, start, confirm by heartbeat; exit 1 if the old one stays or the new one does not come up (`/sf:dispatcher:restart`)
 node dist/dispatch.mjs stop      # stop the dispatcher (running builders keep going)
 node dist/metrics.mjs            # metrics report (see "Metrics")
 node dist/watch.mjs [seconds]      # live dashboard for a terminal sidebar (see "Dashboard")

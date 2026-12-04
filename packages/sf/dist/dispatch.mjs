@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
 // packages/sf/src/dispatch.ts
-import fs31 from "node:fs";
+import fs32 from "node:fs";
 import os2 from "node:os";
-import path23 from "node:path";
+import path24 from "node:path";
 
 // packages/core/src/config/defaults.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -476,6 +476,45 @@ var depRefs = (t) => {
 };
 var resolveDep = (tasks, ref) => tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`)) ?? null;
 var findTask = (ctx2, ref) => resolveDep(listTasks(ctx2), String(ref).replace(/\.md$/, ""));
+
+// packages/core/src/tasks/phase.ts
+var PR_STATE_MAX_AGE_MS = 6e5;
+function taskPhase(task, ctx2) {
+  const fm = task.fm;
+  const ag = ctx2.agents ?? {};
+  switch (fm.status) {
+    case "done":
+      return { phase: "done" };
+    case "cancelled":
+      return { phase: "cancelled" };
+    case "blocked":
+      return { phase: "blocked", blocked_reason: fm.blocked_reason ? String(fm.blocked_reason) : void 0 };
+    case "doing":
+      return { phase: "building" };
+    case "review": {
+      if (ag.resolver) return { phase: "resolving", resolverRunning: true };
+      const approved = fm.review_verdict === "approved";
+      const seen = ctx2.pr;
+      if (approved && seen && seen.state === "CONFLICTING" && seen.sha === fm.reviewed_sha && (ctx2.now ?? Date.now()) - seen.at < PR_STATE_MAX_AGE_MS)
+        return { phase: "resolving", resolverRunning: false };
+      if (approved) return { phase: "approved_waiting_merge" };
+      if (fm.review_verdict === "sent_back" || fm.review_verdict === "changes_requested")
+        return { phase: "rework_queued", reason: "review" };
+      if (fm.review_verdict === "pending") return { phase: "reviewing" };
+      if (fm.pr && (fm.ci_state === "pending" || fm.ci_state === "red")) return { phase: "awaiting_ci" };
+      return { phase: "awaiting_review" };
+    }
+    case "todo":
+    default: {
+      if (ctx2.unmetDeps.length) return { phase: "waiting_deps", deps: ctx2.unmetDeps };
+      if (ctx2.human) return { phase: "human_step" };
+      if (Number(fm.rework_round) > 0)
+        return { phase: "rework_queued", reason: fm.rework_reason ? String(fm.rework_reason) : "review" };
+      if (ctx2.heldBy) return { phase: "held", by: ctx2.heldBy };
+      return { phase: "eligible" };
+    }
+  }
+}
 
 // packages/core/src/repos/resolve.ts
 import fs4 from "node:fs";
@@ -2169,11 +2208,11 @@ function collectReviews(cfg, say, act) {
 }
 function startReviews(cfg, say, act, dry, budget) {
   if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
-  const live3 = listRecords(KIND).filter((n) => {
+  const live4 = listRecords(KIND).filter((n) => {
     const r = readRecord(KIND, n);
     return r && isAlive(r);
   }).length;
-  let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live3);
+  let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live4);
   for (const t of listTasks2()) {
     if (t.fm.status !== "review" || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
     const repo = repoOf(t);
@@ -4103,10 +4142,10 @@ function closeProject(ref, status) {
   if (p.status === "planning") throw new Error(`${p.name} is being planned; wait for the planner`);
   const open = tasksOf(p).filter((t) => !FINISHED.includes(String(t.fm.status)));
   if (open.length) {
-    const live3 = open.filter((t) => liveAgentsOf(t).length).map((t) => `${t.name} (${liveAgentsOf(t).join(", ")} running)`);
+    const live4 = open.filter((t) => liveAgentsOf(t).length).map((t) => `${t.name} (${liveAgentsOf(t).join(", ")} running)`);
     throw new Error(
-      `${p.name} cannot be ${status}: ${open.length} unfinished task(s): ${open.map((t) => `${t.name} [${t.fm.status}]`).join(", ")}` + (live3.length ? `
-running agents: ${live3.join(", ")}` : "") + `
+      `${p.name} cannot be ${status}: ${open.length} unfinished task(s): ${open.map((t) => `${t.name} [${t.fm.status}]`).join(", ")}` + (live4.length ? `
+running agents: ${live4.join(", ")}` : "") + `
 finish or \`cancel <task>\` each of them first`
     );
   }
@@ -4461,53 +4500,117 @@ function guardedPass(run2, failures, max, log2, now = () => (/* @__PURE__ */ new
   }
 }
 
-// packages/sf/src/init.ts
+// packages/sf/src/phase.ts
 import fs28 from "node:fs";
 import path20 from "node:path";
+function readPrStates() {
+  try {
+    return JSON.parse(fs28.readFileSync(path20.join(STATE, "pr-state.json"), "utf8"));
+  } catch {
+    return {};
+  }
+}
+var live3 = (kind, name) => {
+  const r = readRecord(kind, name);
+  return !!r && isAlive(r);
+};
+function phaseOf(t, o) {
+  const unmetDeps = depRefs(t).filter((d) => resolveDep(o.tasks, d)?.fm.status !== "done");
+  const inflight = o.inflight ?? inflightFootprints(o.tasks, o.cfg);
+  const ctx2 = {
+    unmetDeps: unmetDeps.map((d) => String(d)),
+    human: isHuman(t),
+    heldBy: t.fm.status === "todo" && !unmetDeps.length ? blockedBy(t, inflight, o.cfg)?.by ?? null : null,
+    agents: {
+      builder: live3("builders", t.name),
+      reviewer: live3("reviewers", t.name),
+      resolver: live3("resolvers", t.name)
+    },
+    pr: (o.prStates ?? readPrStates())[t.name] ?? null,
+    now: o.now
+  };
+  return taskPhase(t, ctx2);
+}
+function phaseLabel(p) {
+  switch (p.phase) {
+    case "waiting_deps":
+      return `waits ${(p.deps ?? []).join(",")}`;
+    case "held":
+      return `held \xB7 overlaps ${p.by}`;
+    case "eligible":
+      return "ready";
+    case "building":
+      return "building";
+    case "awaiting_ci":
+      return "awaiting CI";
+    case "awaiting_review":
+      return "awaiting review";
+    case "reviewing":
+      return "reviewing";
+    case "approved_waiting_merge":
+      return "approved";
+    case "resolving":
+      return p.resolverRunning ? "conflicts \xB7 resolver running" : "conflicts with the base";
+    case "rework_queued":
+      return `${p.reason === "human" ? "feedback \xB7 " : p.reason === "ci" ? "CI \xB7 " : ""}rework queued`;
+    case "human_step":
+      return "your turn";
+    case "blocked":
+      return p.blocked_reason ? `blocked [${p.blocked_reason}]` : "blocked";
+    case "done":
+      return "done";
+    case "cancelled":
+      return "cancelled";
+  }
+}
+
+// packages/sf/src/init.ts
+import fs29 from "node:fs";
+import path21 from "node:path";
 var GITIGNORE_LINES = [".repos/", ".worktrees/", ".dispatcher/"];
 function workspaceFor(folder, env) {
-  if (env.FACTORY_WORKSPACE) return path20.resolve(env.FACTORY_WORKSPACE);
-  for (let d = folder; ; d = path20.dirname(d)) {
-    if (fs28.existsSync(path20.join(d, ".repos"))) return d;
-    if (path20.dirname(d) === d) return folder;
+  if (env.FACTORY_WORKSPACE) return path21.resolve(env.FACTORY_WORKSPACE);
+  for (let d = folder; ; d = path21.dirname(d)) {
+    if (fs29.existsSync(path21.join(d, ".repos"))) return d;
+    if (path21.dirname(d) === d) return folder;
   }
 }
 function initFactory(folder, pluginRoot, env = process.env, repos = []) {
-  folder = path20.resolve(folder);
+  folder = path21.resolve(folder);
   const workspace = workspaceFor(folder, env);
-  const rel = (p) => path20.relative(process.cwd(), p) || ".";
+  const rel = (p) => path21.relative(process.cwd(), p) || ".";
   const done = [];
   const dir = (p) => {
-    if (fs28.existsSync(p)) return;
-    fs28.mkdirSync(p, { recursive: true });
+    if (fs29.existsSync(p)) return;
+    fs29.mkdirSync(p, { recursive: true });
     done.push(`created ${rel(p)}/`);
   };
   const file = (p, content) => {
-    if (fs28.existsSync(p)) return;
-    fs28.mkdirSync(path20.dirname(p), { recursive: true });
-    fs28.writeFileSync(p, content(), { mode: 420 });
+    if (fs29.existsSync(p)) return;
+    fs29.mkdirSync(path21.dirname(p), { recursive: true });
+    fs29.writeFileSync(p, content(), { mode: 420 });
     done.push(`created ${rel(p)}`);
   };
-  const template = (name) => () => fs28.readFileSync(path20.join(pluginRoot, name), "utf8");
+  const template = (name) => () => fs29.readFileSync(path21.join(pluginRoot, name), "utf8");
   dir(folder);
-  file(path20.join(folder, "config.yml"), template("config.example.yml"));
-  dir(path20.join(folder, "projects"));
-  dir(path20.join(folder, "tasks"));
-  file(path20.join(folder, "RULES.md"), template("templates/RULES.md"));
-  file(path20.join(folder, ".factory-version"), () => `${FORMAT_VERSION}
+  file(path21.join(folder, "config.yml"), template("config.example.yml"));
+  dir(path21.join(folder, "projects"));
+  dir(path21.join(folder, "tasks"));
+  file(path21.join(folder, "RULES.md"), template("templates/RULES.md"));
+  file(path21.join(folder, ".factory-version"), () => `${FORMAT_VERSION}
 `);
-  dir(path20.join(workspace, ".repos"));
+  dir(path21.join(workspace, ".repos"));
   for (const url of repos) {
     const r = cloneRepo(url, workspace);
     if (r.cloned) done.push(`cloned ${url} into ${rel(r.path)}`);
   }
-  const gi = path20.join(workspace, ".gitignore");
-  const have = fs28.existsSync(gi) ? fs28.readFileSync(gi, "utf8") : "";
+  const gi = path21.join(workspace, ".gitignore");
+  const have = fs29.existsSync(gi) ? fs29.readFileSync(gi, "utf8") : "";
   const present = new Set(have.split(/\r?\n/).map((l) => l.trim().replace(/^\//, "")));
   const missing = GITIGNORE_LINES.filter((l) => !present.has(l) && !present.has(l.replace(/\/$/, "")));
   if (missing.length) {
     const sep = have && !have.endsWith("\n") ? "\n" : "";
-    fs28.writeFileSync(gi, `${have}${sep}${missing.join("\n")}
+    fs29.writeFileSync(gi, `${have}${sep}${missing.join("\n")}
 `);
     done.push(`${have ? "updated" : "created"} ${rel(gi)} (${missing.join(", ")})`);
   }
@@ -4515,8 +4618,8 @@ function initFactory(folder, pluginRoot, env = process.env, repos = []) {
 }
 
 // packages/sf/src/doctor.ts
-import fs29 from "node:fs";
-import path21 from "node:path";
+import fs30 from "node:fs";
+import path22 from "node:path";
 import { spawnSync as spawnSync2 } from "node:child_process";
 function sh(cmd, args, cwd) {
   const r = spawnSync2(cmd, args, { cwd, encoding: "utf8", timeout: 2e4 });
@@ -4529,11 +4632,11 @@ ${r.stderr ?? ""}`.trim(),
   };
 }
 function onPath(cmd) {
-  const dirs = cmd.includes("/") ? [""] : (process.env.PATH ?? "").split(path21.delimiter);
+  const dirs = cmd.includes("/") ? [""] : (process.env.PATH ?? "").split(path22.delimiter);
   return dirs.some((d) => {
     try {
-      const f = d ? path21.join(d, cmd) : cmd;
-      return fs29.statSync(f).isFile() && (fs29.accessSync(f, fs29.constants.X_OK), true);
+      const f = d ? path22.join(d, cmd) : cmd;
+      return fs30.statSync(f).isFile() && (fs30.accessSync(f, fs30.constants.X_OK), true);
     } catch {
       return false;
     }
@@ -4636,15 +4739,15 @@ function doctor(i) {
   if (d.restartFailure) add("dispatcher restart", "fail", d.restartFailure[0] ?? "self-update restart failed");
   else if (d.restartFile)
     add("dispatcher restart", "warn", "a restart marker is present (restart in progress or unconfirmed)");
-  const reposDir = path21.join(i.workspace, ".repos");
+  const reposDir = path22.join(i.workspace, ".repos");
   let repos = [];
   try {
-    repos = fs29.readdirSync(reposDir).sort();
+    repos = fs30.readdirSync(reposDir).sort();
   } catch {
   }
   for (const r of repos) {
-    const dir = path21.join(reposDir, r);
-    if (!fs29.existsSync(path21.join(dir, ".githooks"))) continue;
+    const dir = path22.join(reposDir, r);
+    if (!fs30.existsSync(path22.join(dir, ".githooks"))) continue;
     const hp = sh("git", ["-C", dir, "config", "--get", "core.hooksPath"]);
     const val = hp.status === 0 ? hp.out.trim() : "";
     if (val === ".githooks") add(`repo ${r}`, "ok", "core.hooksPath is .githooks");
@@ -4663,15 +4766,15 @@ function formatChecks(checks) {
 var exitCode = (checks) => checks.some((c) => c.level === "fail") ? 1 : 0;
 function engineRange(pluginRoot) {
   try {
-    return JSON.parse(fs29.readFileSync(path21.join(pluginRoot, "package.json"), "utf8")).engines?.node ?? null;
+    return JSON.parse(fs30.readFileSync(path22.join(pluginRoot, "package.json"), "utf8")).engines?.node ?? null;
   } catch {
     return null;
   }
 }
 
 // packages/sf/src/selfupdate.ts
-import fs30 from "node:fs";
-import path22 from "node:path";
+import fs31 from "node:fs";
+import path23 from "node:path";
 import crypto from "node:crypto";
 import { execFileSync as execFileSync3, spawn as spawn2 } from "node:child_process";
 function createUpdater(deps) {
@@ -4699,11 +4802,11 @@ function createUpdater(deps) {
         pendingLogged = true;
         return { hold: false };
       }
-      const live3 = deps.liveAgents();
-      if (live3 > 0) {
+      const live4 = deps.liveAgents();
+      if (live4 > 0) {
         if (!waitLogged)
           deps.log(
-            `self-update: plugin ${start.version} -> ${now.version}${now.hash === start.hash ? "" : " (dist/ changed)"}; no new agents, waiting for ${live3} running agent(s)`
+            `self-update: plugin ${start.version} -> ${now.version}${now.hash === start.hash ? "" : " (dist/ changed)"}; no new agents, waiting for ${live4} running agent(s)`
           );
         waitLogged = true;
         return { hold: true };
@@ -4742,53 +4845,53 @@ function createUpdater(deps) {
     }
   };
 }
-var walk = (dir, ext) => fs30.existsSync(dir) ? fs30.readdirSync(dir, { withFileTypes: true }).flatMap(
-  (d) => d.isDirectory() ? walk(path22.join(dir, d.name), ext) : d.name.endsWith(ext) ? [path22.join(dir, d.name)] : []
+var walk = (dir, ext) => fs31.existsSync(dir) ? fs31.readdirSync(dir, { withFileTypes: true }).flatMap(
+  (d) => d.isDirectory() ? walk(path23.join(dir, d.name), ext) : d.name.endsWith(ext) ? [path23.join(dir, d.name)] : []
 ) : [];
 function readSnapshot(pluginRoot) {
-  const meta = JSON.parse(fs30.readFileSync(path22.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"));
+  const meta = JSON.parse(fs31.readFileSync(path23.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"));
   const h = crypto.createHash("sha1");
-  for (const f of walk(path22.join(pluginRoot, "dist"), ".mjs").sort()) {
-    h.update(path22.basename(f));
-    h.update(fs30.readFileSync(f));
+  for (const f of walk(path23.join(pluginRoot, "dist"), ".mjs").sort()) {
+    h.update(path23.basename(f));
+    h.update(fs31.readFileSync(f));
   }
   return { version: String(meta.version ?? ""), hash: h.digest("hex") };
 }
-var newest = (files) => files.reduce((m, f) => Math.max(m, fs30.statSync(f).mtimeMs), 0);
-var srcFiles = (pluginRoot) => walk(path22.join(pluginRoot, "src"), ".ts").filter((f) => !f.endsWith(".test.ts"));
+var newest = (files) => files.reduce((m, f) => Math.max(m, fs31.statSync(f).mtimeMs), 0);
+var srcFiles = (pluginRoot) => walk(path23.join(pluginRoot, "src"), ".ts").filter((f) => !f.endsWith(".test.ts"));
 var sourcesStamp = (pluginRoot) => newest(srcFiles(pluginRoot));
 function sourcesNewer(pluginRoot) {
   const src = srcFiles(pluginRoot);
-  const dist = walk(path22.join(pluginRoot, "dist"), ".mjs");
+  const dist = walk(path23.join(pluginRoot, "dist"), ".mjs");
   if (!src.length || !dist.length) return false;
   return newest(src) > newest(dist);
 }
 var RESTART_STALE_MS = 2 * 6e4;
 function writeRestartMark(file, info, now = /* @__PURE__ */ new Date()) {
-  fs30.mkdirSync(path22.dirname(file), { recursive: true });
+  fs31.mkdirSync(path23.dirname(file), { recursive: true });
   const mark = { ...info, at: now.toISOString() };
   const tmp = `${file}.${process.pid}.tmp`;
-  fs30.writeFileSync(tmp, JSON.stringify(mark));
-  fs30.renameSync(tmp, file);
+  fs31.writeFileSync(tmp, JSON.stringify(mark));
+  fs31.renameSync(tmp, file);
 }
 function readRestartMark(file) {
   try {
-    const m = JSON.parse(fs30.readFileSync(file, "utf8"));
+    const m = JSON.parse(fs31.readFileSync(file, "utf8"));
     return m && typeof m.at === "string" ? m : null;
   } catch {
-    return fs30.existsSync(file) ? { from: { version: "?", hash: "" }, to: { version: "?", hash: "" }, at: "" } : null;
+    return fs31.existsSync(file) ? { from: { version: "?", hash: "" }, to: { version: "?", hash: "" }, at: "" } : null;
   }
 }
-var confirmRestart = (file) => fs30.rmSync(file, { force: true });
+var confirmRestart = (file) => fs31.rmSync(file, { force: true });
 function logTail(logFile, n = 5) {
   try {
-    return fs30.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
+    return fs31.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
   } catch {
     return [];
   }
 }
-function restartFailure(file, logFile, live3, now = Date.now()) {
-  if (live3) return null;
+function restartFailure(file, logFile, live4, now = Date.now()) {
+  if (live4) return null;
   const m = readRestartMark(file);
   if (!m) return null;
   const at = Date.parse(m.at);
@@ -4801,22 +4904,22 @@ function restartFailure(file, logFile, live3, now = Date.now()) {
   ];
 }
 function realDeps(opts2) {
-  const repoRoot = path22.resolve(opts2.pluginRoot, "..", "..");
+  const repoRoot = path23.resolve(opts2.pluginRoot, "..", "..");
   return {
     read: () => readSnapshot(opts2.pluginRoot),
     srcNewer: () => sourcesNewer(opts2.pluginRoot),
     srcStamp: () => sourcesStamp(opts2.pluginRoot),
-    canBuild: () => fs30.existsSync(path22.join(opts2.pluginRoot, "build.mjs")) && fs30.existsSync(path22.join(repoRoot, "node_modules", ".bin", "esbuild")),
+    canBuild: () => fs31.existsSync(path23.join(opts2.pluginRoot, "build.mjs")) && fs31.existsSync(path23.join(repoRoot, "node_modules", ".bin", "esbuild")),
     build: () => {
       execFileSync3("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });
     },
     liveAgents: opts2.liveAgents,
     log: opts2.log,
-    restartPending: () => fs30.existsSync(opts2.restartFile),
+    restartPending: () => fs31.existsSync(opts2.restartFile),
     markRestart: (info) => writeRestartMark(opts2.restartFile, info),
     restart: () => {
       opts2.releaseLock();
-      const out = fs30.openSync(opts2.logFile, "a");
+      const out = fs31.openSync(opts2.logFile, "a");
       const child = spawn2(process.execPath, [process.argv[1], "run"], {
         detached: true,
         stdio: ["ignore", out, out],
@@ -4833,32 +4936,32 @@ function realDeps(opts2) {
 var exitWhenIdle = (cfg, open) => cfg.dispatcher.exit_when_idle === true && !open();
 
 // packages/sf/src/dispatch.ts
-var STOP = path23.join(STATE, "stop");
+var STOP = path24.join(STATE, "stop");
 var BEAT_FRESH_S = 90;
-var RESTART_FILE = path23.join(STATE, "restart.json");
+var RESTART_FILE = path24.join(STATE, "restart.json");
 var errCode = (e) => e?.code;
 var errMessage6 = (e) => e instanceof Error ? e.message : String(e);
 function lockHolder() {
   let l;
   try {
-    l = JSON.parse(fs31.readFileSync(LOCK, "utf8"));
+    l = JSON.parse(fs32.readFileSync(LOCK, "utf8"));
   } catch {
     return null;
   }
   if (l.host === os2.hostname()) return isAlive(l.pid) ? l : null;
   let hb = NaN;
   try {
-    hb = Number(fs31.readFileSync(BEAT, "utf8"));
+    hb = Number(fs32.readFileSync(BEAT, "utf8"));
   } catch {
   }
   return !Number.isNaN(hb) && Date.now() / 1e3 - hb < BEAT_FRESH_S ? l : null;
 }
 function acquireLock() {
-  fs31.mkdirSync(STATE, { recursive: true });
+  fs32.mkdirSync(STATE, { recursive: true });
   const mine = JSON.stringify({ pid: process.pid, started: Date.now(), host: os2.hostname() });
   for (let tries = 0; ; tries++) {
     try {
-      fs31.writeFileSync(LOCK, mine, { flag: "wx" });
+      fs32.writeFileSync(LOCK, mine, { flag: "wx" });
       break;
     } catch (e) {
       if (errCode(e) !== "EEXIST" || tries > 2) throw e;
@@ -4867,17 +4970,17 @@ function acquireLock() {
         console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`);
         process.exit(1);
       }
-      fs31.rmSync(LOCK, { force: true });
+      fs32.rmSync(LOCK, { force: true });
     }
   }
-  fs31.rmSync(STOP, { force: true });
+  fs32.rmSync(STOP, { force: true });
   beat();
   const release = () => {
     try {
-      const l = JSON.parse(fs31.readFileSync(LOCK, "utf8"));
+      const l = JSON.parse(fs32.readFileSync(LOCK, "utf8"));
       if (l.pid === process.pid) {
-        fs31.unlinkSync(LOCK);
-        fs31.rmSync(BEAT, { force: true });
+        fs32.unlinkSync(LOCK);
+        fs32.rmSync(BEAT, { force: true });
       }
     } catch {
     }
@@ -4887,14 +4990,14 @@ function acquireLock() {
 }
 var beat = () => {
   try {
-    fs31.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
+    fs32.writeFileSync(BEAT, String(Math.floor(Date.now() / 1e3)));
   } catch {
   }
 };
 var log = (s) => console.log(`[${ts()}] ${s}`);
 var cfgStamp = () => {
   try {
-    return fs31.statSync(CONFIG_FILE).mtimeMs;
+    return fs32.statSync(CONFIG_FILE).mtimeMs;
   } catch {
     return 0;
   }
@@ -4908,16 +5011,26 @@ async function main() {
     const cfg = loadConfig2();
     const pe = readPassError();
     if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
-    const rf = restartFailure(RESTART_FILE, path23.join(STATE, "dispatcher.log"), h !== null);
+    const rf = restartFailure(RESTART_FILE, path24.join(STATE, "dispatcher.log"), h !== null);
     if (rf) console.log(`ERROR: ${rf.join("\n  ")}`);
-    for (const t of listTasks2()) {
+    const all = listTasks2();
+    const prStates = readPrStates();
+    const inflight = inflightFootprints(all, cfg);
+    for (const t of all) {
+      const p = phaseOf(t, { tasks: all, cfg, prStates, inflight });
       const w = readBuilder(t.name);
       const r = readRecord("reviewers", t.name);
-      let note = w ? isAlive(w) ? `  [building, pid ${w.pid}]` : "  [builder ended]" : "";
-      if (t.fm.status === "review")
-        note = r && isAlive(r) ? `  [reviewing, pid ${r.pid}]` : t.fm.review_verdict ? `  [review: ${t.fm.review_verdict}]` : "  [awaiting review]";
-      if (t.fm.status === "review" && readRecord("resolvers", t.name)) note = "  [resolving conflicts]";
-      else if (t.fm.status === "todo" && Number(t.fm.rework_round) > 0) note = `  [rework ${t.fm.rework_round}]`;
+      const pid = (x) => x?.pid != null ? `, pid ${x.pid}` : "";
+      let note = "";
+      if (p.phase === "building") note = w && isAlive(w) ? `  [building${pid(w)}]` : "  [builder ended]";
+      else if (p.phase === "reviewing") note = r && isAlive(r) ? `  [reviewing${pid(r)}]` : "  [reviewing]";
+      else if (p.phase === "approved_waiting_merge") note = "  [review: approved]";
+      else if (p.phase === "rework_queued")
+        note = t.fm.rework_round ? `  [rework ${t.fm.rework_round}]` : `  [${phaseLabel(p)}]`;
+      else if (p.phase === "resolving") note = "  [resolving conflicts]";
+      else if (p.phase === "awaiting_review" && t.fm.review_verdict) note = `  [review: ${t.fm.review_verdict}]`;
+      else if (p.phase === "waiting_deps" || p.phase === "eligible") note = "";
+      else if (p.phase !== "done" && p.phase !== "cancelled" && p.phase !== "blocked") note = `  [${phaseLabel(p)}]`;
       if (overlapMode(t, cfg) === "off" && (t.fm.overlap != null || t.project?.fm.overlap != null))
         note += "  [overlap off]";
       console.log(`${String(t.fm.status).padEnd(9)} ${t.name}${t.project ? "" : "  (ad hoc)"}${note}`);
@@ -4981,13 +5094,13 @@ async function main() {
       dispatcher: {
         running: h !== null,
         pid: h?.pid,
-        lockFile: fs31.existsSync(LOCK),
+        lockFile: fs32.existsSync(LOCK),
         passError: (() => {
           const pe = readPassError();
           return pe ? passErrorLine(pe) : null;
         })(),
-        restartFailure: restartFailure(RESTART_FILE, path23.join(STATE, "dispatcher.log"), h !== null),
-        restartFile: fs31.existsSync(RESTART_FILE)
+        restartFailure: restartFailure(RESTART_FILE, path24.join(STATE, "dispatcher.log"), h !== null),
+        restartFile: fs32.existsSync(RESTART_FILE)
       }
     });
     console.log(
@@ -5056,8 +5169,8 @@ async function main() {
       console.log("dispatcher not running");
       return;
     }
-    fs31.mkdirSync(STATE, { recursive: true });
-    fs31.writeFileSync(STOP, String(Date.now()));
+    fs32.mkdirSync(STATE, { recursive: true });
+    fs32.writeFileSync(STOP, String(Date.now()));
     if (h.host === os2.hostname()) process.kill(h.pid, "SIGTERM");
     console.log(
       `stop requested for the dispatcher (pid ${h.pid}${h.host === os2.hostname() ? "" : `, in container ${h.host}`}); running agents keep going unless their container exits`
@@ -5088,8 +5201,8 @@ async function main() {
         realDeps({
           pluginRoot: ROOT,
           liveAgents,
-          releaseLock: () => fs31.rmSync(LOCK, { force: true }),
-          logFile: path23.join(STATE, "dispatcher.log"),
+          releaseLock: () => fs32.rmSync(LOCK, { force: true }),
+          logFile: path24.join(STATE, "dispatcher.log"),
           restartFile: RESTART_FILE,
           log
         })
@@ -5109,8 +5222,8 @@ async function main() {
     for (const l of o.lines) log(l);
     if (o.stop) process.exit(1);
     if (cmd === "once") break;
-    if (fs31.existsSync(STOP)) {
-      fs31.rmSync(STOP, { force: true });
+    if (fs32.existsSync(STOP)) {
+      fs32.rmSync(STOP, { force: true });
       log("stop requested; exiting");
       break;
     }
@@ -5120,12 +5233,12 @@ async function main() {
     }
     const stamp = cfgStamp();
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 6e4;
-    fs31.mkdirSync(STATE, { recursive: true });
-    for (const k of AGENT_KINDS) fs31.mkdirSync(path23.join(STATE, k), { recursive: true });
+    fs32.mkdirSync(STATE, { recursive: true });
+    for (const k of AGENT_KINDS) fs32.mkdirSync(path24.join(STATE, k), { recursive: true });
     await sleepUntil(end, {
       beat,
-      shouldWake: () => agentsReady() || fs31.existsSync(STOP) || cfgStamp() !== stamp,
-      watch: [STATE, path23.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k) => path23.join(STATE, k))]
+      shouldWake: () => agentsReady() || fs32.existsSync(STOP) || cfgStamp() !== stamp,
+      watch: [STATE, path24.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k) => path24.join(STATE, k))]
     });
   }
 }

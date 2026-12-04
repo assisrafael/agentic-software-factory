@@ -315,7 +315,7 @@ export const register: Register = (on) => {
     const d = t.detail;
     const fm = d?.frontmatter ?? {};
     const summary = [
-      fm.status && `status ${fm.status}`,
+      fm.status && `status ${fm.status}${d?.phase ? ` (${d.phase})` : ''}`,
       d?.project && `project ${d.project}`,
       fm.review_verdict && `review ${fm.review_verdict}`,
       fm.branch && `branch ${fm.branch}`,

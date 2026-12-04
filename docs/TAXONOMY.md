@@ -41,7 +41,7 @@ Values the engine reads or writes. Anything outside these lists is free text.
 - **Agent kinds:** scout, builder, reviewer, resolver, planner. Each is a headless `claude -p`; all count against `dispatcher.max_parallel_workers`.
 - **Task kinds** (derived, not a field): *code* (has `repo`), *research or writing* (no `repo`, finishes as `done` with a Result), *human* (`assignee: human`, optional `check:` command; in progress, see the human-tasks PRs).
 - **Failure classes** (`classifyRun`): usage limit, transient API error or crash, could not start, real error. Only the first three are retried.
-- **Event types** (`.dispatcher/events.jsonl`): `eligible`, `status`, `builder_started`, `scout_started`, `review_started`, `resolver_started`, `planner_started`, `conflict`, `synced`, `sent_back`, `done`, plus `*_finished` records that carry usage.
+- **Event types** (`.dispatcher/events.jsonl`): the typed `EVENT_TYPES` list in core (`packages/core/src/tasks/fields.ts`), which `event()` requires; listed in [FIELDS.md](FIELDS.md).
 
 ## Identifiers and names
 
@@ -111,6 +111,6 @@ Values the engine reads or writes. Anything outside these lists is free text.
 1. **`blocked` is overloaded.** Resolved for tooling by the `blocked_reason` code (see "Blocked reasons"); a matching view filter is still open.
 2. **`review` is overloaded.** Resolved for tooling by `taskPhase` (see "Task phases"); the `status` field itself is unchanged.
 3. **`done` means two things.** Merged (code) and delivered (non-repo).
-4. **Log prefixes and event types are conventions.** No schema; new event types appear in code only.
+4. **Log prefixes and event types are conventions.** Event types are resolved: `EVENT_TYPES` is a typed list and `event()` takes only those. Log prefixes remain free text.
 5. **Two names for the factory folder, and a double role.** The factory folder had a second name (now replaced; `FACTORY_CONTROL` and "control copy" remain as defined in the glossary). In the monorepo one checkout is both the plugin and the factory folder, see the glossary.
-6. **Undocumented fields.** Some frontmatter fields (`retries`, `retry_after`, `review_retries`, `scouted`, `feedback_threads`) appear only in code or the Self-healing section, not in the field list.
+6. **Undocumented fields.** Resolved: every frontmatter field is in the `FIELDS` registry (core), [FIELDS.md](FIELDS.md) is generated from it (`node scripts/gen-fields-doc.mjs`), and a test fails when the engine writes an unregistered field.

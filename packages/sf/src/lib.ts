@@ -20,7 +20,7 @@ import {
   resolveRepo,
   locate,
 } from '@software-factory/core';
-import type { Config, Project, Scalar, Task } from '@software-factory/core';
+import type { Config, EventType, Project, Scalar, Task } from '@software-factory/core';
 import { consolidateJournal } from './journal.ts';
 import type { Role, RunInfo } from './journal.ts';
 
@@ -101,7 +101,7 @@ export const loadConfig = () => coreLoadConfig(CONFIG_FILE);
 
 // One JSON object per line in .dispatcher/events.jsonl: { t, at, type, task, ...data }.
 // src/metrics.ts turns it into the report.
-export function event(type: string, task: string | null, data: Record<string, unknown> = {}): void {
+export function event(type: EventType, task: string | null, data: Record<string, unknown> = {}): void {
   try {
     fs.mkdirSync(STATE, { recursive: true });
     const t = Date.now();

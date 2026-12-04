@@ -24,7 +24,7 @@ import {
 import type { AgentRecord, Task } from '../lib.ts';
 import { denyRules } from './guard.ts';
 import { agentExits } from '../wake.ts';
-import type { Config } from '@software-factory/core';
+import type { Config, EventType } from '@software-factory/core';
 
 export type RunKind = 'limit' | 'transient' | 'crash' | 'error' | 'ok';
 export interface RunClass {
@@ -201,7 +201,7 @@ export function endRun(
   } catch {}
   if (rec.out && classifyRun(rec.out).kind === 'ok') breakerSuccess();
   else if (rec.out) keepFailedOutput(rec.out);
-  event(`${kind.replace(/s$/, '')}_finished`, name, {
+  event(`${kind.replace(/s$/, '')}_finished` as EventType, name, {
     wall_ms: Math.max(0, Math.round(ended - rec.started)),
     ...(rec.out ? { usage: readUsage(rec.out) } : {}),
     ...extra,

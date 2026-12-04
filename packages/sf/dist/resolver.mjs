@@ -69,6 +69,8 @@ var DEFAULTS = {
     ignore: ["**/dist/**"]
   },
   ci: { max_rounds: 3 },
+  setup: {},
+  fixups: {},
   budget: { default_max_tokens: null },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
@@ -153,10 +155,11 @@ function loadConfig(configFile) {
   for (const raw of text.split("\n")) {
     const line = stripComment(raw).replace(/\s+$/, "");
     if (!line.trim()) continue;
-    const m = line.match(/^(\s*)([A-Za-z0-9_]+):\s*(.*)$/);
+    const m = line.match(/^(\s*)([A-Za-z0-9_]+|"[^"]+"|'[^']+'|[A-Za-z0-9_.-]+):\s*(.*)$/);
     if (!m) continue;
     const indent = m[1];
-    const key = m[2];
+    const rawKey = m[2];
+    const key = /^(["']).*\1$/.test(rawKey) ? rawKey.slice(1, -1) : rawKey;
     const value = m[3];
     if (indent.length === 0 && value === "") {
       section = key;
@@ -182,6 +185,19 @@ function loadConfig(configFile) {
   if (!Array.isArray(allow) || !allow.every((x) => typeof x === "string")) {
     cfg.warnings.push('config: human.check_allow must be a flow list like [gh api, "test "]; using the defaults');
     cfg.human.check_allow = [...DEFAULTS.human.check_allow];
+  }
+  for (const [sec, want] of [
+    ["setup", "a command string"],
+    ["fixups", "a list like [pnpm format, pnpm build]"]
+  ]) {
+    const map = cfg[sec];
+    for (const [repo, v] of Object.entries(map)) {
+      const ok = sec === "setup" ? typeof v === "string" && v.trim() !== "" : Array.isArray(v) && v.every((x) => typeof x === "string");
+      if (!ok) {
+        if (v !== null) cfg.warnings.push(`config: ${sec}.${repo} must be ${want}; ignoring it`);
+        delete map[repo];
+      }
+    }
   }
   return cfg;
 }

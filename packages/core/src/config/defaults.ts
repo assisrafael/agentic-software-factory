@@ -61,6 +61,8 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     ignore: ['**/dist/**'],
   },
   ci: { max_rounds: 3 },
+  setup: {},
+  fixups: {},
   budget: { default_max_tokens: null },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {

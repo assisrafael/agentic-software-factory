@@ -67,7 +67,7 @@ var DEFAULTS = {
   ci: { max_rounds: 3 },
   setup: {},
   fixups: {},
-  budget: { default_max_tokens: null },
+  budget: { default_max_tokens: null, default_max_usd: null },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
@@ -398,6 +398,14 @@ var FIELDS = [
     owner: "human",
     writtenBy: "person",
     description: "Token budget of the project (input plus output); overrides `budget.default_max_tokens`."
+  },
+  {
+    name: "max_usd",
+    scope: P,
+    type: "number",
+    owner: "human",
+    writtenBy: "person",
+    description: "Dollar budget of the project (`total_cost_usd` of its agent runs); overrides `budget.default_max_usd`."
   },
   {
     name: "change",
@@ -975,11 +983,16 @@ var META = new Set(";&|<>(){}$`*?~\\!#");
 
 // packages/sf/src/budget.ts
 var budgetTokens = (u) => u ? (u.in || 0) + (u.out || 0) : 0;
-function projectTokens() {
-  const owner = /* @__PURE__ */ new Map();
-  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
-  for (const p of listProjects2()) owner.set(p.name, p.id);
-  const used = /* @__PURE__ */ new Map();
+var empty = () => ({ tokens: 0, tokensIn: 0, tokensOut: 0, usd: 0, runs: 0 });
+var merge = (s, o) => {
+  s.tokens += o.tokens;
+  s.tokensIn += o.tokensIn;
+  s.tokensOut += o.tokensOut;
+  s.usd += o.usd;
+  s.runs += o.runs;
+};
+function spendBySubject() {
+  const by = /* @__PURE__ */ new Map();
   for (const l of readEventLines().lines) {
     let e;
     try {
@@ -987,16 +1000,45 @@ function projectTokens() {
     } catch {
       continue;
     }
-    const id = e.task ? owner.get(e.task) : void 0;
-    if (id && e.usage) used.set(id, (used.get(id) ?? 0) + budgetTokens(e.usage));
+    const u = e.usage;
+    if (!e.task || !u) continue;
+    let s = by.get(e.task);
+    if (!s) by.set(e.task, s = empty());
+    merge(s, {
+      tokens: budgetTokens(u),
+      tokensIn: (u.in || 0) + (u.cache_read || 0) + (u.cache_create || 0),
+      tokensOut: u.out || 0,
+      usd: typeof u.cost_usd === "number" ? u.cost_usd : 0,
+      runs: 1
+    });
+  }
+  return by;
+}
+function projectSpend() {
+  const owner = /* @__PURE__ */ new Map();
+  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const p of listProjects2()) owner.set(p.name, p.id);
+  const used = /* @__PURE__ */ new Map();
+  for (const [subject, s] of spendBySubject()) {
+    const id = owner.get(subject);
+    if (!id) continue;
+    let t = used.get(id);
+    if (!t) used.set(id, t = empty());
+    merge(t, s);
   }
   return used;
 }
-function projectLimit(p, defaultMax) {
-  const v = p.fm.max_tokens ?? defaultMax;
+var limitOf = (v) => {
   const n = Number(v);
   return v != null && v !== "" && Number.isFinite(n) && n > 0 ? n : null;
+};
+function projectLimit(p, defaultMax) {
+  return limitOf(p.fm.max_tokens ?? defaultMax);
 }
+function projectUsdLimit(p, defaultMax) {
+  return limitOf(p.fm.max_usd ?? defaultMax);
+}
+var usd = (n) => `$${n.toFixed(2)}`;
 
 // packages/sf/src/metrics.ts
 var recordsOf = (file) => {
@@ -1047,6 +1089,7 @@ function compute() {
     const reviewers = all("reviewer_finished");
     const usage = (list) => list.map((e) => e.usage).filter((u) => !!u);
     const tok = (list) => ({
+      usd: sum(usage(list).map((u) => u.cost_usd)),
       in: sum(usage(list).map((u) => u.in + u.cache_read + u.cache_create)),
       out: sum(usage(list).map((u) => u.out)),
       turns: sum(usage(list).map((u) => u.turns))
@@ -1107,6 +1150,9 @@ function compute() {
     tokens_in: total((r) => r.builder.in + r.reviewer.in),
     tokens_out: total((r) => r.builder.out + r.reviewer.out),
     turns: total((r) => r.builder.turns + r.reviewer.turns),
+    cost_usd: total((r) => r.builder.usd + r.reviewer.usd),
+    builder_cost_usd: total((r) => r.builder.usd),
+    reviewer_cost_usd: total((r) => r.reviewer.usd),
     builder_tokens_in: total((r) => r.builder.in),
     builder_tokens_out: total((r) => r.builder.out),
     reviewer_tokens_in: total((r) => r.reviewer.in),
@@ -1125,12 +1171,12 @@ function render({ rows, summary: s }, budgets = []) {
     ""
   );
   out.push(
-    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | assumptions | decisions | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |"
+    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | assumptions | decisions | turns | tokens in/out (builder) | tokens in/out (reviewer) | cost | commits | files | +/- |"
   );
-  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const r of rows) {
     out.push(
-      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
+      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${usd(r.builder.usd + r.reviewer.usd)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
     );
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();
@@ -1139,8 +1185,8 @@ function render({ rows, summary: s }, budgets = []) {
       "",
       "## By project",
       "",
-      "| project | tasks | done | in progress | todo | blocked | cancelled | work | tokens in/out |",
-      "|---|---|---|---|---|---|---|---|---|"
+      "| project | tasks | done | in progress | todo | blocked | cancelled | work | tokens in/out | cost |",
+      "|---|---|---|---|---|---|---|---|---|---|"
     );
     for (const pr of projects) {
       const rs = rows.filter((r) => r.project === pr);
@@ -1148,18 +1194,29 @@ function render({ rows, summary: s }, budgets = []) {
       const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in));
       const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out));
       out.push(
-        `| ${pr === "-" ? "(ad hoc)" : pr} | ${rs.length} | ${n("done")} | ${n("doing") + n("review")} | ${n("todo")} | ${n("blocked")} | ${n("cancelled")} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} |`
+        `| ${pr === "-" ? "(ad hoc)" : pr} | ${rs.length} | ${n("done")} | ${n("doing") + n("review")} | ${n("todo")} | ${n("blocked")} | ${n("cancelled")} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} | ${usd(sum(rs.map((r) => r.builder.usd + r.reviewer.usd)))} |`
       );
     }
   }
   const budgeted = budgets.filter((b) => b.used > 0 || b.limit != null);
   if (budgeted.length) {
-    out.push("", "## Token budget by project", "", "| project | tokens used | budget | share |", "|---|---|---|---|");
-    for (const b of budgeted)
+    out.push(
+      "",
+      "## Budget by project",
+      "",
+      "| project | tokens used | budget | share | cost | max cost | cost share |",
+      "|---|---|---|---|---|---|---|"
+    );
+    for (const b of budgeted) {
+      const usdUsed = b.usd ?? 0;
       out.push(
-        `| ${b.project} | ${kfmt(b.used)} | ${b.limit == null ? "unlimited" : kfmt(b.limit)} | ${b.limit == null ? "-" : `${Math.round(b.used / b.limit * 100)}%`} |`
+        `| ${b.project} | ${kfmt(b.used)} | ${b.limit == null ? "unlimited" : kfmt(b.limit)} | ${b.limit == null ? "-" : `${Math.round(b.used / b.limit * 100)}%`} | ${usd(usdUsed)} | ${b.limitUsd == null ? "unlimited" : usd(b.limitUsd)} | ${b.limitUsd == null ? "-" : `${Math.round(usdUsed / b.limitUsd * 100)}%`} |`
       );
-    out.push("", "Tokens count input + output of the project's agent runs; cache reads and writes are excluded.");
+    }
+    out.push(
+      "",
+      "Tokens count input + output of the project's agent runs; cache reads and writes are excluded. Cost is the summed `total_cost_usd` of those runs (cache included)."
+    );
   }
   out.push("", "## Summary", "");
   out.push(
@@ -1173,12 +1230,21 @@ function render({ rows, summary: s }, budgets = []) {
   out.push(
     `- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) \xB7 ${s.turns} turns`
   );
+  out.push(
+    `- Cost: ${usd(s.cost_usd)} (builders ${usd(s.builder_cost_usd)}, reviewers ${usd(s.reviewer_cost_usd)}), from the \`total_cost_usd\` of each run`
+  );
   out.push(`- Lines changed in done tasks: +${s.lines_added} / -${s.lines_removed}`);
   return out.join("\n") + "\n";
 }
-function budgetRows(defaultMax) {
-  const used = projectTokens();
-  return listProjects2().map((p) => ({ project: p.id, used: used.get(p.id) ?? 0, limit: projectLimit(p, defaultMax) }));
+function budgetRows(defaultMax, defaultMaxUsd = null) {
+  const spend = projectSpend();
+  return listProjects2().map((p) => ({
+    project: p.id,
+    used: spend.get(p.id)?.tokens ?? 0,
+    limit: projectLimit(p, defaultMax),
+    usd: spend.get(p.id)?.usd ?? 0,
+    limitUsd: projectUsdLimit(p, defaultMaxUsd)
+  }));
 }
 function timeline(name, events) {
   const rows = events.filter((e) => e.task === name);
@@ -1197,4 +1263,7 @@ var arg = process.argv[2];
 var data = compute();
 if (arg === "--json") console.log(JSON.stringify({ summary: data.summary, tasks: data.rows }, null, 2));
 else if (arg) process.stdout.write(timeline(arg, data.events));
-else process.stdout.write(render(data, budgetRows(loadConfig2().budget.default_max_tokens)));
+else
+  process.stdout.write(
+    render(data, budgetRows(loadConfig2().budget.default_max_tokens, loadConfig2().budget.default_max_usd))
+  );

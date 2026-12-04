@@ -1,4 +1,4 @@
-// Token budget of a project: what its agent runs used (events.jsonl) and its limit.
+// Token and dollar budget of a project: what its agent runs used (events.jsonl) and its limits.
 // Kept apart from metrics.ts, whose CLI entry must not end up in every bundle that imports this.
 
 import { listProjects, listTasks } from './lib.ts';
@@ -8,29 +8,91 @@ import { readEventLines } from './prune.ts';
 export const budgetTokens = (u: { in?: number; out?: number } | undefined): number =>
   u ? (u.in || 0) + (u.out || 0) : 0;
 
-// Budget tokens used per project (by project id), from every agent run recorded in events.jsonl:
+interface EventUsage {
+  in?: number;
+  out?: number;
+  cache_read?: number;
+  cache_create?: number;
+  cost_usd?: number | null;
+}
+export interface Spend {
+  /** Budget tokens: input + output, no cache. */
+  tokens: number;
+  /** Input including cache reads and writes. */
+  tokensIn: number;
+  tokensOut: number;
+  usd: number;
+  runs: number;
+}
+const empty = (): Spend => ({ tokens: 0, tokensIn: 0, tokensOut: 0, usd: 0, runs: 0 });
+const merge = (s: Spend, o: Spend): void => {
+  s.tokens += o.tokens;
+  s.tokensIn += o.tokensIn;
+  s.tokensOut += o.tokensOut;
+  s.usd += o.usd;
+  s.runs += o.runs;
+};
+
+// Spend of every agent run recorded in events.jsonl (`*_finished` events carry `usage`), by event subject:
 // builders, reviewers, resolvers and scouts (subject = task name) and planners (subject = project name).
-export function projectTokens(): Map<string, number> {
-  const owner = new Map<string, string>();
-  for (const t of listTasks()) if (t.project) owner.set(t.name, t.project.id);
-  for (const p of listProjects()) owner.set(p.name, p.id);
-  const used = new Map<string, number>();
+export function spendBySubject(): Map<string, Spend> {
+  const by = new Map<string, Spend>();
   for (const l of readEventLines().lines) {
-    let e: { task?: string; usage?: { in?: number; out?: number } };
+    let e: { task?: string; usage?: EventUsage };
     try {
       e = JSON.parse(l);
     } catch {
       continue;
     }
-    const id = e.task ? owner.get(e.task) : undefined;
-    if (id && e.usage) used.set(id, (used.get(id) ?? 0) + budgetTokens(e.usage));
+    const u = e.usage;
+    if (!e.task || !u) continue;
+    let s = by.get(e.task);
+    if (!s) by.set(e.task, (s = empty()));
+    merge(s, {
+      tokens: budgetTokens(u),
+      tokensIn: (u.in || 0) + (u.cache_read || 0) + (u.cache_create || 0),
+      tokensOut: u.out || 0,
+      usd: typeof u.cost_usd === 'number' ? u.cost_usd : 0,
+      runs: 1,
+    });
+  }
+  return by;
+}
+
+// Spend per project (by project id): its tasks' runs plus its planner's.
+export function projectSpend(): Map<string, Spend> {
+  const owner = new Map<string, string>();
+  for (const t of listTasks()) if (t.project) owner.set(t.name, t.project.id);
+  for (const p of listProjects()) owner.set(p.name, p.id);
+  const used = new Map<string, Spend>();
+  for (const [subject, s] of spendBySubject()) {
+    const id = owner.get(subject);
+    if (!id) continue;
+    let t = used.get(id);
+    if (!t) used.set(id, (t = empty()));
+    merge(t, s);
   }
   return used;
 }
 
-// The token limit of a project: `max_tokens` in its project.md, else the config default; null = unlimited.
-export function projectLimit(p: { fm: Record<string, unknown> }, defaultMax: number | null): number | null {
-  const v = p.fm.max_tokens ?? defaultMax;
+// Budget tokens used per project (by project id).
+export function projectTokens(): Map<string, number> {
+  return new Map([...projectSpend()].map(([id, s]) => [id, s.tokens]));
+}
+
+const limitOf = (v: unknown): number | null => {
   const n = Number(v);
   return v != null && v !== '' && Number.isFinite(n) && n > 0 ? n : null;
+};
+
+// The token limit of a project: `max_tokens` in its project.md, else the config default; null = unlimited.
+export function projectLimit(p: { fm: Record<string, unknown> }, defaultMax: number | null): number | null {
+  return limitOf(p.fm.max_tokens ?? defaultMax);
 }
+
+// The dollar limit of a project: `max_usd` in its project.md, else `budget.default_max_usd`; null = unlimited.
+export function projectUsdLimit(p: { fm: Record<string, unknown> }, defaultMax: number | null): number | null {
+  return limitOf(p.fm.max_usd ?? defaultMax);
+}
+
+export const usd = (n: number): string => `$${n.toFixed(2)}`;

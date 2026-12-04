@@ -13,9 +13,10 @@ import { METRICS_MD, STATE, listProjects, listTasks, loadConfig } from './lib.ts
 import { logRecords, parseReview, recordCounts, reviewCounts } from '@software-factory/core';
 import { readEventLines } from './prune.ts';
 import { isHuman } from './human.ts';
-import { projectTokens, projectLimit } from './budget.ts';
+import { projectSpend, projectLimit, projectUsdLimit, usd } from './budget.ts';
 
 interface Usage {
+  cost_usd?: number | null;
   in: number;
   cache_read: number;
   cache_create: number;
@@ -39,6 +40,7 @@ export interface FactoryEvent {
   [key: string]: unknown;
 }
 interface Tokens {
+  usd: number;
   in: number;
   out: number;
   turns: number;
@@ -92,6 +94,9 @@ export interface Summary {
   tokens_in: number;
   tokens_out: number;
   turns: number;
+  cost_usd: number;
+  builder_cost_usd: number;
+  reviewer_cost_usd: number;
   builder_tokens_in: number;
   builder_tokens_out: number;
   reviewer_tokens_in: number;
@@ -161,6 +166,7 @@ export function compute(): Metrics {
     const reviewers = all('reviewer_finished');
     const usage = (list: FactoryEvent[]): Usage[] => list.map((e) => e.usage).filter((u): u is Usage => !!u);
     const tok = (list: FactoryEvent[]): Tokens => ({
+      usd: sum(usage(list).map((u) => u.cost_usd)),
       in: sum(usage(list).map((u) => u.in + u.cache_read + u.cache_create)),
       out: sum(usage(list).map((u) => u.out)),
       turns: sum(usage(list).map((u) => u.turns)),
@@ -223,6 +229,9 @@ export function compute(): Metrics {
     tokens_in: total((r) => r.builder.in + r.reviewer.in),
     tokens_out: total((r) => r.builder.out + r.reviewer.out),
     turns: total((r) => r.builder.turns + r.reviewer.turns),
+    cost_usd: total((r) => r.builder.usd + r.reviewer.usd),
+    builder_cost_usd: total((r) => r.builder.usd),
+    reviewer_cost_usd: total((r) => r.reviewer.usd),
     builder_tokens_in: total((r) => r.builder.in),
     builder_tokens_out: total((r) => r.builder.out),
     reviewer_tokens_in: total((r) => r.reviewer.in),
@@ -238,6 +247,8 @@ export interface BudgetRow {
   project: string;
   used: number;
   limit: number | null;
+  usd?: number;
+  limitUsd?: number | null;
 }
 
 export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>, budgets: BudgetRow[] = []): string {
@@ -248,12 +259,12 @@ export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>, 
     '',
   );
   out.push(
-    '| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | assumptions | decisions | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |',
+    '| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | assumptions | decisions | turns | tokens in/out (builder) | tokens in/out (reviewer) | cost | commits | files | +/- |',
   );
-  out.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+  out.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const r of rows) {
     out.push(
-      `| ${r.task} | ${r.project} | ${r.status}${r.human ? ' (human)' : ''} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? '-'} | ${r.files ?? '-'} | ${r.added == null ? '-' : `+${r.added}/-${r.removed}`} |`,
+      `| ${r.task} | ${r.project} | ${r.status}${r.human ? ' (human)' : ''} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${usd(r.builder.usd + r.reviewer.usd)} | ${r.commits ?? '-'} | ${r.files ?? '-'} | ${r.added == null ? '-' : `+${r.added}/-${r.removed}`} |`,
     );
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();
@@ -262,8 +273,8 @@ export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>, 
       '',
       '## By project',
       '',
-      '| project | tasks | done | in progress | todo | blocked | cancelled | work | tokens in/out |',
-      '|---|---|---|---|---|---|---|---|---|',
+      '| project | tasks | done | in progress | todo | blocked | cancelled | work | tokens in/out | cost |',
+      '|---|---|---|---|---|---|---|---|---|---|',
     );
     for (const pr of projects) {
       const rs = rows.filter((r) => r.project === pr);
@@ -271,18 +282,29 @@ export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>, 
       const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in));
       const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out));
       out.push(
-        `| ${pr === '-' ? '(ad hoc)' : pr} | ${rs.length} | ${n('done')} | ${n('doing') + n('review')} | ${n('todo')} | ${n('blocked')} | ${n('cancelled')} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} |`,
+        `| ${pr === '-' ? '(ad hoc)' : pr} | ${rs.length} | ${n('done')} | ${n('doing') + n('review')} | ${n('todo')} | ${n('blocked')} | ${n('cancelled')} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} | ${usd(sum(rs.map((r) => r.builder.usd + r.reviewer.usd)))} |`,
       );
     }
   }
   const budgeted = budgets.filter((b) => b.used > 0 || b.limit != null);
   if (budgeted.length) {
-    out.push('', '## Token budget by project', '', '| project | tokens used | budget | share |', '|---|---|---|---|');
-    for (const b of budgeted)
+    out.push(
+      '',
+      '## Budget by project',
+      '',
+      '| project | tokens used | budget | share | cost | max cost | cost share |',
+      '|---|---|---|---|---|---|---|',
+    );
+    for (const b of budgeted) {
+      const usdUsed = b.usd ?? 0;
       out.push(
-        `| ${b.project} | ${kfmt(b.used)} | ${b.limit == null ? 'unlimited' : kfmt(b.limit)} | ${b.limit == null ? '-' : `${Math.round((b.used / b.limit) * 100)}%`} |`,
+        `| ${b.project} | ${kfmt(b.used)} | ${b.limit == null ? 'unlimited' : kfmt(b.limit)} | ${b.limit == null ? '-' : `${Math.round((b.used / b.limit) * 100)}%`} | ${usd(usdUsed)} | ${b.limitUsd == null ? 'unlimited' : usd(b.limitUsd)} | ${b.limitUsd == null ? '-' : `${Math.round((usdUsed / b.limitUsd) * 100)}%`} |`,
       );
-    out.push('', "Tokens count input + output of the project's agent runs; cache reads and writes are excluded.");
+    }
+    out.push(
+      '',
+      "Tokens count input + output of the project's agent runs; cache reads and writes are excluded. Cost is the summed `total_cost_usd` of those runs (cache included).",
+    );
   }
   out.push('', '## Summary', '');
   out.push(
@@ -295,6 +317,9 @@ export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>, 
   out.push(`- Rework rounds ${s.rework_rounds}, merge conflicts ${s.conflicts}`);
   out.push(
     `- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) · ${s.turns} turns`,
+  );
+  out.push(
+    `- Cost: ${usd(s.cost_usd)} (builders ${usd(s.builder_cost_usd)}, reviewers ${usd(s.reviewer_cost_usd)}), from the \`total_cost_usd\` of each run`,
   );
   out.push(`- Lines changed in done tasks: +${s.lines_added} / -${s.lines_removed}`);
   return out.join('\n') + '\n';
@@ -319,22 +344,29 @@ export function renderTsv({ rows }: Pick<Metrics, 'rows'>): string {
           r.rework,
           r.conflicts,
           r.lead_ms ?? '',
+          (r.builder.usd + r.reviewer.usd).toFixed(4),
         ].join('\t'),
       )
       .join('\n') + '\n'
   );
 }
 
-export function budgetRows(defaultMax: number | null): BudgetRow[] {
-  const used = projectTokens();
-  return listProjects().map((p) => ({ project: p.id, used: used.get(p.id) ?? 0, limit: projectLimit(p, defaultMax) }));
+export function budgetRows(defaultMax: number | null, defaultMaxUsd: number | null = null): BudgetRow[] {
+  const spend = projectSpend();
+  return listProjects().map((p) => ({
+    project: p.id,
+    used: spend.get(p.id)?.tokens ?? 0,
+    limit: projectLimit(p, defaultMax),
+    usd: spend.get(p.id)?.usd ?? 0,
+    limitUsd: projectUsdLimit(p, defaultMaxUsd),
+  }));
 }
 
-export function writeMetricsFile(defaultMax: number | null = null) {
+export function writeMetricsFile(defaultMax: number | null = null, defaultMaxUsd: number | null = null) {
   try {
     fs.mkdirSync(STATE, { recursive: true });
     const data = compute();
-    fs.writeFileSync(METRICS_MD, render(data, budgetRows(defaultMax)));
+    fs.writeFileSync(METRICS_MD, render(data, budgetRows(defaultMax, defaultMaxUsd)));
     fs.writeFileSync(path.join(STATE, 'metrics.tsv'), renderTsv(data));
   } catch {
     /* ignore */

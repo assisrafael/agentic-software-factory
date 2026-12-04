@@ -43,8 +43,8 @@ export interface Config {
   setup: Record<string, string>;
   /** Per repo: shell commands run in the worktree after the builder's result and before the push. */
   fixups: Record<string, string[]>;
-  /** Token budget per project: input+output tokens of its agent runs (cache reads excluded); null = unlimited. */
-  budget: { default_max_tokens: Nullable<number> };
+  /** Token budget per project: input+output tokens of its agent runs (cache reads and writes excluded) and `default_max_usd` caps their dollar cost; null = unlimited. */
+  budget: { default_max_tokens: Nullable<number>; default_max_usd: Nullable<number> };
   /** Housekeeping of `.dispatcher/`: logs of finished tasks older than `logs_days` are removed; `events.jsonl` over `events_max_mb` is archived. */
   retention: { logs_days: number; events_max_mb: number };
   human: { check_timeout_seconds: number; check_allow: string[] };

@@ -502,6 +502,31 @@ test('6. reaching max_tokens pauses the project once; cache reads do not count',
   assert.equal(fs.readFileSync(projFile(), 'utf8').match(/token budget reached/g)?.length, 1);
 });
 
+test('6. a project over max_usd is paused once, with a dollar History line', () => {
+  fs.writeFileSync(projFile(), '---\nid: P\nstatus: active\npriority: medium\nmax_usd: 1.5\n---\n# p\n');
+  write('p', 'P-0001-a', 'status: done');
+  const ev = (cost: number) =>
+    fs.appendFileSync(
+      path.join(STATE, 'events.jsonl'),
+      JSON.stringify({
+        t: Date.now(),
+        at: new Date().toISOString(),
+        type: 'builder_finished',
+        task: 'P-0001-a',
+        usage: { in: 1, out: 1, turns: 1, cost_usd: cost },
+      }) + '\n',
+    );
+  ev(1);
+  pass(cfg(), false);
+  assert.equal(pstatus(), 'active');
+  ev(0.6);
+  const out = pass(cfg(), false);
+  assert.equal(pstatus(), 'paused');
+  assert.ok(has(out, /dollar budget reached/), out.join('\n'));
+  pass(cfg(), false);
+  assert.equal(fs.readFileSync(projFile(), 'utf8').match(/dollar budget reached/g)?.length, 1);
+});
+
 test('6. resuming with a higher limit continues; a dry pass pauses nothing', () => {
   setLimit(100);
   write('p', 'P-0001-a', 'status: done');

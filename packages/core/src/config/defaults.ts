@@ -63,7 +63,7 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
   ci: { max_rounds: 3 },
   setup: {},
   fixups: {},
-  budget: { default_max_tokens: null },
+  budget: { default_max_tokens: null, default_max_usd: null },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,

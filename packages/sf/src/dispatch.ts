@@ -44,6 +44,7 @@ import { doneHumanTask } from './human.ts';
 import { taskAdd } from './task-add.ts';
 import { history } from './history.ts';
 import { traceOf, formatTrace } from './trace.ts';
+import { costReport } from './cost.ts';
 import { showTask, formatShow, taskLogs, formatLogs } from './taskshow.ts';
 import { statusRows, formatRow, summarize } from './status.ts';
 import { COMMANDS, usageLine } from './commands.ts';
@@ -479,6 +480,15 @@ async function main(): Promise<void> {
       if (rest.length !== 1) throw new Error('usage: dispatch.mjs trace <task> [--json]');
       const tr = traceOf(rest[0]);
       console.log(json ? JSON.stringify(tr, null, 2) : formatTrace(tr));
+    } catch (e) {
+      console.error(errMessage(e));
+      process.exit(2);
+    }
+    return;
+  }
+  if (cmd === 'cost') {
+    try {
+      console.log(costReport(process.argv.slice(3)));
     } catch (e) {
       console.error(errMessage(e));
       process.exit(2);

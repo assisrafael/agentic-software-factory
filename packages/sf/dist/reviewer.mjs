@@ -1655,7 +1655,10 @@ var writeBreaker = (b) => {
 };
 function breakerFailure(cfg, message) {
   if (!cfg.recovery.enabled) return;
-  const b = readBreaker();
+  let b = readBreaker();
+  if (b.until && Date.now() >= b.until) {
+    b = { failures: Math.max(0, cfg.recovery.breaker_failures - 1), message: b.message };
+  }
   b.failures = (b.failures || 0) + 1;
   b.message = String(message).slice(0, 160);
   if (b.failures >= cfg.recovery.breaker_failures) b.until = Date.now() + cfg.recovery.breaker_minutes * 6e4;

@@ -1722,7 +1722,6 @@ function limitHold() {
   try {
     const h = JSON.parse(fs11.readFileSync(LIMIT_FILE, "utf8"));
     if (Date.now() < h.until) return h;
-    fs11.rmSync(LIMIT_FILE, { force: true });
   } catch {
   }
   return null;
@@ -1736,19 +1735,9 @@ var readBreaker = () => {
     return { failures: 0 };
   }
 };
-var writeBreaker = (b) => {
-  try {
-    fs11.mkdirSync(STATE, { recursive: true });
-    fs11.writeFileSync(BREAKER_FILE, JSON.stringify(b));
-  } catch {
-  }
-};
-function breakerHold(cfg) {
+function breakerHold(_cfg) {
   const b = readBreaker();
-  if (!b.until) return null;
-  if (Date.now() < b.until) return b;
-  writeBreaker({ failures: Math.max(0, cfg.recovery.breaker_failures - 1), message: b.message });
-  return null;
+  return b.until && Date.now() < b.until ? b : null;
 }
 function activeHold(cfg) {
   const l = limitHold();

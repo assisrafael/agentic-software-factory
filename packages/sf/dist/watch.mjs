@@ -933,6 +933,135 @@ var init_phase = __esm({
   }
 });
 
+// packages/core/src/tasks/review.ts
+function sectionBody(markdown) {
+  const m = /^## Review[ \t]*$/m.exec(markdown);
+  if (!m) return "";
+  const rest = markdown.slice(m.index + m[0].length);
+  const end = rest.search(/\n## /);
+  return end === -1 ? rest : rest.slice(0, end);
+}
+function splitLocation(s) {
+  const m = /^([^\s:`]*[./][^\s:`]*|[A-Za-z0-9_-]+\.[A-Za-z0-9]+)(?::~?(\d+)(?:-\d+)?)?$/.exec(s.trim());
+  if (!m || !m[1]) return null;
+  if (m[2]) return { file: m[1], line: Number(m[2]) };
+  return m[1].includes("/") ? { file: m[1] } : null;
+}
+function reviewerFinding(first, cont) {
+  const m = SEVERITY.exec(first);
+  if (!m || !m[1]) return null;
+  const severity = m[1].toLowerCase().replace(" ", "-");
+  let rest = first.slice(m[0].length);
+  rest = rest.replace(/^\s*[:,\-–—]?\s*/, "");
+  let file;
+  let line2;
+  const tick = /^`([^`]+)`/.exec(rest);
+  if (tick?.[1]) {
+    const loc = splitLocation(tick[1]);
+    if (loc) {
+      file = loc.file;
+      line2 = loc.line;
+      rest = rest.slice(tick[0].length).replace(/^\s*[:,\-–—]?\s*/, "");
+    }
+  }
+  const text = [rest, ...cont.map((c) => c.trim())].join(" ").trim();
+  return { severity, ...file ? { file } : {}, ...line2 ? { line: line2 } : {}, text };
+}
+function humanFindings(lines) {
+  const out = [];
+  let cur = null;
+  const flush = () => {
+    if (cur) out.push({ ...cur, text: cur.text.trim() });
+    cur = null;
+  };
+  for (const l of lines) {
+    const inline = /^\s{2}- (.+?), ([^\s,:]+?)(?::(\d+))?:\s*$/.exec(l);
+    if (inline?.[2]) {
+      flush();
+      cur = { severity: "must-fix", file: inline[2], ...inline[3] ? { line: Number(inline[3]) } : {}, text: "" };
+      continue;
+    }
+    if (/^- .+\(\w+\):\s*$/.test(l)) {
+      flush();
+      cur = { severity: "must-fix", text: "" };
+      continue;
+    }
+    const q = /^\s*> ?(.*)$/.exec(l);
+    if (q && cur) cur.text += `${cur.text ? " " : ""}${q[1]}`;
+  }
+  flush();
+  return out.filter((f) => f.text || f.file);
+}
+function ciFindings(lines) {
+  const out = [];
+  for (const l of lines) {
+    const m = /^- check: (.+)$/.exec(l);
+    if (m?.[1]) out.push({ severity: "must-fix", text: `check: ${m[1].trim()}` });
+  }
+  return out;
+}
+function parseReview(markdown) {
+  const body = sectionBody(markdown);
+  const rounds = [];
+  const parts = body.split(/^(?=### )/m).filter((p) => p.startsWith("### "));
+  for (const part of parts) {
+    const lines = part.split("\n");
+    const head = /^### Round (\d+|\?)(?: \(([^)]*)\))?(?:\s+-\s+(.*))?$/.exec(lines[0] ?? "");
+    if (!head) continue;
+    const rest = lines.slice(1);
+    let verdict = normVerdict(head[3] ?? "");
+    if (!VERDICT.test(verdict)) {
+      const v = /\*\*Verdict: ([a-z_ -]+)\*\*/i.exec(part);
+      verdict = v?.[1] ? normVerdict(v[1]) : "";
+    }
+    const src = /^source: (ci|human)\b/m.exec(part)?.[1];
+    const source = src ?? "reviewer";
+    let findings;
+    if (source === "ci") findings = ciFindings(rest);
+    else if (source === "human") findings = humanFindings(rest);
+    else {
+      findings = [];
+      for (let i = 0; i < rest.length; i++) {
+        const m = /^- (.*)$/.exec(rest[i] ?? "");
+        if (!m) continue;
+        const cont = [];
+        while (i + 1 < rest.length && /^\s+\S/.test(rest[i + 1] ?? "")) cont.push(rest[++i] ?? "");
+        const f = reviewerFinding(m[1] ?? "", cont);
+        if (f) findings.push(f);
+      }
+    }
+    rounds.push({
+      round: head[1] === "?" || !head[1] ? null : Number(head[1]),
+      date: head[2] ?? "",
+      source,
+      verdict,
+      findings
+    });
+  }
+  return rounds;
+}
+function reviewCounts(rounds) {
+  let mustFix = 0;
+  let nits = 0;
+  let withMust = 0;
+  for (const r of rounds) {
+    const m = r.findings.filter((f) => f.severity === "must-fix").length;
+    mustFix += m;
+    nits += r.findings.filter((f) => f.severity === "nit").length;
+    if (m > 0) withMust++;
+  }
+  return { rounds: rounds.length, mustFix, nits, roundsWithMustFix: withMust };
+}
+var normVerdict, VERDICT, SEVERITY;
+var init_review = __esm({
+  "packages/core/src/tasks/review.ts"() {
+    "use strict";
+    normVerdict = (v) => v.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    VERDICT = /^(approved|changes_requested|failed|pending)$/;
+    SEVERITY = /^(?:\*\*)?(must[- ]fix|nit|info)(?:\*\*)?(?=[\s:,.\-–—]|$)/i;
+  }
+});
+
 // packages/core/src/tasks/validate.ts
 var init_validate = __esm({
   "packages/core/src/tasks/validate.ts"() {
@@ -951,6 +1080,7 @@ var init_tasks = __esm({
     init_files();
     init_fields();
     init_phase();
+    init_review();
     init_types();
     init_validate();
   }
@@ -1718,6 +1848,17 @@ function metricsByTask() {
   }
   return { by, total };
 }
+function reviewOf(file) {
+  const rounds = (() => {
+    try {
+      return parseReview(fs15.readFileSync(file, "utf8"));
+    } catch {
+      return [];
+    }
+  })();
+  const c = reviewCounts(rounds);
+  return { mustFix: c.mustFix, nits: c.nits, rounds };
+}
 function planningFor(name, now) {
   const r = readRecord("planners", name);
   return r && r.started && isAlive(r) ? age(Math.floor((now - r.started) / 1e3)) : "";
@@ -1832,7 +1973,8 @@ function buildView(now = Date.now()) {
       blockedReason: st === "blocked" ? clean(String(t.fm.blocked_reason ?? "")) : "",
       info: clean(info),
       stats: m && m.turns > 0 ? `${m.turns}t ${kf(m.in)}/${kf(m.out)}` : "",
-      workSeconds: m ? m.work / 1e3 : 0
+      workSeconds: m ? m.work / 1e3 : 0,
+      review: reviewOf(t.file)
     };
   }).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
   const logTail2 = readText(LOG).split("\n").filter((l) => l.trim()).slice(-7).map(clean);

@@ -626,6 +626,129 @@ var EVENT_SPECS = {
 };
 var EVENT_TYPES = Object.keys(EVENT_SPECS);
 
+// packages/core/src/tasks/review.ts
+var normVerdict = (v) => v.trim().toLowerCase().replace(/[\s-]+/g, "_");
+var VERDICT = /^(approved|changes_requested|failed|pending)$/;
+function sectionBody(markdown) {
+  const m = /^## Review[ \t]*$/m.exec(markdown);
+  if (!m) return "";
+  const rest = markdown.slice(m.index + m[0].length);
+  const end = rest.search(/\n## /);
+  return end === -1 ? rest : rest.slice(0, end);
+}
+function splitLocation(s) {
+  const m = /^([^\s:`]*[./][^\s:`]*|[A-Za-z0-9_-]+\.[A-Za-z0-9]+)(?::~?(\d+)(?:-\d+)?)?$/.exec(s.trim());
+  if (!m || !m[1]) return null;
+  if (m[2]) return { file: m[1], line: Number(m[2]) };
+  return m[1].includes("/") ? { file: m[1] } : null;
+}
+var SEVERITY = /^(?:\*\*)?(must[- ]fix|nit|info)(?:\*\*)?(?=[\s:,.\-–—]|$)/i;
+function reviewerFinding(first, cont) {
+  const m = SEVERITY.exec(first);
+  if (!m || !m[1]) return null;
+  const severity = m[1].toLowerCase().replace(" ", "-");
+  let rest = first.slice(m[0].length);
+  rest = rest.replace(/^\s*[:,\-–—]?\s*/, "");
+  let file;
+  let line;
+  const tick = /^`([^`]+)`/.exec(rest);
+  if (tick?.[1]) {
+    const loc = splitLocation(tick[1]);
+    if (loc) {
+      file = loc.file;
+      line = loc.line;
+      rest = rest.slice(tick[0].length).replace(/^\s*[:,\-–—]?\s*/, "");
+    }
+  }
+  const text = [rest, ...cont.map((c) => c.trim())].join(" ").trim();
+  return { severity, ...file ? { file } : {}, ...line ? { line } : {}, text };
+}
+function humanFindings(lines) {
+  const out = [];
+  let cur = null;
+  const flush = () => {
+    if (cur) out.push({ ...cur, text: cur.text.trim() });
+    cur = null;
+  };
+  for (const l of lines) {
+    const inline = /^\s{2}- (.+?), ([^\s,:]+?)(?::(\d+))?:\s*$/.exec(l);
+    if (inline?.[2]) {
+      flush();
+      cur = { severity: "must-fix", file: inline[2], ...inline[3] ? { line: Number(inline[3]) } : {}, text: "" };
+      continue;
+    }
+    if (/^- .+\(\w+\):\s*$/.test(l)) {
+      flush();
+      cur = { severity: "must-fix", text: "" };
+      continue;
+    }
+    const q = /^\s*> ?(.*)$/.exec(l);
+    if (q && cur) cur.text += `${cur.text ? " " : ""}${q[1]}`;
+  }
+  flush();
+  return out.filter((f) => f.text || f.file);
+}
+function ciFindings(lines) {
+  const out = [];
+  for (const l of lines) {
+    const m = /^- check: (.+)$/.exec(l);
+    if (m?.[1]) out.push({ severity: "must-fix", text: `check: ${m[1].trim()}` });
+  }
+  return out;
+}
+function parseReview(markdown) {
+  const body = sectionBody(markdown);
+  const rounds = [];
+  const parts = body.split(/^(?=### )/m).filter((p) => p.startsWith("### "));
+  for (const part of parts) {
+    const lines = part.split("\n");
+    const head = /^### Round (\d+|\?)(?: \(([^)]*)\))?(?:\s+-\s+(.*))?$/.exec(lines[0] ?? "");
+    if (!head) continue;
+    const rest = lines.slice(1);
+    let verdict = normVerdict(head[3] ?? "");
+    if (!VERDICT.test(verdict)) {
+      const v = /\*\*Verdict: ([a-z_ -]+)\*\*/i.exec(part);
+      verdict = v?.[1] ? normVerdict(v[1]) : "";
+    }
+    const src = /^source: (ci|human)\b/m.exec(part)?.[1];
+    const source = src ?? "reviewer";
+    let findings;
+    if (source === "ci") findings = ciFindings(rest);
+    else if (source === "human") findings = humanFindings(rest);
+    else {
+      findings = [];
+      for (let i = 0; i < rest.length; i++) {
+        const m = /^- (.*)$/.exec(rest[i] ?? "");
+        if (!m) continue;
+        const cont = [];
+        while (i + 1 < rest.length && /^\s+\S/.test(rest[i + 1] ?? "")) cont.push(rest[++i] ?? "");
+        const f = reviewerFinding(m[1] ?? "", cont);
+        if (f) findings.push(f);
+      }
+    }
+    rounds.push({
+      round: head[1] === "?" || !head[1] ? null : Number(head[1]),
+      date: head[2] ?? "",
+      source,
+      verdict,
+      findings
+    });
+  }
+  return rounds;
+}
+function reviewCounts(rounds) {
+  let mustFix = 0;
+  let nits = 0;
+  let withMust = 0;
+  for (const r of rounds) {
+    const m = r.findings.filter((f) => f.severity === "must-fix").length;
+    mustFix += m;
+    nits += r.findings.filter((f) => f.severity === "nit").length;
+    if (m > 0) withMust++;
+  }
+  return { rounds: rounds.length, mustFix, nits, roundsWithMustFix: withMust };
+}
+
 // packages/core/src/locations/index.ts
 import fs3 from "node:fs";
 import path2 from "node:path";
@@ -735,6 +858,13 @@ function projectLimit(p, defaultMax) {
 }
 
 // packages/sf/src/metrics.ts
+var reviewOf = (file) => {
+  try {
+    return reviewCounts(parseReview(file ? fs5.readFileSync(file, "utf8") : ""));
+  } catch {
+    return reviewCounts([]);
+  }
+};
 var readEvents = () => {
   try {
     return fs5.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
@@ -758,6 +888,7 @@ function compute() {
   const all_ = listTasks2();
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
   const humans = new Set(all_.filter(isHuman).map((t) => t.name));
+  const taskFile = new Map(all_.map((t) => [t.name, t.file]));
   const projectOf = new Map(all_.map((t) => [t.name, t.project ? t.project.id : "-"]));
   const projectNames = new Set(listProjects2().map((p) => p.name));
   const isProjectEvent = (name) => !status.has(name) && (projectNames.has(name) || !/^[A-Za-z][A-Za-z0-9]*-\d+/.test(name));
@@ -778,6 +909,7 @@ function compute() {
     const eligible = first("eligible");
     const started = first("builder_started") ?? first("worker_started");
     const sentBack = all("sent_back");
+    const review = reviewOf(taskFile.get(name));
     return {
       task: name,
       project: projectOf.get(name) ?? "-",
@@ -790,6 +922,10 @@ function compute() {
       review_runs: reviewers.length,
       rework: sentBack.filter((e) => e.reason !== "conflict").length,
       conflicts: all("conflict").length + sentBack.filter((e) => e.reason === "conflict").length,
+      must_fix: review.mustFix,
+      nits: review.nits,
+      review_rounds: review.rounds,
+      rounds_with_must_fix: review.roundsWithMustFix,
       blocked: all("status").filter((e) => e.to === "blocked").length,
       builder: tok(builders),
       reviewer: tok(reviewers),
@@ -816,6 +952,9 @@ function compute() {
     avg_review_ms: avg(finished.map((r) => r.review_ms)),
     rework_rounds: total((r) => r.rework),
     conflicts: total((r) => r.conflicts),
+    must_fix: total((r) => r.must_fix),
+    nits: total((r) => r.nits),
+    review_yield: total((r) => r.review_rounds) > 0 ? total((r) => r.rounds_with_must_fix) / total((r) => r.review_rounds) : null,
     tokens_in: total((r) => r.builder.in + r.reviewer.in),
     tokens_out: total((r) => r.builder.out + r.reviewer.out),
     turns: total((r) => r.builder.turns + r.reviewer.turns),
@@ -837,12 +976,12 @@ function render({ rows, summary: s }, budgets = []) {
     ""
   );
   out.push(
-    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |"
+    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |"
   );
-  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const r of rows) {
     out.push(
-      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
+      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
     );
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();
@@ -878,6 +1017,9 @@ function render({ rows, summary: s }, budgets = []) {
     `- First-pass approval (done tasks with no rework): ${s.first_pass_rate == null ? "-" : `${Math.round(s.first_pass_rate * 100)}%`}`
   );
   out.push(`- Average lead time ${dur(s.avg_lead_ms)} \xB7 work ${dur(s.avg_work_ms)} \xB7 review ${dur(s.avg_review_ms)}`);
+  out.push(
+    `- Review findings: ${s.must_fix} must-fix, ${s.nits} nits \xB7 review yield (rounds with a must-fix): ${s.review_yield == null ? "-" : `${Math.round(s.review_yield * 100)}%`}`
+  );
   out.push(`- Rework rounds ${s.rework_rounds}, merge conflicts ${s.conflicts}`);
   out.push(
     `- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) \xB7 ${s.turns} turns`

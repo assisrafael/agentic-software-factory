@@ -163,6 +163,42 @@ function loadConfig(configFile) {
   return cfg;
 }
 
+// packages/core/src/redact.ts
+var R = "[redacted]";
+var PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+  /\bgithub_pat_[A-Za-z0-9_]{10,}/g,
+  /\bgh[pousr]_[A-Za-z0-9]{10,}/g,
+  /\bsk-ant-[A-Za-z0-9_-]{8,}/g,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g
+];
+function redact(text, env = process.env) {
+  let out = text;
+  for (const [name, value] of Object.entries(env)) {
+    if (value && value.length >= 8 && /(?:_TOKEN|_SECRET|_KEY)$/.test(name)) out = out.split(value).join(R);
+  }
+  for (const re of PATTERNS) out = out.replace(re, R);
+  out = out.replace(
+    /\b(Authorization:?\s*)?\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi,
+    (m, a, s) => a || /^Bearer$/i.test(s) ? `${a ?? ""}${s} ${R}` : m
+  );
+  out = out.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, `$1${R}@`);
+  out = out.replace(/([?&;\s](?:access_token|token|auth|key|password)=)[^\s&#"'`]+/gi, `$1${R}`);
+  return out;
+}
+function cleanName(name, max) {
+  const s = name.replace(
+    /[\u0000-\u001f\u007f]/g,
+    (c) => c === "\n" ? "\\n" : c === "\r" ? "\\r" : c === "	" ? "\\t" : `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`
+  ).replace(/`/g, "\\'");
+  return s.length > max ? `${s.slice(0, max)}\u2026` : s;
+}
+function logNames(list, maxNames = 5, maxLen = 120) {
+  const shown = list.slice(0, maxNames).map((n) => cleanName(n, maxLen));
+  const more = list.length - shown.length;
+  return shown.join(", ") + (more > 0 ? ` +${more} more` : "");
+}
+
 // packages/core/src/tasks/frontmatter.ts
 var FM = /^---\n([\s\S]*?)\n---/;
 function parseFrontmatter(text) {
@@ -196,7 +232,7 @@ function ts(d = /* @__PURE__ */ new Date()) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 function appendLogText(text, msg) {
-  const line = `- ${ts()} ${msg}`;
+  const line = `- ${ts()} ${redact(msg)}`;
   const idx = text.indexOf("\n## Log");
   if (idx === -1) return `${text.trimEnd()}
 
@@ -217,7 +253,8 @@ function appendLogOnceText(text, msg) {
     const next = text.indexOf("\n## ", idx + 1);
     const lines = text.slice(idx, next === -1 ? text.length : next).split("\n").filter((l) => l.startsWith("- "));
     const last = lines[lines.length - 1];
-    if (last !== void 0 && last.replace(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "- ") === `- ${msg}`) return text;
+    if (last !== void 0 && last.replace(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "- ") === `- ${redact(msg)}`)
+      return text;
   }
   return appendLogText(text, msg);
 }
@@ -225,10 +262,11 @@ function appendHistoryText(text, line) {
   let out = `${text.trimEnd()}
 `;
   if (!out.includes("\n## History")) out += "\n## History\n";
-  return `${out}- ${ts()} ${line}
+  return `${out}- ${ts()} ${redact(line)}
 `;
 }
-function appendReviewText(text, entry) {
+function appendReviewText(text, rawEntry) {
+  const entry = redact(rawEntry);
   const idx = text.search(/^## Review[ \t]*$/m);
   if (idx === -1) return `${text.trimEnd()}
 
@@ -3186,7 +3224,7 @@ function landPr(t, cfg, repo, branch, base) {
 function resolveConflict(t, cfg, files, say, budget) {
   const worktree = worktreeOf(t, cfg);
   const n = num3(t.fm.conflict_round);
-  const list = files.join(", ") || "(see git)";
+  const list = logNames(files) || "(see git)";
   if (n >= cfg.merge.max_conflict_rounds) {
     git(worktree, "merge", "--abort");
     say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
@@ -3255,7 +3293,7 @@ function resolveNow(ref, cfg) {
     setFields2(t.file, { conflict_round: n, updated: ts() });
     appendLog2(
       t.file,
-      `resolve requested by hand: merging ${target} conflicted in ${files.join(", ")}; started a resolver (round ${n})`
+      `resolve requested by hand: merging ${target} conflicted in ${logNames(files)}; started a resolver (round ${n})`
     );
     event("conflict", t.name, { round: n, files, manual: true });
     try {
@@ -3267,7 +3305,7 @@ function resolveNow(ref, cfg) {
       }
       throw e;
     }
-    return `${t.name}: conflicts in ${files.join(", ")}; resolver started (log: .dispatcher/logs/${t.name}.resolve.log). The running dispatcher collects it, pushes the branch and queues a new review.`;
+    return `${t.name}: conflicts in ${logNames(files)}; resolver started (log: .dispatcher/logs/${t.name}.resolve.log). The running dispatcher collects it, pushes the branch and queues a new review.`;
   }
   const after2 = git(worktree, "rev-parse", "HEAD");
   if (after2 === before) return `${t.name}: already up to date with ${target}; nothing to resolve`;
@@ -3358,8 +3396,8 @@ function syncBranch(t, cfg, target, why, say, budget) {
     return { result: "carried", pushed };
   }
   const parts = [];
-  if (overlap.length) parts.push(`${overlap.join(", ")} changed on both sides`);
-  if (sensitive.length) parts.push(`${sensitive.join(", ")} changed on the base side (merge.rereview_paths)`);
+  if (overlap.length) parts.push(`${logNames(overlap)} changed on both sides`);
+  if (sensitive.length) parts.push(`${logNames(sensitive)} changed on the base side (merge.rereview_paths)`);
   const detail = parts.length ? parts.join("; ") : "re-review is required by merge.rereview";
   let labelNote = "";
   if (pr) {
@@ -3580,7 +3618,7 @@ function holdForHuman(t, cfg, repo, branch, base, say, act) {
     }
     return false;
   }
-  const list = hits.join(", ");
+  const list = logNames(hits);
   say(`${t.name}: approved, but touches protected path(s) ${list}: a person merges it`);
   if (act.dry || was === list) return true;
   const err = t.fm.pr ? setApprovedLabel(repo, t.fm.pr, label, true) : "";
@@ -3616,10 +3654,8 @@ function mergeApproved(cfg, say, act, budget) {
       }
       const dirty = git(repo, "status", "--porcelain");
       if (dirty) {
-        const files = dirty.split("\n").slice(0, 3).map((l) => l.trim()).join(", ");
-        say(
-          `${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files}${dirty.split("\n").length > 3 ? ", ..." : ""})`
-        );
+        const files = logNames(dirty.split("\n").map((l) => l.trim()));
+        say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files})`);
         continue;
       }
     }
@@ -4344,7 +4380,7 @@ function pass(cfg, dry) {
     }
     const held = blockedBy(t, inflight, cfg);
     if (held) {
-      say(`${t.name}: held, overlaps ${held.by} (${held.on})`);
+      say(`${t.name}: held, overlaps ${held.by} (${logNames([held.on])})`);
       continue;
     }
     if (budget.left <= 0) {

@@ -1,6 +1,7 @@
 import { parseScalar, stripComment } from '../config/parse.ts';
 import type { Scalar } from '../config/parse.ts';
 import type { Frontmatter } from './types.ts';
+import { redact } from '../redact.ts';
 
 const FM = /^---\n([\s\S]*?)\n---/;
 
@@ -44,7 +45,7 @@ export function ts(d: Date = new Date()): string {
 
 /** Returns `text` with a timestamped one-line entry appended to the `## Log` section (created if missing). */
 export function appendLogText(text: string, msg: string): string {
-  const line = `- ${ts()} ${msg}`;
+  const line = `- ${ts()} ${redact(msg)}`;
   const idx = text.indexOf('\n## Log');
   if (idx === -1) return `${text.trimEnd()}\n\n## Log\n\n${line}\n`;
   const next = text.indexOf('\n## ', idx + 1);
@@ -63,7 +64,8 @@ export function appendLogOnceText(text: string, msg: string): string {
       .split('\n')
       .filter((l) => l.startsWith('- '));
     const last = lines[lines.length - 1];
-    if (last !== undefined && last.replace(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} /, '- ') === `- ${msg}`) return text;
+    if (last !== undefined && last.replace(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} /, '- ') === `- ${redact(msg)}`)
+      return text;
   }
   return appendLogText(text, msg);
 }
@@ -72,11 +74,12 @@ export function appendLogOnceText(text: string, msg: string): string {
 export function appendHistoryText(text: string, line: string): string {
   let out = `${text.trimEnd()}\n`;
   if (!out.includes('\n## History')) out += '\n## History\n';
-  return `${out}- ${ts()} ${line}\n`;
+  return `${out}- ${ts()} ${redact(line)}\n`;
 }
 
 /** Returns `text` with `entry` appended to the `## Review` section (created at the end if missing). */
-export function appendReviewText(text: string, entry: string): string {
+export function appendReviewText(text: string, rawEntry: string): string {
+  const entry = redact(rawEntry);
   const idx = text.search(/^## Review[ \t]*$/m);
   if (idx === -1) return `${text.trimEnd()}\n\n## Review\n\n${entry}\n`;
   const rest = text.slice(idx + 1);

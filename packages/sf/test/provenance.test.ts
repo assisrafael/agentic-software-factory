@@ -52,3 +52,58 @@ test('script: git range, merge commits skipped, other branches skipped', () => {
   g('commit', '-q', '--amend', '--allow-empty', '-m', 'wrong', '--trailer', 'Factory-Task: T-2');
   assert.equal(run('task/T-1'), 1);
 });
+
+// @ts-expect-error plain ESM script without types
+const { normaliseTrailers, taskTrailers } = await import('../../../scripts/check-provenance.mjs');
+
+test('normaliseTrailers: split blocks become one, a missing Factory-Task is added, bodies stay', () => {
+  const split =
+    'Do a thing\n\nbody para\n\nFactory-Task: T-1\nFactory-Agent: builder; model=s; effort=m\n\nCo-Authored-By: X <x@x>\n';
+  assert.deepEqual(taskTrailers(split), []);
+  const r = normaliseTrailers(split, 'T-1');
+  assert.equal(r.changed, true);
+  assert.equal(
+    r.message,
+    'Do a thing\n\nbody para\n\nFactory-Task: T-1\nFactory-Agent: builder; model=s; effort=m\nCo-Authored-By: X <x@x>\n',
+  );
+  assert.deepEqual(taskTrailers(r.message), ['T-1']);
+  const none = normaliseTrailers('Subject\n\nbody\n\nCo-Authored-By: X <x@x>\n', 'T-1');
+  assert.equal(none.message, 'Subject\n\nbody\n\nFactory-Task: T-1\nCo-Authored-By: X <x@x>\n');
+  assert.equal(normaliseTrailers('Subject only', 'T-1').message, 'Subject only\n\nFactory-Task: T-1\n');
+  const ok = 'S\n\nFactory-Task: T-1\nCo-Authored-By: X <x@x>\n';
+  assert.deepEqual(normaliseTrailers(ok, 'T-1'), { message: ok, changed: false });
+});
+
+test('fixBranchProvenance: unpushed commits are rewritten, pushed ones are only reported', async () => {
+  const control = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-provfix-'));
+  process.env.FACTORY_CONTROL = control;
+  const { fixBranchProvenance } = await import('../src/agents/provenance.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-provfix-r-'));
+  const origin = path.join(root, 'origin.git');
+  const d = path.join(root, 'w');
+  const sh = (cwd: string, ...a: string[]) =>
+    execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+  execFileSync('git', ['clone', '-q', origin, d], { stdio: 'pipe' });
+  sh(d, 'commit', '-q', '--allow-empty', '-m', 'base');
+  const base = sh(d, 'rev-parse', 'HEAD');
+  sh(d, 'checkout', '-q', '-b', 'task/T-1');
+  const split = (n: string) => `${n}\n\nFactory-Task: T-1\n\nCo-Authored-By: X <x@x>\n`;
+  sh(d, 'commit', '-q', '--allow-empty', '-m', split('pushed'));
+  sh(d, 'push', '-q', 'origin', 'task/T-1');
+  const pushedSha = sh(d, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(d, 'f'), 'x');
+  sh(d, 'add', 'f');
+  sh(d, 'commit', '-q', '-m', split('local'));
+  sh(d, 'commit', '-q', '--allow-empty', '-m', 'no trailer at all');
+  const treeBefore = sh(d, 'rev-parse', 'HEAD^{tree}');
+  const r = fixBranchProvenance(d, 'task/T-1', base, 'T-1');
+  assert.equal(r.rewritten.length, 2);
+  assert.deepEqual(r.pushedBad, [pushedSha.slice(0, 7)]);
+  assert.equal(sh(d, 'rev-parse', 'HEAD^{tree}'), treeBefore);
+  assert.equal(sh(d, 'rev-parse', 'HEAD~2'), pushedSha);
+  assert.equal(sh(d, 'status', '--porcelain'), '');
+  assert.deepEqual(taskTrailers(sh(d, 'log', '-1', '--format=%B', 'HEAD')), ['T-1']);
+  assert.deepEqual(taskTrailers(sh(d, 'log', '-1', '--format=%B', 'HEAD~1')), ['T-1']);
+  assert.match(sh(d, 'log', '-1', '--format=%B', 'HEAD~1'), /^local\n\nFactory-Task: T-1\nCo-Authored-By: X <x@x>$/);
+});

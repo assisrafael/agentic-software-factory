@@ -4,23 +4,15 @@
 // Other branches are not checked.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { taskTrailers, normaliseTrailers } from './provenance-trailers.mjs';
+
+export { taskTrailers, normaliseTrailers };
 
 export const PREFIX = 'task/';
 
 /** The task name of a branch, or null when it is not a task branch. */
 export const taskOfBranch = (branch) =>
   branch.startsWith(PREFIX) && branch.length > PREFIX.length ? branch.slice(PREFIX.length) : null;
-
-/** The values of the `Factory-Task` trailers in a commit message (the last trailer block only). */
-export function taskTrailers(message) {
-  const paragraphs = message.replace(/\s+$/, '').split(/\n\s*\n/);
-  const last = paragraphs.length > 1 ? paragraphs[paragraphs.length - 1] : '';
-  return last
-    .split('\n')
-    .map((l) => /^Factory-Task:[ \t]*(.*?)[ \t]*$/i.exec(l))
-    .filter(Boolean)
-    .map((m) => m[1]);
-}
 
 /** Problems found in `commits` ([{sha, message}], non-merge) for the branch; [] when fine or not a task branch. */
 export function checkCommits(branch, commits) {

@@ -12,6 +12,7 @@ import {
   ts,
   setFields,
   appendLog,
+  appendLogOnce,
   git,
   gitOk,
   baseBranch,
@@ -22,6 +23,7 @@ import {
   WORKSPACE,
 } from '../lib.ts';
 import { rulesLines, provenanceLine } from './rules.ts';
+import { fixBranchProvenance } from './provenance.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import {
@@ -177,6 +179,30 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
   });
 }
 
+// Safety net: commits of a finished builder or resolver whose trailers are split across blocks, or that lack
+// `Factory-Task`, are rewritten while still unpushed; a pushed one blocks the task with one Log line.
+export function checkProvenance(t: Task, cfg: Config): void {
+  const { repo, branch, base_sha: base } = t.fm as Record<string, string | undefined>;
+  if (!repo || !branch || !base) return;
+  const dir = repoOf(t);
+  if (!dir) return;
+  try {
+    const r = fixBranchProvenance(dir, branch, base, t.name);
+    if (r.rewritten.length)
+      appendLog(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(', ')} (message only)`);
+    if (r.pushedBad.length) {
+      appendLogOnce(
+        t.file,
+        `commits ${r.pushedBad.join(', ')} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`,
+      );
+      if (t.fm.status !== 'done')
+        setFields(t.file, { status: 'blocked', blocked_reason: 'needs_human', updated: ts() });
+    }
+  } catch (e) {
+    appendLogOnce(t.file, `provenance check failed: ${String((e as Error).message).split('\n')[0]}`);
+  }
+}
+
 // Builders that ended (or ran too long), and `doing` tasks nobody is working on.
 export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act): void {
   for (const t of tasks) {
@@ -184,6 +210,7 @@ export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act):
       const w0 = readBuilder(t.name);
       if (w0 && !isAlive(w0))
         act(() => {
+          checkProvenance(t, cfg);
           endRun('builders', t.name, w0, { outcome: t.fm.status });
           if (Number(t.fm.retries) > 0 && t.fm.status === 'review') setFields(t.file, { retries: 0 });
         });

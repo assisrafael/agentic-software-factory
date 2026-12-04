@@ -24,6 +24,7 @@ import {
   worktreeOf,
 } from '../lib.ts';
 import { rulesLines, provenanceLine } from './rules.ts';
+import { checkProvenance } from './builder.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
@@ -161,6 +162,7 @@ export function collectResolvers(cfg: Config, say: Say, act: Act): void {
         : rec.tip;
     const resolved = !timedOut && !inProgress && newTip !== rec.tip;
     act(() => {
+      if (resolved) checkProvenance(t, cfg);
       endRun(KIND, name, rec, { resolved, timed_out: timedOut });
       if (resolved) {
         appendLog(t.file, `conflicts resolved at ${String(newTip).slice(0, 7)}; the new tip gets a new review`);

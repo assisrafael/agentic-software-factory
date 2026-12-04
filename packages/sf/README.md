@@ -166,7 +166,7 @@ The reviewer never changes code, commits or merges. It appends a `### Round N` e
 
 - **`approved`:** the dispatcher merges the branch (see "Merging"), or with `merge.mode: manual` the task stays in `review`, waiting for you.
 - **`changes_requested`:** the task goes back to `todo` with `rework_round` increased, and a builder continues on the same branch, reading the findings. When it finishes, the new tip is reviewed again. After `reviewer.max_rework_rounds` rounds that still request changes, or a rework with no new commits, the task becomes `blocked`.
-- **No verdict, timeout or start failure:** `review_verdict: failed`; the task stays in `review` and the Log says why. It is not retried.
+- **No verdict, timeout or start failure:** `review_verdict: failed`; the task stays in `review` and the Log says why. It is not retried automatically; `dispatch.mjs task review <task>` re-queues it (see "Hand edits" below).
 
 Set `reviewer.enabled: false` to skip reviews.
 
@@ -348,6 +348,7 @@ Builders do not force-push: `auto` denies `git push --force-with-lease`. The eng
 
 - If something is unclear, make a reasonable assumption and proceed. Record every assumption in the Log. The format is exact, so tools can list them: a Log line `- YYYY-MM-DD HH:MM assumption: <text>` (from `sf-builder assumption`) or `- YYYY-MM-DD HH:MM decision: <text>` (from `sf-builder decision`, for a choice between alternatives). Core's `logRecords(markdown)` parses them; `view` exposes `assumptions` and `decisions` per task, the sidebar overlay lists them, and `metrics` counts them per task. The planner reports decisions the same way; the plan's own decisions live in `project.md` `## Decisions`.
 - Set `blocked` only when progress is impossible (missing access, missing repo, failing dependency, contradictory requirements). Write the reason and what is needed in the Log.
+- **Hand edits as commands.** `dispatch.mjs task set <task> key=value...` edits registry task fields (known key, value type and enum checked against `packages/core/src/tasks/fields.ts`; lists as `[a, b]`; an empty value clears one). It refuses `status` (use retry, cancel or done), refuses while an agent of the task is live, goes through the writer lock, refreshes the agent snapshot so the backstop does not revert it, and logs the field names. Typical uses: rework counters, `touches`, `merge`, `overlap`. `dispatch.mjs task review <task>` re-queues a failed review: for a `review` task with `review_verdict: failed` and no live agent it clears `review_verdict` and `reviewed_sha` and logs it, so the next pass starts a reviewer.
 - A person unblocks with `/sf:task:retry <task> [--reset-rounds]` (`dispatch.mjs task retry|unblock <task> [--reset-rounds] [--keep-branch]`): it goes through the writer lock, refuses while an agent of the task is live and for a human or finished task, sets `status: todo`, clears `blocked_reason`, `blocked_dep` and `retry_after`, and logs "retried by a person". `--reset-rounds` also zeroes `rework_round`, `ci_round`, `conflict_round`, `merge_attempts` and `retries`. The branch and worktree are kept either way (`--keep-branch` is accepted for clarity). `task retry --all --reason <blocked_reason>` retries every blocked task with that reason. A hand edit while the dispatcher runs is reverted.
 
 ## Writing back

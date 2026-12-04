@@ -18,7 +18,7 @@ process.env.FACTORY_CONTROL = control;
 fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nsleep 5\n', { mode: 0o755 });
 fs.writeFileSync(
   path.join(bin, 'gh'),
-  '#!/bin/sh\n[ "$FAKE_PR_STATE" = none ] && exit 1\nif [ "$1 $2" = "pr view" ]; then echo "$FAKE_PR_STATE"; fi\nexit 0\n',
+  '#!/bin/sh\n[ "$FAKE_PR_STATE" = none ] && exit 1\nif [ "$1 $2" = "pr view" ]; then echo "{\\"state\\":\\"$FAKE_PR_STATE\\"}"; fi\nexit 0\n',
   { mode: 0o755 },
 );
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;

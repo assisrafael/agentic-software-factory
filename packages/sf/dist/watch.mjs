@@ -1481,12 +1481,22 @@ function appendLog2(file, msg2) {
   refreshSnapshot(file);
 }
 function commandTimeoutMs(long = false) {
-  let s = 120;
+  let key2 = "";
   try {
-    s = loadConfig2().dispatcher.command_timeout_seconds;
+    const st = fs8.statSync(CONFIG_FILE);
+    key2 = `${st.mtimeMs}:${st.size}`;
   } catch {
   }
-  if (!(s > 0)) s = 120;
+  if (!timeoutCache || timeoutCache.key !== key2) {
+    let s2 = 120;
+    try {
+      s2 = loadConfig2().dispatcher.command_timeout_seconds;
+    } catch {
+    }
+    if (!(s2 > 0)) s2 = 120;
+    timeoutCache = { key: key2, s: s2 };
+  }
+  const s = timeoutCache.s;
   return Math.round(s * 1e3 * (long ? LONG_FACTOR : 1));
 }
 function writeBeat() {
@@ -1544,7 +1554,7 @@ function baseBranch(repo, cfg) {
   for (const b of ["main", "master"]) if (gitOk(repo, "rev-parse", "--verify", `refs/heads/${b}`)) return b;
   return git(repo, "rev-parse", "--abbrev-ref", "HEAD");
 }
-var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, errMessage, LONG_FACTOR, beatEnabled, lastBeat, beatIfDue, HELPER, gitOk, procStart, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts, AGENT_ROLES;
+var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, errMessage, LONG_FACTOR, timeoutCache, beatEnabled, lastBeat, beatIfDue, HELPER, gitOk, procStart, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts, AGENT_ROLES;
 var init_lib = __esm({
   "packages/sf/src/lib.ts"() {
     "use strict";
@@ -1607,6 +1617,7 @@ var init_lib = __esm({
     };
     errMessage = (e) => e instanceof Error ? e.message : String(e);
     LONG_FACTOR = 3;
+    timeoutCache = null;
     beatEnabled = false;
     lastBeat = 0;
     beatIfDue = () => {
@@ -1732,8 +1743,9 @@ function globRe(g) {
 }
 function markedGenerated(t, paths) {
   const out = /* @__PURE__ */ new Set();
-  const { worktree } = t.fm;
-  const dir = worktree && fs9.existsSync(worktree) ? worktree : repoOf(t);
+  const repo = repoOf(t);
+  const wt = repo ? worktreeOf(t) : void 0;
+  const dir = wt && fs9.existsSync(wt) ? wt : repo;
   if (!paths.length || !dir || !fs9.existsSync(dir)) return out;
   try {
     const parts = git(dir, "check-attr", "-z", "linguist-generated", "--", ...paths).split("\0");

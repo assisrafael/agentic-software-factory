@@ -21,6 +21,7 @@ import {
   readRecord,
   repoOf,
   WORKSPACE,
+  portablePath,
 } from '../lib.ts';
 import { rulesLines, provenanceLine } from './rules.ts';
 import { fixBranchProvenance } from './provenance.ts';
@@ -263,14 +264,14 @@ export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act):
         continue;
       }
       say(
-        `${t.name}: builder exited without finishing -> blocked (${cls.kind}: ${cls.message || 'no message'}; log: ${w.log})`,
+        `${t.name}: builder exited without finishing -> blocked (${cls.kind}: ${cls.message || 'no message'}; log: ${portablePath(w.log)})`,
       );
       act(() => {
         breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || 'no message'}`);
         setFields(t.file, { status: 'blocked', blocked_reason: 'builder_failed', updated: ts() });
         appendLog(
           t.file,
-          `builder exited without setting a final status (${cls.kind}: ${cls.message || 'no message'}; log: ${w.log})`,
+          `builder exited without setting a final status (${cls.kind}: ${cls.message || 'no message'}; log: ${portablePath(w.log)})`,
         );
         endRun('builders', t.name, w, { outcome: 'no_result' });
       });

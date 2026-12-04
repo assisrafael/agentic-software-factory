@@ -1,0 +1,102 @@
+// `dispatch status`: the task overview. Read-only. Rows are built once; text, --json and --summary print them.
+
+import { listTasks, loadConfig, isAlive, readRecord } from './lib.ts';
+import fs from 'node:fs';
+import { redact } from '@software-factory/core';
+import { readBuilder } from './agents/builder.ts';
+import { overlapMode, inflightFootprints } from './overlap.ts';
+import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
+import { blockedLogLine } from './taskshow.ts';
+
+export interface StatusRow {
+  task: string;
+  project: string | null;
+  status: string;
+  phase: string;
+  note: string;
+  blocked_reason: string | null;
+  blocked_detail: string | null;
+  check: string | null;
+}
+
+export interface StatusOpts {
+  open?: boolean;
+  project?: string;
+}
+
+const firstLine = (s: string): string => redact(s.split('\n')[0] ?? '').trim();
+
+export function statusRows(opts: StatusOpts = {}): StatusRow[] {
+  const cfg = loadConfig();
+  const all = listTasks();
+  const prStates = readPrStates();
+  const inflight = inflightFootprints(all, cfg);
+  const rows: StatusRow[] = [];
+  for (const t of all) {
+    const status = String(t.fm.status);
+    if (opts.open && (status === 'done' || status === 'cancelled')) continue;
+    if (opts.project && t.project?.id !== opts.project && t.project?.name !== opts.project) continue;
+    const p = phaseOf(t, { tasks: all, cfg, prStates, inflight });
+    const w = readBuilder(t.name);
+    const r = readRecord('reviewers', t.name);
+    const pid = (x: { pid?: number } | null) => (x?.pid != null ? `, pid ${x.pid}` : '');
+    let note = '';
+    if (p.phase === 'building') note = w && isAlive(w) ? `  [building${pid(w)}]` : '  [builder ended]';
+    else if (p.phase === 'reviewing') note = r && isAlive(r) ? `  [reviewing${pid(r)}]` : '  [reviewing]';
+    else if (p.phase === 'approved_waiting_merge') note = '  [review: approved]';
+    else if (p.phase === 'rework_queued')
+      note = t.fm.rework_round ? `  [rework ${t.fm.rework_round}]` : `  [${phaseLabel(p)}]`;
+    else if (p.phase === 'resolving') note = '  [resolving conflicts]';
+    else if (p.phase === 'awaiting_review' && t.fm.review_verdict) note = `  [review: ${t.fm.review_verdict}]`;
+    else if (p.phase === 'waiting_deps' || p.phase === 'eligible') note = '';
+    else if (p.phase !== 'done' && p.phase !== 'cancelled' && p.phase !== 'blocked') note = `  [${phaseLabel(p)}]`;
+    if (overlapMode(t, cfg) === 'off' && (t.fm.overlap != null || t.project?.fm.overlap != null))
+      note += '  [overlap off]';
+    let reason: string | null = null;
+    let detail: string | null = null;
+    if (status === 'blocked') {
+      reason = t.fm.blocked_reason ? firstLine(String(t.fm.blocked_reason)) : null;
+      const line = blockedLogLine(fs.readFileSync(t.file, 'utf8'));
+      detail = line ? firstLine(line.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*/, '')) || null : null;
+      note = `  ${reason ? `[${reason}] ` : ''}${detail ?? ''}`.replace(/\s+$/, '');
+      if (!reason && !detail) note = '';
+    }
+    const check =
+      t.fm.assignee === 'human' && t.fm.check && status !== 'done' && status !== 'cancelled'
+        ? firstLine(String(t.fm.check))
+        : null;
+    if (check) note += `  [check: ${check}]`;
+    rows.push({
+      task: t.name,
+      project: t.project?.id ?? null,
+      status,
+      phase: phaseLabel(p),
+      note,
+      blocked_reason: reason,
+      blocked_detail: detail,
+      check,
+    });
+  }
+  return rows;
+}
+
+export const formatRow = (r: StatusRow): string =>
+  `${r.status.padEnd(9)} ${r.task}${r.project ? '' : '  (ad hoc)'}${r.note}`;
+
+/** Deterministic one-glance summary: counts per status, then what needs a person. */
+export function summarize(rows: StatusRow[]): string {
+  const counts: Record<string, number> = {};
+  for (const r of rows) counts[r.status] = (counts[r.status] ?? 0) + 1;
+  const out = [
+    `tasks: ${
+      Object.entries(counts)
+        .map(([k, v]) => `${v} ${k}`)
+        .join(', ') || 'none'
+    }`,
+  ];
+  for (const r of rows) {
+    if (r.status === 'blocked') out.push(`blocked: ${r.task}${r.note}`);
+    else if (r.check || r.status === 'review' || r.status === 'doing') out.push(`${r.status}: ${r.task}${r.note}`);
+  }
+  return out.join('\n');
+}

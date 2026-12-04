@@ -1,0 +1,29 @@
+// One table of the dispatcher's commands: the usage text and the header comment of dispatch.ts come from it.
+
+export const COMMANDS: { name: string; usage: string; doc: string }[] = [
+  { name: 'run', usage: 'run', doc: 'the dispatcher loop' },
+  { name: 'once', usage: 'once', doc: 'one scheduling pass' },
+  { name: 'dry-run', usage: 'dry-run', doc: 'what a pass would do, changing nothing' },
+  {
+    name: 'status',
+    usage: 'status [--open] [--json] [--summary] [--project <id>]',
+    doc: 'dispatcher state and tasks; --open hides done and cancelled',
+  },
+  { name: 'stop', usage: 'stop', doc: 'stop the dispatcher' },
+  { name: 'init', usage: 'init [folder] [--repo <url>]...', doc: 'scaffold a factory folder' },
+  { name: 'migrate', usage: 'migrate [--dry-run]', doc: 'upgrade the factory folder to the current format' },
+  { name: 'doctor', usage: 'doctor [--json]', doc: 'check tools, credentials, config and dispatcher state' },
+  { name: 'lint', usage: 'lint [--json]', doc: 'check projects and tasks against the field registry' },
+  { name: 'graph', usage: 'graph [--json|--dot]', doc: 'the projects/tasks/repos/PRs/files graph' },
+  { name: 'repo', usage: 'repo clone <url|name>', doc: 'clone a repo into .repos/' },
+  { name: 'prune', usage: 'prune [--dry-run]', doc: 'remove old logs of finished tasks' },
+  { name: 'gc', usage: 'gc [--dry-run]', doc: "remove finished tasks' leftovers" },
+  { name: 'cancel', usage: 'cancel <task>', doc: 'cancel a task' },
+  { name: 'task', usage: 'task <done|set|review|push|show|logs|retry> ...', doc: 'task actions' },
+  { name: 'history', usage: 'history <task>', doc: 'timeline of a task' },
+  { name: 'trace', usage: 'trace <task> [--json]', doc: 'requirement to merge chain' },
+  { name: 'resolve', usage: 'resolve <task>', doc: "bring the base branch into a task's branch now" },
+  { name: 'project', usage: 'project [list | new|draft|pause|resume|done|cancel|approve ...]', doc: 'projects' },
+];
+
+export const usageLine = (): string => `usage: dispatch.mjs [${COMMANDS.map((c) => c.name).join('|')}]`;

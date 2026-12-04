@@ -3,20 +3,8 @@
 // This file is the CLI: lock, loop, status, stop. One scheduling pass is in pass.ts;
 // the agents it starts (builder, reviewer, scout, resolver) are in agents/.
 //
-// Usage: node src/dispatch.ts [run|once|dry-run|status|stop]
-//        node src/dispatch.ts init [folder]      scaffold a factory folder (idempotent, never overwrites)
-//        node src/dispatch.ts migrate [--dry-run]  upgrade the factory folder to the current format
-//        node src/dispatch.ts doctor [--json]    check tools, credentials, config and dispatcher state; exit 1 on a fail
-//        node src/dispatch.ts lint [--json]      check projects and tasks against the field registry; exit 1 on an error
-//        node src/dispatch.ts graph [--json|--dot]  the projects/tasks/repos/PRs/files graph (read-only projection)
-//        node src/dispatch.ts prune [--dry-run]  remove old logs of finished tasks, archive a big events.jsonl
-//        node src/dispatch.ts gc [--dry-run]     remove finished tasks' worktrees, merged branches, journals; rotate logs
-//        node src/dispatch.ts cancel <task>
-//        node src/dispatch.ts task done <task>   close a human task (assignee: human)
-//        node src/dispatch.ts history <task>     timeline of a task: events and Log lines, oldest first
-//        node src/dispatch.ts trace <task> [--json]  the chain from requirement to merge: goal, criteria, PR, CI, reviews, commits, merge, runs, people
-//        node src/dispatch.ts resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
-//        node src/dispatch.ts project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]
+// Usage: the command table is in commands.ts (`node src/dispatch.ts` with an unknown command prints it).
+//        node src/dispatch.ts status [--open] [--json] [--summary] [--project <id>]
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -55,8 +43,8 @@ import { doneHumanTask } from './human.ts';
 import { history } from './history.ts';
 import { traceOf, formatTrace } from './trace.ts';
 import { showTask, formatShow, taskLogs, formatLogs } from './taskshow.ts';
-import { overlapMode, inflightFootprints } from './overlap.ts';
-import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
+import { statusRows, formatRow, summarize } from './status.ts';
+import { COMMANDS, usageLine } from './commands.ts';
 import { lint, hasErrors, formatFindings } from './lint.ts';
 import { gc, prune, pruneIfDue } from './prune.ts';
 import { initFactory } from './init.ts';
@@ -151,34 +139,27 @@ async function main(): Promise<void> {
   const cmd = process.argv[2] || 'run';
   if (cmd === 'status') {
     const h = lockHolder();
-    console.log(h ? `dispatcher running (pid ${h.pid})` : 'dispatcher not running');
-    const cfg = loadConfig();
-    const pe = readPassError();
-    if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
-    const rf = restartFailure(RESTART_FILE, path.join(STATE, 'dispatcher.log'), h !== null);
-    if (rf) console.log(`ERROR: ${rf.join('\n  ')}`);
-    const all = listTasks();
-    const prStates = readPrStates();
-    const inflight = inflightFootprints(all, cfg);
-    for (const t of all) {
-      const p = phaseOf(t, { tasks: all, cfg, prStates, inflight });
-      const w = readBuilder(t.name);
-      const r = readRecord('reviewers', t.name);
-      const pid = (x: { pid?: number } | null) => (x?.pid != null ? `, pid ${x.pid}` : '');
-      let note = '';
-      if (p.phase === 'building') note = w && isAlive(w) ? `  [building${pid(w)}]` : '  [builder ended]';
-      else if (p.phase === 'reviewing') note = r && isAlive(r) ? `  [reviewing${pid(r)}]` : '  [reviewing]';
-      else if (p.phase === 'approved_waiting_merge') note = '  [review: approved]';
-      else if (p.phase === 'rework_queued')
-        note = t.fm.rework_round ? `  [rework ${t.fm.rework_round}]` : `  [${phaseLabel(p)}]`;
-      else if (p.phase === 'resolving') note = '  [resolving conflicts]';
-      else if (p.phase === 'awaiting_review' && t.fm.review_verdict) note = `  [review: ${t.fm.review_verdict}]`;
-      else if (p.phase === 'waiting_deps' || p.phase === 'eligible') note = '';
-      else if (p.phase !== 'done' && p.phase !== 'cancelled' && p.phase !== 'blocked') note = `  [${phaseLabel(p)}]`;
-      if (overlapMode(t, cfg) === 'off' && (t.fm.overlap != null || t.project?.fm.overlap != null))
-        note += '  [overlap off]';
-      console.log(`${String(t.fm.status).padEnd(9)} ${t.name}${t.project ? '' : '  (ad hoc)'}${note}`);
+    const jsonOut = process.argv.includes('--json');
+    if (!jsonOut) {
+      console.log(h ? `dispatcher running (pid ${h.pid})` : 'dispatcher not running');
+      const pe = readPassError();
+      if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
+      const rf = restartFailure(RESTART_FILE, path.join(STATE, 'dispatcher.log'), h !== null);
+      if (rf) console.log(`ERROR: ${rf.join('\n  ')}`);
     }
+    const args = process.argv.slice(3);
+    const pi = args.indexOf('--project');
+    const project = pi >= 0 ? args[pi + 1] : undefined;
+    const bad = args.filter((a, i) => !['--open', '--json', '--summary', '--project'].includes(a) && i !== pi + 1);
+    if (bad.length || (pi >= 0 && !project)) {
+      console.error(`usage: dispatch.mjs ${COMMANDS.find((c) => c.name === 'status')!.usage}`);
+      process.exit(2);
+    }
+    const rows = statusRows({ open: args.includes('--open'), project });
+    if (args.includes('--json'))
+      console.log(JSON.stringify({ dispatcher: h ? { pid: h.pid } : null, tasks: rows }, null, 2));
+    else if (args.includes('--summary')) console.log(summarize(rows));
+    else for (const r of rows) console.log(formatRow(r));
     return;
   }
   if (cmd === 'init') {
@@ -454,9 +435,7 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd !== 'run' && cmd !== 'once') {
-    console.error(
-      'usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|graph|repo|prune|gc|cancel|task|history|trace|project]',
-    );
+    console.error(usageLine());
     process.exit(2);
   }
   acquireLock();

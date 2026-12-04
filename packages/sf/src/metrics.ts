@@ -9,7 +9,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { METRICS_MD, STATE, listProjects, listTasks, loadConfig } from './lib.ts';
 import { logRecords, parseReview, recordCounts, reviewCounts } from '@software-factory/core';
 import { readEventLines } from './prune.ts';
@@ -342,7 +341,7 @@ export function writeMetricsFile(defaultMax: number | null = null) {
   }
 }
 
-function timeline(name: string, events: FactoryEvent[]): string {
+export function timeline(name: string, events: FactoryEvent[]): string {
   const rows = events.filter((e) => e.task === name);
   if (!rows.length) return `no events for ${name}\n`;
   const t0 = rows[0]?.t ?? 0;
@@ -357,12 +356,4 @@ function timeline(name: string, events: FactoryEvent[]): string {
       })
       .join('\n') + '\n'
   );
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const arg = process.argv[2];
-  const data = compute();
-  if (arg === '--json') console.log(JSON.stringify({ summary: data.summary, tasks: data.rows }, null, 2));
-  else if (arg) process.stdout.write(timeline(arg, data.events));
-  else process.stdout.write(render(data, budgetRows(loadConfig().budget.default_max_tokens)));
 }

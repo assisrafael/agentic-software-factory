@@ -249,6 +249,15 @@ export const FIELDS: readonly FieldSpec[] = [
     description: 'Automatic builder retries after a transient failure; reset when the task reaches review.',
   },
   {
+    name: 'nudged',
+    scope: T,
+    type: 'boolean',
+    owner: 'dispatcher',
+    writtenBy: 'builder',
+    description:
+      'The builder ended ok without reporting `result` or `blocked` and was resumed once with a nudge; a second such exit blocks. Cleared when the task reaches review.',
+  },
+  {
     name: 'retry_after',
     scope: T,
     type: 'number',

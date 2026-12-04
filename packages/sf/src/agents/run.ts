@@ -60,6 +60,8 @@ export interface SpawnOptions {
   addDirs: string[];
   logName: string;
   meta?: Record<string, unknown>;
+  /** Continue this earlier session (`claude -p --resume <id>`); `prompt` is then the follow-up message. */
+  resumeSession?: string;
   onError: (e: Error) => void;
 }
 interface ClaudeResult {
@@ -115,6 +117,7 @@ export function spawnClaude({
   addDirs,
   logName,
   meta = {},
+  resumeSession,
   onError,
 }: SpawnOptions): string {
   fs.mkdirSync(path.join(STATE, kind), { recursive: true });
@@ -124,6 +127,7 @@ export function spawnClaude({
   const err = fs.openSync(logPath, 'a');
   const out = fs.openSync(outPath, 'w'); // `--output-format json`: one result object per run (tokens, turns)
   const args: string[] = ['-p', '--output-format', 'json', '--permission-mode', cfg.workers.permission_mode];
+  if (resumeSession) args.push('--resume', resumeSession);
   for (const d of addDirs) args.push('--add-dir', d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
     args.push('--allowedTools', cfg.workers.allowed_tools.join(','));
@@ -290,6 +294,17 @@ export function classifyRun(outPath: string): RunClass {
   if (o.terminal_reason === 'api_error' || TRANSIENT_RE.test(msg))
     return { kind: 'transient', message: msg || String(o.terminal_reason) };
   return { kind: 'error', message: msg };
+}
+
+// The session id of a finished run, from its `--output-format json` result; null if unreadable.
+export function readSessionId(outPath: string): string | null {
+  try {
+    const d = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    const o = Array.isArray(d) ? d[d.length - 1] : d;
+    return typeof o?.session_id === 'string' && /^[\w-]+$/.test(o.session_id) ? o.session_id : null;
+  } catch {
+    return null;
+  }
 }
 
 // The message of a run that ended on a usage limit, from its `--output-format json` result; else null.

@@ -3401,6 +3401,7 @@ function startReviews(cfg, say, act, dry, budget) {
     const branch = String(t.fm.branch);
     if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     if (readRecord(KIND, t.name) || taskAgentAlive(t.name)) continue;
+    if (readRecord("builders", t.name)) continue;
     if (readRecord("resolvers", t.name)) continue;
     if (t.fm.pr && t.fm.ci_state !== "green") continue;
     const tip = git(repo, "rev-parse", branch);
@@ -4865,7 +4866,7 @@ function prSignals(cfg, say, act, budget) {
     const repo = repoOf(t);
     if (t.fm.status !== "review" || !runnable(t) || !repo || !branch || !pr) continue;
     if (!fs24.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
-    if (live2("reviewers", t.name) || live2("builders", t.name) || live2("resolvers", t.name)) continue;
+    if (live2("reviewers", t.name) || readRecord("builders", t.name) || live2("resolvers", t.name)) continue;
     let v;
     const tip = git(repo, "rev-parse", branch);
     try {

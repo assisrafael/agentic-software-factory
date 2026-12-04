@@ -408,7 +408,7 @@ export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget): Set<
     const repo = repoOf(t);
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch || !pr) continue;
     if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
-    if (live('reviewers', t.name) || live('builders', t.name) || live('resolvers', t.name)) continue;
+    if (live('reviewers', t.name) || readRecord('builders', t.name) || live('resolvers', t.name)) continue;
     let v: PrView;
     const tip = git(repo, 'rev-parse', branch);
     try {

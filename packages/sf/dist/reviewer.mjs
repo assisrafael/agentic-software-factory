@@ -1896,6 +1896,7 @@ function startReviews(cfg, say, act, dry, budget) {
     const branch = String(t.fm.branch);
     if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     if (readRecord(KIND, t.name) || taskAgentAlive(t.name)) continue;
+    if (readRecord("builders", t.name)) continue;
     if (readRecord("resolvers", t.name)) continue;
     if (t.fm.pr && t.fm.ci_state !== "green") continue;
     const tip = git(repo, "rev-parse", branch);

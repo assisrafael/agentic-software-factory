@@ -249,6 +249,8 @@ export function startReviews(cfg: Config, say: Say, act: Act, dry: boolean, budg
     const branch = String(t.fm.branch);
     if (!gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
     if (readRecord(KIND, t.name) || taskAgentAlive(t.name)) continue;
+    // a finished builder's record stays until the engine has published its branch: do not review (or merge) before that
+    if (readRecord('builders', t.name)) continue;
     if (readRecord('resolvers', t.name)) continue;
     // a PR is reviewed only once its CI is green; an unset `ci_state` waits too (the PR pass sets it for the current tip)
     if (t.fm.pr && t.fm.ci_state !== 'green') continue;

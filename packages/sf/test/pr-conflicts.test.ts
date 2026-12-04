@@ -471,7 +471,7 @@ test('SFM-0006 case: empty verdict, tip ahead: exactly one push and one Log line
   assert.equal(fs.readFileSync(w.file, 'utf8').match(/pushed task\//g)?.length, 1);
 });
 
-test('a diverged branch (PR head not an ancestor) is not pushed and is logged once', () => {
+test('a diverged branch (PR head not an ancestor) written by someone else is not pushed, is logged once and named for a person', () => {
   const w = unseen('');
   // GitHub's head is a commit the local tip does not contain
   const other = path.join(root, `other${seq}`);
@@ -488,6 +488,23 @@ test('a diverged branch (PR head not an ancestor) is not pushed and is logged on
   done();
   assert.equal(tipOnOrigin(w), head, 'nothing pushed');
   assert.equal(fs.readFileSync(w.file, 'utf8').match(/is not an ancestor/g)?.length, 1);
+  assert.match(fs.readFileSync(w.file, 'utf8'), /task push P-\d+-t --lease/);
+});
+
+test('a diverged branch whose head the factory wrote is pushed with the lease', () => {
+  const w = unseen('');
+  const other = path.join(root, `other${seq}`);
+  execFileSync('git', ['clone', '-q', '-b', 'main', path.join(root, `origin${seq}`), other]);
+  sh(other, 'config', 'user.email', 'a@b.c');
+  sh(other, 'config', 'user.name', 'a');
+  fs.writeFileSync(path.join(other, 'z.txt'), 'z\n');
+  sh(other, 'add', '.');
+  sh(other, 'commit', '-qm', 'amended', '--trailer', `Factory-Task: ${w.name}`);
+  sh(other, 'push', '-q', '-f', 'origin', `HEAD:refs/heads/${w.branch}`);
+  run(cfg({ mode: 'auto' }));
+  done();
+  assert.equal(tipOnOrigin(w), w.tip, 'pushed over the factory-written head');
+  assert.doesNotMatch(fs.readFileSync(w.file, 'utf8'), /needs a person/);
 });
 
 test('a failing push logs one line, is not a merge attempt and is retried next pass', () => {

@@ -4997,15 +4997,25 @@ function sendBackRed(t, cfg, ci, tip, say) {
     `CI is red on PR ${pr} (${names2}); sent back for CI round ${round + 1} of ${cfg.ci.max_rounds}, no review`
   );
 }
+function factoryWrote(repo, branch, head, task) {
+  try {
+    if (!gitOk(repo, "cat-file", "-e", `${head}^{commit}`)) git(repo, "fetch", "-q", "origin", branch);
+    return git(repo, "log", "-1", "--format=%(trailers:key=Factory-Task,valueonly,separator=%x2c)", head).split(",").some((v) => v.trim() === task);
+  } catch {
+    return false;
+  }
+}
 function pushUnseenTip(t, repo, branch, tip, v) {
   const head = v.headRefOid;
   if (!head || head === tip) return v;
   if (!gitOk(repo, "merge-base", "--is-ancestor", head, tip)) {
-    appendLogOnce2(
-      t.file,
-      `PR ${t.fm.pr} head ${head.slice(0, 7)} is not an ancestor of ${branch} (${tip.slice(0, 7)}); not pushed, needs a person`
-    );
-    return v;
+    if (!branch.startsWith("task/") || !factoryWrote(repo, branch, head, t.name)) {
+      appendLogOnce2(
+        t.file,
+        `PR ${t.fm.pr} head ${head.slice(0, 7)} is not an ancestor of ${branch} (${tip.slice(0, 7)}) and was not written by the factory; not pushed, needs a person: run \`task push ${t.name} --lease\``
+      );
+      return v;
+    }
   }
   if (pushTip(t, repo, branch)) return v;
   appendLog2(t.file, `pushed ${branch}: GitHub had ${head.slice(0, 7)}, the tip is ${tip.slice(0, 7)}`);

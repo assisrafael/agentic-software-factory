@@ -375,18 +375,35 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
   );
 }
 
+// True when the commit at the PR head carries this task's `Factory-Task` trailer, i.e. the factory wrote it. The object is
+// fetched first (a diverged head may not be local yet); a failed fetch or read counts as "not the factory's".
+function factoryWrote(repo: string, branch: string, head: string, task: string): boolean {
+  try {
+    if (!gitOk(repo, 'cat-file', '-e', `${head}^{commit}`)) git(repo, 'fetch', '-q', 'origin', branch);
+    return git(repo, 'log', '-1', '--format=%(trailers:key=Factory-Task,valueonly,separator=%x2c)', head)
+      .split(',')
+      .some((v) => v.trim() === task);
+  } catch {
+    return false;
+  }
+}
+
 // A local tip GitHub does not have, approved or not (a review needs CI on the tip first, and CI cannot run on a commit
-// that was never pushed). The PR head an ancestor of the tip: push it (never a force push; a failed push is logged once
-// and retried next pass) and return the refreshed view. Not an ancestor (rewritten or diverged): push nothing, log once.
+// that was never pushed). One policy for a diverged PR head, the same as `pushBranch`: a `task/*` branch whose remote head
+// the factory wrote (its Factory-Task trailer) is pushed with the lease pinned to that head (`pushBranch`; no bare force);
+// any other head is not pushed and waits for a person (`task push <task> --lease`, listed under NEEDS YOU). A failed push
+// is logged once and retried next pass. Returns the refreshed view.
 function pushUnseenTip(t: Task, repo: string, branch: string, tip: string, v: PrView): PrView {
   const head = v.headRefOid;
   if (!head || head === tip) return v;
   if (!gitOk(repo, 'merge-base', '--is-ancestor', head, tip)) {
-    appendLogOnce(
-      t.file,
-      `PR ${t.fm.pr} head ${head.slice(0, 7)} is not an ancestor of ${branch} (${tip.slice(0, 7)}); not pushed, needs a person`,
-    );
-    return v;
+    if (!branch.startsWith('task/') || !factoryWrote(repo, branch, head, t.name)) {
+      appendLogOnce(
+        t.file,
+        `PR ${t.fm.pr} head ${head.slice(0, 7)} is not an ancestor of ${branch} (${tip.slice(0, 7)}) and was not written by the factory; not pushed, needs a person: run \`task push ${t.name} --lease\``,
+      );
+      return v;
+    }
   }
   if (pushTip(t, repo, branch)) return v;
   appendLog(t.file, `pushed ${branch}: GitHub had ${head.slice(0, 7)}, the tip is ${tip.slice(0, 7)}`);

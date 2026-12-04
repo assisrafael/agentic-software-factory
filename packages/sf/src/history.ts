@@ -53,11 +53,22 @@ function describe(e: Ev): string {
         in?: number;
         out?: number;
         turns?: number | null;
+        is_error?: boolean;
+        subtype?: string | null;
+        result?: string | null;
+        permission_denials?: string[];
+        cost_usd?: number | null;
       };
       const secs = typeof e.wall_ms === 'number' ? `${Math.round(e.wall_ms / 1000)}s` : '?';
       if (!u) return `${role} run ended after ${secs}`;
       const models = u.models?.length ? u.models.join(',') : 'unknown model';
-      return `${role} run ended after ${secs}: ${models}, ${k(u.in ?? 0)} in / ${k(u.out ?? 0)} out tokens`;
+      const extra = [
+        u.is_error ? `ERROR${u.subtype ? ` (${u.subtype})` : ''}` : '',
+        u.permission_denials?.length ? `${u.permission_denials.length} permission denial(s)` : '',
+        typeof u.cost_usd === 'number' ? `$${u.cost_usd.toFixed(2)}` : '',
+        u.result ? `result: ${u.result.replace(/\s+/g, ' ').slice(0, 120)}` : '',
+      ].filter(Boolean);
+      return `${role} run ended after ${secs}: ${models}, ${k(u.in ?? 0)} in / ${k(u.out ?? 0)} out tokens${extra.length ? `; ${extra.join('; ')}` : ''}`;
     }
     default:
       return e.type.replace(/_/g, ' ');

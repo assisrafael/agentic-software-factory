@@ -53,6 +53,7 @@ import { resolveNow } from './merge.ts';
 import { doneHumanTask } from './human.ts';
 import { history } from './history.ts';
 import { traceOf, formatTrace } from './trace.ts';
+import { showTask, formatShow, taskLogs, formatLogs } from './taskshow.ts';
 import { overlapMode, inflightFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { lint, hasErrors, formatFindings } from './lint.ts';
@@ -337,9 +338,31 @@ async function main(): Promise<void> {
         else console.log(proj.retryTask(task, { resetRounds }));
         return;
       }
+      if (sub === 'show' || sub === 'logs') {
+        const args = process.argv.slice(4);
+        const json = args.includes('--json');
+        const all = args.includes('--all');
+        const ki = args.indexOf('--kind');
+        const kind = ki >= 0 ? args[ki + 1] : undefined;
+        const rest = args.filter((a, i) => !['--json', '--all', '--kind'].includes(a) && !(ki >= 0 && i === ki + 1));
+        if (rest.length !== 1 || (ki >= 0 && !kind))
+          throw new Error(
+            sub === 'show'
+              ? 'usage: dispatch.mjs task show <task> [--json]'
+              : 'usage: dispatch.mjs task logs <task> [--kind builder|review|resolve] [--all] [--json]',
+          );
+        if (sub === 'show') {
+          const s = showTask(rest[0]);
+          console.log(json ? JSON.stringify(s, null, 2) : formatShow(s));
+        } else {
+          const l = taskLogs(rest[0], { kind, all });
+          console.log(json ? JSON.stringify(l, null, 2) : formatLogs(l.entries, l.failed));
+        }
+        return;
+      }
       if (sub !== 'done')
         throw new Error(
-          'usage: dispatch.mjs task done <task> | retry <task> [--reset-rounds] [--keep-branch] | retry --all --reason <r>',
+          'usage: dispatch.mjs task done <task> | show <task> | logs <task> | retry <task> [--reset-rounds] [--keep-branch] | retry --all --reason <r>',
         );
       console.log(doneHumanTask(process.argv[4]));
     } catch (e) {

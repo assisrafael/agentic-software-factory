@@ -159,7 +159,7 @@ export function resolveNow(ref: string | undefined, cfg: Config): string {
       }
       throw e;
     }
-    return `${t.name}: conflicts in ${logNames(files)}; resolver started (log: .dispatcher/logs/${t.name}.resolve.log). The running dispatcher collects it, pushes the branch and queues a new review.`;
+    return `${t.name}: conflicts in ${logNames(files)}; resolver started (output: .dispatcher/logs/${t.name}.resolve.out.json). The running dispatcher collects it, pushes the branch and queues a new review.`;
   }
   const after = git(worktree, 'rev-parse', 'HEAD');
   if (after === before) return `${t.name}: already up to date with ${target}; nothing to resolve`;

@@ -909,6 +909,7 @@ var VERDICTS = ["approved", "changes_requested"];
 var ENTRY_TYPES = {
   log: { required: ["text"], optional: [] },
   assumption: { required: ["text"], optional: [] },
+  decision: { required: ["text"], optional: [] },
   finding: { required: ["severity", "text"], optional: ["file", "line"] },
   verdict: { required: ["verdict", "sha"], optional: [] },
   result: { required: ["summary"], optional: ["pr"] },
@@ -927,10 +928,10 @@ var FIELD_KIND = {
 };
 var ENVELOPE = ["type", "ts", "run", "role"];
 var ROLE_VERBS = {
-  builder: ["log", "assumption", "result", "blocked"],
+  builder: ["log", "assumption", "decision", "result", "blocked"],
   reviewer: ["log", "finding", "verdict"],
   resolver: ["log", "blocked"],
-  planner: ["log", "assumption"]
+  planner: ["log", "assumption", "decision"]
 };
 var ROLE_REGISTRY = {
   builder: { journal: ROLE_VERBS.builder, direct: [] },
@@ -1005,6 +1006,8 @@ function toOps(e, run2, hasRepo) {
       return [{ log: oneLine(s("text")) }];
     case "assumption":
       return [{ log: `assumption: ${oneLine(s("text"))}` }];
+    case "decision":
+      return [{ log: `decision: ${oneLine(s("text"))}` }];
     case "finding": {
       const where = e.file ? ` \`${s("file")}${e.line ? `:${s("line")}` : ""}\`` : "";
       return [reviewOp(e, run2.round, `- **${s("severity")}**${where} ${oneLine(s("text"))}`)];

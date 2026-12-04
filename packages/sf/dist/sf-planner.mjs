@@ -666,6 +666,7 @@ var VERDICTS = ["approved", "changes_requested"];
 var ENTRY_TYPES = {
   log: { required: ["text"], optional: [] },
   assumption: { required: ["text"], optional: [] },
+  decision: { required: ["text"], optional: [] },
   finding: { required: ["severity", "text"], optional: ["file", "line"] },
   verdict: { required: ["verdict", "sha"], optional: [] },
   result: { required: ["summary"], optional: ["pr"] },
@@ -684,10 +685,10 @@ var FIELD_KIND = {
 };
 var ENVELOPE = ["type", "ts", "run", "role"];
 var ROLE_VERBS = {
-  builder: ["log", "assumption", "result", "blocked"],
+  builder: ["log", "assumption", "decision", "result", "blocked"],
   reviewer: ["log", "finding", "verdict"],
   resolver: ["log", "blocked"],
-  planner: ["log", "assumption"]
+  planner: ["log", "assumption", "decision"]
 };
 var ROLE_REGISTRY = {
   builder: { journal: ROLE_VERBS.builder, direct: [] },
@@ -832,7 +833,8 @@ var plannerUsage = `  task add --title <title> [--repo <name|.>] [--depends-on <
            --goal <text> --details <text> --acceptance <text>   (one text may be "-": read from stdin;
            or --body - with "## Goal", "## Details" and "## Acceptance criteria" sections on stdin)
   log <text>
-  assumption <text>`;
+  assumption <text>
+  decision <text>`;
 var FLAGS2 = ["title", "repo", "depends-on", "touches", "assignee", "check", "goal", "details", "acceptance", "body"];
 var IGNORED2 = ["task", "project", "role", "run", "journal", "status-note"];
 var list = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);

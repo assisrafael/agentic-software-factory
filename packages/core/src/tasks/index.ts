@@ -37,6 +37,8 @@ export {
 } from './fields.ts';
 export type { EventType, FieldOwner, FieldScope, FieldSpec, FieldType } from './fields.ts';
 export { PHASES, taskPhase } from './phase.ts';
+export { LOG_RECORD_KINDS, logRecords, parseLogRecord, recordCounts } from './records.ts';
+export type { LogRecord, LogRecordKind } from './records.ts';
 export { parseReview, reviewCounts } from './review.ts';
 export type { ReviewCounts, ReviewFinding, ReviewRound, ReviewSource, Severity } from './review.ts';
 export type { Phase, PhaseContext, TaskPhase } from './phase.ts';

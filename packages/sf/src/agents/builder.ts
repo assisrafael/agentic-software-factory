@@ -23,10 +23,11 @@ import {
   WORKSPACE,
   portablePath,
 } from '../lib.ts';
-import { rulesLines, provenanceLine } from './rules.ts';
+import { rulesLines, provenanceLine, provenanceTrailers } from './rules.ts';
 import { fixBranchProvenance } from './provenance.ts';
 import { publishTask } from './publish.ts';
 import { runSetup } from './repocmds.ts';
+import { installTrailerHook } from './trailerhook.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import {
@@ -152,6 +153,7 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
         warn = sp.warn;
         git(repo, 'worktree', 'add', '-b', branch, wt, from);
       }
+      installTrailerHook(wt, provenanceTrailers('builder', name, cfg.workers.model, cfg.workers.effort));
       try {
         runSetup(task, cfg, wt); // the repo's `setup:` command, once per new worktree
       } catch (e) {
@@ -160,7 +162,7 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
         if (!branchExists) gitOk(repo, 'branch', '-D', branch);
         throw new Error(`setup failed: ${(e as Error).message}`);
       }
-    }
+    } else installTrailerHook(wt, provenanceTrailers('builder', name, cfg.workers.model, cfg.workers.effort)); // refresh on resume
     fields.branch = branch;
     if (!branchExists || !task.fm.base_sha) fields.base_sha = git(repo, 'rev-parse', from);
     cwd = wt;

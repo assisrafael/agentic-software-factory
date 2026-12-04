@@ -1,6 +1,6 @@
 // packages/sf/src/agents/resolver.ts
-import fs10 from "node:fs";
-import path10 from "node:path";
+import fs11 from "node:fs";
+import path11 from "node:path";
 
 // packages/sf/src/lib.ts
 import fs7 from "node:fs";
@@ -1509,7 +1509,55 @@ function provenanceTrailers(kind, task, model, effort) {
 }
 function provenanceLine(kind, task, model, effort) {
   const [t, a] = provenanceTrailers(kind, task, model, effort);
-  return `Every commit you make must end with these two trailers, each on its own line after a blank line, exactly as written (CI rejects the pull request otherwise): \`${t}\` and \`${a}\`. Every trailer, including any \`Co-Authored-By\` line you are asked to add, goes in this same final block with no blank line between them: the block is the last paragraph of the message (CI reads only the last paragraph, so a \`Co-Authored-By\` after a blank line hides \`Factory-Task\`). Add them with \`git commit --trailer "${t}" --trailer "${a}" --trailer "Co-Authored-By: ..."\` (drop the last \`--trailer\` when you have no such line) or put them together at the end of the message.`;
+  return `Commit trailers are automatic: a hook in your worktree appends \`${t}\` and \`${a}\` (with any \`Co-Authored-By\` line you are asked to add) as the final block of every commit. Do not add them yourself, and do not use \`--no-verify\`.`;
+}
+
+// packages/sf/src/agents/trailerhook.ts
+import fs9 from "node:fs";
+import path8 from "node:path";
+var HOOKS = "sf-hooks";
+var ORIG = "orig-hooks-path";
+var sq = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+function installTrailerHook(wt, trailers) {
+  const gitDir = path8.resolve(wt, git(wt, "rev-parse", "--absolute-git-dir"));
+  const dir = path8.join(gitDir, HOOKS);
+  fs9.mkdirSync(dir, { recursive: true });
+  const origFile = path8.join(dir, ORIG);
+  let orig;
+  if (fs9.existsSync(origFile)) orig = fs9.readFileSync(origFile, "utf8").trim();
+  else {
+    const configured = gitOk(wt, "config", "--get", "core.hooksPath") ? git(wt, "config", "--get", "core.hooksPath") : "";
+    orig = path8.resolve(wt, configured || git(wt, "rev-parse", "--git-path", "hooks"));
+    fs9.writeFileSync(origFile, `${orig}
+`);
+  }
+  const write = (name, body) => {
+    const f = path8.join(dir, name);
+    fs9.writeFileSync(f, `#!/bin/sh
+${body}
+`);
+    fs9.chmodSync(f, 493);
+  };
+  const delegate = (name) => {
+    const o = path8.join(orig, name);
+    return fs9.existsSync(o) ? `[ -x ${sq(o)} ] && exec ${sq(o)} "$@"
+exit 0` : "exit 0";
+  };
+  const args = trailers.map((t) => `--trailer ${sq(t)}`).join(" ");
+  write(
+    "prepare-commit-msg",
+    `git interpret-trailers --in-place --if-exists doNothing ${args} "$1" || exit 1
+${delegate("prepare-commit-msg")}`
+  );
+  if (fs9.existsSync(orig)) {
+    for (const name of fs9.readdirSync(orig)) {
+      if (name === "prepare-commit-msg" || name.endsWith(".sample")) continue;
+      if (!fs9.statSync(path8.join(orig, name)).isFile()) continue;
+      write(name, delegate(name));
+    }
+  }
+  git(wt, "config", "extensions.worktreeConfig", "true");
+  git(wt, "config", "--worktree", "core.hooksPath", dir);
 }
 
 // scripts/provenance-trailers.mjs
@@ -1602,22 +1650,22 @@ function commitTree(args, message, env) {
 }
 
 // packages/sf/src/agents/run.ts
-import fs9 from "node:fs";
-import path9 from "node:path";
+import fs10 from "node:fs";
+import path10 from "node:path";
 import { spawn as spawn2 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 // packages/sf/src/agents/guard.ts
-import path8 from "node:path";
+import path9 from "node:path";
 var CONTROL_PATHS = ["projects", "tasks", "config.yml", ".dispatcher"];
-var abs = (p) => `/${path8.resolve(p)}`;
+var abs = (p) => `/${path9.resolve(p)}`;
 function denyRules(control, role) {
   const rules = [];
   for (const p of CONTROL_PATHS) {
-    const target = abs(path8.join(control, p));
+    const target = abs(path9.join(control, p));
     rules.push(`Edit(${target})`, `Edit(${target}/**)`);
   }
-  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path8.resolve(ROOT)}/dist/*)`);
+  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path9.resolve(ROOT)}/dist/*)`);
   for (const r of ROLES) if (r !== role) rules.push(`Bash(sf-${r}:*)`, `Bash(sf-${r} *)`);
   return rules;
 }
@@ -1629,20 +1677,20 @@ var agentExits = new EventEmitter();
 // packages/sf/src/agents/run.ts
 var ROLE_CLIS = ["builder", "reviewer", "resolver", "planner"];
 function roleBin() {
-  const dir = path9.join(STATE, "bin");
-  fs9.mkdirSync(dir, { recursive: true });
+  const dir = path10.join(STATE, "bin");
+  fs10.mkdirSync(dir, { recursive: true });
   for (const r of ROLE_CLIS) {
-    const file = path9.join(dir, `sf-${r}`);
+    const file = path10.join(dir, `sf-${r}`);
     const body = `#!/bin/sh
-exec "${process.execPath}" "${path9.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
+exec "${process.execPath}" "${path10.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
 `;
     let cur = "";
     try {
-      cur = fs9.readFileSync(file, "utf8");
+      cur = fs10.readFileSync(file, "utf8");
     } catch {
     }
-    if (cur !== body) fs9.writeFileSync(file, body, { mode: 493 });
-    fs9.chmodSync(file, 493);
+    if (cur !== body) fs10.writeFileSync(file, body, { mode: 493 });
+    fs10.chmodSync(file, 493);
   }
   return dir;
 }
@@ -1659,12 +1707,12 @@ function spawnClaude({
   meta = {},
   onError
 }) {
-  fs9.mkdirSync(path9.join(STATE, kind), { recursive: true });
-  fs9.mkdirSync(LOGS, { recursive: true });
-  const logPath = path9.join(LOGS, logName);
+  fs10.mkdirSync(path10.join(STATE, kind), { recursive: true });
+  fs10.mkdirSync(LOGS, { recursive: true });
+  const logPath = path10.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
-  const err = fs9.openSync(logPath, "a");
-  const out = fs9.openSync(outPath, "w");
+  const err = fs10.openSync(logPath, "a");
+  const out = fs10.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   for (const d of addDirs) args.push("--add-dir", d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
@@ -1681,7 +1729,7 @@ function spawnClaude({
     FACTORY_RUN: run2,
     FACTORY_JOURNAL: journalFile(name),
     FACTORY_CONTROL: CONTROL,
-    PATH: `${roleBin()}${path9.delimiter}${process.env.PATH ?? ""}`
+    PATH: `${roleBin()}${path10.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
   let snapHash = null;
   if (role) {
@@ -1691,8 +1739,8 @@ function spawnClaude({
       snapHash = snapshotTask(name);
       lockTask(name);
     } catch (e) {
-      fs9.closeSync(err);
-      fs9.closeSync(out);
+      fs10.closeSync(err);
+      fs10.closeSync(out);
       throw e;
     }
   }
@@ -1707,7 +1755,7 @@ function spawnClaude({
   child.stdin?.end(prompt);
   child.unref();
   try {
-    fs9.writeFileSync(
+    fs10.writeFileSync(
       recordFile(kind, name),
       JSON.stringify({
         pid: child.pid,
@@ -1732,7 +1780,7 @@ function spawnClaude({
 }
 function readUsage(outPath) {
   try {
-    const d = JSON.parse(fs9.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs10.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
     return {
@@ -1759,7 +1807,7 @@ function readUsage(outPath) {
 function endRun(kind, name, rec, extra = {}) {
   let ended = Date.now();
   try {
-    if (rec.out) ended = Math.min(ended, fs9.statSync(rec.out).mtimeMs);
+    if (rec.out) ended = Math.min(ended, fs10.statSync(rec.out).mtimeMs);
   } catch {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
@@ -1773,21 +1821,21 @@ function endRun(kind, name, rec, extra = {}) {
 }
 function keepFailedOutput(outPath) {
   try {
-    if (!fs9.statSync(outPath).size) return null;
+    if (!fs10.statSync(outPath).size) return null;
     const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
-    fs9.copyFileSync(outPath, dest);
+    fs10.copyFileSync(outPath, dest);
     return dest;
   } catch {
     return null;
   }
 }
-var LIMIT_FILE = path9.join(STATE, "limit");
+var LIMIT_FILE = path10.join(STATE, "limit");
 var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
 var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
   let o;
   try {
-    const raw = fs9.readFileSync(outPath, "utf8");
+    const raw = fs10.readFileSync(outPath, "utf8");
     if (!raw.trim()) return { kind: "crash", message: "no output" };
     const d = JSON.parse(raw);
     o = Array.isArray(d) ? d[d.length - 1] : d;
@@ -1821,25 +1869,25 @@ function resetAt(msg, now = Date.now()) {
 function holdForLimit(msg) {
   const until = resetAt(msg);
   try {
-    fs9.mkdirSync(STATE, { recursive: true });
-    fs9.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
+    fs10.mkdirSync(STATE, { recursive: true });
+    fs10.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
   } catch {
   }
   return until;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path9.join(STATE, "breaker.json");
+var BREAKER_FILE = path10.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
-    return JSON.parse(fs9.readFileSync(BREAKER_FILE, "utf8"));
+    return JSON.parse(fs10.readFileSync(BREAKER_FILE, "utf8"));
   } catch {
     return { failures: 0 };
   }
 };
 var writeBreaker = (b) => {
   try {
-    fs9.mkdirSync(STATE, { recursive: true });
-    fs9.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+    fs10.mkdirSync(STATE, { recursive: true });
+    fs10.writeFileSync(BREAKER_FILE, JSON.stringify(b));
   } catch {
   }
 };
@@ -1897,7 +1945,7 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
     `- "Ours" is this task's work. Read its intent in the task file ${task.file} (Goal, Details, acceptance criteria).`,
     `- "Theirs" is what landed on \`${base}\` since this branch started (merge base ${inc.mb.slice(0, 7)}). Other people and other tasks wrote it, and it is authoritative: it is already part of the product. Commits:`,
     ...inc.log.split("\n").map((l) => `    ${l}`),
-    `  To understand a conflicted file's other side use \`git log -p ${inc.mb.slice(0, 7)}..${base} -- <file>\`. Tasks of this pool that landed there have their Goal and Details in ${path10.join(ROOT, "tasks")}/*.md.`,
+    `  To understand a conflicted file's other side use \`git log -p ${inc.mb.slice(0, 7)}..${base} -- <file>\`. Tasks of this pool that landed there have their Goal and Details in ${path11.join(ROOT, "tasks")}/*.md.`,
     "",
     "How to resolve:",
     "1. For each conflicted file, understand what each side was trying to do, then write the version that does both. Never resolve by simply taking one side unless the other side's change is truly obsolete or identical in effect.",
@@ -1905,7 +1953,7 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
     `   Exception, generated files: a conflicted file is generated when ${cfg.scheduler.ignore?.length ? `it matches one of these globs: ${cfg.scheduler.ignore.join(", ")}, or when ` : ""}git reports \`linguist-generated\` for it (\`git check-attr linguist-generated -- <file>\`). Do not merge such a file by hand: take either side (\`git checkout --ours -- <file>\`), then regenerate it with the repository's own documented command (its README or CLAUDE.md says how; the factory knows no build command) and \`git add\` the result. If there is no documented command, or it fails, run \`git merge --abort\` and stop, as for any conflict you cannot resolve.`,
     "3. Beyond the conflict markers, change only what is needed to make the combined code consistent (for example a call site that the other side renamed). No refactors, no unrelated cleanup, no formatting churn.",
     cfg.workers.run_tests ? "4. Run the repository's tests, typecheck and lint (see package.json scripts and the README) and fix integration problems the merge caused. If a failure also happens on the base branch without your change, say so and leave it." : "4. Do not run the repository's tests; check by reading that the combined code is consistent.",
-    '5. Finish the merge: `git add` the resolved files and run `git commit --no-edit --trailer "<Factory-Task>" --trailer "<Factory-Agent>"` (the two trailers below).',
+    "5. Finish the merge: `git add` the resolved files and run `git commit --no-edit` (the trailers are added automatically).",
     provenanceLine(
       "resolver",
       task.name,
@@ -1929,6 +1977,15 @@ function startResolver(task, cfg, files) {
   const base = baseBranch(repo, cfg);
   const tip = git(repo, "rev-parse", branch);
   const inc = incoming(repo, base, branch);
+  installTrailerHook(
+    worktree,
+    provenanceTrailers(
+      "resolver",
+      task.name,
+      cfg.resolver.model ?? cfg.workers.model,
+      cfg.resolver.effort ?? cfg.workers.effort
+    )
+  );
   event("resolver_started", task.name, { files, round: Number(task.fm.conflict_round) || 0 });
   spawnClaude({
     kind: KIND,
@@ -1980,7 +2037,7 @@ function collectResolvers(cfg, say, act) {
     const branch = t.fm.branch;
     const repo = repoOf(t);
     const worktree = repo ? worktreeOf(t, cfg) : void 0;
-    const inProgress = worktree && fs10.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
+    const inProgress = worktree && fs11.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
     const newTip = repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
     const resolved = !timedOut && !inProgress && newTip !== rec.tip;
     act(() => {

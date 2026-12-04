@@ -50,8 +50,7 @@ test('workerPrompt: repo, rework, resume and no-repo variants', () => {
   assert.match(workerPrompt(task({ ...base, rework_round: 2 }), c, '/wt'), /rework round 2/);
   assert.match(workerPrompt({ ...task(base), resuming: true } as Task, c, '/wt'), /paused and is resuming/);
   assert.match(p, /Factory-Task: T-1/);
-  assert.match(p, /same final block with no blank line/);
-  assert.match(p, /--trailer "Co-Authored-By: \.\.\."/);
+  assert.match(p, /trailers are automatic/);
   assert.match(p, /Factory-Agent: builder; model=sonnet; effort=medium/);
   assert.match(workerPrompt(task({}), c, null), /no repo.*the task is then done/);
 });

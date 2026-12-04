@@ -285,7 +285,7 @@ export function enableHeartbeat(): void {
 const beatIfDue = (): void => {
   if (beatEnabled && Date.now() - lastBeat >= HEARTBEAT_INTERVAL_S * 1000) writeBeat();
 };
-const HELPER = `const fs=require('fs');const [f,ms,pp]=process.argv.slice(1);const t=()=>{try{process.kill(+pp,0)}catch{process.exit(0)};try{fs.writeFileSync(f,String(Math.floor(Date.now()/1000)))}catch{}};setInterval(t,+ms);`;
+const HELPER = `const fs=require('node:fs');const [f,ms,pp]=process.argv.slice(1);const t=()=>{try{process.kill(+pp,0)}catch{process.exit(0)};try{fs.writeFileSync(f,String(Math.floor(Date.now()/1000)))}catch{}};setInterval(t,+ms);`;
 // Run a blocking function while a helper process keeps the heartbeat fresh.
 export function withHeartbeat<T>(fn: () => T): T {
   if (!beatEnabled) return fn();

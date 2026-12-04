@@ -50,16 +50,7 @@ budget:
   default_max_tokens: null      # a project whose agent runs used this many input+output tokens (cache reads excluded) is paused by the dispatcher; a `max_tokens:` in its project.md wins; null = unlimited. Raise the limit, then `project resume`
 
 human:
-  check_allow:                   # a `check:` runs only if it starts with one of these prefixes (a trailing space means a word follows) and has no `;`, `&&`, `||`, backtick, `$(`, `&`, redirection or newline, and pipes only into grep, jq, head or wc; anything else is not run and the task waits for /sf:task:done
-    - gh api
-    - gh repo view
-    - gh run list
-    - git ls-remote
-    - "test "
-    - "[ "
-    - curl -fsS
-    - dig
-    - nslookup
+  check_allow: [gh api, gh repo view, gh run list, git ls-remote, "test ", "[ ", curl -fsS, dig, nslookup]  # a flow list on one line (a block list is not read). A `check:` runs only if it starts with one of these prefixes (a trailing space means a word follows), has no `;`, `&&`, `||`, backtick, `$(`, `&`, redirection or newline (even inside quotes), pipes only into grep, jq, head or wc, and for gh api, curl, git ls-remote, dig and nslookup uses only read-only options; anything else is not run and the task waits for /sf:task:done
   check_timeout_seconds: 20      # a human task's `check:` command is stopped after this long and counts as not passed (run at most once a minute per task)
 
 planner:

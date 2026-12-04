@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { DEFAULTS } from '@software-factory/core';
+import { DEFAULTS, loadConfig } from '@software-factory/core';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-human-'));
 fs.mkdirSync(path.join(root, '.git'));
@@ -247,6 +247,23 @@ test('checkRefusal: allowed probes pass, writes, chains and substitutions are re
     'gh api x | sh',
     'gh api x | tee f',
     'gh api -X DELETE repos/o/r',
+    'gh api -XDELETE repos/o/r',
+    'gh api graphql -fquery=x',
+    'gh api "-X" DELETE repos/o/r',
+    "gh api '-X' DELETE repos/o/r",
+    'gh api --input=f repos/o/r',
+    'curl -fsS -ofile https://x',
+    'curl -fsS -D f https://x',
+    'curl -fsS -XPOST https://x',
+    'curl -fsS -c jar https://x',
+    'curl -fsS -F a=@f https://x',
+    'curl -fsS --json {} https://x',
+    'curl -fsS -K cfg https://x',
+    'curl -fsS file:///etc/passwd',
+    'git ls-remote --upload-pack=touch /tmp/pwn .',
+    'git ls-remote --exec=x .',
+    'git ls-remote ext::sh',
+    'dig -f file',
     'curl -fsS https://x -o f',
     'test -f x &',
     'test -f x\nrm y',
@@ -274,4 +291,16 @@ test('a refused check never runs, is logged once and shows in NEEDS YOU', () => 
   assert.equal(said.filter((l) => l.includes('check not run')).length, 2);
   const line = buildView(Date.now()).attention.find((a: string) => a.startsWith('P-0070'));
   assert.match(String(line), /check not allowed: close it with \/sf:task:done/);
+});
+
+test('loadConfig: a block list or scalar for human.check_allow falls back to the defaults with a warning', async () => {
+  const f = path.join(root, 'bad-config.yml');
+  for (const body of ['human:\n  check_allow:\n    - gh api\n', 'human:\n  check_allow: gh api\n']) {
+    fs.writeFileSync(f, body);
+    const c = loadConfig(f);
+    assert.deepEqual(c.human.check_allow, DEFAULTS.human.check_allow);
+    assert.ok(c.warnings.some((w: string) => w.includes('check_allow')));
+  }
+  fs.writeFileSync(f, 'human:\n  check_allow: [gh api, "test "]\n');
+  assert.deepEqual(loadConfig(f).human.check_allow, ['gh api', 'test ']);
 });

@@ -43,6 +43,43 @@ const checkEnv = (): NodeJS.ProcessEnv => {
 const PIPE_OK = ['grep', 'jq', 'head', 'wc'];
 export const NOT_ALLOWED = 'check not allowed: close it with /sf:task:done';
 
+// Options each probe may take; every other `-` token is refused (an attached value such as -XDELETE or
+// -ofile, a quoted option such as "-X", or a program-running one such as --upload-pack all fall outside the list).
+const OPTS: Record<string, { flags: RegExp; valued: RegExp }> = {
+  'gh api': {
+    flags: /^(--paginate|--slurp|-i|--include|--silent)$/,
+    valued: /^(-q|--jq|-H|--header|--cache|-t|--template)$/,
+  },
+  curl: {
+    flags: /^(-[fsSLI]+|--fail|--silent|--show-error|--location|--head)$/,
+    valued: /^(-H|--header|-m|--max-time|--connect-timeout)$/,
+  },
+  'git ls-remote': { flags: /^(--heads|--tags|-q|--quiet|--refs)$/, valued: /^$/ },
+  dig: { flags: /^(-4|-6)$/, valued: /^(-t|-x)$/ },
+  nslookup: { flags: /^-(type|querytype|timeout)=\S+$/, valued: /^$/ },
+};
+
+function optionRefusal(tokens: string[]): string | null {
+  const key = Object.keys(OPTS).find((k) => tokens.slice(0, k.split(' ').length).join(' ') === k);
+  if (!key) return null;
+  const { flags, valued } = OPTS[key] as { flags: RegExp; valued: RegExp };
+  const skip = key.split(' ').length;
+  for (let i = skip; i < tokens.length; i++) {
+    const t = tokens[i] as string;
+    if (/^['"]+-/.test(t)) return `${key} with a quoted option (${t})`;
+    if (key === 'curl' && /:\/\//.test(t) && !/^['"]?https?:\/\//.test(t)) return 'curl of a non-http URL';
+    if (key === 'git ls-remote' && t.includes('::')) return 'git ls-remote with a transport helper';
+    if (!t.startsWith('-') || flags.test(t)) continue;
+    if (valued.test(t)) {
+      i++; // its value
+      continue;
+    }
+    if (/^--[a-z-]+=/.test(t) && valued.test(t.split('=')[0] as string)) continue;
+    return `${key} with option ${t} outside the read-only set`;
+  }
+  return null;
+}
+
 // Why a planner-written check may not run, or null when it matches the allow-list. Deliberately conservative:
 // a refused character is refused even inside quotes. Not a shell parser; it only lets known read-only probes through.
 export function checkRefusal(command: string, allow: string[]): string | null {
@@ -58,12 +95,7 @@ export function checkRefusal(command: string, allow: string[]): string | null {
   if (!ok) return 'does not start with an allowed command';
   for (const seg of rest)
     if (!PIPE_OK.includes(seg.split(/\s+/)[0] ?? '')) return `pipes into "${seg.split(/\s+/)[0]}"`;
-  // `gh api` can write: only plain reads
-  if (/^gh api\b/.test(first) && /(^|\s)(-X|--method|-f|-F|--field|--raw-field|--input)\b/.test(first))
-    return 'gh api with a write option';
-  if (/^curl\b/.test(first) && /(^|\s)(-o|-O|--output|-X|--request|-d|--data\S*|-T|--upload-file)(\s|$)/.test(first))
-    return 'curl with an output or write option';
-  return null;
+  return optionRefusal(first.split(/\s+/));
 }
 
 export interface CheckResult {

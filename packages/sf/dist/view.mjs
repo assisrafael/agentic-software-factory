@@ -172,6 +172,11 @@ function loadConfig(configFile) {
       target[key] = null;
     }
   }
+  const allow = cfg.human.check_allow;
+  if (!Array.isArray(allow) || !allow.every((x) => typeof x === "string")) {
+    cfg.warnings.push('config: human.check_allow must be a flow list like [gh api, "test "]; using the defaults');
+    cfg.human.check_allow = [...DEFAULTS.human.check_allow];
+  }
   return cfg;
 }
 

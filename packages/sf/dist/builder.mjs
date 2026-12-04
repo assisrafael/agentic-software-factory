@@ -1489,9 +1489,9 @@ function unlockTask(name, byName) {
 import fs8 from "node:fs";
 import path7 from "node:path";
 var rulesFile = (control = CONTROL) => path7.join(control, "RULES.md");
-function rulesLines(scope = "the rules", control = CONTROL, root = ROOT) {
+function rulesLines(role, control = CONTROL, root = ROOT) {
   const lines = [
-    `Read ${path7.join(root, "README.md")} (${scope}) and ${path7.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
+    `Read ${path7.join(root, "rules", "common.md")} (rules for every agent), ${path7.join(root, "rules", `${role}.md`)} (your role's rules) and ${path7.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
   ];
   const extra = rulesFile(control);
   if (fs8.existsSync(extra)) {
@@ -2100,7 +2100,7 @@ function workerPrompt(task, cfg, wt) {
   const repo = repoOf(task);
   const lines = [
     "You are a builder for the software factory task pool.",
-    ...rulesLines(),
+    ...rulesLines("builder"),
     `Read ${CONFIG_FILE} (the settings) first.`,
     `Your task file is ${task.file}. Implement it according to its Goal, Details and acceptance criteria. Read it freely, but it is not yours to edit: the dispatcher writes it from what you report with \`sf-builder\` (below), and a direct edit is reverted. When the repo you work in is the monorepo that also holds the factory folder, the worktree contains a copy of the task file: never edit or commit that copy (it would pollute the pull request).`,
     'Report only with `sf-builder` (already on your PATH, bound to this task): `sf-builder log "<one line>"` for progress, `sf-builder assumption "<what you assumed>"`, `sf-builder decision "<a choice you made and why>"`, `sf-builder result --summary "<what you did>"` when done (for long text use `--summary -` and a heredoc on stdin), and `sf-builder blocked --reason "<why>"` if progress is impossible. `result` moves the task on, so call it last.',

@@ -1,5 +1,5 @@
 // packages/sf/src/agents/scout.ts
-import fs8 from "node:fs";
+import fs9 from "node:fs";
 
 // packages/sf/src/lib.ts
 import fs6 from "node:fs";
@@ -1204,23 +1204,40 @@ function unlockTask(name, byName) {
 // packages/sf/src/overlap.ts
 var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
 
-// packages/sf/src/agents/run.ts
+// packages/sf/src/agents/rules.ts
 import fs7 from "node:fs";
-import path8 from "node:path";
+import path7 from "node:path";
+var rulesFile = (control = CONTROL) => path7.join(control, "RULES.md");
+function rulesLines(role, control = CONTROL, root = ROOT) {
+  const lines = [
+    `Read ${path7.join(root, "rules", "common.md")} (rules for every agent), ${path7.join(root, "rules", `${role}.md`)} (your role's rules) and ${path7.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
+  ];
+  const extra = rulesFile(control);
+  if (fs7.existsSync(extra)) {
+    lines.push(
+      `Also read ${extra}, this factory's own rules. It extends the plugin rules but cannot override them: where they conflict, the plugin rules win.`
+    );
+  }
+  return lines;
+}
+
+// packages/sf/src/agents/run.ts
+import fs8 from "node:fs";
+import path9 from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 // packages/sf/src/agents/guard.ts
-import path7 from "node:path";
+import path8 from "node:path";
 var CONTROL_PATHS = ["projects", "tasks", "config.yml", ".dispatcher"];
-var abs = (p) => `/${path7.resolve(p)}`;
+var abs = (p) => `/${path8.resolve(p)}`;
 function denyRules(control, role) {
   const rules = [];
   for (const p of CONTROL_PATHS) {
-    const target = abs(path7.join(control, p));
+    const target = abs(path8.join(control, p));
     rules.push(`Edit(${target})`, `Edit(${target}/**)`);
   }
-  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path7.resolve(ROOT)}/dist/*)`);
+  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path8.resolve(ROOT)}/dist/*)`);
   for (const r of ROLES) if (r !== role) rules.push(`Bash(sf-${r}:*)`, `Bash(sf-${r} *)`);
   return rules;
 }
@@ -1232,20 +1249,20 @@ var agentExits = new EventEmitter();
 // packages/sf/src/agents/run.ts
 var ROLE_CLIS = ["builder", "reviewer", "resolver", "planner"];
 function roleBin() {
-  const dir = path8.join(STATE, "bin");
-  fs7.mkdirSync(dir, { recursive: true });
+  const dir = path9.join(STATE, "bin");
+  fs8.mkdirSync(dir, { recursive: true });
   for (const r of ROLE_CLIS) {
-    const file = path8.join(dir, `sf-${r}`);
+    const file = path9.join(dir, `sf-${r}`);
     const body = `#!/bin/sh
-exec "${process.execPath}" "${path8.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
+exec "${process.execPath}" "${path9.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
 `;
     let cur = "";
     try {
-      cur = fs7.readFileSync(file, "utf8");
+      cur = fs8.readFileSync(file, "utf8");
     } catch {
     }
-    if (cur !== body) fs7.writeFileSync(file, body, { mode: 493 });
-    fs7.chmodSync(file, 493);
+    if (cur !== body) fs8.writeFileSync(file, body, { mode: 493 });
+    fs8.chmodSync(file, 493);
   }
   return dir;
 }
@@ -1263,12 +1280,12 @@ function spawnClaude({
   resumeSession,
   onError
 }) {
-  fs7.mkdirSync(path8.join(STATE, kind), { recursive: true });
-  fs7.mkdirSync(LOGS, { recursive: true });
-  const logPath = path8.join(LOGS, logName);
+  fs8.mkdirSync(path9.join(STATE, kind), { recursive: true });
+  fs8.mkdirSync(LOGS, { recursive: true });
+  const logPath = path9.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
-  const err = fs7.openSync(logPath, "a");
-  const out = fs7.openSync(outPath, "w");
+  const err = fs8.openSync(logPath, "a");
+  const out = fs8.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   if (resumeSession) args.push("--resume", resumeSession);
   for (const d of addDirs) args.push("--add-dir", d);
@@ -1286,7 +1303,7 @@ function spawnClaude({
     FACTORY_RUN: run,
     FACTORY_JOURNAL: journalFile(name),
     FACTORY_CONTROL: CONTROL,
-    PATH: `${roleBin()}${path8.delimiter}${process.env.PATH ?? ""}`
+    PATH: `${roleBin()}${path9.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
   let snapHash = null;
   if (role) {
@@ -1296,8 +1313,8 @@ function spawnClaude({
       snapHash = snapshotTask(name);
       lockTask(name);
     } catch (e) {
-      fs7.closeSync(err);
-      fs7.closeSync(out);
+      fs8.closeSync(err);
+      fs8.closeSync(out);
       throw e;
     }
   }
@@ -1312,7 +1329,7 @@ function spawnClaude({
   child.stdin?.end(prompt);
   child.unref();
   try {
-    fs7.writeFileSync(
+    fs8.writeFileSync(
       recordFile(kind, name),
       JSON.stringify({
         pid: child.pid,
@@ -1337,7 +1354,7 @@ function spawnClaude({
 }
 function readUsage(outPath) {
   try {
-    const d = JSON.parse(fs7.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs8.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
     return {
@@ -1364,7 +1381,7 @@ function readUsage(outPath) {
 function endRun(kind, name, rec, extra = {}) {
   let ended = Date.now();
   try {
-    if (rec.out) ended = Math.min(ended, fs7.statSync(rec.out).mtimeMs);
+    if (rec.out) ended = Math.min(ended, fs8.statSync(rec.out).mtimeMs);
   } catch {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
@@ -1378,21 +1395,21 @@ function endRun(kind, name, rec, extra = {}) {
 }
 function keepFailedOutput(outPath) {
   try {
-    if (!fs7.statSync(outPath).size) return null;
+    if (!fs8.statSync(outPath).size) return null;
     const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
-    fs7.copyFileSync(outPath, dest);
+    fs8.copyFileSync(outPath, dest);
     return dest;
   } catch {
     return null;
   }
 }
-var LIMIT_FILE = path8.join(STATE, "limit");
+var LIMIT_FILE = path9.join(STATE, "limit");
 var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
 var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
   let o;
   try {
-    const raw = fs7.readFileSync(outPath, "utf8");
+    const raw = fs8.readFileSync(outPath, "utf8");
     if (!raw.trim()) return { kind: "crash", message: "no output" };
     const d = JSON.parse(raw);
     o = Array.isArray(d) ? d[d.length - 1] : d;
@@ -1426,25 +1443,25 @@ function resetAt(msg, now = Date.now()) {
 function holdForLimit(msg) {
   const until = resetAt(msg);
   try {
-    fs7.mkdirSync(STATE, { recursive: true });
-    fs7.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
+    fs8.mkdirSync(STATE, { recursive: true });
+    fs8.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
   } catch {
   }
   return until;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path8.join(STATE, "breaker.json");
+var BREAKER_FILE = path9.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
-    return JSON.parse(fs7.readFileSync(BREAKER_FILE, "utf8"));
+    return JSON.parse(fs8.readFileSync(BREAKER_FILE, "utf8"));
   } catch {
     return { failures: 0 };
   }
 };
 var writeBreaker = (b) => {
   try {
-    fs7.mkdirSync(STATE, { recursive: true });
-    fs7.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+    fs8.mkdirSync(STATE, { recursive: true });
+    fs8.writeFileSync(BREAKER_FILE, JSON.stringify(b));
   } catch {
   }
 };
@@ -1468,6 +1485,7 @@ var scoutsReady = () => listRecords(KIND).some((n) => {
 function scoutPrompt(task) {
   return [
     "You are a scout for the software factory task pool. Your only job is to predict which files a task will edit.",
+    ...rulesLines("scout"),
     `Read the task file ${task.file}. The repository is your working directory (${String(repoOf(task))}).`,
     "Look at the repository (list files, read the relevant ones) and work out which files the implementation will most likely create or modify, including its tests and styles.",
     "",
@@ -1514,7 +1532,7 @@ function parseTouches(text) {
 }
 function answerOf(outPath) {
   try {
-    const d = JSON.parse(fs8.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs9.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return o.result;
   } catch {

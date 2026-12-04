@@ -1505,9 +1505,9 @@ function unlockTask(name, byName) {
 import fs8 from "node:fs";
 import path7 from "node:path";
 var rulesFile = (control = CONTROL) => path7.join(control, "RULES.md");
-function rulesLines(scope = "the rules", control = CONTROL, root = ROOT) {
+function rulesLines(role, control = CONTROL, root = ROOT) {
   const lines = [
-    `Read ${path7.join(root, "README.md")} (${scope}) and ${path7.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
+    `Read ${path7.join(root, "rules", "common.md")} (rules for every agent), ${path7.join(root, "rules", `${role}.md`)} (your role's rules) and ${path7.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
   ];
   const extra = rulesFile(control);
   if (fs8.existsSync(extra)) {
@@ -1954,7 +1954,7 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
   const worktree = worktreeOf(task, cfg);
   return [
     "You are a merge conflict resolver for the software factory task pool. You do one thing: finish a merge that has conflicts, so that both sides keep their intent.",
-    ...rulesLines("the rules, only for orientation"),
+    ...rulesLines("resolver"),
     "",
     "Situation:",
     `- Your working directory is the git worktree ${worktree} on branch ${branch} (its tip before the merge: ${tip}).`,

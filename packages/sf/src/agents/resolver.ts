@@ -23,7 +23,7 @@ import {
   repoOf,
   worktreeOf,
 } from '../lib.ts';
-import { rulesLines } from './rules.ts';
+import { rulesLines, provenanceLine } from './rules.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
@@ -75,7 +75,13 @@ export function resolverPrompt(
     cfg.workers.run_tests
       ? "4. Run the repository's tests, typecheck and lint (see package.json scripts and the README) and fix integration problems the merge caused. If a failure also happens on the base branch without your change, say so and leave it."
       : "4. Do not run the repository's tests; check by reading that the combined code is consistent.",
-    '5. Finish the merge: `git add` the resolved files and run `git commit --no-edit`.',
+    '5. Finish the merge: `git add` the resolved files and run `git commit --no-edit --trailer "<Factory-Task>" --trailer "<Factory-Agent>"` (the two trailers below).',
+    provenanceLine(
+      'resolver',
+      task.name,
+      cfg.resolver.model ?? cfg.workers.model,
+      cfg.resolver.effort ?? cfg.workers.effort,
+    ),
     '',
     'Rules:',
     `- Allowed: read and edit files in ${worktree}, run read-only git commands, \`git add\`, \`git commit\`, and the repository's own test, typecheck and lint commands.`,

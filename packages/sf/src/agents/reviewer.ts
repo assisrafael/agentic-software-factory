@@ -245,8 +245,8 @@ export function startReviews(cfg: Config, say: Say, act: Act, dry: boolean, budg
     if (!gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
     if (readRecord(KIND, t.name) || taskAgentAlive(t.name)) continue;
     if (readRecord('resolvers', t.name)) continue;
-    // a PR is reviewed only once its CI is green (the PR pass keeps `ci_state` current)
-    if (t.fm.pr && (t.fm.ci_state === 'pending' || t.fm.ci_state === 'red')) continue;
+    // a PR is reviewed only once its CI is green; an unset `ci_state` waits too (the PR pass sets it for the current tip)
+    if (t.fm.pr && t.fm.ci_state !== 'green') continue;
     const tip = git(repo, 'rev-parse', branch);
     if (t.fm.reviewed_sha === tip) {
       if (t.fm.review_verdict === 'sent_back') {

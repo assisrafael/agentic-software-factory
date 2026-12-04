@@ -83,7 +83,8 @@ export function reviewPrompt(task: Task, cfg: Config, tip: string): string {
 }
 
 function startReviewer(task: Task, cfg: Config): void {
-  const { repo, branch } = task.fm as { repo: string; branch: string };
+  const { branch } = task.fm as { branch: string };
+  const repo = repoOf(task) as string;
   const worktree = worktreeOf(task, cfg);
   if (!fs.existsSync(worktree)) throw new Error('worktree missing: <worktree>');
   const tip = git(repo, 'rev-parse', branch);

@@ -1855,10 +1855,9 @@ function startBuilder(task, cfg) {
   });
 }
 function checkProvenance(t, cfg) {
-  const { repo, branch, base_sha: base } = t.fm;
-  if (!repo || !branch || !base) return;
+  const { branch, base_sha: base } = t.fm;
   const dir = repoOf(t);
-  if (!dir) return;
+  if (!dir || !branch || !base) return;
   try {
     const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
     if (r.rewritten.length)

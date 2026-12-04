@@ -1658,7 +1658,8 @@ function reviewPrompt(task, cfg, tip) {
   ].join("\n");
 }
 function startReviewer(task, cfg) {
-  const { repo, branch } = task.fm;
+  const { branch } = task.fm;
+  const repo = repoOf(task);
   const worktree = worktreeOf(task, cfg);
   if (!fs10.existsSync(worktree)) throw new Error("worktree missing: <worktree>");
   const tip = git(repo, "rev-parse", branch);

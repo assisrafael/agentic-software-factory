@@ -435,7 +435,8 @@ export type DoneVia = (typeof DONE_VIA)[number];
 export function finish(t: Task, cfg: Config, why: string, via: DoneVia): void {
   let stats: Record<string, number> = {};
   try {
-    const { repo, branch, base_sha: from } = t.fm as Record<string, string | undefined>;
+    const { branch, base_sha: from } = t.fm as Record<string, string | undefined>;
+    const repo = repoOf(t);
     if (repo && branch && from) {
       const num = git(repo, 'diff', '--numstat', from, branch)
         .split('\n')

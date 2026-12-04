@@ -1755,10 +1755,9 @@ function breakerSuccess() {
 
 // packages/sf/src/agents/builder.ts
 function checkProvenance(t, cfg) {
-  const { repo, branch, base_sha: base } = t.fm;
-  if (!repo || !branch || !base) return;
+  const { branch, base_sha: base } = t.fm;
   const dir = repoOf(t);
-  if (!dir) return;
+  if (!dir || !branch || !base) return;
   try {
     const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
     if (r.rewritten.length)
@@ -1827,7 +1826,8 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
 }
 function startResolver(task, cfg, files) {
   if (taskAgentAlive(task.name)) throw new Error("another agent of this task is still running");
-  const { repo, branch } = task.fm;
+  const { branch } = task.fm;
+  const repo = repoOf(task);
   const worktree = worktreeOf(task, cfg);
   const base = baseBranch(repo, cfg);
   const tip = git(repo, "rev-parse", branch);
@@ -1880,7 +1880,8 @@ function collectResolvers(cfg, say, act) {
         const until = holdForLimit(limit);
         appendLog2(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
-    const { repo, branch } = t.fm;
+    const branch = t.fm.branch;
+    const repo = repoOf(t);
     const worktree = repo ? worktreeOf(t, cfg) : void 0;
     const inProgress = worktree && fs10.existsSync(worktree) && gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD");
     const newTip = repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;

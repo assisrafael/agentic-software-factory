@@ -1,0 +1,68 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { lint, hasErrors, didYouMean } from '../src/lint.ts';
+
+const control = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-lint-'));
+const project = (name: string, fm: string) => {
+  fs.mkdirSync(path.join(control, 'projects', name, 'tasks'), { recursive: true });
+  fs.writeFileSync(path.join(control, 'projects', name, 'project.md'), `---\n${fm}\n---\n\n# ${name}\n`);
+};
+const task = (proj: string, name: string, fm: string) =>
+  fs.writeFileSync(path.join(control, 'projects', proj, 'tasks', `${name}.md`), `---\n${fm}\n---\n\n# t\n`);
+
+project('good', 'id: GOOD\nstatus: active\npriority: medium');
+task('good', 'GOOD-0001-ok', 'status: todo\ndepends_on: []');
+task('good', 'GOOD-0002-fine', 'status: todo\ndepends_on: [GOOD-0001]');
+
+project('bad', 'id: BAD\nstatus: weird\npriority: urgent');
+project('dupe', 'id: BAD\nstatus: active');
+project('Not_Kebab', 'id: nokebab\nstatus: active');
+task('bad', 'BAD-0001-a', 'status: nope\ndepends_on: [BAD-0002, BAD-0099]\nreview_verdict: maybe');
+task('bad', 'BAD-0002-b', 'status: todo\ndepends_on: [BAD-0001]\npr: http://example.com/x\nassignee: human\nrepo: .');
+task('bad', 'BAD-0003-c', 'status: todo\ndepends-on: [BAD-0001]\nmystery: 1');
+task('bad', 'GOOD-0003-wrong-folder', 'status: todo');
+task('bad', 'BAD-0001-twin', 'status: todo');
+task('bad', 'Badname', 'status: todo');
+
+const findings = lint({ control });
+const has = (level: string, where: string, re: RegExp) =>
+  assert.ok(
+    findings.some((f) => f.level === level && f.where === where && re.test(f.message)),
+    `${level} ${where} ${re}\n${JSON.stringify(findings, null, 1)}`,
+  );
+
+test('errors', () => {
+  assert.ok(hasErrors(findings));
+  has('error', 'bad', /unknown|status "weird"/);
+  has('error', 'bad', /priority "urgent"/);
+  has('error', 'dupe', /id BAD is also used by bad/);
+  has('error', 'Not_Kebab', /kebab-case/);
+  has('error', 'Not_Kebab', /capital letters/);
+  has('error', 'BAD-0001-a', /status "nope"/);
+  has('error', 'BAD-0001-a', /review_verdict "maybe"/);
+  has('error', 'BAD-0001-a', /"BAD-0099" names no task/);
+  has('error', 'BAD-0001-a', /dependency cycle: BAD-0001-a -> BAD-0002-b -> BAD-0001-a/);
+  has('error', 'BAD-0002-b', /pr "http:\/\/example.com\/x"/);
+  has('error', 'BAD-0002-b', /human task has no repo/);
+  has('error', 'GOOD-0003-wrong-folder', /wrong folder/);
+  has('error', 'BAD-0001-twin', /task id BAD-0001 is also used by/);
+  has('error', 'Badname', /task name must be BAD-NNNN/);
+});
+
+test('warnings', () => {
+  has('warning', 'BAD-0003-c', /unknown field "depends-on" \(did you mean "depends_on"\?\)/);
+  has('warning', 'BAD-0003-c', /unknown field "mystery"$/);
+});
+
+test('a clean project has no findings', () => {
+  assert.equal(findings.filter((f) => ['GOOD-0001-ok', 'GOOD-0002-fine', 'good'].includes(f.where)).length, 0);
+});
+
+test('didYouMean', () => {
+  assert.equal(didYouMean('depends-on', ['depends_on', 'status']), 'depends_on');
+  assert.equal(didYouMean('statuss', ['status']), 'status');
+  assert.equal(didYouMean('zzzzzz', ['status']), null);
+});

@@ -1,0 +1,140 @@
+// `dispatch history <task>`: one timeline of a task, from .dispatcher/events.jsonl (status changes, agent runs with
+// models and tokens, conflicts, CI rounds, sent-back reasons) merged with the lines of the task's `## Log`, oldest first.
+
+import fs from 'node:fs';
+import { EVENTS, findTask } from './lib.ts';
+
+export interface HistoryItem {
+  /** Epoch milliseconds. */
+  at: number;
+  source: 'event' | 'log';
+  text: string;
+}
+
+const k = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+const clock = (ms: number): string => {
+  const d = new Date(ms);
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+type Ev = Record<string, unknown> & { t: number; type: string };
+
+function describe(e: Ev): string {
+  const files = Array.isArray(e.files) ? ` (${e.files.length} file${e.files.length === 1 ? '' : 's'})` : '';
+  switch (e.type) {
+    case 'status':
+      return `status ${e.from ?? '-'} -> ${e.to ?? '-'}`;
+    case 'done':
+      return `done${e.via ? ` via ${e.via}` : ''}${e.why ? `: ${e.why}` : ''}`;
+    case 'sent_back':
+      return `sent back (${e.reason}, round ${e.round})`;
+    case 'conflict':
+      return `conflict with the base, round ${e.round}${files}`;
+    case 'synced':
+      return 'base merged into the task branch';
+    case 'review_started':
+      return `review started (round ${e.round})`;
+    case 'builder_started':
+      return `builder started (round ${e.round}${e.reason ? `, ${e.reason}` : ''})`;
+    case 'resolver_started':
+      return `resolver started (round ${e.round})${files}`;
+    case 'eligible':
+      return 'eligible to start';
+    case 'builder_finished':
+    case 'worker_finished':
+    case 'reviewer_finished':
+    case 'scout_finished':
+    case 'resolver_finished':
+    case 'planner_finished': {
+      const role = e.type.replace(/_finished$/, '').replace('worker', 'builder');
+      const u = (e.usage ?? null) as null | {
+        models?: string[];
+        in?: number;
+        out?: number;
+        turns?: number | null;
+      };
+      const secs = typeof e.wall_ms === 'number' ? `${Math.round(e.wall_ms / 1000)}s` : '?';
+      if (!u) return `${role} run ended after ${secs}`;
+      const models = u.models?.length ? u.models.join(',') : 'unknown model';
+      return `${role} run ended after ${secs}: ${models}, ${k(u.in ?? 0)} in / ${k(u.out ?? 0)} out tokens`;
+    }
+    default:
+      return e.type.replace(/_/g, ' ');
+  }
+}
+
+/** The task's events, in file order. */
+function eventsOf(name: string, file = EVENTS): Ev[] {
+  let lines: string[] = [];
+  try {
+    lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  } catch {
+    return [];
+  }
+  const out: Ev[] = [];
+  for (const l of lines) {
+    try {
+      const e = JSON.parse(l);
+      if (e && e.task === name && typeof e.t === 'number') out.push(e);
+    } catch {
+      /* skip a torn line */
+    }
+  }
+  return out;
+}
+
+/** The `- YYYY-MM-DD HH:MM text` lines of the `## Log` section (local time, minute resolution). */
+function logOf(text: string): HistoryItem[] {
+  const idx = text.indexOf('\n## Log');
+  if (idx === -1) return [];
+  const next = text.indexOf('\n## ', idx + 1);
+  const out: HistoryItem[] = [];
+  for (const l of text.slice(idx, next === -1 ? text.length : next).split('\n')) {
+    const m = l.match(/^- (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) (.*)$/);
+    if (m) {
+      const [, y, mo, d, h, mi, text] = m.map((x, i) => (i && i < 6 ? Number(x) : x)) as [
+        string,
+        number,
+        number,
+        number,
+        number,
+        number,
+        string,
+      ];
+      out.push({ at: new Date(y, mo - 1, d, h, mi).getTime(), source: 'log', text });
+    }
+  }
+  return out;
+}
+
+/** Events and Log lines merged oldest first; at equal times events come first, and each source keeps its order. */
+export function historyOf(name: string, taskText: string, eventsFile = EVENTS): HistoryItem[] {
+  const items: HistoryItem[] = [
+    ...eventsOf(name, eventsFile).map((e) => ({
+      at: e.t,
+      source: 'event' as const,
+      text: describe(e),
+    })),
+    ...logOf(taskText),
+  ];
+  // Log lines have minute resolution: an event within the same minute sorts before the Log line.
+  const key = (i: HistoryItem): number => (i.source === 'log' ? i.at : Math.floor(i.at / 60000) * 60000);
+  return items
+    .map((it, n) => ({ it, n }))
+    .sort(
+      (a, b) => key(a.it) - key(b.it) || (a.it.source === b.it.source ? a.n - b.n : a.it.source === 'event' ? -1 : 1),
+    )
+    .map((x) => x.it);
+}
+
+export function history(ref: string | undefined): string {
+  const t = findTask(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  const items = historyOf(t.name, fs.readFileSync(t.file, 'utf8'));
+  const done = t.fm.done_via ? ` (done via ${t.fm.done_via})` : '';
+  return [
+    `${t.name}: ${t.fm.status}${done}`,
+    ...items.map((i) => `${clock(i.at)}  ${i.source === 'event' ? 'event' : 'log  '}  ${i.text}`),
+  ].join('\n');
+}

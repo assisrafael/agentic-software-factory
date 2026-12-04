@@ -97,7 +97,7 @@ test('delivered: a task without a repo is done by its builder result', () => {
 });
 
 test('check_passed and done_by_hand', () => {
-  write('P-0005-e', 'status: todo\nassignee: human\ncheck: true');
+  write('P-0005-e', 'status: todo\nassignee: human\ncheck: test -d /');
   collectHumanChecks(cfg(), () => {}, act);
   assert.equal(via('P-0005-e'), 'check_passed');
   write('P-0006-f', 'status: todo\nassignee: human');

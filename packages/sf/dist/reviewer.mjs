@@ -42,7 +42,20 @@ var DEFAULTS = {
     pr_method: "squash"
   },
   feedback: { authors: "collaborators" },
-  human: { check_timeout_seconds: 20 },
+  human: {
+    check_timeout_seconds: 20,
+    check_allow: [
+      "gh api",
+      "gh repo view",
+      "gh run list",
+      "git ls-remote",
+      "test ",
+      "[ ",
+      "curl -fsS",
+      "dig",
+      "nslookup"
+    ]
+  },
   planner: { model: null, effort: null, max_minutes: 20 },
   resolver: { model: null, effort: null, max_minutes: 20 },
   scheduler: {
@@ -163,6 +176,11 @@ function loadConfig(configFile) {
       cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
       target[key] = null;
     }
+  }
+  const allow = cfg.human.check_allow;
+  if (!Array.isArray(allow) || !allow.every((x) => typeof x === "string")) {
+    cfg.warnings.push('config: human.check_allow must be a flow list like [gh api, "test "]; using the defaults');
+    cfg.human.check_allow = [...DEFAULTS.human.check_allow];
   }
   return cfg;
 }

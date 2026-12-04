@@ -40,12 +40,119 @@ const checkEnv = (): NodeJS.ProcessEnv => {
   return env;
 };
 
+export const NOT_ALLOWED = 'check not allowed: close it with /sf:task:done';
+
+// Options each probe may take; every other `-` word is refused (an attached value such as -XDELETE or
+// -ofile, or a program-running one such as --upload-pack all fall outside the list).
+const OPTS: Record<string, { flags: RegExp; valued: RegExp }> = {
+  'gh api': {
+    flags: /^(--paginate|--slurp|-i|--include|--silent)$/,
+    valued: /^(-q|--jq|-H|--header|--cache|-t|--template)$/,
+  },
+  curl: {
+    flags: /^(-[fsSLI]+|--fail|--silent|--show-error|--location|--head)$/,
+    valued: /^(-H|--header|-m|--max-time|--connect-timeout)$/,
+  },
+  'git ls-remote': { flags: /^(--heads|--tags|-q|--quiet|--refs)$/, valued: /^$/ },
+  dig: { flags: /^(-4|-6)$/, valued: /^(-t|-x)$/ },
+  nslookup: { flags: /^-(type|querytype|timeout)=\S+$/, valued: /^$/ },
+};
+
+const HEADER = /^(-H|--header)$/;
+
+function optionRefusal(argv: string[]): string | null {
+  const key = Object.keys(OPTS).find((k) => argv.slice(0, k.split(' ').length).join(' ') === k);
+  if (!key) return null;
+  const { flags, valued } = OPTS[key] as { flags: RegExp; valued: RegExp };
+  for (let i = key.split(' ').length; i < argv.length; i++) {
+    const t = argv[i] as string;
+    if (key === 'curl' && /:\/\//.test(t) && !/^https?:\/\//.test(t)) return 'curl of a non-http URL';
+    if (key === 'git ls-remote' && t.includes('::')) return 'git ls-remote with a transport helper';
+    if (!t.startsWith('-') || flags.test(t)) continue;
+    if (valued.test(t)) {
+      i++; // its value
+      if (HEADER.test(t) && (argv[i] ?? '').startsWith('@')) return `${key} header read from a file`;
+      continue;
+    }
+    const eq = /^(--[a-z-]+)=(.*)$/s.exec(t);
+    if (eq && valued.test(eq[1] as string)) {
+      if (HEADER.test(eq[1] as string) && (eq[2] as string).startsWith('@')) return `${key} header read from a file`;
+      continue;
+    }
+    return `${key} with option ${t} outside the read-only set`;
+  }
+  return null;
+}
+
+// Unquoted characters with a shell meaning; the check runs without a shell, so they are refused, never escaped.
+const META = new Set(';&|<>(){}$`*?~\\!#');
+
+// Split a check into argv words. Plain words and simple single or double quotes only (no escapes, no expansion:
+// the text between quotes is literal). Refuses an unquoted metacharacter, a newline or an unterminated quote.
+export function tokenize(text: string): { argv: string[] } | { refusal: string } {
+  if (/[\n\r]/.test(text)) return { refusal: 'contains a newline' };
+  const argv: string[] = [];
+  let cur = '';
+  let has = false;
+  let q: string | null = null;
+  for (const c of text) {
+    // `$` and backtick are refused even inside quotes: no expansion happens, but a check that looks like one is not a probe
+    if (c === '$' || c === '`') return { refusal: `contains "${c}"` };
+    if (q) {
+      if (c === q) q = null;
+      else cur += c;
+    } else if (c === '"' || c === "'") {
+      q = c;
+      has = true;
+    } else if (/\s/.test(c)) {
+      if (has) argv.push(cur);
+      cur = '';
+      has = false;
+    } else if (META.has(c)) return { refusal: `contains an unquoted "${c}"` };
+    else {
+      cur += c;
+      has = true;
+    }
+  }
+  if (q) return { refusal: 'has an unterminated quote' };
+  if (has) argv.push(cur);
+  if (!argv.length) return { refusal: 'is empty' };
+  return { argv };
+}
+
+const isScript = (a: string): boolean => /^\.\/[\w.-]+(\/[\w.-]+)*$/.test(a) && !a.split('/').includes('..');
+
+// Why a planner-written check may not run (null = allowed), and the argv it runs as. Not a shell parser and not a
+// sandbox: a check is words, an allowed command with allowed flags, or a committed `./script`; nothing else.
+export function parseCheck(command: string, allow: string[]): { argv: string[] } | { refusal: string } {
+  const t = tokenize(command.trim());
+  if ('refusal' in t) return t;
+  const { argv } = t;
+  const ok =
+    isScript(argv[0] as string) ||
+    allow.some((p) => {
+      const w = p.trim().split(/\s+/);
+      return !!p.trim() && w.every((x, i) => argv[i] === x);
+    });
+  if (!ok) return { refusal: 'does not start with an allowed command' };
+  const refusal = optionRefusal(argv);
+  return refusal ? { refusal } : { argv };
+}
+
+export const checkRefusal = (command: string, allow: string[]): string | null => {
+  const r = parseCheck(command, allow);
+  return 'refusal' in r ? r.refusal : null;
+};
+
 export interface CheckResult {
   ok: boolean;
   line: string;
 }
-export function runCheck(command: string, timeoutSeconds: number): CheckResult {
-  const r = spawnSync('/bin/sh', ['-c', command], {
+export function runCheck(command: string, timeoutSeconds: number, allow: string[]): CheckResult {
+  const p = parseCheck(command, allow);
+  if ('refusal' in p) return { ok: false, line: `check not allowed: ${p.refusal}` };
+  const r = spawnSync(p.argv[0] as string, p.argv.slice(1), {
+    shell: false,
     cwd: CONTROL,
     env: checkEnv(),
     encoding: 'utf8',
@@ -93,13 +200,24 @@ export function collectHumanChecks(cfg: Config, say: Say, act: Act): void {
       waiting.push(t.name);
       continue;
     }
+    const refusal = checkRefusal(String(t.fm.check), cfg.human.check_allow);
+    if (refusal) {
+      if (act.dry) say(`${t.name}: its check would not run (${refusal})`);
+      else if (results[t.name] !== NOT_ALLOWED) {
+        // once: the stored result marks it as already said
+        results[t.name] = NOT_ALLOWED;
+        say(`${t.name}: check not run, ${refusal}`);
+        appendLog(t.file, `check not run (${refusal}); a person closes this with /sf:task:done`);
+      }
+      continue;
+    }
     if (Date.now() - (last[t.name] ?? 0) < MIN_INTERVAL_MS) continue;
     if (act.dry) {
       say(`${t.name}: would run its check`);
       continue;
     }
     last[t.name] = Date.now();
-    const r = runCheck(String(t.fm.check), cfg.human.check_timeout_seconds);
+    const r = runCheck(String(t.fm.check), cfg.human.check_timeout_seconds, cfg.human.check_allow);
     if (r.ok) delete results[t.name];
     else results[t.name] = r.line;
     if (r.ok) {

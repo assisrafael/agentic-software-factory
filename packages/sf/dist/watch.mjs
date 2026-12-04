@@ -52,7 +52,20 @@ var init_defaults = __esm({
         pr_method: "squash"
       },
       feedback: { authors: "collaborators" },
-      human: { check_timeout_seconds: 20 },
+      human: {
+        check_timeout_seconds: 20,
+        check_allow: [
+          "gh api",
+          "gh repo view",
+          "gh run list",
+          "git ls-remote",
+          "test ",
+          "[ ",
+          "curl -fsS",
+          "dig",
+          "nslookup"
+        ]
+      },
       planner: { model: null, effort: null, max_minutes: 20 },
       resolver: { model: null, effort: null, max_minutes: 20 },
       scheduler: {
@@ -178,6 +191,11 @@ function loadConfig(configFile) {
       cfg.warnings.push(`config: ${sec}.${key2} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
       target[key2] = null;
     }
+  }
+  const allow = cfg.human.check_allow;
+  if (!Array.isArray(allow) || !allow.every((x) => typeof x === "string")) {
+    cfg.warnings.push('config: human.check_allow must be a flow list like [gh api, "test "]; using the defaults');
+    cfg.human.check_allow = [...DEFAULTS.human.check_allow];
   }
   return cfg;
 }
@@ -1809,7 +1827,7 @@ function doneHumanTask(ref) {
   appendLog2(t.file, "done by the human");
   return `${t.name} done`;
 }
-var isHuman, CHECKS, CHECK_RESULTS;
+var isHuman, CHECKS, CHECK_RESULTS, NOT_ALLOWED, META;
 var init_human = __esm({
   "packages/sf/src/human.ts"() {
     "use strict";
@@ -1817,6 +1835,8 @@ var init_human = __esm({
     isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
     CHECKS = path8.join(STATE, "human-checks.json");
     CHECK_RESULTS = path8.join(STATE, "human-check-results.json");
+    NOT_ALLOWED = "check not allowed: close it with /sf:task:done";
+    META = new Set(";&|<>(){}$`*?~\\!#");
   }
 });
 
@@ -2457,7 +2477,7 @@ function buildView(now = Date.now()) {
       const failing = t.fm.check && t.name in checkResults ? checkResults[t.name] : void 0;
       humanLines.push(
         clean(
-          `${id} needs you: ${t.title || t.name} \xB7 /sf:task:done ${id}${t.fm.check ? ` \xB7 check: ${String(t.fm.check)}` : ""}${failing != null ? ` \xB7 check failing${failing ? `: ${failing}` : ""}` : ""}`
+          `${id} needs you: ${t.title || t.name} \xB7 /sf:task:done ${id}${t.fm.check ? ` \xB7 check: ${String(t.fm.check)}` : ""}${failing === NOT_ALLOWED ? ` \xB7 ${failing}` : failing != null ? ` \xB7 check failing${failing ? `: ${failing}` : ""}` : ""}`
         )
       );
       info = t.project && t.project.status === "paused" ? "project paused" : "your turn";

@@ -39,7 +39,20 @@ var DEFAULTS = {
     pr_method: "squash"
   },
   feedback: { authors: "collaborators" },
-  human: { check_timeout_seconds: 20 },
+  human: {
+    check_timeout_seconds: 20,
+    check_allow: [
+      "gh api",
+      "gh repo view",
+      "gh run list",
+      "git ls-remote",
+      "test ",
+      "[ ",
+      "curl -fsS",
+      "dig",
+      "nslookup"
+    ]
+  },
   planner: { model: null, effort: null, max_minutes: 20 },
   resolver: { model: null, effort: null, max_minutes: 20 },
   scheduler: {
@@ -160,6 +173,11 @@ function loadConfig(configFile) {
       cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
       target[key] = null;
     }
+  }
+  const allow = cfg.human.check_allow;
+  if (!Array.isArray(allow) || !allow.every((x) => typeof x === "string")) {
+    cfg.warnings.push('config: human.check_allow must be a flow list like [gh api, "test "]; using the defaults');
+    cfg.human.check_allow = [...DEFAULTS.human.check_allow];
   }
   return cfg;
 }
@@ -3570,7 +3588,7 @@ function plannerPrompt(p, existing) {
     "- Prefer splitting the work so independent tasks own separate files; a task that does not need a shared file should not edit it.",
     "- Details say what and why, with the constraints and decisions from the plan; leave the how to the builder unless the plan decided it. Acceptance criteria are checkable (a command that passes, a behavior to observe).",
     `- Do not invent scope: every task must trace to the plan's goal or milestones, and nothing in "Non-goals" may be planned.`,
-    '- Human steps: a step only a person can do (repository or organization settings, enabling a service such as GitHub Pages, secrets and tokens or their permissions, DNS, accounts, approvals) becomes its own task with `assignee: human`, placed before the work that needs it. Its Details are a clear numbered instruction list. When it can be tested from a shell, add a `--check` command that exits 0 once the step is done (for example `--check "gh api repos/<owner>/<repo>/pages"`). Tasks that need the step list it in `depends_on`. Do not invent human steps the plan does not require, and never give a human task a `repo`.',
+    '- Human steps: a step only a person can do (repository or organization settings, enabling a service such as GitHub Pages, secrets and tokens or their permissions, DNS, accounts, approvals) becomes its own task with `assignee: human`, placed before the work that needs it. Its Details are a clear numbered instruction list. When it can be tested from a shell, add a `--check` command that exits 0 once the step is done (for example `--check "gh api repos/<owner>/<repo>/pages"`). A check runs without a shell, only if it matches the allow-list `human.check_allow`: it starts with `gh api` (reads only), `gh repo view`, `gh run list`, `git ls-remote`, `test`, `[`, `curl -fsS` (add other flags after it, for example `curl -fsS -L <url>`), `dig` or `nslookup`, or is a committed script `./probe.sh`. Write plain words and simple single or double quotes only: no `;`, `&&`, `||`, `&`, pipes, `$`, backtick, backslash, braces, globs (`*`, `?`), `~`, `!`, `#`, redirection or newline; pipes and `&&` are not available (put such a probe in a committed script). Those commands take only read-only options (`gh api`: `--jq`, `-H`, `--paginate`; `curl`: `-L`, `-I`, `-H`, `--max-time`, http(s) URLs; `git ls-remote`: `--heads`, `--tags`, `--refs`); a header value never starts with `@`. Otherwise leave the check out: the person closes the task by hand. Tasks that need the step list it in `depends_on`. Do not invent human steps the plan does not require, and never give a human task a `repo`.',
     "",
     "Rules:",
     `- Allowed: read files in the repos, ${ROOT} and ${CONTROL}, and create tasks with \`sf-planner task add\`. Do not write or edit any file yourself (not the tasks folder, not project.md), do not run git commands that change anything, do not create worktrees or branches.`,
@@ -3681,8 +3699,96 @@ var checkEnv = () => {
   env.FACTORY_CONTROL = CONTROL;
   return env;
 };
-function runCheck(command, timeoutSeconds) {
-  const r = spawnSync("/bin/sh", ["-c", command], {
+var NOT_ALLOWED = "check not allowed: close it with /sf:task:done";
+var OPTS = {
+  "gh api": {
+    flags: /^(--paginate|--slurp|-i|--include|--silent)$/,
+    valued: /^(-q|--jq|-H|--header|--cache|-t|--template)$/
+  },
+  curl: {
+    flags: /^(-[fsSLI]+|--fail|--silent|--show-error|--location|--head)$/,
+    valued: /^(-H|--header|-m|--max-time|--connect-timeout)$/
+  },
+  "git ls-remote": { flags: /^(--heads|--tags|-q|--quiet|--refs)$/, valued: /^$/ },
+  dig: { flags: /^(-4|-6)$/, valued: /^(-t|-x)$/ },
+  nslookup: { flags: /^-(type|querytype|timeout)=\S+$/, valued: /^$/ }
+};
+var HEADER = /^(-H|--header)$/;
+function optionRefusal(argv) {
+  const key = Object.keys(OPTS).find((k3) => argv.slice(0, k3.split(" ").length).join(" ") === k3);
+  if (!key) return null;
+  const { flags, valued } = OPTS[key];
+  for (let i = key.split(" ").length; i < argv.length; i++) {
+    const t = argv[i];
+    if (key === "curl" && /:\/\//.test(t) && !/^https?:\/\//.test(t)) return "curl of a non-http URL";
+    if (key === "git ls-remote" && t.includes("::")) return "git ls-remote with a transport helper";
+    if (!t.startsWith("-") || flags.test(t)) continue;
+    if (valued.test(t)) {
+      i++;
+      if (HEADER.test(t) && (argv[i] ?? "").startsWith("@")) return `${key} header read from a file`;
+      continue;
+    }
+    const eq = /^(--[a-z-]+)=(.*)$/s.exec(t);
+    if (eq && valued.test(eq[1])) {
+      if (HEADER.test(eq[1]) && eq[2].startsWith("@")) return `${key} header read from a file`;
+      continue;
+    }
+    return `${key} with option ${t} outside the read-only set`;
+  }
+  return null;
+}
+var META = new Set(";&|<>(){}$`*?~\\!#");
+function tokenize(text) {
+  if (/[\n\r]/.test(text)) return { refusal: "contains a newline" };
+  const argv = [];
+  let cur = "";
+  let has = false;
+  let q = null;
+  for (const c of text) {
+    if (c === "$" || c === "`") return { refusal: `contains "${c}"` };
+    if (q) {
+      if (c === q) q = null;
+      else cur += c;
+    } else if (c === '"' || c === "'") {
+      q = c;
+      has = true;
+    } else if (/\s/.test(c)) {
+      if (has) argv.push(cur);
+      cur = "";
+      has = false;
+    } else if (META.has(c)) return { refusal: `contains an unquoted "${c}"` };
+    else {
+      cur += c;
+      has = true;
+    }
+  }
+  if (q) return { refusal: "has an unterminated quote" };
+  if (has) argv.push(cur);
+  if (!argv.length) return { refusal: "is empty" };
+  return { argv };
+}
+var isScript = (a) => /^\.\/[\w.-]+(\/[\w.-]+)*$/.test(a) && !a.split("/").includes("..");
+function parseCheck(command, allow) {
+  const t = tokenize(command.trim());
+  if ("refusal" in t) return t;
+  const { argv } = t;
+  const ok = isScript(argv[0]) || allow.some((p) => {
+    const w = p.trim().split(/\s+/);
+    return !!p.trim() && w.every((x, i) => argv[i] === x);
+  });
+  if (!ok) return { refusal: "does not start with an allowed command" };
+  const refusal = optionRefusal(argv);
+  return refusal ? { refusal } : { argv };
+}
+var checkRefusal = (command, allow) => {
+  const r = parseCheck(command, allow);
+  return "refusal" in r ? r.refusal : null;
+};
+function runCheck(command, timeoutSeconds, allow) {
+  const p = parseCheck(command, allow);
+  if ("refusal" in p) return { ok: false, line: `check not allowed: ${p.refusal}` };
+  const r = spawnSync(p.argv[0], p.argv.slice(1), {
+    shell: false,
     cwd: CONTROL,
     env: checkEnv(),
     encoding: "utf8",
@@ -3720,13 +3826,23 @@ function collectHumanChecks(cfg, say, act) {
       waiting.push(t.name);
       continue;
     }
+    const refusal = checkRefusal(String(t.fm.check), cfg.human.check_allow);
+    if (refusal) {
+      if (act.dry) say(`${t.name}: its check would not run (${refusal})`);
+      else if (results[t.name] !== NOT_ALLOWED) {
+        results[t.name] = NOT_ALLOWED;
+        say(`${t.name}: check not run, ${refusal}`);
+        appendLog2(t.file, `check not run (${refusal}); a person closes this with /sf:task:done`);
+      }
+      continue;
+    }
     if (Date.now() - (last[t.name] ?? 0) < MIN_INTERVAL_MS) continue;
     if (act.dry) {
       say(`${t.name}: would run its check`);
       continue;
     }
     last[t.name] = Date.now();
-    const r = runCheck(String(t.fm.check), cfg.human.check_timeout_seconds);
+    const r = runCheck(String(t.fm.check), cfg.human.check_timeout_seconds, cfg.human.check_allow);
     if (r.ok) delete results[t.name];
     else results[t.name] = r.line;
     if (r.ok) {

@@ -33,6 +33,7 @@ import {
   finish,
   event,
   setApprovedLabel,
+  pushBranch,
   setHoldState,
   repoOf,
   worktreeOf,
@@ -53,7 +54,7 @@ const live = (kind: string, name: string): boolean => {
 function landPr(t: Task, cfg: Config, repo: string, branch: string, base: string): void {
   const gh = (...a: string[]) => run('gh', a, { cwd: repo, long: a[1] === 'merge' }).trim();
   const label = cfg.merge.pr_label;
-  git(repo, 'push', 'origin', branch);
+  pushBranch(repo, branch);
   // the reviewer already labeled the PR when it approved; this is a safety net if that failed
   const labelErr = setApprovedLabel(repo, t.fm.pr as string | number, label, true);
   if (labelErr) throw new Error(`could not label PR ${t.fm.pr} ${label}: ${labelErr}`);
@@ -167,7 +168,7 @@ export function resolveNow(ref: string | undefined, cfg: Config): string {
   );
   let pushed = 'not pushed (no PR)';
   if (pr) {
-    git(worktree, 'push', 'origin', branch);
+    pushBranch(worktree, branch);
     setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
     pushed = `pushed to PR ${pr}`;
     appendLog(t.file, `pushed ${branch}; the ${cfg.merge.pr_label} label is off until the new tip is approved`);
@@ -200,7 +201,7 @@ function recordPrState(task: string, state: string, sha: unknown): void {
 // Push the task branch to its PR. A failure is logged once (it is retried by the next pass) and returned.
 function pushTip(t: Task, worktree: string, branch: string): string {
   try {
-    git(worktree, 'push', 'origin', branch);
+    pushBranch(worktree, branch);
     return '';
   } catch (e) {
     const err = (errStderr(e) || errMessage(e)).trim().split('\n')[0];

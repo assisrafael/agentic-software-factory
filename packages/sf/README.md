@@ -339,6 +339,8 @@ Each builder handles exactly one task.
 
 Agents run without anyone to answer permission prompts, so they start with `--permission-mode` set from `workers.permission_mode` (default `auto`). On a machine whose managed settings only allow managed permission rules, `--allowedTools` is ignored and `acceptEdits` cannot run Bash; `auto` does work there. Do not change managed settings for this. If builders still cannot run commands, the task ends `blocked` and the reason is in `.dispatcher/logs/<task>.log`.
 
+Builders do not force-push: `auto` denies `git push --force-with-lease`. The engine publishes task branches itself (`pushBranch` in `lib.ts`): a plain push first, and if a `task/*` branch was rejected as non-fast-forward (the builder amended or rebased), a retry with `--force-with-lease` pinned to the remote tip just read. Any other branch is never force-pushed, and there is no bare `--force`.
+
 ## Ambiguity and blocking
 
 - If something is unclear, make a reasonable assumption and proceed. Record every assumption in the Log.

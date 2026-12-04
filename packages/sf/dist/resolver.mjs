@@ -1311,12 +1311,13 @@ function run(cmd, args, opts2 = {}) {
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
 }
-function pushBranch(repo, branch) {
+function pushBranch(repo, branch, opts2 = {}) {
   try {
     return git(repo, "push", "origin", branch);
   } catch (e) {
     const msg = `${e?.stderr ?? ""}${e instanceof Error ? e.message : ""}`;
-    if (!branch.startsWith("task/") || !/non-fast-forward|fetch first|\[rejected\]/.test(msg)) throw e;
+    if (opts2.lease === false || !branch.startsWith("task/") || !/non-fast-forward|fetch first|\[rejected\]/.test(msg))
+      throw e;
     const remote = git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split(/\s/)[0];
     if (!remote) throw e;
     return git(repo, "push", `--force-with-lease=refs/heads/${branch}:${remote}`, "origin", branch);

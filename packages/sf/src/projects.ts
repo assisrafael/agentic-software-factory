@@ -30,6 +30,7 @@ import {
   worktreeOf,
   repoOf,
   run,
+  pushBranch,
 } from './lib.ts';
 import type { Project, Task } from './lib.ts';
 import { lint } from './lint.ts';
@@ -250,6 +251,40 @@ export function requeueReview(ref: string | undefined): string {
     { log: 'review re-queued by a person' },
   ]);
   return `${t.name}: review re-queued`;
+}
+
+/** Pushes a task's branch to its PR by hand. A diverged branch is refused unless `lease`, which allows
+ *  `--force-with-lease` pinned to the remote head observed now, for `task/*` branches only. Logs both SHAs. */
+export function pushTask(ref: string | undefined, opts: { lease?: boolean } = {}): string {
+  const t = findTask(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  const branch = String(t.fm.branch ?? '');
+  const repo = repoOf(t);
+  if (!branch || !repo) throw new Error(`${t.name} has no branch or repo to push`);
+  const live = liveAgentsOf(t);
+  if (live.length) throw new Error(`${t.name} has a live agent (${live.join(', ')}); stop it first`);
+  if (opts.lease && !branch.startsWith('task/'))
+    throw new Error(`--lease only applies to task/* branches; ${branch} is never force-pushed`);
+  const wt = worktreeOf(t);
+  const dir = fs.existsSync(wt) ? wt : repo;
+  if (!gitOk(dir, 'rev-parse', '--verify', `refs/heads/${branch}`))
+    throw new Error(`no local branch ${branch} in ${dir}`);
+  const local = git(dir, 'rev-parse', branch);
+  const before = git(dir, 'ls-remote', 'origin', `refs/heads/${branch}`).split(/\s/)[0] || '(none)';
+  try {
+    pushBranch(dir, branch, { lease: !!opts.lease });
+  } catch (e) {
+    const first = (e instanceof Error ? e.message : String(e)).split('\n')[0];
+    const msg = `push of ${branch} failed (local ${local.slice(0, 7)}, remote ${before.slice(0, 7)}): ${first}`;
+    appendLog(t.file, msg);
+    throw new Error(
+      `${msg}${opts.lease || !branch.startsWith('task/') ? '' : '; if the branch diverged, retry with --lease'}`,
+    );
+  }
+  const after = git(dir, 'ls-remote', 'origin', `refs/heads/${branch}`).split(/\s/)[0] || '(none)';
+  const out = `${t.name}: pushed ${branch} (local ${local.slice(0, 7)}, remote ${before.slice(0, 7)} -> ${after.slice(0, 7)})${opts.lease ? ' [lease allowed]' : ''}`;
+  appendLog(t.file, out.slice(t.name.length + 2));
+  return out;
 }
 
 /** Retries every blocked task whose blocked_reason is `reason`. */

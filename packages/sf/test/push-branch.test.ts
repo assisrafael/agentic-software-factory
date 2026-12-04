@@ -38,3 +38,10 @@ test('other branches are never force-pushed', () => {
   diverge('feature/y');
   assert.throws(() => pushBranch(work, 'feature/y'));
 });
+
+test('pushBranch with lease false does not force a diverged task branch', () => {
+  diverge('task/X-2');
+  assert.throws(() => pushBranch(work, 'task/X-2', { lease: false }));
+  pushBranch(work, 'task/X-2');
+  assert.equal(g(remote, 'rev-parse', 'task/X-2'), g(work, 'rev-parse', 'HEAD'));
+});

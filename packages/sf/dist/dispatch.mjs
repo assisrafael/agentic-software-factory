@@ -1900,12 +1900,13 @@ function run(cmd, args, opts2 = {}) {
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
 }
-function pushBranch(repo, branch) {
+function pushBranch(repo, branch, opts2 = {}) {
   try {
     return git(repo, "push", "origin", branch);
   } catch (e) {
     const msg = `${e?.stderr ?? ""}${e instanceof Error ? e.message : ""}`;
-    if (!branch.startsWith("task/") || !/non-fast-forward|fetch first|\[rejected\]/.test(msg)) throw e;
+    if (opts2.lease === false || !branch.startsWith("task/") || !/non-fast-forward|fetch first|\[rejected\]/.test(msg))
+      throw e;
     const remote = git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split(/\s/)[0];
     if (!remote) throw e;
     return git(repo, "push", `--force-with-lease=refs/heads/${branch}:${remote}`, "origin", branch);
@@ -5579,6 +5580,37 @@ function requeueReview(ref) {
   ]);
   return `${t.name}: review re-queued`;
 }
+function pushTask(ref, opts2 = {}) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  const branch = String(t.fm.branch ?? "");
+  const repo = repoOf(t);
+  if (!branch || !repo) throw new Error(`${t.name} has no branch or repo to push`);
+  const live4 = liveAgentsOf(t);
+  if (live4.length) throw new Error(`${t.name} has a live agent (${live4.join(", ")}); stop it first`);
+  if (opts2.lease && !branch.startsWith("task/"))
+    throw new Error(`--lease only applies to task/* branches; ${branch} is never force-pushed`);
+  const wt = worktreeOf(t);
+  const dir = fs28.existsSync(wt) ? wt : repo;
+  if (!gitOk(dir, "rev-parse", "--verify", `refs/heads/${branch}`))
+    throw new Error(`no local branch ${branch} in ${dir}`);
+  const local = git(dir, "rev-parse", branch);
+  const before = git(dir, "ls-remote", "origin", `refs/heads/${branch}`).split(/\s/)[0] || "(none)";
+  try {
+    pushBranch(dir, branch, { lease: !!opts2.lease });
+  } catch (e) {
+    const first = (e instanceof Error ? e.message : String(e)).split("\n")[0];
+    const msg = `push of ${branch} failed (local ${local.slice(0, 7)}, remote ${before.slice(0, 7)}): ${first}`;
+    appendLog2(t.file, msg);
+    throw new Error(
+      `${msg}${opts2.lease || !branch.startsWith("task/") ? "" : "; if the branch diverged, retry with --lease"}`
+    );
+  }
+  const after2 = git(dir, "ls-remote", "origin", `refs/heads/${branch}`).split(/\s/)[0] || "(none)";
+  const out = `${t.name}: pushed ${branch} (local ${local.slice(0, 7)}, remote ${before.slice(0, 7)} -> ${after2.slice(0, 7)})${opts2.lease ? " [lease allowed]" : ""}`;
+  appendLog2(t.file, out.slice(t.name.length + 2));
+  return out;
+}
 function retryAll(reason, opts2 = {}) {
   if (!reason) throw new Error("--all needs --reason <blocked_reason>");
   const out = [];
@@ -7110,6 +7142,13 @@ async function main() {
         console.log(setTaskFields(process.argv[4], process.argv.slice(5)));
         return;
       }
+      if (sub === "push") {
+        const args = process.argv.slice(4);
+        const rest = args.filter((a) => a !== "--lease");
+        if (rest.length !== 1) throw new Error("usage: dispatch.mjs task push <task> [--lease]");
+        console.log(pushTask(rest[0], { lease: args.includes("--lease") }));
+        return;
+      }
       if (sub === "review") {
         console.log(requeueReview(process.argv[4]));
         return;
@@ -7136,7 +7175,7 @@ async function main() {
       }
       if (sub !== "done")
         throw new Error(
-          "usage: dispatch.mjs task done <task> | set <task> key=value... | review <task> | show <task> | logs <task> | retry <task> [--reset-rounds] [--keep-branch] | retry --all --reason <r>"
+          "usage: dispatch.mjs task done <task> | set <task> key=value... | review <task> | push <task> [--lease] | show <task> | logs <task> | retry <task> [--reset-rounds] [--keep-branch] | retry --all --reason <r>"
         );
       console.log(doneHumanTask(process.argv[4]));
     } catch (e) {

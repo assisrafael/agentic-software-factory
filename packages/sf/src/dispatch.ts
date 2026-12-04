@@ -7,6 +7,7 @@
 //        node src/dispatch.ts init [folder]      scaffold a factory folder (idempotent, never overwrites)
 //        node src/dispatch.ts migrate [--dry-run]  upgrade the factory folder to the current format
 //        node src/dispatch.ts doctor [--json]    check tools, credentials, config and dispatcher state; exit 1 on a fail
+//        node src/dispatch.ts lint [--json]      check projects and tasks against the field registry; exit 1 on an error
 //        node src/dispatch.ts cancel <task>
 //        node src/dispatch.ts task done <task>   close a human task (assignee: human)
 //        node src/dispatch.ts resolve <task>     bring the base branch into a task's branch now, resolving conflicts with a resolver
@@ -45,6 +46,7 @@ import { resolveNow } from './merge.ts';
 import { doneHumanTask } from './human.ts';
 import { overlapMode, inflightFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
+import { lint, hasErrors, formatFindings } from './lint.ts';
 import { initFactory } from './init.ts';
 import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
 import { cloneRepo } from '@software-factory/core';
@@ -244,6 +246,17 @@ async function main(): Promise<void> {
     );
     process.exit(exitCode(checks));
   }
+  if (cmd === 'lint') {
+    const args = process.argv.slice(3);
+    if (args.some((a) => a !== '--json')) {
+      console.error('usage: dispatch.mjs lint [--json]');
+      process.exit(2);
+    }
+    const findings = lint({ control: CONTROL });
+    const ok = !hasErrors(findings);
+    console.log(args.includes('--json') ? JSON.stringify({ ok, findings }, null, 2) : formatFindings(findings));
+    process.exit(ok ? 0 : 1);
+  }
   if (cmd === 'repo') {
     try {
       if (process.argv[3] !== 'clone' || !process.argv[4])
@@ -324,7 +337,9 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd !== 'run' && cmd !== 'once') {
-    console.error('usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|repo|cancel|task|project]');
+    console.error(
+      'usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|repo|cancel|task|project]',
+    );
     process.exit(2);
   }
   acquireLock();

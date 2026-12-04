@@ -1398,10 +1398,18 @@ var taskOk = (message, task) => {
   const found = taskTrailers(message);
   return found.length > 0 && found.every((v) => v === task);
 };
-function fixBranchProvenance(repo, branch, base, task) {
+function fixBranchProvenance(repo, branch, base, task, baseBranch2) {
   const out = { rewritten: [], pushedBad: [] };
   if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) return out;
-  const shas = git(repo, "rev-list", "--reverse", "--topo-order", `${base}..${branch}`).split("\n").filter(Boolean);
+  const not = baseBranch2 ? [baseBranch2, `origin/${baseBranch2}`].filter((r) => gitOk(repo, "rev-parse", "--verify", `${r}^{commit}`)) : [];
+  const range = [
+    "rev-list",
+    "--reverse",
+    "--topo-order",
+    `${base}..${branch}`,
+    ...not.length ? ["--not", ...not] : []
+  ];
+  const shas = git(repo, ...range).split("\n").filter(Boolean);
   const map = /* @__PURE__ */ new Map();
   const pushed = (sha) => git(repo, "branch", "-r", "--contains", sha) !== "";
   for (const sha of shas) {
@@ -1809,7 +1817,7 @@ function checkProvenance(t, cfg) {
   const dir = repoOf(t);
   if (!dir) return;
   try {
-    const r = fixBranchProvenance(dir, branch, base, t.name);
+    const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
     if (r.rewritten.length)
       appendLog2(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(", ")} (message only)`);
     if (r.pushedBad.length) {
@@ -1817,7 +1825,7 @@ function checkProvenance(t, cfg) {
         t.file,
         `commits ${r.pushedBad.join(", ")} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`
       );
-      if (t.fm.status !== "done")
+      if (t.fm.status !== "done" && t.fm.status !== "blocked")
         setFields2(t.file, { status: "blocked", blocked_reason: "needs_human", updated: ts() });
     }
   } catch (e) {

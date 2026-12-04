@@ -19,10 +19,29 @@ const taskOk = (message: string, task: string): boolean => {
  * worktree that has the branch checked out stays valid (trees are unchanged). Returns the short shas it
  * rewrote and those of pushed commits that fail the rule and were left alone.
  */
-export function fixBranchProvenance(repo: string, branch: string, base: string, task: string): ProvenanceFix {
+export function fixBranchProvenance(
+  repo: string,
+  branch: string,
+  base: string,
+  task: string,
+  baseBranch?: string,
+): ProvenanceFix {
   const out: ProvenanceFix = { rewritten: [], pushedBad: [] };
   if (!gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) return out;
-  const shas = git(repo, 'rev-list', '--reverse', '--topo-order', `${base}..${branch}`).split('\n').filter(Boolean);
+  // commits merged in from the base branch are not the task's own: exclude whatever the base branch has
+  const not = baseBranch
+    ? [baseBranch, `origin/${baseBranch}`].filter((r) => gitOk(repo, 'rev-parse', '--verify', `${r}^{commit}`))
+    : [];
+  const range = [
+    'rev-list',
+    '--reverse',
+    '--topo-order',
+    `${base}..${branch}`,
+    ...(not.length ? ['--not', ...not] : []),
+  ];
+  const shas = git(repo, ...range)
+    .split('\n')
+    .filter(Boolean);
   const map = new Map<string, string>();
   const pushed = (sha: string): boolean => git(repo, 'branch', '-r', '--contains', sha) !== '';
   for (const sha of shas) {

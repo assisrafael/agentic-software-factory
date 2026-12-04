@@ -187,7 +187,7 @@ export function checkProvenance(t: Task, cfg: Config): void {
   const dir = repoOf(t);
   if (!dir) return;
   try {
-    const r = fixBranchProvenance(dir, branch, base, t.name);
+    const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
     if (r.rewritten.length)
       appendLog(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(', ')} (message only)`);
     if (r.pushedBad.length) {
@@ -195,7 +195,7 @@ export function checkProvenance(t: Task, cfg: Config): void {
         t.file,
         `commits ${r.pushedBad.join(', ')} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`,
       );
-      if (t.fm.status !== 'done')
+      if (t.fm.status !== 'done' && t.fm.status !== 'blocked')
         setFields(t.file, { status: 'blocked', blocked_reason: 'needs_human', updated: ts() });
     }
   } catch (e) {

@@ -44,6 +44,7 @@ import { activeHold, hhmm } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
 import { restartFailure } from './selfupdate.ts';
 import { currentGraph, readGraphFile } from './graph.ts';
+import { traceOf } from './trace.ts';
 import { isHuman, CHECK_RESULTS, doneHumanTask } from './human.ts';
 
 const STOP = path.join(STATE, 'stop');
@@ -438,6 +439,8 @@ type Detail =
       phase?: string;
       /** tasks only: the output line of a failing `check:`, '' when it passes or has none */
       checkFailing?: string;
+      /** tasks only: the requirement-to-merge chain (the Trace section) */
+      trace?: unknown;
     }
   | { error: string };
 
@@ -493,6 +496,11 @@ export function taskDetail(query: unknown): Detail {
   d.phase = phaseLabel(phaseOf(t, { tasks, cfg: loadConfig() }));
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : '';
+  try {
+    d.trace = traceOf(t.name);
+  } catch {
+    /* the Trace section is optional */
+  }
   return d;
 }
 

@@ -4627,7 +4627,6 @@ function mergeApproved(cfg, say, act, budget) {
 // packages/sf/src/metrics.ts
 import fs24 from "node:fs";
 import path18 from "node:path";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/sf/src/prune.ts
 import fs23 from "node:fs";
@@ -4952,24 +4951,6 @@ function writeMetricsFile(defaultMax = null) {
     fs24.writeFileSync(path18.join(STATE, "metrics.tsv"), renderTsv(data));
   } catch {
   }
-}
-function timeline(name, events) {
-  const rows = events.filter((e) => e.task === name);
-  if (!rows.length) return `no events for ${name}
-`;
-  const t0 = rows[0]?.t ?? 0;
-  return rows.map((e) => {
-    const { t, at, type, task, usage, ...rest } = e;
-    const u = usage ? ` ${(usage.models || []).join(",")} turns=${usage.turns} in=${kfmt(usage.in + usage.cache_read + usage.cache_create)} out=${kfmt(usage.out)}` : "";
-    return `+${dur(t - t0).padEnd(7)} ${type.padEnd(18)} ${JSON.stringify(rest)}${u}`;
-  }).join("\n") + "\n";
-}
-if (process.argv[1] === fileURLToPath2(import.meta.url)) {
-  const arg = process.argv[2];
-  const data = compute();
-  if (arg === "--json") console.log(JSON.stringify({ summary: data.summary, tasks: data.rows }, null, 2));
-  else if (arg) process.stdout.write(timeline(arg, data.events));
-  else process.stdout.write(render(data, budgetRows(loadConfig2().budget.default_max_tokens)));
 }
 
 // packages/sf/src/graph.ts

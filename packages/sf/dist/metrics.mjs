@@ -1,9 +1,5 @@
-#!/usr/bin/env node
-
 // packages/sf/src/metrics.ts
 import fs5 from "node:fs";
-import path6 from "node:path";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/sf/src/lib.ts
 import path3 from "node:path";
@@ -1137,36 +1133,9 @@ function render({ rows, summary: s }, budgets = []) {
   out.push(`- Lines changed in done tasks: +${s.lines_added} / -${s.lines_removed}`);
   return out.join("\n") + "\n";
 }
-function renderTsv({ rows }) {
-  return rows.map(
-    (r) => [
-      r.task,
-      r.status,
-      r.work_ms,
-      r.review_ms,
-      r.builder.turns + r.reviewer.turns,
-      r.builder.in + r.reviewer.in,
-      r.builder.out + r.reviewer.out,
-      r.builder_runs,
-      r.review_runs,
-      r.rework,
-      r.conflicts,
-      r.lead_ms ?? ""
-    ].join("	")
-  ).join("\n") + "\n";
-}
 function budgetRows(defaultMax) {
   const used = projectTokens();
   return listProjects2().map((p) => ({ project: p.id, used: used.get(p.id) ?? 0, limit: projectLimit(p, defaultMax) }));
-}
-function writeMetricsFile(defaultMax = null) {
-  try {
-    fs5.mkdirSync(STATE, { recursive: true });
-    const data = compute();
-    fs5.writeFileSync(METRICS_MD, render(data, budgetRows(defaultMax)));
-    fs5.writeFileSync(path6.join(STATE, "metrics.tsv"), renderTsv(data));
-  } catch {
-  }
 }
 function timeline(name, events) {
   const rows = events.filter((e) => e.task === name);
@@ -1179,17 +1148,10 @@ function timeline(name, events) {
     return `+${dur(t - t0).padEnd(7)} ${type.padEnd(18)} ${JSON.stringify(rest)}${u}`;
   }).join("\n") + "\n";
 }
-if (process.argv[1] === fileURLToPath2(import.meta.url)) {
-  const arg = process.argv[2];
-  const data = compute();
-  if (arg === "--json") console.log(JSON.stringify({ summary: data.summary, tasks: data.rows }, null, 2));
-  else if (arg) process.stdout.write(timeline(arg, data.events));
-  else process.stdout.write(render(data, budgetRows(loadConfig2().budget.default_max_tokens)));
-}
-export {
-  budgetRows,
-  compute,
-  render,
-  renderTsv,
-  writeMetricsFile
-};
+
+// packages/sf/src/metrics-cli.ts
+var arg = process.argv[2];
+var data = compute();
+if (arg === "--json") console.log(JSON.stringify({ summary: data.summary, tasks: data.rows }, null, 2));
+else if (arg) process.stdout.write(timeline(arg, data.events));
+else process.stdout.write(render(data, budgetRows(loadConfig2().budget.default_max_tokens)));

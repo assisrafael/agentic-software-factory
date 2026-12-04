@@ -65,7 +65,7 @@ jobs:
       # `plugin validate` only reads manifests and needs no login.
       - name: Validate plugin and marketplace
         run: |
-          npm install --global @anthropic-ai/claude-code
+          npm install --global @anthropic-ai/claude-code@2.1.337
           claude plugin validate .
           claude plugin validate packages/sf
 

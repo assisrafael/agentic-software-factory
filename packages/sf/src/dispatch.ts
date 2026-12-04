@@ -10,6 +10,7 @@
 //        node src/dispatch.ts lint [--json]      check projects and tasks against the field registry; exit 1 on an error
 //        node src/dispatch.ts graph [--json|--dot]  the projects/tasks/repos/PRs/files graph (read-only projection)
 //        node src/dispatch.ts prune [--dry-run]  remove old logs of finished tasks, archive a big events.jsonl
+//        node src/dispatch.ts gc [--dry-run]     remove finished tasks' worktrees, merged branches, journals; rotate logs
 //        node src/dispatch.ts cancel <task>
 //        node src/dispatch.ts task done <task>   close a human task (assignee: human)
 //        node src/dispatch.ts history <task>     timeline of a task: events and Log lines, oldest first
@@ -57,7 +58,7 @@ import { showTask, formatShow, taskLogs, formatLogs } from './taskshow.ts';
 import { overlapMode, inflightFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { lint, hasErrors, formatFindings } from './lint.ts';
-import { prune, pruneIfDue } from './prune.ts';
+import { gc, prune, pruneIfDue } from './prune.ts';
 import { initFactory } from './init.ts';
 import { currentGraph, graphDot, graphSummary } from './graph.ts';
 import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
@@ -284,6 +285,16 @@ async function main(): Promise<void> {
     console.log(out.length ? out.join('\n') : 'nothing to prune');
     return;
   }
+  if (cmd === 'gc') {
+    const args = process.argv.slice(3);
+    if (args.some((a) => a !== '--dry-run')) {
+      console.error('usage: dispatch.mjs gc [--dry-run]');
+      process.exit(2);
+    }
+    const out = gc(loadConfig(), { dryRun: args.includes('--dry-run') });
+    console.log(out.length ? out.join('\n') : 'nothing to clean');
+    return;
+  }
   if (cmd === 'repo') {
     try {
       if (process.argv[3] !== 'clone' || !process.argv[4])
@@ -444,7 +455,7 @@ async function main(): Promise<void> {
   }
   if (cmd !== 'run' && cmd !== 'once') {
     console.error(
-      'usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|graph|repo|prune|cancel|task|history|trace|project]',
+      'usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|graph|repo|prune|gc|cancel|task|history|trace|project]',
     );
     process.exit(2);
   }

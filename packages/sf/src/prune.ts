@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { EVENTS, LOGS, STATE, listTasks } from './lib.ts';
+import { EVENTS, JOURNAL, LOGS, SNAPSHOTS, STATE, baseBranch, git, listTasks, repoOf, worktreeOf } from './lib.ts';
 import type { Config } from '@software-factory/core';
 
 const DAY_MS = 86400e3;
@@ -109,9 +109,141 @@ export function pruneIfDue(cfg: Config, now = Date.now()): string[] {
     /* never ran */
   }
   if (now - last < DAY_MS) return [];
-  const out = prune(cfg, { now });
+  const out = [...prune(cfg, { now }), ...gc(cfg, { now })];
   fs.mkdirSync(STATE, { recursive: true });
   fs.writeFileSync(STAMP(), String(now));
   fs.utimesSync(STAMP(), new Date(now), new Date(now));
   return out.map((l) => `prune: ${l}`);
+}
+
+const rotateLog = (file: string, maxMb: number, dryRun: boolean, now: number, out: string[]): void => {
+  let size = 0;
+  try {
+    size = fs.statSync(file).size;
+  } catch {
+    return;
+  }
+  if (!(maxMb > 0) || size <= maxMb * 1024 * 1024) return;
+  const base = path.basename(file, '.log');
+  let name = `${base}-${ymd(now)}.log.gz`;
+  for (let n = 2; fs.existsSync(path.join(STATE, name)); n++) name = `${base}-${ymd(now)}-${n}.log.gz`;
+  out.push(
+    `${dryRun ? 'would rotate' : 'rotated'} ${path.basename(file)} (${(size / 1048576).toFixed(1)} MB) to ${name}`,
+  );
+  if (dryRun) return;
+  // copy, then truncate: the dispatcher holds the file open for appending, so it must not be renamed
+  fs.writeFileSync(path.join(STATE, name), zlib.gzipSync(fs.readFileSync(file)));
+  fs.truncateSync(file, 0);
+};
+
+/**
+ * Removes what finished (done or cancelled) tasks leave behind: their worktrees and merged local task branches, stale
+ * worktree entries, journals, offsets, snapshots, human-check entries; rotates dispatcher.log and sidebar.log past
+ * `retention.events_max_mb`. Never touches a live task, a branch with unmerged commits or an agent record.
+ * `dryRun` only reports.
+ */
+export function gc(cfg: Config, { dryRun = false, now = Date.now() } = {}): string[] {
+  const out: string[] = [];
+  const say = (verb: string, what: string) =>
+    out.push(`${dryRun ? `would ${verb}` : `${verb}${verb.endsWith('e') ? 'd' : 'ed'}`} ${what}`);
+  const tasks = listTasks();
+  const isFinished = (s: unknown) => s === 'done' || s === 'cancelled';
+  const finished = tasks.filter((t) => isFinished(t.fm.status));
+  const live = new Set(tasks.filter((t) => !isFinished(t.fm.status)).map((t) => t.name));
+  const gone = new Set(finished.map((t) => t.name));
+  const prefix = cfg.git.branch_prefix || 'task/';
+
+  // worktrees, stale worktree entries and merged branches, per repo
+  const repos = new Map<string, string[]>();
+  for (const t of finished) {
+    let repo: string | undefined;
+    try {
+      repo = repoOf(t);
+    } catch {
+      /* unresolvable repo */
+    }
+    if (repo && fs.existsSync(repo)) repos.set(repo, [...(repos.get(repo) ?? []), t.name]);
+  }
+  for (const [repo, names] of repos) {
+    try {
+      for (const t of finished.filter((x) => names.includes(x.name))) {
+        const wt = worktreeOf(t, cfg);
+        if (!fs.existsSync(wt)) continue;
+        if (dryRun) say('remove', `worktree ${wt}`);
+        else
+          try {
+            git(repo, 'worktree', 'remove', wt); // refuses a dirty worktree
+            say('remove', `worktree ${wt}`);
+          } catch {
+            out.push(`kept worktree ${wt} (not clean)`);
+          }
+      }
+      const stale = git(repo, 'worktree', 'list', '--porcelain')
+        .split('\n')
+        .filter((l) => l.startsWith('prunable')).length;
+      if (stale) {
+        if (!dryRun) git(repo, 'worktree', 'prune');
+        say('prune', `${stale} stale worktree entr${stale === 1 ? 'y' : 'ies'} of ${repo}`);
+      }
+      const base = baseBranch(repo, cfg);
+      const merged = git(repo, 'branch', '--merged', base, '--format=%(refname:short)')
+        .split('\n')
+        .filter((b) => b.startsWith(prefix) && b !== base);
+      const checkedOut = git(repo, 'worktree', 'list', '--porcelain')
+        .split('\n')
+        .filter((l) => l.startsWith('branch '))
+        .map((l) => l.slice('branch refs/heads/'.length));
+      for (const b of merged) {
+        const name = b.slice(prefix.length);
+        if (live.has(name) || (dryRun ? false : checkedOut.includes(b))) continue;
+        if (!dryRun) {
+          try {
+            git(repo, 'branch', '-d', b); // -d refuses an unmerged branch
+          } catch {
+            continue;
+          }
+        }
+        say('delete', `merged branch ${b}`);
+      }
+    } catch {
+      /* not a git repo, or git failed: leave it */
+    }
+  }
+
+  // journals, offsets and snapshots
+  const sweep = (dir: string, match: (f: string) => string | null) => {
+    let files: string[] = [];
+    try {
+      files = fs.readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const f of files) {
+      const n = match(f);
+      if (!n || !gone.has(n) || live.has(n)) continue;
+      if (!dryRun) fs.rmSync(path.join(dir, f), { force: true });
+      say('remove', `${path.relative(STATE, path.join(dir, f))}`);
+    }
+  };
+  sweep(JOURNAL, (f) => /^(.+)\.(jsonl|offset)$/.exec(f)?.[1] ?? null);
+  sweep(SNAPSHOTS, (f) => /^(.+)\.md$/.exec(f)?.[1] ?? null);
+
+  // human-check*.json: entries of finished tasks
+  for (const f of ['human-checks.json', 'human-check-results.json']) {
+    const file = path.join(STATE, f);
+    try {
+      const data = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+      const drop = Object.keys(data).filter((k) => gone.has(k));
+      if (!drop.length) continue;
+      for (const k of drop) delete data[k];
+      if (!dryRun) fs.writeFileSync(file, JSON.stringify(data));
+      say('drop', `${drop.length} finished-task entr${drop.length === 1 ? 'y' : 'ies'} from ${f}`);
+    } catch {
+      /* none, or not readable */
+    }
+  }
+
+  const maxMb = Number(cfg.retention.events_max_mb);
+  for (const f of ['dispatcher.log', 'sidebar.log']) rotateLog(path.join(STATE, f), maxMb, dryRun, now, out);
+  return out;
 }

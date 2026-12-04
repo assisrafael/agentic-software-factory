@@ -20,10 +20,12 @@ import {
   listRecords,
   event,
   setApprovedLabel,
+  pushBranch,
   repoOf,
   worktreeOf,
 } from '../lib.ts';
 import { rulesLines, provenanceLine } from './rules.ts';
+import { checkProvenance } from './builder.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
@@ -161,13 +163,14 @@ export function collectResolvers(cfg: Config, say: Say, act: Act): void {
         : rec.tip;
     const resolved = !timedOut && !inProgress && newTip !== rec.tip;
     act(() => {
+      if (resolved) checkProvenance(t, cfg);
       endRun(KIND, name, rec, { resolved, timed_out: timedOut });
       if (resolved) {
         appendLog(t.file, `conflicts resolved at ${String(newTip).slice(0, 7)}; the new tip gets a new review`);
         // a task with a PR: publish the resolved branch and drop the approved label until the new tip is approved
         if (t.fm.pr && repo && branch) {
           try {
-            git(repo, 'push', 'origin', branch);
+            pushBranch(repo, branch);
             appendLog(t.file, `pushed ${branch} to PR ${t.fm.pr}`);
           } catch (e: any) {
             appendLog(t.file, `could not push ${branch}: ${String(e.message).split('\n')[0]}`);

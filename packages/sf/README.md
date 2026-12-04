@@ -282,12 +282,13 @@ Text the dispatcher copies from outside into a task file (CI log tails, PR feedb
 
 ## Agent journal
 
-An agent reports through an append-only journal bound to its own task, `.dispatcher/journal/<task>.jsonl` (outside the worktree, never committed). Only the dispatcher turns journal entries into changes of the task file. The dispatcher starts each builder, reviewer, resolver and planner with `FACTORY_TASK`, `FACTORY_ROLE`, `FACTORY_RUN` (a run id, also stored in the agent's record) and `FACTORY_JOURNAL`. Each role has its own CLI over `src/agent-cli.ts`: `sf-builder` (`log`, `assumption`, `result`, `blocked`), `sf-reviewer` (`log`, `finding`, `verdict`), `sf-resolver` (`log`, `blocked`; for a resolver `blocked` only adds a Log line) and `sf-planner` (`task add`, `log`, `assumption`; it also gets `FACTORY_CONTROL`; its `task add` writes the task file itself after validation, see "Projects"), as `dist/sf-<role>.mjs`; the dispatcher puts launchers for them in `.dispatcher/bin/`, on the agent's `PATH`. The generic form is `dist/agent.mjs <role> <verb> [flags]`. The CLI takes the task from those variables only: a `--task` argument is ignored. It refuses a verb outside the role's allow-list (`ROLE_VERBS` in `src/journal.ts`), validates and caps the entry (4 KB per line, 2000 characters per text), and appends one line with a timestamp and the run id. Long text: `--text -` reads stdin.
+An agent reports through an append-only journal bound to its own task, `.dispatcher/journal/<task>.jsonl` (outside the worktree, never committed). Only the dispatcher turns journal entries into changes of the task file. The dispatcher starts each builder, reviewer, resolver and planner with `FACTORY_TASK`, `FACTORY_ROLE`, `FACTORY_RUN` (a run id, also stored in the agent's record) and `FACTORY_JOURNAL`. Each role has its own CLI over `src/agent-cli.ts`: `sf-builder` (`log`, `assumption`, `decision`, `result`, `blocked`), `sf-reviewer` (`log`, `finding`, `verdict`), `sf-resolver` (`log`, `blocked`; for a resolver `blocked` only adds a Log line) and `sf-planner` (`task add`, `log`, `assumption`, `decision`; it also gets `FACTORY_CONTROL`; its `task add` writes the task file itself after validation, see "Projects"), as `dist/sf-<role>.mjs`; the dispatcher puts launchers for them in `.dispatcher/bin/`, on the agent's `PATH`. The generic form is `dist/agent.mjs <role> <verb> [flags]`. The CLI takes the task from those variables only: a `--task` argument is ignored. It refuses a verb outside the role's allow-list (`ROLE_VERBS` in `src/journal.ts`), validates and caps the entry (4 KB per line, 2000 characters per text), and appends one line with a timestamp and the run id. Long text: `--text -` reads stdin.
 
 | Verb | Fields | Roles | Applied as |
 |---|---|---|---|
 | `log` | `--text` | all | a line in `## Log` |
-| `assumption` | `--text` | all | a `assumption:` line in `## Log` |
+| `assumption` | `--text` | builder, planner | a `assumption:` line in `## Log` |
+| `decision` | `--text` | builder, planner | a `decision:` line in `## Log` |
 | `finding` | `--severity must-fix\|nit\|info --text [--file --line]` | reviewer | a line in `## Review`, under a `### Round N` heading the first time a run writes there |
 | `verdict` | `--verdict approved\|changes_requested --sha` | reviewer | `review_verdict`, `reviewed_sha`, a line in `## Review` |
 | `result` | `--summary [--pr]` | builder | `## Result`, `pr`, and `status: review` (`done` for a task without a repo) |
@@ -324,7 +325,7 @@ Each builder handles exactly one task.
 1. The dispatcher has already created the git worktree (`<workspace>/<git.worktree_dir>/<task-filename>`, default `<workspace>/.worktrees/<task>`, shared by every repo including the monorepo) on branch `<git.branch_prefix><task-filename>` and recorded `branch` and `base_sha` in the frontmatter (the worktree path is derived from the task name and not stored, so task files carry no machine path; Log lines write `<worktree>` for it). The builder runs inside that worktree. It never touches the repo's main checkout or default branch.
 2. Implement the task. Run the repo's existing tests and checks where they exist (`workers.run_tests`).
 3. Commit on the task branch. If `git.open_pr` is true, push and open a pull request (title = task title, body links the task file and summarizes assumptions) and record `pr`; if false, do not push, and leave the branch in the local repo.
-   Every commit carries two trailers, filled into the prompt by the dispatcher: `Factory-Task: <task name>` and `Factory-Agent: <kind>; model=<model>; effort=<effort>` (the conflict resolver adds them to its merge commit too). So provenance lives in the commit, not only in `events.jsonl`. In this monorepo CI (`scripts/check-provenance.mjs`, step "Commits carry the task trailer") fails a pull request from a `task/*` branch when a non-merge commit lacks `Factory-Task` equal to the branch's task name; other branches are not checked.
+   Every commit carries two trailers, filled into the prompt by the dispatcher: `Factory-Task: <task name>` and `Factory-Agent: <kind>; model=<model>; effort=<effort>` (the conflict resolver adds them to its merge commit too). The trailers form one block at the end of the message, with no blank line between them and any `Co-Authored-By` line; git and CI read only the last paragraph. As a safety net, when a builder or resolver ends the dispatcher normalises its commits that are not pushed yet (split blocks merged, a missing `Factory-Task` added, message only, same tree); a pushed commit that fails is never rewritten: the task is blocked (`needs_human`) with one Log line. So provenance lives in the commit, not only in `events.jsonl`. In this monorepo CI (`scripts/check-provenance.mjs`, step "Commits carry the task trailer") fails a pull request from a `task/*` branch when a non-merge commit lacks `Factory-Task` equal to the branch's task name; other branches are not checked.
 4. Append to Log and Result, and set `status: review`.
 5. On a rework round (`rework_round` > 0), first read the latest `## Review` entry and fix its must-fix findings with new commits on the same branch.
 
@@ -340,9 +341,11 @@ Each builder handles exactly one task.
 
 Agents run without anyone to answer permission prompts, so they start with `--permission-mode` set from `workers.permission_mode` (default `auto`). On a machine whose managed settings only allow managed permission rules, `--allowedTools` is ignored and `acceptEdits` cannot run Bash; `auto` does work there. Do not change managed settings for this. If builders still cannot run commands, the task ends `blocked` and the reason is in `.dispatcher/logs/<task>.log`.
 
+Builders do not force-push: `auto` denies `git push --force-with-lease`. The engine publishes task branches itself (`pushBranch` in `lib.ts`): a plain push first, and if a `task/*` branch was rejected as non-fast-forward (the builder amended or rebased), a retry with `--force-with-lease` pinned to the remote tip just read. Any other branch is never force-pushed, and there is no bare `--force`.
+
 ## Ambiguity and blocking
 
-- If something is unclear, make a reasonable assumption and proceed. Record every assumption in the Log.
+- If something is unclear, make a reasonable assumption and proceed. Record every assumption in the Log. The format is exact, so tools can list them: a Log line `- YYYY-MM-DD HH:MM assumption: <text>` (from `sf-builder assumption`) or `- YYYY-MM-DD HH:MM decision: <text>` (from `sf-builder decision`, for a choice between alternatives). Core's `logRecords(markdown)` parses them; `view` exposes `assumptions` and `decisions` per task, the sidebar overlay lists them, and `metrics` counts them per task. The planner reports decisions the same way; the plan's own decisions live in `project.md` `## Decisions`.
 - Set `blocked` only when progress is impossible (missing access, missing repo, failing dependency, contradictory requirements). Write the reason and what is needed in the Log.
 - A human unblocks by editing the task and setting `status: todo`.
 
@@ -353,6 +356,7 @@ Builders append to the task file, never rewrite the human-written part above the
 ```
 - 2026-11-30 14:02 dispatcher started builder in <worktree>
 - 2026-11-30 14:20 assumption: ...
+- 2026-11-30 14:35 decision: ...
 - 2026-11-30 15:05 PR opened: <url>
 ```
 

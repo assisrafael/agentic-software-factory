@@ -915,6 +915,53 @@ function taskPhase(task, ctx2) {
   }
 }
 
+// packages/core/src/tasks/records.ts
+var LOG_RECORD_KINDS = ["assumption", "decision"];
+function logBody(markdown) {
+  const lines = markdown.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trimEnd() === "## Log");
+  if (start === -1) return [];
+  const out = [];
+  for (const l of lines.slice(start + 1)) {
+    if (l.startsWith("## ")) break;
+    out.push(l);
+  }
+  return out;
+}
+var STAMP = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+function parseLogRecord(line) {
+  if (!line.startsWith("- ")) return null;
+  let rest = line.slice(2);
+  let ts3 = "";
+  const stamp = rest.slice(0, 16);
+  if (STAMP.test(stamp) && rest[16] === " ") {
+    ts3 = stamp;
+    rest = rest.slice(17);
+  }
+  for (const kind of LOG_RECORD_KINDS) {
+    const prefix = `${kind}:`;
+    if (rest.startsWith(prefix)) {
+      const text = rest.slice(prefix.length).trim();
+      return text === "" ? null : { kind, ts: ts3, text };
+    }
+  }
+  return null;
+}
+function logRecords(markdown) {
+  const out = [];
+  for (const l of logBody(markdown)) {
+    const r = parseLogRecord(l);
+    if (r) out.push(r);
+  }
+  return out;
+}
+function recordCounts(records) {
+  return {
+    assumptions: records.filter((r) => r.kind === "assumption").length,
+    decisions: records.filter((r) => r.kind === "decision").length
+  };
+}
+
 // packages/core/src/tasks/review.ts
 var normVerdict = (v) => v.trim().toLowerCase().replace(/[\s-]+/g, "_");
 var VERDICT = /^(approved|changes_requested|failed|pending)$/;
@@ -1448,6 +1495,7 @@ var VERDICTS = ["approved", "changes_requested"];
 var ENTRY_TYPES = {
   log: { required: ["text"], optional: [] },
   assumption: { required: ["text"], optional: [] },
+  decision: { required: ["text"], optional: [] },
   finding: { required: ["severity", "text"], optional: ["file", "line"] },
   verdict: { required: ["verdict", "sha"], optional: [] },
   result: { required: ["summary"], optional: ["pr"] },
@@ -1466,10 +1514,10 @@ var FIELD_KIND = {
 };
 var ENVELOPE = ["type", "ts", "run", "role"];
 var ROLE_VERBS = {
-  builder: ["log", "assumption", "result", "blocked"],
+  builder: ["log", "assumption", "decision", "result", "blocked"],
   reviewer: ["log", "finding", "verdict"],
   resolver: ["log", "blocked"],
-  planner: ["log", "assumption"]
+  planner: ["log", "assumption", "decision"]
 };
 var ROLE_REGISTRY = {
   builder: { journal: ROLE_VERBS.builder, direct: [] },
@@ -1544,6 +1592,8 @@ function toOps(e, run2, hasRepo) {
       return [{ log: oneLine(s("text")) }];
     case "assumption":
       return [{ log: `assumption: ${oneLine(s("text"))}` }];
+    case "decision":
+      return [{ log: `decision: ${oneLine(s("text"))}` }];
     case "finding": {
       const where = e.file ? ` \`${s("file")}${e.line ? `:${s("line")}` : ""}\`` : "";
       return [reviewOp(e, run2.round, `- **${s("severity")}**${where} ${oneLine(s("text"))}`)];
@@ -1752,7 +1802,9 @@ function run(cmd, args, opts2 = {}) {
   return execFileSync2(cmd, args, {
     cwd: opts2.cwd,
     encoding: "utf8",
-    stdio: ["ignore", "pipe", opts2.stderr ?? "pipe"],
+    stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
+    ...opts2.input === void 0 ? {} : { input: opts2.input },
+    ...opts2.env ? { env: opts2.env } : {},
     timeout: commandTimeoutMs(opts2.long),
     killSignal: "SIGKILL",
     ...opts2.maxBuffer ? { maxBuffer: opts2.maxBuffer } : {}
@@ -1760,6 +1812,17 @@ function run(cmd, args, opts2 = {}) {
 }
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
+}
+function pushBranch(repo, branch) {
+  try {
+    return git(repo, "push", "origin", branch);
+  } catch (e) {
+    const msg = `${e?.stderr ?? ""}${e instanceof Error ? e.message : ""}`;
+    if (!branch.startsWith("task/") || !/non-fast-forward|fetch first|\[rejected\]/.test(msg)) throw e;
+    const remote = git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split(/\s/)[0];
+    if (!remote) throw e;
+    return git(repo, "push", `--force-with-lease=refs/heads/${branch}:${remote}`, "origin", branch);
+  }
 }
 function setApprovedLabel(repo, pr, label, on = true) {
   if (!label || !pr) return "";
@@ -2104,7 +2167,96 @@ function provenanceTrailers(kind, task, model, effort) {
 }
 function provenanceLine(kind, task, model, effort) {
   const [t, a] = provenanceTrailers(kind, task, model, effort);
-  return `Every commit you make must end with these two trailers, each on its own line after a blank line, exactly as written (CI rejects the pull request otherwise): \`${t}\` and \`${a}\`. Add them with \`git commit --trailer "${t}" --trailer "${a}"\` or put them at the end of the message.`;
+  return `Every commit you make must end with these two trailers, each on its own line after a blank line, exactly as written (CI rejects the pull request otherwise): \`${t}\` and \`${a}\`. Every trailer, including any \`Co-Authored-By\` line you are asked to add, goes in this same final block with no blank line between them: the block is the last paragraph of the message (CI reads only the last paragraph, so a \`Co-Authored-By\` after a blank line hides \`Factory-Task\`). Add them with \`git commit --trailer "${t}" --trailer "${a}" --trailer "Co-Authored-By: ..."\` (drop the last \`--trailer\` when you have no such line) or put them together at the end of the message.`;
+}
+
+// scripts/provenance-trailers.mjs
+function taskTrailers(message) {
+  const paragraphs = message.replace(/\s+$/, "").split(/\n\s*\n/);
+  const last = paragraphs.length > 1 ? paragraphs[paragraphs.length - 1] : "";
+  return last.split("\n").map((l) => /^Factory-Task:[ \t]*(.*?)[ \t]*$/i.exec(l)).filter(Boolean).map((m) => m[1]);
+}
+var TRAILER_LINE = /^[A-Za-z][A-Za-z0-9-]*:[ \t]*\S/;
+var FACTORY_LINE = /^(Factory-[A-Za-z-]+|Co-Authored-By):/i;
+function normaliseTrailers(message, task) {
+  const paragraphs = message.replace(/\s+$/, "").split(/\n\s*\n/);
+  const lines = [];
+  const isTrailers = (p) => p.split("\n").every((l) => TRAILER_LINE.test(l));
+  while (paragraphs.length > 1) {
+    const p = paragraphs[paragraphs.length - 1];
+    if (!isTrailers(p) || !p.split("\n").some((l) => FACTORY_LINE.test(l))) break;
+    paragraphs.pop();
+    lines.unshift(...p.split("\n"));
+  }
+  if (!lines.some((l) => /^Factory-Task:/i.test(l))) lines.unshift(`Factory-Task: ${task}`);
+  const out = `${paragraphs.join("\n\n")}
+
+${lines.join("\n")}
+`;
+  const same = out === message || out === message.replace(/\s+$/, "") + "\n";
+  return { message: same ? message : out, changed: !same };
+}
+
+// packages/sf/src/agents/provenance.ts
+var taskOk = (message, task) => {
+  const found = taskTrailers(message);
+  return found.length > 0 && found.every((v) => v === task);
+};
+function fixBranchProvenance(repo, branch, base, task, baseBranch2) {
+  const out = { rewritten: [], pushedBad: [] };
+  if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) return out;
+  const not = baseBranch2 ? [baseBranch2, `origin/${baseBranch2}`].filter((r) => gitOk(repo, "rev-parse", "--verify", `${r}^{commit}`)) : [];
+  const range = [
+    "rev-list",
+    "--reverse",
+    "--topo-order",
+    `${base}..${branch}`,
+    ...not.length ? ["--not", ...not] : []
+  ];
+  const shas = git(repo, ...range).split("\n").filter(Boolean);
+  const map = /* @__PURE__ */ new Map();
+  const pushed = (sha) => git(repo, "branch", "-r", "--contains", sha) !== "";
+  for (const sha of shas) {
+    const parents = git(repo, "rev-list", "--parents", "-n", "1", sha).split(" ").slice(1);
+    const newParents = parents.map((p) => map.get(p) ?? p);
+    const isMerge = parents.length > 1;
+    const message = git(repo, "log", "-1", "--format=%B", sha);
+    let next = message;
+    if (!isMerge && !taskOk(message, task)) {
+      if (pushed(sha)) {
+        out.pushedBad.push(sha.slice(0, 7));
+      } else {
+        const fixed = normaliseTrailers(
+          message,
+          task
+        );
+        if (fixed.changed && taskOk(fixed.message, task)) next = fixed.message;
+      }
+    }
+    if (next === message && newParents.every((p, i) => p === parents[i])) continue;
+    const fmt = (f) => git(repo, "log", "-1", `--format=${f}`, sha);
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: fmt("%an"),
+      GIT_AUTHOR_EMAIL: fmt("%ae"),
+      GIT_AUTHOR_DATE: fmt("%aI"),
+      GIT_COMMITTER_NAME: fmt("%cn"),
+      GIT_COMMITTER_EMAIL: fmt("%ce"),
+      GIT_COMMITTER_DATE: fmt("%cI")
+    };
+    const tree = git(repo, "rev-parse", `${sha}^{tree}`);
+    const args = ["-C", repo, "commit-tree", tree, ...newParents.flatMap((p) => ["-p", p])];
+    const created = commitTree(args, next, env);
+    map.set(sha, created);
+    if (next !== message) out.rewritten.push(sha.slice(0, 7));
+  }
+  const tip = git(repo, "rev-parse", branch);
+  const newTip = map.get(tip);
+  if (newTip) git(repo, "update-ref", `refs/heads/${branch}`, newTip, tip);
+  return out;
+}
+function commitTree(args, message, env) {
+  return run("git", args, { input: message, env }).trim();
 }
 
 // packages/sf/src/agents/run.ts
@@ -2425,7 +2577,7 @@ function workerPrompt(task, cfg, wt) {
     ...rulesLines(),
     `Read ${CONFIG_FILE} (the settings) first.`,
     `Your task file is ${task.file}. Implement it according to its Goal, Details and acceptance criteria. Read it freely, but it is not yours to edit: the dispatcher writes it from what you report with \`sf-builder\` (below), and a direct edit is reverted. When the repo you work in is the monorepo that also holds the factory folder, the worktree contains a copy of the task file: never edit or commit that copy (it would pollute the pull request).`,
-    'Report only with `sf-builder` (already on your PATH, bound to this task): `sf-builder log "<one line>"` for progress, `sf-builder assumption "<what you assumed>"`, `sf-builder result --summary "<what you did>"` when done (add `--pr <url>` once the PR exists; for long text use `--summary -` and a heredoc on stdin), and `sf-builder blocked --reason "<why>"` if progress is impossible. `result` moves the task on, so call it last.',
+    'Report only with `sf-builder` (already on your PATH, bound to this task): `sf-builder log "<one line>"` for progress, `sf-builder assumption "<what you assumed>"`, `sf-builder decision "<a choice you made and why>"`, `sf-builder result --summary "<what you did>"` when done (add `--pr <url>` once the PR exists; for long text use `--summary -` and a heredoc on stdin), and `sf-builder blocked --reason "<why>"` if progress is impossible. `result` moves the task on, so call it last.',
     ""
   ];
   if (repo) {
@@ -2467,7 +2619,7 @@ function workerPrompt(task, cfg, wt) {
   }
   lines.push(
     "",
-    cfg.workers.on_ambiguity === "block" ? 'If anything is unclear, run `sf-builder blocked --reason "<the question>"`.' : "If anything is unclear, make a reasonable assumption and record it with `sf-builder assumption`.",
+    cfg.workers.on_ambiguity === "block" ? 'If anything is unclear, run `sf-builder blocked --reason "<the question>"`.' : "If anything is unclear, make a reasonable assumption and record it with `sf-builder assumption` (it becomes a Log line `assumption: <text>`); a choice between alternatives goes in with `sf-builder decision` (`decision: <text>`).",
     'If progress is truly impossible, run `sf-builder blocked --reason "<why>"`. Do not edit any task file.',
     "Never merge a task branch into the base branch (the dispatcher does that). Merging the base branch INTO your own task branch, inside your worktree, is allowed and expected when asked. Do not use the asf plugin. Do not write memories."
   );
@@ -2536,12 +2688,34 @@ function startBuilder(task, cfg) {
     }
   });
 }
+function checkProvenance(t, cfg) {
+  const { repo, branch, base_sha: base } = t.fm;
+  if (!repo || !branch || !base) return;
+  const dir = repoOf(t);
+  if (!dir) return;
+  try {
+    const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
+    if (r.rewritten.length)
+      appendLog2(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(", ")} (message only)`);
+    if (r.pushedBad.length) {
+      appendLogOnce2(
+        t.file,
+        `commits ${r.pushedBad.join(", ")} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`
+      );
+      if (t.fm.status !== "done" && t.fm.status !== "blocked")
+        setFields2(t.file, { status: "blocked", blocked_reason: "needs_human", updated: ts() });
+    }
+  } catch (e) {
+    appendLogOnce2(t.file, `provenance check failed: ${String(e.message).split("\n")[0]}`);
+  }
+}
 function collectBuilders(tasks, cfg, say, act) {
   for (const t of tasks) {
     if (t.fm.status !== "doing") {
       const w0 = readBuilder(t.name);
       if (w0 && !isAlive(w0))
         act(() => {
+          checkProvenance(t, cfg);
           endRun("builders", t.name, w0, { outcome: t.fm.status });
           if (Number(t.fm.retries) > 0 && t.fm.status === "review") setFields2(t.file, { retries: 0 });
         });
@@ -3005,12 +3179,13 @@ function collectResolvers(cfg, say, act) {
     const newTip = repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`) ? git(repo, "rev-parse", branch) : rec.tip;
     const resolved = !timedOut && !inProgress && newTip !== rec.tip;
     act(() => {
+      if (resolved) checkProvenance(t, cfg);
       endRun(KIND2, name, rec, { resolved, timed_out: timedOut });
       if (resolved) {
         appendLog2(t.file, `conflicts resolved at ${String(newTip).slice(0, 7)}; the new tip gets a new review`);
         if (t.fm.pr && repo && branch) {
           try {
-            git(repo, "push", "origin", branch);
+            pushBranch(repo, branch);
             appendLog2(t.file, `pushed ${branch} to PR ${t.fm.pr}`);
           } catch (e) {
             appendLog2(t.file, `could not push ${branch}: ${String(e.message).split("\n")[0]}`);
@@ -3278,7 +3453,7 @@ function plannerPrompt(p, existing) {
     "Create every task with `sf-planner task add` (already on your PATH, bound to this project) and in no other way:",
     '  sf-planner task add --title "<title>" [--repo <name|.>] [--depends-on <task,task>] [--touches <path,path>] [--assignee human] [--check "<cmd>"] --goal "<text>" --details "<text>" --acceptance "<text>"',
     "For long text use `--body -` with a heredoc on stdin holding the sections `## Goal`, `## Details` and `## Acceptance criteria`. `--repo` is a folder name under .repos/ or `.` for the workspace root (omit it for research, writing and human tasks); `--depends-on` takes task names (or ids) of this project, or another project's task by name. The command builds the file name and number itself (" + (existing.length ? `continuing after ${existing[existing.length - 1]}` : "starting at 0001") + "), always writes `status: todo` and refuses a task that breaks a rule, naming the reason: fix the flags and run it again. Add tasks in dependency order, so a task's dependencies exist when you add it.",
-    'Also available: `sf-planner log "<one line>"` and `sf-planner assumption "<what you assumed>"`.',
+    'Also available: `sf-planner log "<one line>"` `sf-planner assumption "<what you assumed>"` (Log line `assumption: <text>`) and `sf-planner decision "<a planning choice and why>"` (Log line `decision: <text>`). Do not edit project.md yourself: a decision that shapes the plan is reported with `sf-planner decision`, and the human-approved `## Decisions` section stays authoritative.',
     "",
     "Rules for good tasks:",
     "- Each task is one coherent change a builder can finish and a reviewer can check on its own, roughly 15 to 90 minutes of work. Split bigger ones, merge trivial ones.",
@@ -3968,7 +4143,7 @@ var live2 = (kind, name) => {
 function landPr(t, cfg, repo, branch, base) {
   const gh3 = (...a) => run("gh", a, { cwd: repo, long: a[1] === "merge" }).trim();
   const label = cfg.merge.pr_label;
-  git(repo, "push", "origin", branch);
+  pushBranch(repo, branch);
   const labelErr = setApprovedLabel(repo, t.fm.pr, label, true);
   if (labelErr) throw new Error(`could not label PR ${t.fm.pr} ${label}: ${labelErr}`);
   gh3("pr", "merge", String(t.fm.pr), `--${cfg.merge.pr_method}`);
@@ -4071,7 +4246,7 @@ function resolveNow(ref, cfg) {
   );
   let pushed = "not pushed (no PR)";
   if (pr) {
-    git(worktree, "push", "origin", branch);
+    pushBranch(worktree, branch);
     setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
     pushed = `pushed to PR ${pr}`;
     appendLog2(t.file, `pushed ${branch}; the ${cfg.merge.pr_label} label is off until the new tip is approved`);
@@ -4097,7 +4272,7 @@ function recordPrState(task, state, sha) {
 }
 function pushTip(t, worktree, branch) {
   try {
-    git(worktree, "push", "origin", branch);
+    pushBranch(worktree, branch);
     return "";
   } catch (e) {
     const err = (errStderr2(e) || errMessage3(e)).trim().split("\n")[0];
@@ -4482,7 +4657,7 @@ import fs23 from "node:fs";
 import path17 from "node:path";
 import zlib from "node:zlib";
 var DAY_MS = 864e5;
-var STAMP = () => path17.join(STATE, "prune.stamp");
+var STAMP2 = () => path17.join(STATE, "prune.stamp");
 var ARCHIVE = /^events-\d{4}-\d{2}-\d{2}(-\d+)?\.jsonl\.gz$/;
 var archives = () => {
   try {
@@ -4556,14 +4731,14 @@ function prune(cfg, { dryRun = false, now = Date.now() } = {}) {
 function pruneIfDue(cfg, now = Date.now()) {
   let last = 0;
   try {
-    last = fs23.statSync(STAMP()).mtimeMs;
+    last = fs23.statSync(STAMP2()).mtimeMs;
   } catch {
   }
   if (now - last < DAY_MS) return [];
   const out = prune(cfg, { now });
   fs23.mkdirSync(STATE, { recursive: true });
-  fs23.writeFileSync(STAMP(), String(now));
-  fs23.utimesSync(STAMP(), new Date(now), new Date(now));
+  fs23.writeFileSync(STAMP2(), String(now));
+  fs23.utimesSync(STAMP2(), new Date(now), new Date(now));
   return out.map((l) => `prune: ${l}`);
 }
 
@@ -4593,6 +4768,13 @@ function projectLimit(p, defaultMax) {
 }
 
 // packages/sf/src/metrics.ts
+var recordsOf = (file) => {
+  try {
+    return recordCounts(logRecords(file ? fs24.readFileSync(file, "utf8") : ""));
+  } catch {
+    return recordCounts([]);
+  }
+};
 var reviewOf = (file) => {
   try {
     return reviewCounts(parseReview(file ? fs24.readFileSync(file, "utf8") : ""));
@@ -4643,6 +4825,7 @@ function compute() {
     const started = first("builder_started") ?? first("worker_started");
     const sentBack = all("sent_back");
     const review = reviewOf(taskFile2.get(name));
+    const records = recordsOf(taskFile2.get(name));
     return {
       task: name,
       project: projectOf.get(name) ?? "-",
@@ -4658,6 +4841,8 @@ function compute() {
       must_fix: review.mustFix,
       nits: review.nits,
       review_rounds: review.rounds,
+      assumptions: records.assumptions,
+      decisions: records.decisions,
       rounds_with_must_fix: review.roundsWithMustFix,
       blocked: all("status").filter((e) => e.to === "blocked").length,
       builder: tok(builders),
@@ -4709,12 +4894,12 @@ function render({ rows, summary: s }, budgets = []) {
     ""
   );
   out.push(
-    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |"
+    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | assumptions | decisions | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |"
   );
-  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const r of rows) {
     out.push(
-      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
+      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
     );
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();

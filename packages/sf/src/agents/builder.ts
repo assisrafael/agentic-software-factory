@@ -12,6 +12,7 @@ import {
   ts,
   setFields,
   appendLog,
+  appendLogOnce,
   git,
   gitOk,
   baseBranch,
@@ -22,6 +23,7 @@ import {
   WORKSPACE,
 } from '../lib.ts';
 import { rulesLines, provenanceLine } from './rules.ts';
+import { fixBranchProvenance } from './provenance.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import {
@@ -51,7 +53,7 @@ export function workerPrompt(task: TaskWithResume, cfg: Config, wt: string | nul
     ...rulesLines(),
     `Read ${CONFIG_FILE} (the settings) first.`,
     `Your task file is ${task.file}. Implement it according to its Goal, Details and acceptance criteria. Read it freely, but it is not yours to edit: the dispatcher writes it from what you report with \`sf-builder\` (below), and a direct edit is reverted. When the repo you work in is the monorepo that also holds the factory folder, the worktree contains a copy of the task file: never edit or commit that copy (it would pollute the pull request).`,
-    'Report only with `sf-builder` (already on your PATH, bound to this task): `sf-builder log "<one line>"` for progress, `sf-builder assumption "<what you assumed>"`, `sf-builder result --summary "<what you did>"` when done (add `--pr <url>` once the PR exists; for long text use `--summary -` and a heredoc on stdin), and `sf-builder blocked --reason "<why>"` if progress is impossible. `result` moves the task on, so call it last.',
+    'Report only with `sf-builder` (already on your PATH, bound to this task): `sf-builder log "<one line>"` for progress, `sf-builder assumption "<what you assumed>"`, `sf-builder decision "<a choice you made and why>"`, `sf-builder result --summary "<what you did>"` when done (add `--pr <url>` once the PR exists; for long text use `--summary -` and a heredoc on stdin), and `sf-builder blocked --reason "<why>"` if progress is impossible. `result` moves the task on, so call it last.',
     '',
   ];
   if (repo) {
@@ -99,7 +101,7 @@ export function workerPrompt(task: TaskWithResume, cfg: Config, wt: string | nul
     '',
     cfg.workers.on_ambiguity === 'block'
       ? 'If anything is unclear, run `sf-builder blocked --reason "<the question>"`.'
-      : 'If anything is unclear, make a reasonable assumption and record it with `sf-builder assumption`.',
+      : 'If anything is unclear, make a reasonable assumption and record it with `sf-builder assumption` (it becomes a Log line `assumption: <text>`); a choice between alternatives goes in with `sf-builder decision` (`decision: <text>`).',
     'If progress is truly impossible, run `sf-builder blocked --reason "<why>"`. Do not edit any task file.',
     'Never merge a task branch into the base branch (the dispatcher does that). Merging the base branch INTO your own task branch, inside your worktree, is allowed and expected when asked. Do not use the asf plugin. Do not write memories.',
   );
@@ -177,6 +179,30 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
   });
 }
 
+// Safety net: commits of a finished builder or resolver whose trailers are split across blocks, or that lack
+// `Factory-Task`, are rewritten while still unpushed; a pushed one blocks the task with one Log line.
+export function checkProvenance(t: Task, cfg: Config): void {
+  const { repo, branch, base_sha: base } = t.fm as Record<string, string | undefined>;
+  if (!repo || !branch || !base) return;
+  const dir = repoOf(t);
+  if (!dir) return;
+  try {
+    const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
+    if (r.rewritten.length)
+      appendLog(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(', ')} (message only)`);
+    if (r.pushedBad.length) {
+      appendLogOnce(
+        t.file,
+        `commits ${r.pushedBad.join(', ')} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`,
+      );
+      if (t.fm.status !== 'done' && t.fm.status !== 'blocked')
+        setFields(t.file, { status: 'blocked', blocked_reason: 'needs_human', updated: ts() });
+    }
+  } catch (e) {
+    appendLogOnce(t.file, `provenance check failed: ${String((e as Error).message).split('\n')[0]}`);
+  }
+}
+
 // Builders that ended (or ran too long), and `doing` tasks nobody is working on.
 export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act): void {
   for (const t of tasks) {
@@ -184,6 +210,7 @@ export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act):
       const w0 = readBuilder(t.name);
       if (w0 && !isAlive(w0))
         act(() => {
+          checkProvenance(t, cfg);
           endRun('builders', t.name, w0, { outcome: t.fm.status });
           if (Number(t.fm.retries) > 0 && t.fm.status === 'review') setFields(t.file, { retries: 0 });
         });

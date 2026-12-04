@@ -82,7 +82,7 @@ export function plannerPrompt(p: Project, existing: string[]): string {
     "For long text use `--body -` with a heredoc on stdin holding the sections `## Goal`, `## Details` and `## Acceptance criteria`. `--repo` is a folder name under .repos/ or `.` for the workspace root (omit it for research, writing and human tasks); `--depends-on` takes task names (or ids) of this project, or another project's task by name. The command builds the file name and number itself (" +
       (existing.length ? `continuing after ${existing[existing.length - 1]}` : 'starting at 0001') +
       "), always writes `status: todo` and refuses a task that breaks a rule, naming the reason: fix the flags and run it again. Add tasks in dependency order, so a task's dependencies exist when you add it.",
-    'Also available: `sf-planner log "<one line>"` and `sf-planner assumption "<what you assumed>"`.',
+    'Also available: `sf-planner log "<one line>"` `sf-planner assumption "<what you assumed>"` (Log line `assumption: <text>`) and `sf-planner decision "<a planning choice and why>"` (Log line `decision: <text>`). Do not edit project.md yourself: a decision that shapes the plan is reported with `sf-planner decision`, and the human-approved `## Decisions` section stays authoritative.',
     '',
     'Rules for good tasks:',
     '- Each task is one coherent change a builder can finish and a reviewer can check on its own, roughly 15 to 90 minutes of work. Split bigger ones, merge trivial ones.',

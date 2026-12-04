@@ -27,3 +27,11 @@ test('prompt tells the planner to write human tasks for what agents cannot do', 
   assert.match(prompt, /never give a human task a `repo`/);
   assert.match(prompt, /Do not invent human steps/);
 });
+
+test('planner prompt names the exact assumption and decision prefixes', () => {
+  const p = plannerPrompt({ file: '/x/project.md', fm: {}, id: 'P', name: 'p' } as never, []) as string;
+  assert.match(p, /sf-planner assumption/);
+  assert.match(p, /assumption: <text>/);
+  assert.match(p, /sf-planner decision/);
+  assert.match(p, /decision: <text>/);
+});

@@ -237,12 +237,21 @@ export function commandTimeoutMs(long = false): number {
 export function run(
   cmd: 'git' | 'gh',
   args: string[],
-  opts: { cwd?: string; long?: boolean; maxBuffer?: number; stderr?: 'pipe' | 'ignore' } = {},
+  opts: {
+    cwd?: string;
+    long?: boolean;
+    maxBuffer?: number;
+    stderr?: 'pipe' | 'ignore';
+    input?: string;
+    env?: NodeJS.ProcessEnv;
+  } = {},
 ): string {
   return execFileSync(cmd, args, {
     cwd: opts.cwd,
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', opts.stderr ?? 'pipe'],
+    stdio: [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', opts.stderr ?? 'pipe'],
+    ...(opts.input === undefined ? {} : { input: opts.input }),
+    ...(opts.env ? { env: opts.env } : {}),
     timeout: commandTimeoutMs(opts.long),
     killSignal: 'SIGKILL',
     ...(opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),
@@ -251,6 +260,20 @@ export function run(
 
 export function git(repo: string, ...args: string[]): string {
   return run('git', ['-C', repo, ...args], { long: args[0] === 'push' }).trim();
+}
+// Push a task branch. A plain push first; if the remote has diverged (an agent amended or rebased its commits) and the
+// branch is a `task/*` branch, retry with `--force-with-lease` pinned to the remote tip read just now, so a commit
+// pushed by someone else in between is never overwritten. Any other branch is never force-pushed.
+export function pushBranch(repo: string, branch: string): string {
+  try {
+    return git(repo, 'push', 'origin', branch);
+  } catch (e) {
+    const msg = `${(e as { stderr?: unknown })?.stderr ?? ''}${e instanceof Error ? e.message : ''}`;
+    if (!branch.startsWith('task/') || !/non-fast-forward|fetch first|\[rejected\]/.test(msg)) throw e;
+    const remote = git(repo, 'ls-remote', 'origin', `refs/heads/${branch}`).split(/\s/)[0];
+    if (!remote) throw e;
+    return git(repo, 'push', `--force-with-lease=refs/heads/${branch}:${remote}`, 'origin', branch);
+  }
 }
 // Put the "approved" label on a task's pull request, or take it off (`on` false). Used by the reviewer when it
 // approves (or sends the task back) and, as a safety net, by the merge. Returns '' or the error text; it never throws.

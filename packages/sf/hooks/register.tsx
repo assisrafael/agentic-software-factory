@@ -372,6 +372,18 @@ export const register: Register = (on) => {
             )}
           </Box>
         )}
+        {d?.kind === 'task' && d.records && d.records.length > 0 && (
+          <Box flexDirection="column">
+            <Text> </Text>
+            <Text bold>Assumptions and decisions</Text>
+            {d.records.map((r, i) => (
+              <Text key={i}>
+                {r.ts ? `${r.ts} ` : ''}
+                {r.kind}: {r.text}
+              </Text>
+            ))}
+          </Box>
+        )}
         {d?.kind === 'task' && (
           <Box flexDirection="column">
             <Button

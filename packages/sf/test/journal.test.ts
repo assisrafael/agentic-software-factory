@@ -124,3 +124,20 @@ test('the built-in CLI works with only the FACTORY_* variables set', () => {
   assert.equal(p.status, 0, p.stderr);
   assert.equal(JSON.parse(fs.readFileSync(journal, 'utf8')).text, 'hi');
 });
+
+test('the decision verb writes an exact `decision:` Log line that logRecords reads', async () => {
+  const { taskFile, cli, env, consolidate } = mk();
+  assert.equal(cli(['builder', 'decision', 'use X over Y'], env).code, 0);
+  assert.equal(cli(['builder', 'assumption', 'Z holds'], env).code, 0);
+  consolidate({ r1: { role: 'builder' } });
+  const { logRecords } = await import('@software-factory/core');
+  const recs = logRecords(fs.readFileSync(taskFile, 'utf8'));
+  assert.deepEqual(
+    recs.map((r) => [r.kind, r.text]),
+    [
+      ['decision', 'use X over Y'],
+      ['assumption', 'Z holds'],
+    ],
+  );
+  assert.match(recs[0]?.ts ?? '', /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+});

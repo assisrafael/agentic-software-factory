@@ -15,8 +15,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { formatProblem, parseReview, reviewCounts } from '@software-factory/core';
-import type { ReviewRound } from '@software-factory/core';
+import { formatProblem, logRecords, parseReview, reviewCounts } from '@software-factory/core';
+import type { LogRecord, ReviewRound } from '@software-factory/core';
 import {
   ROOT,
   CONTROL,
@@ -109,6 +109,8 @@ interface Row {
   workSeconds: number;
   /** the task's `## Review` parsed into rounds with their findings (for the sidebar overlay) */
   review: { mustFix: number; nits: number; rounds: ReviewRound[] };
+  /** the `assumption:` and `decision:` lines of the task's `## Log`, with their timestamps */
+  records: LogRecord[];
 }
 interface Metric {
   work: number;
@@ -132,6 +134,14 @@ function metricsByTask() {
     total.out += m.out;
   }
   return { by, total };
+}
+
+function recordsOf(file: string): LogRecord[] {
+  try {
+    return logRecords(fs.readFileSync(file, 'utf8')).map((r) => ({ ...r, text: clean(r.text) }));
+  } catch {
+    return [];
+  }
 }
 
 function reviewOf(file: string): Row['review'] {
@@ -287,6 +297,7 @@ export function buildView(now = Date.now()) {
         stats: m && m.turns > 0 ? `${m.turns}t ${kf(m.in)}/${kf(m.out)}` : '',
         workSeconds: m ? m.work / 1000 : 0,
         review: reviewOf(t.file),
+        records: recordsOf(t.file),
       };
     })
     .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
@@ -439,6 +450,8 @@ type Detail =
       phase?: string;
       /** tasks only: the output line of a failing `check:`, '' when it passes or has none */
       checkFailing?: string;
+      /** tasks only: the task's assumptions and decisions (from its Log) */
+      records?: LogRecord[];
     }
   | { error: string };
 
@@ -491,6 +504,7 @@ export function taskDetail(query: unknown): Detail {
   const t = hits[0] as Task;
   const d = detail('task', t.name, t.title, t.project ? t.project.id : '', t.file);
   if ('error' in d) return d;
+  d.records = recordsOf(t.file);
   d.phase = phaseLabel(phaseOf(t, { tasks, cfg: loadConfig() }));
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : '';

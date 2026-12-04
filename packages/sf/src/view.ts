@@ -14,7 +14,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { formatProblem } from '@software-factory/core';
+import { formatProblem, parseReview, reviewCounts } from '@software-factory/core';
+import type { ReviewRound } from '@software-factory/core';
 import {
   ROOT,
   CONTROL,
@@ -103,6 +104,8 @@ interface Row {
   info: string;
   stats: string;
   workSeconds: number;
+  /** the task's `## Review` parsed into rounds with their findings (for the sidebar overlay) */
+  review: { mustFix: number; nits: number; rounds: ReviewRound[] };
 }
 interface Metric {
   work: number;
@@ -126,6 +129,18 @@ function metricsByTask() {
     total.out += m.out;
   }
   return { by, total };
+}
+
+function reviewOf(file: string): Row['review'] {
+  const rounds = (() => {
+    try {
+      return parseReview(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return [];
+    }
+  })();
+  const c = reviewCounts(rounds);
+  return { mustFix: c.mustFix, nits: c.nits, rounds };
 }
 
 // How long the project's planner has been running, e.g. '3m', or '' when none is.
@@ -268,6 +283,7 @@ export function buildView(now = Date.now()) {
         info: clean(info),
         stats: m && m.turns > 0 ? `${m.turns}t ${kf(m.in)}/${kf(m.out)}` : '',
         workSeconds: m ? m.work / 1000 : 0,
+        review: reviewOf(t.file),
       };
     })
     .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));

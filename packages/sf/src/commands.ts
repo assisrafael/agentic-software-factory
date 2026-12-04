@@ -24,6 +24,7 @@ export const COMMANDS: { name: string; usage: string; doc: string }[] = [
   { name: 'task', usage: 'task <done|add|set|review|push|show|logs|retry> ...', doc: 'task actions' },
   { name: 'history', usage: 'history <task>', doc: 'timeline of a task' },
   { name: 'trace', usage: 'trace <task> [--json]', doc: 'requirement to merge chain' },
+  { name: 'cost', usage: 'cost [<task>|--project <id>]', doc: 'tokens and dollars of agent runs' },
   { name: 'resolve', usage: 'resolve <task>', doc: "bring the base branch into a task's branch now" },
   { name: 'project', usage: 'project [list | new|draft|pause|resume|done|cancel|approve ...]', doc: 'projects' },
 ];

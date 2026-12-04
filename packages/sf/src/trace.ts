@@ -46,7 +46,7 @@ export interface Trace {
   commits: TraceCommit[];
   merge: { sha: string; by: string | null } | null;
   runs: TraceRun[];
-  totals: { in: number; out: number };
+  totals: { in: number; out: number; usd: number };
   people: string[];
   /** What the trace could not find, one phrase each. */
   missing: string[];
@@ -214,7 +214,10 @@ export function traceTask(t: Task, deps: TraceDeps, repoPath: string | undefined
     });
   }
   if (!runs.length) missing.push('agent runs (no events)');
-  const totals = runs.reduce((a, r) => ({ in: a.in + r.tokensIn, out: a.out + r.tokensOut }), { in: 0, out: 0 });
+  const totals = runs.reduce(
+    (a, r) => ({ in: a.in + r.tokensIn, out: a.out + r.tokensOut, usd: a.usd + (r.costUsd ?? 0) }),
+    { in: 0, out: 0, usd: 0 },
+  );
 
   if (t.project) {
     const ptext = fs.readFileSync(t.project.file, 'utf8');
@@ -292,7 +295,8 @@ export function formatTrace(r: Trace): string {
     if (u.permissionDenials?.length) out.push(`    permission denials: ${u.permissionDenials.join('; ')}`);
     if (u.result) out.push(`    result: ${u.result.replace(/\s+/g, ' ').slice(0, 200)}`);
   }
-  if (r.runs.length) out.push(`  total: ${k(r.totals.in)} in / ${k(r.totals.out)} out`);
+  if (r.runs.length)
+    out.push(`  total: ${k(r.totals.in)} in / ${k(r.totals.out)} out, ${'$' + r.totals.usd.toFixed(2)}`);
   out.push('', 'people:', ...(r.people.length ? r.people.map((p) => `  - ${p}`) : ['  -']));
   if (r.missing.length) out.push('', `missing: ${r.missing.join('; ')}`);
   return out.join('\n');

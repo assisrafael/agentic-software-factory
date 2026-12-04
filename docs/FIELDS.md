@@ -19,6 +19,7 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `overlap` | task, project | enum | `serialize`, `off` | human | person | Overrides `scheduler.overlap` for the task or project. |
 | `protected_paths` | task, project | list |  | human | person | Globs a PR may not change without a human merge, added to `merge.protected_paths`. |
 | `max_tokens` | project | number |  | human | person | Token budget of the project (input plus output); overrides `budget.default_max_tokens`. |
+| `max_usd` | project | number |  | human | person | Dollar budget of the project (`total_cost_usd` of its agent runs); overrides `budget.default_max_usd`. |
 | `change` | project | enum | `draft`, `planning` | dispatcher | projects, planner | A requested change to an active project: `draft` while it is being written, `planning` once approved. |
 | `branch` | task | string |  | dispatcher | builder start | The task branch. |
 | `base_sha` | task | string |  | dispatcher | builder start | The base branch commit the task branch started from. |

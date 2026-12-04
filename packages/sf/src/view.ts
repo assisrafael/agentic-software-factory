@@ -39,7 +39,7 @@ import type { Task, Project } from './lib.ts';
 import type { Config, Priority, TaskPhase } from '@software-factory/core';
 import { overlapMode, inflightFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
-import { projectTokens, projectLimit } from './budget.ts';
+import { projectSpend, projectLimit, projectUsdLimit, usd } from './budget.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
 import { restartFailure } from './selfupdate.ts';
@@ -117,21 +117,29 @@ interface Metric {
   turns: number;
   in: number;
   out: number;
+  usd: number;
 }
 
 function metricsByTask() {
   // name, status, work_ms, review_ms, turns, tokens_in, tokens_out, ... (metrics.ts renderTsv)
   const by = new Map<string, Metric>();
-  const total = { work: 0, turns: 0, in: 0, out: 0 };
+  const total = { work: 0, turns: 0, in: 0, out: 0, usd: 0 };
   for (const l of readText(path.join(STATE, 'metrics.tsv')).split('\n')) {
     const f = l.split('\t');
     if (f.length < 7) continue;
-    const m = { work: Number(f[2]) + Number(f[3]), turns: Number(f[4]), in: Number(f[5]), out: Number(f[6]) };
+    const m = {
+      work: Number(f[2]) + Number(f[3]),
+      turns: Number(f[4]),
+      in: Number(f[5]),
+      out: Number(f[6]),
+      usd: Number(f[12]) || 0,
+    };
     by.set(clean(f[0]), m);
     total.work += m.work;
     total.turns += m.turns;
     total.in += m.in;
     total.out += m.out;
+    total.usd += m.usd;
   }
   return { by, total };
 }
@@ -294,7 +302,7 @@ export function buildView(now = Date.now()) {
         last,
         blockedReason: st === 'blocked' ? clean(String(t.fm.blocked_reason ?? '')) : '',
         info: clean(info),
-        stats: m && m.turns > 0 ? `${m.turns}t ${kf(m.in)}/${kf(m.out)}` : '',
+        stats: m && m.turns > 0 ? `${m.turns}t ${usd(m.usd)}` : '',
         workSeconds: m ? m.work / 1000 : 0,
         review: reviewOf(t.file),
         records: recordsOf(t.file),
@@ -380,10 +388,16 @@ export function buildView(now = Date.now()) {
     if (p.status === 'active' && p.counts.total > 0 && p.counts.done === p.counts.total)
       attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
   }
-  const spent = projectTokens();
+  const spent = projectSpend();
   for (const p of listProjects()) {
+    const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
+    const dollars = spent.get(p.id)?.usd ?? 0;
+    if (p.status === 'paused' && usdLimit != null && dollars >= usdLimit)
+      attention.push(
+        `${clean(p.name)} paused: dollar budget reached (${usd(dollars)} of ${usd(usdLimit)}); raise max_usd in its project.md, then /sf:project:resume ${clean(p.id)}`,
+      );
     const limit = projectLimit(p, cfg.budget.default_max_tokens);
-    const n = spent.get(p.id) ?? 0;
+    const n = spent.get(p.id)?.tokens ?? 0;
     if (p.status === 'paused' && limit != null && n >= limit)
       attention.push(
         `${clean(p.name)} paused: token budget reached (${n} of ${limit}); raise max_tokens in its project.md, then /sf:project:resume ${clean(p.id)}`,
@@ -425,9 +439,7 @@ export function buildView(now = Date.now()) {
     notes,
     logTail,
     totals:
-      total.turns > 0
-        ? `total ${total.turns}t · ${kf(total.in)} in / ${kf(total.out)} out · ${Math.floor(total.work / 60000)}m work`
-        : '',
+      total.turns > 0 ? `total ${total.turns}t · ${usd(total.usd)} · ${Math.floor(total.work / 60000)}m work` : '',
   };
 }
 

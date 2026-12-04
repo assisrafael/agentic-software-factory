@@ -47,7 +47,8 @@ scheduler:
   ignore: ['**/dist/**']        # globs of generated files that never count toward a task's footprint (declared `touches` and changed files alike), so tasks that only rebuild the same output do not hold each other; files with `linguist-generated` set in the repo's .gitattributes are always ignored too. [] = rely on .gitattributes only. A conflict in an ignored file is not merged by hand: the resolver takes either side and regenerates it with the repo's documented command
 
 budget:
-  default_max_tokens: null      # a project whose agent runs used this many input+output tokens (cache reads excluded) is paused by the dispatcher; a `max_tokens:` in its project.md wins; null = unlimited. Raise the limit, then `project resume`
+  default_max_tokens: null      # a project whose agent runs used this many input+output tokens (cache reads and writes excluded) is paused by the dispatcher; a `max_tokens:` in its project.md wins; null = unlimited. Raise the limit, then `project resume`
+  default_max_usd: null         # same for dollars: the summed `total_cost_usd` of the project's agent runs (cache included); a `max_usd:` in its project.md wins; null = unlimited
 
 retention:
   logs_days: 30                 # `dispatch prune` (run by the dispatcher once a day) removes .dispatcher/logs files of done or cancelled tasks older than this many days; live tasks' logs stay

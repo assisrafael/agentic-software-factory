@@ -68,7 +68,7 @@ var DEFAULTS = {
   ci: { max_rounds: 3 },
   setup: {},
   fixups: {},
-  budget: { default_max_tokens: null },
+  budget: { default_max_tokens: null, default_max_usd: null },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
@@ -95,16 +95,16 @@ var DEFAULTS = {
 import fs from "node:fs";
 
 // packages/core/src/config/parse.ts
-function stripComment(line) {
+function stripComment(line2) {
   let q = null;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
+  for (let i = 0; i < line2.length; i++) {
+    const c = line2[i];
     if (q) {
       if (c === q) q = null;
     } else if (c === '"' || c === "'") q = c;
-    else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i);
+    else if (c === "#" && (i === 0 || /\s/.test(line2[i - 1]))) return line2.slice(0, i);
   }
-  return line;
+  return line2;
 }
 function splitList(s) {
   const out = [];
@@ -150,9 +150,9 @@ function loadConfig(configFile) {
   const sections = cfg;
   let section4 = null;
   for (const raw of text.split("\n")) {
-    const line = stripComment(raw).replace(/\s+$/, "");
-    if (!line.trim()) continue;
-    const m = line.match(/^(\s*)([A-Za-z0-9_]+|"[^"]+"|'[^']+'|[A-Za-z0-9_.-]+):\s*(.*)$/);
+    const line2 = stripComment(raw).replace(/\s+$/, "");
+    if (!line2.trim()) continue;
+    const m = line2.match(/^(\s*)([A-Za-z0-9_]+|"[^"]+"|'[^']+'|[A-Za-z0-9_.-]+):\s*(.*)$/);
     if (!m) continue;
     const indent = m[1];
     const rawKey = m[2];
@@ -253,11 +253,11 @@ function setFieldsText(text, fields) {
   const m = text.match(FM);
   if (!m) throw new Error("no frontmatter");
   let block = m[1];
-  for (const [k3, v] of Object.entries(fields)) {
+  for (const [k4, v] of Object.entries(fields)) {
     if (v === null || v === void 0) continue;
-    const re = new RegExp(`^${k3}:.*$`, "m");
-    block = re.test(block) ? block.replace(re, () => `${k3}: ${fmtValue(v)}`) : `${block}
-${k3}: ${fmtValue(v)}`;
+    const re = new RegExp(`^${k4}:.*$`, "m");
+    block = re.test(block) ? block.replace(re, () => `${k4}: ${fmtValue(v)}`) : `${block}
+${k4}: ${fmtValue(v)}`;
   }
   return `---
 ${block}
@@ -268,19 +268,19 @@ function ts(d = /* @__PURE__ */ new Date()) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 function appendLogText(text, msg) {
-  const line = `- ${ts()} ${redact(msg)}`;
+  const line2 = `- ${ts()} ${redact(msg)}`;
   const idx = text.indexOf("\n## Log");
   if (idx === -1) return `${text.trimEnd()}
 
 ## Log
 
-${line}
+${line2}
 `;
   const next = text.indexOf("\n## ", idx + 1);
   const end = next === -1 ? text.length : next;
   const section4 = text.slice(idx, end).trimEnd();
   return `${text.slice(0, idx)}${section4}
-${line}
+${line2}
 ${text.slice(end)}`;
 }
 function appendLogOnceText(text, msg) {
@@ -294,11 +294,11 @@ function appendLogOnceText(text, msg) {
   }
   return appendLogText(text, msg);
 }
-function appendHistoryText(text, line) {
+function appendHistoryText(text, line2) {
   let out = `${text.trimEnd()}
 `;
   if (!out.includes("\n## History")) out += "\n## History\n";
-  return `${out}- ${ts()} ${redact(line)}
+  return `${out}- ${ts()} ${redact(line2)}
 `;
 }
 function appendReviewText(text, rawEntry) {
@@ -635,6 +635,14 @@ var FIELDS = [
     description: "Token budget of the project (input plus output); overrides `budget.default_max_tokens`."
   },
   {
+    name: "max_usd",
+    scope: P,
+    type: "number",
+    owner: "human",
+    writtenBy: "person",
+    description: "Dollar budget of the project (`total_cost_usd` of its agent runs); overrides `budget.default_max_usd`."
+  },
+  {
     name: "change",
     scope: P,
     type: "enum",
@@ -954,9 +962,9 @@ function logBody(markdown) {
   return out;
 }
 var STAMP = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
-function parseLogRecord(line) {
-  if (!line.startsWith("- ")) return null;
-  let rest = line.slice(2);
+function parseLogRecord(line2) {
+  if (!line2.startsWith("- ")) return null;
+  let rest = line2.slice(2);
   let ts3 = "";
   const stamp = rest.slice(0, 16);
   if (STAMP.test(stamp) && rest[16] === " ") {
@@ -1019,18 +1027,18 @@ function reviewerFinding(first, cont) {
   let rest = first.slice(m[0].length);
   rest = rest.replace(/^\s*[:,\-–—]?\s*/, "");
   let file;
-  let line;
+  let line2;
   const tick = /^`([^`]+)`/.exec(rest);
   if (tick?.[1]) {
     const loc = splitLocation(tick[1]);
     if (loc) {
       file = loc.file;
-      line = loc.line;
+      line2 = loc.line;
       rest = rest.slice(tick[0].length).replace(/^\s*[:,\-–—]?\s*/, "");
     }
   }
   const text = [rest, ...cont.map((c) => c.trim())].join(" ").trim();
-  return { severity, ...file ? { file } : {}, ...line ? { line } : {}, text };
+  return { severity, ...file ? { file } : {}, ...line2 ? { line: line2 } : {}, text };
 }
 function humanFindings(lines) {
   const out = [];
@@ -1065,15 +1073,15 @@ function ciFindings(lines) {
   }
   return out;
 }
-function parseHead(line) {
+function parseHead(line2) {
   const prefix = "### Round ";
-  if (!line.startsWith(prefix)) return null;
+  if (!line2.startsWith(prefix)) return null;
   let end = prefix.length;
-  while (end < line.length && line.charCodeAt(end) >= 48 && line.charCodeAt(end) <= 57) end++;
-  if (end === prefix.length && line[end] === "?") end++;
-  const num4 = line.slice(prefix.length, end);
+  while (end < line2.length && line2.charCodeAt(end) >= 48 && line2.charCodeAt(end) <= 57) end++;
+  if (end === prefix.length && line2[end] === "?") end++;
+  const num4 = line2.slice(prefix.length, end);
   if (!num4) return null;
-  let rest = line.slice(end);
+  let rest = line2.slice(end);
   let date;
   if (rest.startsWith(" (")) {
     const close = rest.indexOf(")");
@@ -1083,9 +1091,9 @@ function parseHead(line) {
     }
   }
   const t = rest.trim();
-  if (t === "") return [line, num4, date, void 0];
+  if (t === "") return [line2, num4, date, void 0];
   if (!t.startsWith("- ") && t !== "-") return null;
-  return [line, num4, date, t.slice(1).trim()];
+  return [line2, num4, date, t.slice(1).trim()];
 }
 function parseReview(markdown) {
   const body = sectionBody(markdown);
@@ -1425,8 +1433,8 @@ function addMissingConfigKeys(text) {
   const present = /* @__PURE__ */ new Map();
   let section4 = null;
   lines.forEach((raw, i) => {
-    const line = stripComment(raw).replace(/\s+$/, "");
-    const m = line.match(/^(\s*)([A-Za-z0-9_]+):\s*(.*)$/);
+    const line2 = stripComment(raw).replace(/\s+$/, "");
+    const m = line2.match(/^(\s*)([A-Za-z0-9_]+):\s*(.*)$/);
     if (!m) return;
     if (m[1].length === 0 && m[3] === "") {
       section4 = m[2];
@@ -1442,12 +1450,12 @@ function addMissingConfigKeys(text) {
   const tail2 = [];
   for (const [sec, keys] of Object.entries(DEFAULTS)) {
     const have = present.get(sec);
-    const missing = Object.entries(keys).filter(([k3]) => !have?.keys.has(k3));
+    const missing = Object.entries(keys).filter(([k4]) => !have?.keys.has(k4));
     if (!missing.length) continue;
-    for (const [k3] of missing) added.push(`${sec}.${k3}`);
-    const rows = missing.map(([k3, v]) => `  # ${k3}: ${show(v)}`);
+    for (const [k4] of missing) added.push(`${sec}.${k4}`);
+    const rows = missing.map(([k4, v]) => `  # ${k4}: ${show(v)}`);
     if (have) inserts.set(have.last, [...inserts.get(have.last) ?? [], ...rows]);
-    else tail2.push("", `# ${sec}:`, ...missing.map(([k3, v]) => `#   ${k3}: ${show(v)}`));
+    else tail2.push("", `# ${sec}:`, ...missing.map(([k4, v]) => `#   ${k4}: ${show(v)}`));
   }
   const out = [];
   lines.forEach((l, i) => {
@@ -1697,21 +1705,21 @@ function validateEntry(e) {
   const o = e;
   const spec = typeof o.type === "string" ? ENTRY_TYPES[o.type] : void 0;
   if (!spec) return `unknown entry type ${JSON.stringify(o.type)}`;
-  for (const k3 of ["ts", "run"]) if (typeof o[k3] !== "string" || !o[k3]) return `missing ${k3}`;
+  for (const k4 of ["ts", "run"]) if (typeof o[k4] !== "string" || !o[k4]) return `missing ${k4}`;
   if (!isRole(o.role)) return "missing or unknown role";
-  for (const k3 of Object.keys(o))
-    if (!ENVELOPE.includes(k3) && !LEGACY[o.type]?.includes(k3) && !spec.required.includes(k3) && !spec.optional.includes(k3))
-      return `unknown field ${k3} for ${o.type}`;
-  for (const k3 of spec.required) if (o[k3] === void 0 || o[k3] === "") return `${o.type} needs ${k3}`;
-  for (const k3 of [...spec.required, ...spec.optional]) {
-    const v = o[k3];
+  for (const k4 of Object.keys(o))
+    if (!ENVELOPE.includes(k4) && !LEGACY[o.type]?.includes(k4) && !spec.required.includes(k4) && !spec.optional.includes(k4))
+      return `unknown field ${k4} for ${o.type}`;
+  for (const k4 of spec.required) if (o[k4] === void 0 || o[k4] === "") return `${o.type} needs ${k4}`;
+  for (const k4 of [...spec.required, ...spec.optional]) {
+    const v = o[k4];
     if (v === void 0) continue;
-    switch (FIELD_KIND[k3]) {
+    switch (FIELD_KIND[k4]) {
       case "text":
-        if (typeof v !== "string" || v.length > MAX_TEXT) return `${k3} is not text of at most ${MAX_TEXT} characters`;
+        if (typeof v !== "string" || v.length > MAX_TEXT) return `${k4} is not text of at most ${MAX_TEXT} characters`;
         break;
       case "ref":
-        if (typeof v !== "string" || v.length > MAX_REF) return `${k3} is not text of at most ${MAX_REF} characters`;
+        if (typeof v !== "string" || v.length > MAX_REF) return `${k4} is not text of at most ${MAX_REF} characters`;
         break;
       case "line":
         if (!Number.isInteger(v) || v < 1 || v > 1e7) return "line is not a positive integer";
@@ -1743,17 +1751,17 @@ ${body}
 ${body}
 ${end < text.length ? "\n" : ""}${text.slice(end).replace(/^\n+/, "")}`;
 }
-function reviewOp(e, round, line) {
+function reviewOp(e, round, line2) {
   const marker = `run ${e.run.slice(0, 8)}`;
   return {
     edit: (t) => {
       const heading = `### Round ${round ?? "?"} (${ts()}) - reviewer ${marker}`;
-      return appendReviewText(t.includes(marker) ? t : appendReviewText(t, heading), line);
+      return appendReviewText(t.includes(marker) ? t : appendReviewText(t, heading), line2);
     }
   };
 }
 function toOps(e, run2, hasRepo) {
-  const s = (k3) => String(e[k3]);
+  const s = (k4) => String(e[k4]);
   switch (e.type) {
     case "log":
       return [{ log: oneLine2(s("text")) }];
@@ -1932,7 +1940,7 @@ var writeSnapshot = (file, text) => {
   fs11.writeFileSync(snap, text, { mode: 420 });
   return hashOf(text);
 };
-var snapshotSay = (line) => console.error(line);
+var snapshotSay = (line2) => console.error(line2);
 var setSnapshotSay = (say) => {
   snapshotSay = say;
 };
@@ -2225,7 +2233,7 @@ var removeRecord = (kind, name) => {
   if (AGENT_ROLES[kind]) consolidateTaskJournal(name, () => {
   });
   fs11.rmSync(recordFile(kind, name), { force: true });
-  if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k3) => readRecord(k3, name))) {
+  if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k4) => readRecord(k4, name))) {
     fs11.rmSync(path10.join(SNAPSHOTS, `${name}.md`), { force: true });
     unlockTask(name);
   }
@@ -2239,10 +2247,10 @@ var listRecords = (kind) => {
 };
 var AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
 var liveAgentCounts = () => Object.fromEntries(
-  AGENT_KINDS.map((k3) => [
-    k3,
-    listRecords(k3).filter((name) => {
-      const r = readRecord(k3, name);
+  AGENT_KINDS.map((k4) => [
+    k4,
+    listRecords(k4).filter((name) => {
+      const r = readRecord(k4, name);
       return r && isAlive(r);
     }).length
   ])
@@ -2260,8 +2268,8 @@ function migrateState() {
   }
 }
 var agentsReady = () => AGENT_KINDS.some(
-  (k3) => listRecords(k3).some((n) => {
-    const r = readRecord(k3, n);
+  (k4) => listRecords(k4).some((n) => {
+    const r = readRecord(k4, n);
     return r && !isAlive(r);
   })
 );
@@ -2324,8 +2332,8 @@ function snapshotTask(name, byName) {
   fs11.mkdirSync(SNAPSHOTS, { recursive: true });
   return writeSnapshot(t.file, fs11.readFileSync(t.file, "utf8"));
 }
-var taskAgentAlive = (name) => AGENT_KINDS.some((k3) => {
-  const r = readRecord(k3, name);
+var taskAgentAlive = (name) => AGENT_KINDS.some((k4) => {
+  const r = readRecord(k4, name);
   return !!r && isAlive(r);
 });
 var taskFile = (name, byName) => (byName ?? taskMap()).get(name)?.file;
@@ -2341,7 +2349,7 @@ function unlockIdleTasks() {
   for (const t of listTasks2()) {
     try {
       if (fs11.statSync(t.file).mode & 128) continue;
-      if (!Object.keys(AGENT_ROLES).some((k3) => readRecord(k3, t.name))) fs11.chmodSync(t.file, 420);
+      if (!Object.keys(AGENT_ROLES).some((k4) => readRecord(k4, t.name))) fs11.chmodSync(t.file, 420);
     } catch {
     }
   }
@@ -2364,7 +2372,7 @@ function restoreAgentEdits(say, tasks = listTasks2()) {
     }
     const snap = fs11.readFileSync(path10.join(SNAPSHOTS, f), "utf8");
     const now = fs11.readFileSync(t.file, "utf8");
-    const rec = Object.keys(AGENT_ROLES).map((k3) => readRecord(k3, name)).find((r) => r);
+    const rec = Object.keys(AGENT_ROLES).map((k4) => readRecord(k4, name)).find((r) => r);
     const expected = typeof rec?.snapHash === "string" ? rec.snapHash : hashOf(snap);
     if (hashOf(now) === expected) continue;
     if (hashOf(snap) !== expected) {
@@ -2372,8 +2380,8 @@ function restoreAgentEdits(say, tasks = listTasks2()) {
       refreshSnapshot(t.file);
       continue;
     }
-    const legacy = Object.keys(AGENT_ROLES).some((k3) => {
-      const r = readRecord(k3, name);
+    const legacy = Object.keys(AGENT_ROLES).some((k4) => {
+      const r = readRecord(k4, name);
       return r && typeof r.run !== "string";
     });
     if (legacy) {
@@ -4010,8 +4018,8 @@ var SHARED_FILES = [
   "the app shell (main entry, router, root layout)"
 ];
 var SHARED_FILES_RULE = `every task that edits one of these files MUST list it in \`touches\`: ${SHARED_FILES.join("; ")}. Without \`touches\` the dispatcher cannot tell that tasks collide and they merge-conflict.`;
-function history(p, line) {
-  updateTask2(p.file, [{ history: line }]);
+function history(p, line2) {
+  updateTask2(p.file, [{ history: line2 }]);
 }
 function plannerPrompt(p, existing) {
   return [
@@ -4139,8 +4147,8 @@ var CHECK_RESULTS = path20.join(STATE, "human-check-results.json");
 var MIN_INTERVAL_MS = 6e4;
 var checkEnv = () => {
   const env = {};
-  for (const k3 of ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "USER", "TMPDIR"])
-    if (process.env[k3] != null) env[k3] = process.env[k3];
+  for (const k4 of ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "USER", "TMPDIR"])
+    if (process.env[k4] != null) env[k4] = process.env[k4];
   env.FACTORY_CONTROL = CONTROL;
   return env;
 };
@@ -4160,7 +4168,7 @@ var OPTS = {
 };
 var HEADER = /^(-H|--header)$/;
 function optionRefusal(argv) {
-  const key = Object.keys(OPTS).find((k3) => argv.slice(0, k3.split(" ").length).join(" ") === k3);
+  const key = Object.keys(OPTS).find((k4) => argv.slice(0, k4.split(" ").length).join(" ") === k4);
   if (!key) return null;
   const { flags, valued } = OPTS[key];
   for (let i = key.split(" ").length; i < argv.length; i++) {
@@ -4242,13 +4250,13 @@ function runCheck(command, timeoutSeconds, allow) {
     stdio: ["ignore", "pipe", "pipe"]
   });
   const first = (s) => String(s ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
-  const line = first(r.stdout) || first(r.stderr);
+  const line2 = first(r.stdout) || first(r.stderr);
   if (r.error)
     return {
       ok: false,
       line: r.error.code === "ETIMEDOUT" ? `timed out after ${timeoutSeconds}s` : r.error.message
     };
-  return { ok: r.status === 0, line };
+  return { ok: r.status === 0, line: line2 };
 }
 function collectHumanChecks(cfg, say, act) {
   const tasks = listTasks2();
@@ -4534,8 +4542,8 @@ function authorCheck(cfg, repo) {
     return ok;
   };
 }
-var live = (t) => ["builders", "reviewers", "resolvers"].some((k3) => {
-  const r = readRecord(k3, t.name);
+var live = (t) => ["builders", "reviewers", "resolvers"].some((k4) => {
+  const r = readRecord(k4, t.name);
   return !!r && isAlive(r);
 });
 var prNumber = (pr) => String(pr).replace(/^.*\//, "");
@@ -5484,9 +5492,9 @@ function gc(cfg, { dryRun = false, now = Date.now() } = {}) {
     const file = path21.join(STATE, f);
     try {
       const data = JSON.parse(fs26.readFileSync(file, "utf8"));
-      const drop = Object.keys(data).filter((k3) => gone.has(k3));
+      const drop = Object.keys(data).filter((k4) => gone.has(k4));
       if (!drop.length) continue;
-      for (const k3 of drop) delete data[k3];
+      for (const k4 of drop) delete data[k4];
       if (!dryRun) fs26.writeFileSync(file, JSON.stringify(data));
       say("drop", `${drop.length} finished-task entr${drop.length === 1 ? "y" : "ies"} from ${f}`);
     } catch {
@@ -5499,11 +5507,16 @@ function gc(cfg, { dryRun = false, now = Date.now() } = {}) {
 
 // packages/sf/src/budget.ts
 var budgetTokens = (u) => u ? (u.in || 0) + (u.out || 0) : 0;
-function projectTokens() {
-  const owner = /* @__PURE__ */ new Map();
-  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
-  for (const p of listProjects2()) owner.set(p.name, p.id);
-  const used = /* @__PURE__ */ new Map();
+var empty = () => ({ tokens: 0, tokensIn: 0, tokensOut: 0, usd: 0, runs: 0 });
+var merge = (s, o) => {
+  s.tokens += o.tokens;
+  s.tokensIn += o.tokensIn;
+  s.tokensOut += o.tokensOut;
+  s.usd += o.usd;
+  s.runs += o.runs;
+};
+function spendBySubject() {
+  const by = /* @__PURE__ */ new Map();
   for (const l of readEventLines().lines) {
     let e;
     try {
@@ -5511,16 +5524,45 @@ function projectTokens() {
     } catch {
       continue;
     }
-    const id = e.task ? owner.get(e.task) : void 0;
-    if (id && e.usage) used.set(id, (used.get(id) ?? 0) + budgetTokens(e.usage));
+    const u = e.usage;
+    if (!e.task || !u) continue;
+    let s = by.get(e.task);
+    if (!s) by.set(e.task, s = empty());
+    merge(s, {
+      tokens: budgetTokens(u),
+      tokensIn: (u.in || 0) + (u.cache_read || 0) + (u.cache_create || 0),
+      tokensOut: u.out || 0,
+      usd: typeof u.cost_usd === "number" ? u.cost_usd : 0,
+      runs: 1
+    });
+  }
+  return by;
+}
+function projectSpend() {
+  const owner = /* @__PURE__ */ new Map();
+  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const p of listProjects2()) owner.set(p.name, p.id);
+  const used = /* @__PURE__ */ new Map();
+  for (const [subject, s] of spendBySubject()) {
+    const id = owner.get(subject);
+    if (!id) continue;
+    let t = used.get(id);
+    if (!t) used.set(id, t = empty());
+    merge(t, s);
   }
   return used;
 }
-function projectLimit(p, defaultMax) {
-  const v = p.fm.max_tokens ?? defaultMax;
+var limitOf = (v) => {
   const n = Number(v);
   return v != null && v !== "" && Number.isFinite(n) && n > 0 ? n : null;
+};
+function projectLimit(p, defaultMax) {
+  return limitOf(p.fm.max_tokens ?? defaultMax);
 }
+function projectUsdLimit(p, defaultMax) {
+  return limitOf(p.fm.max_usd ?? defaultMax);
+}
+var usd = (n) => `$${n.toFixed(2)}`;
 
 // packages/sf/src/metrics.ts
 var recordsOf = (file) => {
@@ -5571,6 +5613,7 @@ function compute() {
     const reviewers = all("reviewer_finished");
     const usage = (list3) => list3.map((e) => e.usage).filter((u) => !!u);
     const tok = (list3) => ({
+      usd: sum(usage(list3).map((u) => u.cost_usd)),
       in: sum(usage(list3).map((u) => u.in + u.cache_read + u.cache_create)),
       out: sum(usage(list3).map((u) => u.out)),
       turns: sum(usage(list3).map((u) => u.turns))
@@ -5631,6 +5674,9 @@ function compute() {
     tokens_in: total((r) => r.builder.in + r.reviewer.in),
     tokens_out: total((r) => r.builder.out + r.reviewer.out),
     turns: total((r) => r.builder.turns + r.reviewer.turns),
+    cost_usd: total((r) => r.builder.usd + r.reviewer.usd),
+    builder_cost_usd: total((r) => r.builder.usd),
+    reviewer_cost_usd: total((r) => r.reviewer.usd),
     builder_tokens_in: total((r) => r.builder.in),
     builder_tokens_out: total((r) => r.builder.out),
     reviewer_tokens_in: total((r) => r.reviewer.in),
@@ -5649,12 +5695,12 @@ function render({ rows, summary: s }, budgets = []) {
     ""
   );
   out.push(
-    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | assumptions | decisions | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |"
+    "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | assumptions | decisions | turns | tokens in/out (builder) | tokens in/out (reviewer) | cost | commits | files | +/- |"
   );
-  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const r of rows) {
     out.push(
-      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
+      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${usd(r.builder.usd + r.reviewer.usd)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
     );
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();
@@ -5663,8 +5709,8 @@ function render({ rows, summary: s }, budgets = []) {
       "",
       "## By project",
       "",
-      "| project | tasks | done | in progress | todo | blocked | cancelled | work | tokens in/out |",
-      "|---|---|---|---|---|---|---|---|---|"
+      "| project | tasks | done | in progress | todo | blocked | cancelled | work | tokens in/out | cost |",
+      "|---|---|---|---|---|---|---|---|---|---|"
     );
     for (const pr of projects) {
       const rs = rows.filter((r) => r.project === pr);
@@ -5672,18 +5718,29 @@ function render({ rows, summary: s }, budgets = []) {
       const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in));
       const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out));
       out.push(
-        `| ${pr === "-" ? "(ad hoc)" : pr} | ${rs.length} | ${n("done")} | ${n("doing") + n("review")} | ${n("todo")} | ${n("blocked")} | ${n("cancelled")} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} |`
+        `| ${pr === "-" ? "(ad hoc)" : pr} | ${rs.length} | ${n("done")} | ${n("doing") + n("review")} | ${n("todo")} | ${n("blocked")} | ${n("cancelled")} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} | ${usd(sum(rs.map((r) => r.builder.usd + r.reviewer.usd)))} |`
       );
     }
   }
   const budgeted = budgets.filter((b) => b.used > 0 || b.limit != null);
   if (budgeted.length) {
-    out.push("", "## Token budget by project", "", "| project | tokens used | budget | share |", "|---|---|---|---|");
-    for (const b of budgeted)
+    out.push(
+      "",
+      "## Budget by project",
+      "",
+      "| project | tokens used | budget | share | cost | max cost | cost share |",
+      "|---|---|---|---|---|---|---|"
+    );
+    for (const b of budgeted) {
+      const usdUsed = b.usd ?? 0;
       out.push(
-        `| ${b.project} | ${kfmt(b.used)} | ${b.limit == null ? "unlimited" : kfmt(b.limit)} | ${b.limit == null ? "-" : `${Math.round(b.used / b.limit * 100)}%`} |`
+        `| ${b.project} | ${kfmt(b.used)} | ${b.limit == null ? "unlimited" : kfmt(b.limit)} | ${b.limit == null ? "-" : `${Math.round(b.used / b.limit * 100)}%`} | ${usd(usdUsed)} | ${b.limitUsd == null ? "unlimited" : usd(b.limitUsd)} | ${b.limitUsd == null ? "-" : `${Math.round(usdUsed / b.limitUsd * 100)}%`} |`
       );
-    out.push("", "Tokens count input + output of the project's agent runs; cache reads and writes are excluded.");
+    }
+    out.push(
+      "",
+      "Tokens count input + output of the project's agent runs; cache reads and writes are excluded. Cost is the summed `total_cost_usd` of those runs (cache included)."
+    );
   }
   out.push("", "## Summary", "");
   out.push(
@@ -5696,6 +5753,9 @@ function render({ rows, summary: s }, budgets = []) {
   out.push(`- Rework rounds ${s.rework_rounds}, merge conflicts ${s.conflicts}`);
   out.push(
     `- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) \xB7 ${s.turns} turns`
+  );
+  out.push(
+    `- Cost: ${usd(s.cost_usd)} (builders ${usd(s.builder_cost_usd)}, reviewers ${usd(s.reviewer_cost_usd)}), from the \`total_cost_usd\` of each run`
   );
   out.push(`- Lines changed in done tasks: +${s.lines_added} / -${s.lines_removed}`);
   return out.join("\n") + "\n";
@@ -5714,19 +5774,26 @@ function renderTsv({ rows }) {
       r.review_runs,
       r.rework,
       r.conflicts,
-      r.lead_ms ?? ""
+      r.lead_ms ?? "",
+      (r.builder.usd + r.reviewer.usd).toFixed(4)
     ].join("	")
   ).join("\n") + "\n";
 }
-function budgetRows(defaultMax) {
-  const used = projectTokens();
-  return listProjects2().map((p) => ({ project: p.id, used: used.get(p.id) ?? 0, limit: projectLimit(p, defaultMax) }));
+function budgetRows(defaultMax, defaultMaxUsd = null) {
+  const spend = projectSpend();
+  return listProjects2().map((p) => ({
+    project: p.id,
+    used: spend.get(p.id)?.tokens ?? 0,
+    limit: projectLimit(p, defaultMax),
+    usd: spend.get(p.id)?.usd ?? 0,
+    limitUsd: projectUsdLimit(p, defaultMaxUsd)
+  }));
 }
-function writeMetricsFile(defaultMax = null) {
+function writeMetricsFile(defaultMax = null, defaultMaxUsd = null) {
   try {
     fs27.mkdirSync(STATE, { recursive: true });
     const data = compute();
-    fs27.writeFileSync(METRICS_MD, render(data, budgetRows(defaultMax)));
+    fs27.writeFileSync(METRICS_MD, render(data, budgetRows(defaultMax, defaultMaxUsd)));
     fs27.writeFileSync(path22.join(STATE, "metrics.tsv"), renderTsv(data));
   } catch {
   }
@@ -5819,7 +5886,7 @@ function writeGraphFile(cfg) {
 }
 var graphDot = (cfg) => graphToDot(currentGraph(cfg));
 function graphSummary(g) {
-  const count = (xs) => Object.entries(xs.reduce((m, x) => (m[x.type] = (m[x.type] ?? 0) + 1, m), {})).map(([k3, n]) => `${n} ${k3}`).join(", ");
+  const count = (xs) => Object.entries(xs.reduce((m, x) => (m[x.type] = (m[x.type] ?? 0) + 1, m), {})).map(([k4, n]) => `${n} ${k4}`).join(", ");
   const dangling = g.edges.filter((e) => e.dangling).map((e) => `  ${e.from} -${e.type}-> ${e.to}`);
   return [
     `nodes: ${count(g.nodes)}`,
@@ -6009,10 +6076,10 @@ function stopAgents(t, outcome) {
   }
   return stopped;
 }
-var liveAgentsOf = (t) => AGENT_KINDS.filter((k3) => {
-  const r = readRecord(k3, t.name);
+var liveAgentsOf = (t) => AGENT_KINDS.filter((k4) => {
+  const r = readRecord(k4, t.name);
   return r && isAlive(r);
-}).map((k3) => k3.replace(/s$/, ""));
+}).map((k4) => k4.replace(/s$/, ""));
 function cancelTask(ref) {
   const t = findTask2(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
@@ -6072,7 +6139,7 @@ function retryTask(ref, opts2 = {}) {
         const fm = m ? m[1] : "";
         if (!/^status: blocked$/m.test(fm)) throw new Error(`${t.name} changed status meanwhile; retry again`);
         const present = Object.fromEntries(
-          keys.filter((k3) => new RegExp(`^${k3}:`, "m").test(fm)).map((k3) => [k3, opts2.resetRounds && RETRY_COUNTERS.includes(k3) ? 0 : ""])
+          keys.filter((k4) => new RegExp(`^${k4}:`, "m").test(fm)).map((k4) => [k4, opts2.resetRounds && RETRY_COUNTERS.includes(k4) ? 0 : ""])
         );
         return setFieldsText(text, { ...present, status: "todo", updated: ts() });
       }
@@ -6141,7 +6208,7 @@ function requeueReview(ref) {
         if (!/^status: review$/m.test(fm) || !/^review_verdict: failed$/m.test(fm))
           throw new Error(`${t.name} changed meanwhile; try again`);
         const present = Object.fromEntries(
-          ["review_verdict", "reviewed_sha"].filter((k3) => new RegExp(`^${k3}:`, "m").test(fm)).map((k3) => [k3, ""])
+          ["review_verdict", "reviewed_sha"].filter((k4) => new RegExp(`^${k4}:`, "m").test(fm)).map((k4) => [k4, ""])
         );
         return setFieldsText(text, { ...present, updated: ts() });
       }
@@ -6216,11 +6283,26 @@ function pauseProject(ref) {
   return [`${p.name} paused`, ...lines].join("\n");
 }
 function enforceTokenBudgets(cfg, say, act) {
-  const used = projectTokens();
+  const used = projectSpend();
   for (const p of listProjects2()) {
     if (p.status !== "active") continue;
+    const spent = used.get(p.id);
+    const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
+    const dollars = spent?.usd ?? 0;
+    if (usdLimit != null && dollars >= usdLimit) {
+      say(`${p.name}: dollar budget reached (${usd(dollars)} of ${usd(usdLimit)}) -> paused`);
+      act(
+        () => updateTask2(p.file, [
+          { set: { status: "paused" } },
+          {
+            history: `status: paused (dollar budget reached: ${usd(dollars)} of ${usd(usdLimit)}; raise max_usd, then project resume ${p.id})`
+          }
+        ])
+      );
+      continue;
+    }
     const limit = projectLimit(p, cfg.budget.default_max_tokens);
-    const n = used.get(p.id) ?? 0;
+    const n = spent?.tokens ?? 0;
     if (limit == null || n < limit) continue;
     say(`${p.name}: token budget reached (${n} of ${limit}) -> paused`);
     act(
@@ -6561,7 +6643,7 @@ function passBody(cfg, dry) {
     });
   }
   if (waiting.length) say(`${waiting.length} task(s) waiting on dependencies (see status)`);
-  act(() => writeMetricsFile(cfg.budget.default_max_tokens));
+  act(() => writeMetricsFile(cfg.budget.default_max_tokens, cfg.budget.default_max_usd));
   act(() => writeGraphFile(cfg));
   return report;
 }
@@ -6629,20 +6711,20 @@ function parseDraft(text) {
   const fm = /^---\n([\s\S]*?)\n---\n?/.exec(text);
   if (fm) {
     body = text.slice(fm[0].length);
-    for (const line of fm[1].split("\n")) {
-      const m = /^([a-z_]+):\s*(.*)$/.exec(line.trim());
+    for (const line2 of fm[1].split("\n")) {
+      const m = /^([a-z_]+):\s*(.*)$/.exec(line2.trim());
       if (m) out[m[1].replace(/_/g, "-")] = m[2].replace(/\s+#.*$/, "");
     }
   }
   let key = null;
-  for (const line of body.split("\n")) {
-    const t = /^# (.+)$/.exec(line);
-    const s = /^## (Goal|Details|Acceptance criteria)\s*$/.exec(line);
+  for (const line2 of body.split("\n")) {
+    const t = /^# (.+)$/.exec(line2);
+    const s = /^## (Goal|Details|Acceptance criteria)\s*$/.exec(line2);
     if (t && key === null) out.title = t[1].trim();
     else if (s) {
       key = s[1] === "Acceptance criteria" ? "acceptance" : s[1].toLowerCase();
       out[key] = "";
-    } else if (key) out[key] += `${line}
+    } else if (key) out[key] += `${line2}
 `;
   }
   return out;
@@ -6671,7 +6753,7 @@ ${taskAddUsage}`);
   if (v.priority !== void 0 && !adhoc) throw new Error("--priority is only for an ad hoc task");
   if (v.file !== void 0) {
     const text2 = v.file === "-" ? readStdin() : fs34.readFileSync(v.file, "utf8");
-    for (const [k3, t] of Object.entries(parseDraft(text2))) if (v[k3] === void 0) v[k3] = t;
+    for (const [k4, t] of Object.entries(parseDraft(text2))) if (v[k4] === void 0) v[k4] = t;
   }
   const input = {
     title: v.title ?? "",
@@ -6883,7 +6965,7 @@ function commitsOf(deps, repo, base, branch) {
 function traceTask(t, deps, repoPath = void 0) {
   const text = fs36.readFileSync(t.file, "utf8");
   const fm = t.fm;
-  const str2 = (k3) => fm[k3] === void 0 || fm[k3] === "" ? null : String(fm[k3]);
+  const str2 = (k4) => fm[k4] === void 0 || fm[k4] === "" ? null : String(fm[k4]);
   const missing = [];
   let project = null;
   if (t.project) {
@@ -6915,17 +6997,17 @@ function traceTask(t, deps, repoPath = void 0) {
   } else missing.push("commits (no repo, branch or base_sha)");
   const prUrl = str2("pr");
   let pr = null;
-  let merge = null;
+  let merge2 = null;
   const people = [];
   if (!prUrl) missing.push("pull request");
   else {
     const info = deps.pr(prUrl, where);
     pr = { url: prUrl, state: info?.state ?? null };
-    if (info?.mergeCommit?.oid) merge = { sha: info.mergeCommit.oid, by: info.mergedBy?.login ?? null };
+    if (info?.mergeCommit?.oid) merge2 = { sha: info.mergeCommit.oid, by: info.mergedBy?.login ?? null };
     if (!info) missing.push("pull request state (gh unavailable)");
   }
-  if (!merge && String(fm.status) === "done" && prUrl) missing.push("merge commit");
-  if (!merge && String(fm.status) !== "done") missing.push("merge (not merged yet)");
+  if (!merge2 && String(fm.status) === "done" && prUrl) missing.push("merge commit");
+  if (!merge2 && String(fm.status) !== "done") missing.push("merge (not merged yet)");
   const ci = { state: str2("ci_state"), rounds: Number(fm.ci_round) || 0 };
   if (!ci.state) missing.push("CI state");
   const runs = [];
@@ -6948,16 +7030,19 @@ function traceTask(t, deps, repoPath = void 0) {
     });
   }
   if (!runs.length) missing.push("agent runs (no events)");
-  const totals = runs.reduce((a, r) => ({ in: a.in + r.tokensIn, out: a.out + r.tokensOut }), { in: 0, out: 0 });
+  const totals = runs.reduce(
+    (a, r) => ({ in: a.in + r.tokensIn, out: a.out + r.tokensOut, usd: a.usd + (r.costUsd ?? 0) }),
+    { in: 0, out: 0, usd: 0 }
+  );
   if (t.project) {
     const ptext = fs36.readFileSync(t.project.file, "utf8");
-    const line = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
-    if (line) people.push(`project approved by a person (project approve): ${line.slice(2).trim()}`);
+    const line2 = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
+    if (line2) people.push(`project approved by a person (project approve): ${line2.slice(2).trim()}`);
   }
   for (const e of events)
     if (e.type === "done" && e.via === "done_by_hand") people.push("task closed by a person (task done)");
   if (fm.human_merge) people.push("PR held for a human merge (protected paths)");
-  if (str2("done_via") === "merged_by_person") people.push(`PR merged by ${merge?.by ?? "a person"} on GitHub`);
+  if (str2("done_via") === "merged_by_person") people.push(`PR merged by ${merge2?.by ?? "a person"} on GitHub`);
   return {
     task: t.name,
     title: t.title,
@@ -6972,7 +7057,7 @@ function traceTask(t, deps, repoPath = void 0) {
     ci,
     reviews,
     commits,
-    merge,
+    merge: merge2,
     runs,
     totals,
     people,
@@ -7021,7 +7106,8 @@ function formatTrace(r) {
     if (u.permissionDenials?.length) out.push(`    permission denials: ${u.permissionDenials.join("; ")}`);
     if (u.result) out.push(`    result: ${u.result.replace(/\s+/g, " ").slice(0, 200)}`);
   }
-  if (r.runs.length) out.push(`  total: ${k2(r.totals.in)} in / ${k2(r.totals.out)} out`);
+  if (r.runs.length)
+    out.push(`  total: ${k2(r.totals.in)} in / ${k2(r.totals.out)} out, ${"$" + r.totals.usd.toFixed(2)}`);
   out.push("", "people:", ...r.people.length ? r.people.map((p) => `  - ${p}`) : ["  -"]);
   if (r.missing.length) out.push("", `missing: ${r.missing.join("; ")}`);
   return out.join("\n");
@@ -7030,6 +7116,62 @@ function traceOf(ref, deps = realDeps()) {
   const t = findTask2(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
   return traceTask(t, deps, repoOf(t));
+}
+
+// packages/sf/src/cost.ts
+var k3 = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+var line = (label, s) => `${label.padEnd(44)} ${String(s.runs).padStart(4)} runs  ${k3(s.tokensIn).padStart(7)} in / ${k3(s.tokensOut).padStart(7)} out  ${usd(s.usd).padStart(9)}`;
+var zero = () => ({ tokens: 0, tokensIn: 0, tokensOut: 0, usd: 0, runs: 0 });
+function costReport(args) {
+  const by = spendBySubject();
+  const out = [];
+  const total = zero();
+  const addTo = (s) => {
+    total.tokens += s.tokens;
+    total.tokensIn += s.tokensIn;
+    total.tokensOut += s.tokensOut;
+    total.usd += s.usd;
+    total.runs += s.runs;
+  };
+  const pi = args.indexOf("--project");
+  if (pi >= 0) {
+    const id = args[pi + 1];
+    const p = listProjects2().find((x) => x.id === id || x.name === id);
+    if (!id || !p) throw new Error(`usage: dispatch.mjs cost --project <id> (no project ${id ?? ""})`);
+    for (const t of listTasks2().filter((t2) => t2.project?.id === p.id)) {
+      const s = by.get(t.name);
+      if (!s) continue;
+      out.push(line(t.name, s));
+      addTo(s);
+    }
+    const planner = by.get(p.name);
+    if (planner) {
+      out.push(line(`${p.name} (planner)`, planner));
+      addTo(planner);
+    }
+    out.push(line(`total ${p.id}`, total));
+    return out.join("\n");
+  }
+  if (args[0]) {
+    const s = by.get(args[0]);
+    if (!s) throw new Error(`no agent runs recorded for ${args[0]}`);
+    return line(args[0], s);
+  }
+  for (const [id, s] of [...projectSpend()].sort()) {
+    out.push(line(id, s));
+    addTo(s);
+  }
+  const owned = new Set(
+    listTasks2().filter((t) => t.project).map((t) => t.name)
+  );
+  const projectNames = new Set(listProjects2().map((p) => p.name));
+  for (const [subject, s] of by)
+    if (!owned.has(subject) && !projectNames.has(subject)) {
+      out.push(line(`${subject} (ad hoc)`, s));
+      addTo(s);
+    }
+  out.push(line("total", total));
+  return out.join("\n");
 }
 
 // packages/sf/src/taskshow.ts
@@ -7078,16 +7220,16 @@ function showTask(ref) {
   if (!t) throw new Error(`no task "${ref}"`);
   const cfg = loadConfig2();
   const fm = t.fm;
-  const n = (k3) => Number(fm[k3]) || 0;
+  const n = (k4) => Number(fm[k4]) || 0;
   const text = fs37.readFileSync(t.file, "utf8");
   const prUrl = fm.pr ? String(fm.pr) : null;
   const prStates = readPrStates();
   const ps = prStates[t.name];
   const prState = ps == null ? null : typeof ps === "string" ? ps : String(ps.state ?? "") || null;
   const live4 = [];
-  for (const k3 of AGENT_KINDS) {
-    const r = readRecord(k3, t.name);
-    if (r && isAlive(r)) live4.push({ kind: k3.replace(/s$/, ""), pid: r.pid ?? null });
+  for (const k4 of AGENT_KINDS) {
+    const r = readRecord(k4, t.name);
+    if (r && isAlive(r)) live4.push({ kind: k4.replace(/s$/, ""), pid: r.pid ?? null });
   }
   const wt = worktreeOf(t, cfg);
   const exists = fs37.existsSync(wt);
@@ -7239,8 +7381,8 @@ function statusRows(opts2 = {}) {
     let detail = null;
     if (status === "blocked") {
       reason = t.fm.blocked_reason ? firstLine2(String(t.fm.blocked_reason)) : null;
-      const line = blockedLogLine(fs38.readFileSync(t.file, "utf8"));
-      detail = line ? firstLine2(line.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*/, "")) || null : null;
+      const line2 = blockedLogLine(fs38.readFileSync(t.file, "utf8"));
+      detail = line2 ? firstLine2(line2.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*/, "")) || null : null;
       note = `  ${reason ? `[${reason}] ` : ""}${detail ?? ""}`.replace(/\s+$/, "");
       if (!reason && !detail) note = "";
     }
@@ -7264,7 +7406,7 @@ function summarize(rows) {
   const counts = {};
   for (const r of rows) counts[r.status] = (counts[r.status] ?? 0) + 1;
   const out = [
-    `tasks: ${Object.entries(counts).map(([k3, v]) => `${v} ${k3}`).join(", ") || "none"}`
+    `tasks: ${Object.entries(counts).map(([k4, v]) => `${v} ${k4}`).join(", ") || "none"}`
   ];
   for (const r of rows) {
     if (r.status === "blocked") out.push(`blocked: ${r.task}${r.note}`);
@@ -7298,6 +7440,7 @@ var COMMANDS = [
   { name: "task", usage: "task <done|add|set|review|push|show|logs|retry> ...", doc: "task actions" },
   { name: "history", usage: "history <task>", doc: "timeline of a task" },
   { name: "trace", usage: "trace <task> [--json]", doc: "requirement to merge chain" },
+  { name: "cost", usage: "cost [<task>|--project <id>]", doc: "tokens and dollars of agent runs" },
   { name: "resolve", usage: "resolve <task>", doc: "bring the base branch into a task's branch now" },
   { name: "project", usage: "project [list | new|draft|pause|resume|done|cancel|approve ...]", doc: "projects" }
 ];
@@ -8074,6 +8217,15 @@ async function main() {
     }
     return;
   }
+  if (cmd === "cost") {
+    try {
+      console.log(costReport(process.argv.slice(3)));
+    } catch (e) {
+      console.error(errMessage6(e));
+      process.exit(2);
+    }
+    return;
+  }
   if (cmd === "resolve") {
     try {
       console.log(resolveNow(process.argv[3], loadConfig2()));
@@ -8177,11 +8329,11 @@ async function main() {
     const stamp = cfgStamp();
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 6e4;
     fs42.mkdirSync(STATE, { recursive: true });
-    for (const k3 of AGENT_KINDS) fs42.mkdirSync(path32.join(STATE, k3), { recursive: true });
+    for (const k4 of AGENT_KINDS) fs42.mkdirSync(path32.join(STATE, k4), { recursive: true });
     await sleepUntil(end, {
       beat,
       shouldWake: () => agentsReady() || fs42.existsSync(STOP) || cfgStamp() !== stamp,
-      watch: [STATE, path32.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k3) => path32.join(STATE, k3))]
+      watch: [STATE, path32.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k4) => path32.join(STATE, k4))]
     });
   }
 }

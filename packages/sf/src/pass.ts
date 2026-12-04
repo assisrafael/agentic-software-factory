@@ -327,7 +327,7 @@ function passBody(cfg: Config, dry: boolean): string[] {
   }
   if (waiting.length) say(`${waiting.length} task(s) waiting on dependencies (see status)`);
 
-  act(() => writeMetricsFile(cfg.budget.default_max_tokens));
+  act(() => writeMetricsFile(cfg.budget.default_max_tokens, cfg.budget.default_max_usd));
   act(() => writeGraphFile(cfg));
   return report;
 }

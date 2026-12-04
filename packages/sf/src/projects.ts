@@ -35,7 +35,7 @@ import {
 import type { Project, Task } from './lib.ts';
 import { lint } from './lint.ts';
 import { endRun } from './agents/run.ts';
-import { projectTokens, projectLimit } from './budget.ts';
+import { projectSpend, projectLimit, projectUsdLimit, usd } from './budget.ts';
 import type { Config } from '@software-factory/core';
 import type { Act, Say } from './lib.ts';
 import { cloneMissingRepos, setFieldsText, fieldSpec, splitList } from '@software-factory/core';
@@ -329,11 +329,26 @@ export function pauseProject(ref: string | undefined): string {
 // stops); the History line and the NEEDS YOU entry tell the person. `project resume` after raising `max_tokens`
 // continues; resuming without raising it pauses the project again on the next pass.
 export function enforceTokenBudgets(cfg: Config, say: Say, act: Act): void {
-  const used = projectTokens();
+  const used = projectSpend();
   for (const p of listProjects()) {
     if (p.status !== 'active') continue;
+    const spent = used.get(p.id);
+    const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
+    const dollars = spent?.usd ?? 0;
+    if (usdLimit != null && dollars >= usdLimit) {
+      say(`${p.name}: dollar budget reached (${usd(dollars)} of ${usd(usdLimit)}) -> paused`);
+      act(() =>
+        updateTask(p.file, [
+          { set: { status: 'paused' } },
+          {
+            history: `status: paused (dollar budget reached: ${usd(dollars)} of ${usd(usdLimit)}; raise max_usd, then project resume ${p.id})`,
+          },
+        ]),
+      );
+      continue;
+    }
     const limit = projectLimit(p, cfg.budget.default_max_tokens);
-    const n = used.get(p.id) ?? 0;
+    const n = spent?.tokens ?? 0;
     if (limit == null || n < limit) continue;
     say(`${p.name}: token budget reached (${n} of ${limit}) -> paused`);
     act(() =>

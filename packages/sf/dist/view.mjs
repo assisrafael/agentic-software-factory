@@ -66,7 +66,7 @@ var DEFAULTS = {
   ci: { max_rounds: 3 },
   setup: {},
   fixups: {},
-  budget: { default_max_tokens: null },
+  budget: { default_max_tokens: null, default_max_usd: null },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
@@ -588,6 +588,14 @@ var FIELDS = [
     owner: "human",
     writtenBy: "person",
     description: "Token budget of the project (input plus output); overrides `budget.default_max_tokens`."
+  },
+  {
+    name: "max_usd",
+    scope: P,
+    type: "number",
+    owner: "human",
+    writtenBy: "person",
+    description: "Dollar budget of the project (`total_cost_usd` of its agent runs); overrides `budget.default_max_usd`."
   },
   {
     name: "change",
@@ -1741,11 +1749,16 @@ function readEventLines() {
 
 // packages/sf/src/budget.ts
 var budgetTokens = (u) => u ? (u.in || 0) + (u.out || 0) : 0;
-function projectTokens() {
-  const owner = /* @__PURE__ */ new Map();
-  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
-  for (const p of listProjects2()) owner.set(p.name, p.id);
-  const used = /* @__PURE__ */ new Map();
+var empty = () => ({ tokens: 0, tokensIn: 0, tokensOut: 0, usd: 0, runs: 0 });
+var merge = (s, o) => {
+  s.tokens += o.tokens;
+  s.tokensIn += o.tokensIn;
+  s.tokensOut += o.tokensOut;
+  s.usd += o.usd;
+  s.runs += o.runs;
+};
+function spendBySubject() {
+  const by = /* @__PURE__ */ new Map();
   for (const l of readEventLines().lines) {
     let e;
     try {
@@ -1753,16 +1766,45 @@ function projectTokens() {
     } catch {
       continue;
     }
-    const id = e.task ? owner.get(e.task) : void 0;
-    if (id && e.usage) used.set(id, (used.get(id) ?? 0) + budgetTokens(e.usage));
+    const u = e.usage;
+    if (!e.task || !u) continue;
+    let s = by.get(e.task);
+    if (!s) by.set(e.task, s = empty());
+    merge(s, {
+      tokens: budgetTokens(u),
+      tokensIn: (u.in || 0) + (u.cache_read || 0) + (u.cache_create || 0),
+      tokensOut: u.out || 0,
+      usd: typeof u.cost_usd === "number" ? u.cost_usd : 0,
+      runs: 1
+    });
+  }
+  return by;
+}
+function projectSpend() {
+  const owner = /* @__PURE__ */ new Map();
+  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const p of listProjects2()) owner.set(p.name, p.id);
+  const used = /* @__PURE__ */ new Map();
+  for (const [subject, s] of spendBySubject()) {
+    const id = owner.get(subject);
+    if (!id) continue;
+    let t = used.get(id);
+    if (!t) used.set(id, t = empty());
+    merge(t, s);
   }
   return used;
 }
-function projectLimit(p, defaultMax) {
-  const v = p.fm.max_tokens ?? defaultMax;
+var limitOf = (v) => {
   const n = Number(v);
   return v != null && v !== "" && Number.isFinite(n) && n > 0 ? n : null;
+};
+function projectLimit(p, defaultMax) {
+  return limitOf(p.fm.max_tokens ?? defaultMax);
 }
+function projectUsdLimit(p, defaultMax) {
+  return limitOf(p.fm.max_usd ?? defaultMax);
+}
+var usd = (n) => `$${n.toFixed(2)}`;
 
 // packages/sf/src/agents/run.ts
 import fs11 from "node:fs";
@@ -1951,17 +1993,17 @@ function traceTask(t, deps, repoPath = void 0) {
   } else missing.push("commits (no repo, branch or base_sha)");
   const prUrl = str2("pr");
   let pr = null;
-  let merge = null;
+  let merge2 = null;
   const people = [];
   if (!prUrl) missing.push("pull request");
   else {
     const info = deps.pr(prUrl, where);
     pr = { url: prUrl, state: info?.state ?? null };
-    if (info?.mergeCommit?.oid) merge = { sha: info.mergeCommit.oid, by: info.mergedBy?.login ?? null };
+    if (info?.mergeCommit?.oid) merge2 = { sha: info.mergeCommit.oid, by: info.mergedBy?.login ?? null };
     if (!info) missing.push("pull request state (gh unavailable)");
   }
-  if (!merge && String(fm.status) === "done" && prUrl) missing.push("merge commit");
-  if (!merge && String(fm.status) !== "done") missing.push("merge (not merged yet)");
+  if (!merge2 && String(fm.status) === "done" && prUrl) missing.push("merge commit");
+  if (!merge2 && String(fm.status) !== "done") missing.push("merge (not merged yet)");
   const ci = { state: str2("ci_state"), rounds: Number(fm.ci_round) || 0 };
   if (!ci.state) missing.push("CI state");
   const runs = [];
@@ -1984,7 +2026,10 @@ function traceTask(t, deps, repoPath = void 0) {
     });
   }
   if (!runs.length) missing.push("agent runs (no events)");
-  const totals = runs.reduce((a, r) => ({ in: a.in + r.tokensIn, out: a.out + r.tokensOut }), { in: 0, out: 0 });
+  const totals = runs.reduce(
+    (a, r) => ({ in: a.in + r.tokensIn, out: a.out + r.tokensOut, usd: a.usd + (r.costUsd ?? 0) }),
+    { in: 0, out: 0, usd: 0 }
+  );
   if (t.project) {
     const ptext = fs15.readFileSync(t.project.file, "utf8");
     const line = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
@@ -1993,7 +2038,7 @@ function traceTask(t, deps, repoPath = void 0) {
   for (const e of events)
     if (e.type === "done" && e.via === "done_by_hand") people.push("task closed by a person (task done)");
   if (fm.human_merge) people.push("PR held for a human merge (protected paths)");
-  if (str2("done_via") === "merged_by_person") people.push(`PR merged by ${merge?.by ?? "a person"} on GitHub`);
+  if (str2("done_via") === "merged_by_person") people.push(`PR merged by ${merge2?.by ?? "a person"} on GitHub`);
   return {
     task: t.name,
     title: t.title,
@@ -2008,7 +2053,7 @@ function traceTask(t, deps, repoPath = void 0) {
     ci,
     reviews,
     commits,
-    merge,
+    merge: merge2,
     runs,
     totals,
     people,
@@ -2057,7 +2102,8 @@ function formatTrace(r) {
     if (u.permissionDenials?.length) out.push(`    permission denials: ${u.permissionDenials.join("; ")}`);
     if (u.result) out.push(`    result: ${u.result.replace(/\s+/g, " ").slice(0, 200)}`);
   }
-  if (r.runs.length) out.push(`  total: ${k(r.totals.in)} in / ${k(r.totals.out)} out`);
+  if (r.runs.length)
+    out.push(`  total: ${k(r.totals.in)} in / ${k(r.totals.out)} out, ${"$" + r.totals.usd.toFixed(2)}`);
   out.push("", "people:", ...r.people.length ? r.people.map((p) => `  - ${p}`) : ["  -"]);
   if (r.missing.length) out.push("", `missing: ${r.missing.join("; ")}`);
   return out.join("\n");
@@ -2097,16 +2143,23 @@ var readText = (f) => {
 };
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
-  const total = { work: 0, turns: 0, in: 0, out: 0 };
+  const total = { work: 0, turns: 0, in: 0, out: 0, usd: 0 };
   for (const l of readText(path13.join(STATE, "metrics.tsv")).split("\n")) {
     const f = l.split("	");
     if (f.length < 7) continue;
-    const m = { work: Number(f[2]) + Number(f[3]), turns: Number(f[4]), in: Number(f[5]), out: Number(f[6]) };
+    const m = {
+      work: Number(f[2]) + Number(f[3]),
+      turns: Number(f[4]),
+      in: Number(f[5]),
+      out: Number(f[6]),
+      usd: Number(f[12]) || 0
+    };
     by.set(clean(f[0]), m);
     total.work += m.work;
     total.turns += m.turns;
     total.in += m.in;
     total.out += m.out;
+    total.usd += m.usd;
   }
   return { by, total };
 }
@@ -2242,7 +2295,7 @@ function buildView(now = Date.now()) {
       last,
       blockedReason: st === "blocked" ? clean(String(t.fm.blocked_reason ?? "")) : "",
       info: clean(info),
-      stats: m && m.turns > 0 ? `${m.turns}t ${kf(m.in)}/${kf(m.out)}` : "",
+      stats: m && m.turns > 0 ? `${m.turns}t ${usd(m.usd)}` : "",
       workSeconds: m ? m.work / 1e3 : 0,
       review: reviewOf(t.file),
       records: recordsOf(t.file)
@@ -2309,10 +2362,16 @@ function buildView(now = Date.now()) {
     if (p.status === "active" && p.counts.total > 0 && p.counts.done === p.counts.total)
       attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
   }
-  const spent = projectTokens();
+  const spent = projectSpend();
   for (const p of listProjects2()) {
+    const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
+    const dollars = spent.get(p.id)?.usd ?? 0;
+    if (p.status === "paused" && usdLimit != null && dollars >= usdLimit)
+      attention.push(
+        `${clean(p.name)} paused: dollar budget reached (${usd(dollars)} of ${usd(usdLimit)}); raise max_usd in its project.md, then /sf:project:resume ${clean(p.id)}`
+      );
     const limit = projectLimit(p, cfg.budget.default_max_tokens);
-    const n2 = spent.get(p.id) ?? 0;
+    const n2 = spent.get(p.id)?.tokens ?? 0;
     if (p.status === "paused" && limit != null && n2 >= limit)
       attention.push(
         `${clean(p.name)} paused: token budget reached (${n2} of ${limit}); raise max_tokens in its project.md, then /sf:project:resume ${clean(p.id)}`
@@ -2353,7 +2412,7 @@ function buildView(now = Date.now()) {
     attention,
     notes,
     logTail: logTail2,
-    totals: total.turns > 0 ? `total ${total.turns}t \xB7 ${kf(total.in)} in / ${kf(total.out)} out \xB7 ${Math.floor(total.work / 6e4)}m work` : ""
+    totals: total.turns > 0 ? `total ${total.turns}t \xB7 ${usd(total.usd)} \xB7 ${Math.floor(total.work / 6e4)}m work` : ""
   };
 }
 var MAX_BODY = 200 * 1024;

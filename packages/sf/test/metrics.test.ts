@@ -67,7 +67,7 @@ test('compute aggregates lead time, rework, conflicts and tokens per task', () =
   assert.equal(a.work_ms, 600000);
   assert.equal(a.review_ms, 60000);
   assert.equal(a.rework, 0);
-  assert.deepEqual(a.builder, { in: 115, out: 50, turns: 7 });
+  assert.deepEqual(a.builder, { usd: 0, in: 115, out: 50, turns: 7 });
   assert.deepEqual([a.commits, a.files, a.added, a.removed], [2, 3, 30, 4]);
   const b = by['P-0002-reworked']!;
   assert.equal(b.rework, 1); // sent_back for a conflict is not review rework

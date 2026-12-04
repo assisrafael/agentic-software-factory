@@ -70,7 +70,7 @@ var DEFAULTS = {
   ci: { max_rounds: 3 },
   setup: {},
   fixups: {},
-  budget: { default_max_tokens: null },
+  budget: { default_max_tokens: null, default_max_usd: null },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
@@ -587,6 +587,14 @@ var FIELDS = [
     owner: "human",
     writtenBy: "person",
     description: "Token budget of the project (input plus output); overrides `budget.default_max_tokens`."
+  },
+  {
+    name: "max_usd",
+    scope: P,
+    type: "number",
+    owner: "human",
+    writtenBy: "person",
+    description: "Dollar budget of the project (`total_cost_usd` of its agent runs); overrides `budget.default_max_usd`."
   },
   {
     name: "change",

@@ -25,7 +25,7 @@ write(
   '---\nstatus: blocked\n---\n\n# Fourth\n\n## Log\n- 2026-01-01 10:00 bad\u001b[31m thing\n',
 );
 write('tasks/ADHOC-1.md', '---\nstatus: review\nreview_verdict: approved\nmerge: manual\n---\n\n# Adhoc\n');
-write('.dispatcher/metrics.tsv', 'DEMO-0001-first\tdone\t60000\t0\t5\t2000\t300\n');
+write('.dispatcher/metrics.tsv', 'DEMO-0001-first\tdone\t60000\t0\t5\t2000\t300\t1\t0\t0\t0\t\t1.25\n');
 
 const { buildView, clean, age, kf, fit } = await import('../src/view.ts');
 
@@ -54,7 +54,7 @@ test('buildView on a fixture factory', () => {
   assert.deepEqual(v.counts, { total: 5, cancelled: 0, doing: 0, review: 1, blocked: 1, todo: 2, done: 1 });
   const by = Object.fromEntries(v.rows.map((r) => [r.name, r]));
   assert.equal(by['DEMO-0001-first']?.info, 'took 1m');
-  assert.equal(by['DEMO-0001-first']?.stats, '5t 2k/300');
+  assert.equal(by['DEMO-0001-first']?.stats, '5t $1.25');
   assert.equal(by['DEMO-0002-second']?.info, 'ready');
   assert.equal(by['DEMO-0003-third']?.info, 'waits DEMO-0009');
   assert.equal(by['DEMO-0004-fourth']?.info, '! bad[31m thing');
@@ -70,7 +70,7 @@ test('buildView on a fixture factory', () => {
   assert.ok(v.attention.some((a) => a.startsWith('DEMO-0004-fourth blocked:')));
   assert.ok(v.attention.some((a) => a.includes('ADHOC-1 approved, held for you')));
   assert.ok(v.attention.includes('dispatcher is not running, work is waiting'));
-  assert.equal(v.totals, 'total 5t · 2k in / 300 out · 1m work');
+  assert.equal(v.totals, 'total 5t · $1.25 · 1m work');
   assert.ok(!/[\x00-\x1f\x7f]/.test(JSON.stringify(v.rows)));
 });
 

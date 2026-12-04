@@ -259,6 +259,14 @@ var FIELDS = [
     description: "Token budget of the project (input plus output); overrides `budget.default_max_tokens`."
   },
   {
+    name: "max_usd",
+    scope: P,
+    type: "number",
+    owner: "human",
+    writtenBy: "person",
+    description: "Dollar budget of the project (`total_cost_usd` of its agent runs); overrides `budget.default_max_usd`."
+  },
+  {
     name: "change",
     scope: P,
     type: "enum",

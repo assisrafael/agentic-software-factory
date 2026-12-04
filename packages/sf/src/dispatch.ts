@@ -29,6 +29,9 @@ import {
   STATE,
   LOCK,
   BEAT,
+  writeBeat,
+  withHeartbeat,
+  enableHeartbeat,
   listProjects,
   loadConfig,
   migrateState,
@@ -57,7 +60,7 @@ import { prune, pruneIfDue } from './prune.ts';
 import { initFactory } from './init.ts';
 import { currentGraph, graphDot, graphSummary } from './graph.ts';
 import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
-import { cloneRepo } from '@software-factory/core';
+import { cloneRepo, HEARTBEAT_FRESH_S } from '@software-factory/core';
 import { createUpdater, realDeps, confirmRestart, restartFailure } from './selfupdate.ts';
 
 // ---------------------------------------------------------------- lock + commands
@@ -66,7 +69,6 @@ import { createUpdater, realDeps, confirmRestart, restartFailure } from './selfu
 // pid from another. So the lock records the host (container) name; from the same host the
 // pid decides, from anywhere else a fresh heartbeat does.
 const STOP = path.join(STATE, 'stop');
-const BEAT_FRESH_S = 90;
 const RESTART_FILE = path.join(STATE, 'restart.json');
 interface LockInfo {
   pid: number;
@@ -90,7 +92,7 @@ function lockHolder(): LockInfo | null {
   } catch {
     /* none */
   }
-  return !Number.isNaN(hb) && Date.now() / 1000 - hb < BEAT_FRESH_S ? l : null;
+  return !Number.isNaN(hb) && Date.now() / 1000 - hb < HEARTBEAT_FRESH_S ? l : null;
 }
 function acquireLock(): void {
   fs.mkdirSync(STATE, { recursive: true });
@@ -128,14 +130,8 @@ function acquireLock(): void {
 }
 
 // Epoch seconds, so watch.mjs can tell a live dispatcher from outside the container
-// (it cannot see our pid there). Refreshed every 15s while sleeping.
-const beat = () => {
-  try {
-    fs.writeFileSync(BEAT, String(Math.floor(Date.now() / 1000)));
-  } catch {
-    /* ignore */
-  }
-};
+// (it cannot see our pid there). Refreshed while sleeping and, via run(), during long passes.
+const beat = writeBeat;
 const log = (s: string): void => console.log(`[${ts()}] ${s}`);
 const cfgStamp = () => {
   try {
@@ -396,6 +392,7 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   acquireLock();
+  enableHeartbeat();
   migrateState();
   log(`dispatcher started (pid ${process.pid}, ${cmd})`);
   let updater: ReturnType<typeof createUpdater> | null = null;
@@ -408,6 +405,7 @@ async function main(): Promise<void> {
           releaseLock: () => fs.rmSync(LOCK, { force: true }),
           logFile: path.join(STATE, 'dispatcher.log'),
           restartFile: RESTART_FILE,
+          aroundBuild: withHeartbeat,
           log,
         }),
       );

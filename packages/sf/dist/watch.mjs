@@ -2543,6 +2543,8 @@ function buildView(now = Date.now()) {
       attention.push(`${r.name} approved, touches protected paths (${r.humanMerge}): merge it by hand`);
     else if (r.verdict === "approved" && r.merge !== "auto")
       attention.push(`${r.name} approved, held for you: merge it by hand`);
+    else if (/not pushed, needs a person: run `task push /.test(r.last))
+      attention.push(`${r.name}: PR head was not written by the factory; ${r.last.replace(/^.*needs a person: /, "")}`);
     else if (r.verdict === "failed") attention.push(`${r.name}: review failed, read its ## Review and Log`);
     else if (r.verdict === "approved") {
       const mine = readText(LOG).split("\n").filter((l) => l.includes(`${r.name}:`)).slice(-4).map(clean);

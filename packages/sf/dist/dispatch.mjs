@@ -4920,11 +4920,133 @@ function pruneIfDue(cfg, now = Date.now()) {
   } catch {
   }
   if (now - last < DAY_MS) return [];
-  const out = prune(cfg, { now });
+  const out = [...prune(cfg, { now }), ...gc(cfg, { now })];
   fs23.mkdirSync(STATE, { recursive: true });
   fs23.writeFileSync(STAMP2(), String(now));
   fs23.utimesSync(STAMP2(), new Date(now), new Date(now));
   return out.map((l) => `prune: ${l}`);
+}
+var PAST = {
+  remove: "removed",
+  delete: "deleted",
+  prune: "pruned",
+  drop: "dropped"
+};
+var rotateLog = (file, maxMb, dryRun, now, out) => {
+  let size = 0;
+  try {
+    size = fs23.statSync(file).size;
+  } catch {
+    return;
+  }
+  if (!(maxMb > 0) || size <= maxMb * 1024 * 1024) return;
+  const base = path17.basename(file, ".log");
+  let name = `${base}-${ymd(now)}.log.gz`;
+  for (let n = 2; fs23.existsSync(path17.join(STATE, name)); n++) name = `${base}-${ymd(now)}-${n}.log.gz`;
+  out.push(
+    `${dryRun ? "would rotate" : "rotated"} ${path17.basename(file)} (${(size / 1048576).toFixed(1)} MB) to ${name}`
+  );
+  if (dryRun) return;
+  fs23.writeFileSync(path17.join(STATE, name), zlib.gzipSync(fs23.readFileSync(file)));
+  fs23.truncateSync(file, 0);
+};
+function gc(cfg, { dryRun = false, now = Date.now() } = {}) {
+  const out = [];
+  const say = (verb, what) => out.push(`${dryRun ? `would ${verb}` : PAST[verb] ?? verb} ${what}`);
+  const tasks = listTasks2();
+  const isFinished = (s) => s === "done" || s === "cancelled";
+  const finished = tasks.filter((t) => isFinished(t.fm.status));
+  const live4 = new Set(tasks.filter((t) => !isFinished(t.fm.status)).map((t) => t.name));
+  const gone = new Set(finished.map((t) => t.name));
+  const prefix = cfg.git.branch_prefix || "task/";
+  const repos = /* @__PURE__ */ new Map();
+  for (const t of finished) {
+    let repo;
+    try {
+      repo = repoOf(t);
+    } catch {
+    }
+    if (repo && fs23.existsSync(repo)) repos.set(repo, [...repos.get(repo) ?? [], t.name]);
+  }
+  for (const [repo, names2] of repos) {
+    const removedWts = /* @__PURE__ */ new Set();
+    try {
+      for (const t of finished.filter((x) => names2.includes(x.name))) {
+        const wt = worktreeOf(t, cfg);
+        if (!fs23.existsSync(wt)) continue;
+        try {
+          if (dryRun) {
+            if (git(wt, "status", "--porcelain")) throw new Error("dirty");
+          } else git(repo, "worktree", "remove", wt);
+          removedWts.add(fs23.realpathSync(wt));
+          say("remove", `worktree ${wt}`);
+        } catch {
+          out.push(`kept worktree ${wt} (not clean)`);
+        }
+      }
+      const stale2 = git(repo, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("prunable")).length;
+      if (stale2) {
+        if (!dryRun) git(repo, "worktree", "prune");
+        say("prune", `${stale2} stale worktree entr${stale2 === 1 ? "y" : "ies"} of ${repo}`);
+      }
+      const base = baseBranch(repo, cfg);
+      const checkedOut = [];
+      let cur = "";
+      for (const l of git(repo, "worktree", "list", "--porcelain").split("\n")) {
+        if (l.startsWith("worktree ")) cur = l.slice(9);
+        else if (l.startsWith("branch ") && !(dryRun && removedWts.has(cur))) checkedOut.push(l.slice(18));
+      }
+      const ancestors = new Set(git(repo, "branch", "--merged", base, "--format=%(refname:short)").split("\n"));
+      const branches = git(repo, "branch", "--list", `${prefix}*`, "--format=%(refname:short)").split("\n").filter((b) => b && b !== base);
+      for (const b of branches) {
+        const name = b.slice(prefix.length);
+        if (live4.has(name) || checkedOut.includes(b)) continue;
+        const t = finished.find((x) => x.name === name);
+        const landed = ancestors.has(b) || t?.fm.status === "done" && String(t.fm.done_via ?? "").startsWith("merged");
+        if (!landed) continue;
+        if (!dryRun) {
+          try {
+            git(repo, "branch", "-D", b);
+          } catch {
+            continue;
+          }
+        }
+        say("delete", `merged branch ${b}`);
+      }
+    } catch {
+    }
+  }
+  const sweep = (dir, match) => {
+    let files = [];
+    try {
+      files = fs23.readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const f of files) {
+      const n = match(f);
+      if (!n || !gone.has(n) || live4.has(n)) continue;
+      if (!dryRun) fs23.rmSync(path17.join(dir, f), { force: true });
+      say("remove", `${path17.relative(STATE, path17.join(dir, f))}`);
+    }
+  };
+  sweep(JOURNAL, (f) => /^(.+)\.(jsonl|offset)$/.exec(f)?.[1] ?? null);
+  sweep(SNAPSHOTS, (f) => /^(.+)\.md$/.exec(f)?.[1] ?? null);
+  for (const f of ["human-checks.json", "human-check-results.json"]) {
+    const file = path17.join(STATE, f);
+    try {
+      const data = JSON.parse(fs23.readFileSync(file, "utf8"));
+      const drop = Object.keys(data).filter((k3) => gone.has(k3));
+      if (!drop.length) continue;
+      for (const k3 of drop) delete data[k3];
+      if (!dryRun) fs23.writeFileSync(file, JSON.stringify(data));
+      say("drop", `${drop.length} finished-task entr${drop.length === 1 ? "y" : "ies"} from ${f}`);
+    } catch {
+    }
+  }
+  const maxMb = Number(cfg.retention.events_max_mb);
+  for (const f of ["dispatcher.log", "sidebar.log"]) rotateLog(path17.join(STATE, f), maxMb, dryRun, now, out);
+  return out;
 }
 
 // packages/sf/src/budget.ts
@@ -7085,6 +7207,16 @@ async function main() {
     console.log(out.length ? out.join("\n") : "nothing to prune");
     return;
   }
+  if (cmd === "gc") {
+    const args = process.argv.slice(3);
+    if (args.some((a) => a !== "--dry-run")) {
+      console.error("usage: dispatch.mjs gc [--dry-run]");
+      process.exit(2);
+    }
+    const out = gc(loadConfig2(), { dryRun: args.includes("--dry-run") });
+    console.log(out.length ? out.join("\n") : "nothing to clean");
+    return;
+  }
   if (cmd === "repo") {
     try {
       if (process.argv[3] !== "clone" || !process.argv[4])
@@ -7242,7 +7374,7 @@ async function main() {
   }
   if (cmd !== "run" && cmd !== "once") {
     console.error(
-      "usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|graph|repo|prune|cancel|task|history|trace|project]"
+      "usage: dispatch.mjs [run|once|dry-run|status|stop|init|migrate|doctor|lint|graph|repo|prune|gc|cancel|task|history|trace|project]"
     );
     process.exit(2);
   }

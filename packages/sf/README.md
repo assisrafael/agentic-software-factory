@@ -99,6 +99,7 @@ Commands (`node dist/dispatch.mjs ...`):
 | `project done <id>` | Refused while any task is unfinished (not `done` or `cancelled`) |
 | `project cancel <id>` | Same rule: every task must be `done` or `cancelled` first, so no agent can still be running |
 | `prune [--dry-run]` | Retention (`retention:` in `config.yml`): removes `.dispatcher/logs/<task>.*` older than `logs_days` (default 30) for `done` or `cancelled` tasks (logs of live tasks stay), and archives `events.jsonl` to `events-<date>.jsonl.gz` when it exceeds `events_max_mb` (default 20). `metrics` and the token budget read the archives too and name any archive they could not read. The dispatcher runs it once a day (stamp: `.dispatcher/prune.stamp`) |
+| `gc [--dry-run]` | Removes what `done` or `cancelled` tasks leave behind: their clean worktrees, merged local `task/*` branches (a branch with unmerged commits, or of a live task, stays), stale `git worktree` entries, journals, offsets and snapshots, and their entries in `human-checks.json` / `human-check-results.json`; rotates `dispatcher.log` and `sidebar.log` to `<name>-<date>.log.gz` once over `retention.events_max_mb`. Never touches agent records. `--dry-run` lists the actions and writes nothing. `prune` (daily) runs it too |
 | `cancel <task>` | Stops the task's agents, removes its worktree and branch, closes its PR, status `cancelled` |
 
 ### Planning a project

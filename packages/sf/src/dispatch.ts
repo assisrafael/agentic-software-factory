@@ -41,6 +41,7 @@ import { readBuilder } from './agents/builder.ts';
 import * as proj from './projects.ts';
 import { resolveNow } from './merge.ts';
 import { doneHumanTask } from './human.ts';
+import { taskAdd } from './task-add.ts';
 import { history } from './history.ts';
 import { traceOf, formatTrace } from './trace.ts';
 import { showTask, formatShow, taskLogs, formatLogs } from './taskshow.ts';
@@ -357,6 +358,20 @@ async function main(): Promise<void> {
     const [a, b, c, d] = process.argv.slice(3);
     try {
       let out: string;
+      if (cmd === 'project' && (a === 'new' || a === 'draft')) {
+        const rest = process.argv.slice(4);
+        const gi = rest.findIndex((x) => x === '--goal' || x.startsWith('--goal='));
+        let goal: string | undefined;
+        if (gi >= 0) {
+          const g = rest[gi] as string;
+          const inline = g.startsWith('--goal=');
+          goal = inline ? g.slice(7) : rest[gi + 1];
+          if (goal === undefined) throw new Error('--goal needs a value');
+          rest.splice(gi, inline ? 1 : 2);
+        }
+        console.log(proj.newProject(rest[0], rest[1], rest[2], a === 'draft', goal));
+        return;
+      }
       if (cmd === 'cancel') out = proj.cancelTask(a);
       else if (!a || a === 'list') out = proj.listProjectsText();
       else if (a === 'new') out = proj.newProject(b, c, d);
@@ -393,6 +408,10 @@ async function main(): Promise<void> {
         if (args.includes('--all')) console.log(proj.retryAll(reason, { resetRounds }));
         else if (!task) throw new Error(usage);
         else console.log(proj.retryTask(task, { resetRounds }));
+        return;
+      }
+      if (sub === 'add') {
+        console.log(taskAdd(process.argv.slice(4), CONTROL, () => fs.readFileSync(0, 'utf8')));
         return;
       }
       if (sub === 'set') {
@@ -434,7 +453,7 @@ async function main(): Promise<void> {
       }
       if (sub !== 'done')
         throw new Error(
-          'usage: dispatch.mjs task done <task> | set <task> key=value... | review <task> | push <task> [--lease] | show <task> | logs <task> | retry <task> [--reset-rounds] [--keep-branch] | retry --all --reason <r>',
+          'usage: dispatch.mjs task done <task> | add (--project <p> | --adhoc) --file <draft.md> | set <task> key=value... | review <task> | push <task> [--lease] | show <task> | logs <task> | retry <task> [--reset-rounds] [--keep-branch] | retry --all --reason <r>',
         );
       console.log(doneHumanTask(process.argv[4]));
     } catch (e) {

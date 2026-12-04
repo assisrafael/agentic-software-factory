@@ -21,7 +21,7 @@ export const COMMANDS: { name: string; usage: string; doc: string }[] = [
   { name: 'prune', usage: 'prune [--dry-run]', doc: 'remove old logs of finished tasks' },
   { name: 'gc', usage: 'gc [--dry-run]', doc: "remove finished tasks' leftovers" },
   { name: 'cancel', usage: 'cancel <task>', doc: 'cancel a task' },
-  { name: 'task', usage: 'task <done|set|review|push|show|logs|retry> ...', doc: 'task actions' },
+  { name: 'task', usage: 'task <done|add|set|review|push|show|logs|retry> ...', doc: 'task actions' },
   { name: 'history', usage: 'history <task>', doc: 'timeline of a task' },
   { name: 'trace', usage: 'trace <task> [--json]', doc: 'requirement to merge chain' },
   { name: 'resolve', usage: 'resolve <task>', doc: "bring the base branch into a task's branch now" },

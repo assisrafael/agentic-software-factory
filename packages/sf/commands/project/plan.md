@@ -33,7 +33,7 @@ New project: pick a kebab-case name and a 2 to 6 capital-letter id that is unuse
 ## Non-goals       explicitly out of scope
 ## Milestones      ordered phases; each: outcome and what it depends on (no task-level steps)
 ## Repos and stack which repo gets what; languages, frameworks, tools decided
-## Decisions       each interview answer that shaped the plan, with its reason
+## Decisions       each interview answer and each choice you took yourself that shaped the plan, with its reason (one `- <decision>: <reason>` line each)
 ## Open questions  `- [ ]` per unresolved item (approve is refused while any is unchecked)
 ```
 

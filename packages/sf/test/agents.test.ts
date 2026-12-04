@@ -108,3 +108,11 @@ test('incoming + resolverPrompt against a temp git repo', () => {
   assert.match(p, /regenerate it with the repository's own documented command/);
   assert.match(p, /no documented command, or it fails, run `git merge --abort`/);
 });
+
+test('builder prompt names the exact assumption and decision prefixes', () => {
+  const p = workerPrompt(task({ status: 'doing' }), cfg(), '/wt');
+  assert.match(p, /sf-builder assumption/);
+  assert.match(p, /`assumption: <text>`/);
+  assert.match(p, /sf-builder decision/);
+  assert.match(p, /`decision: <text>`/);
+});

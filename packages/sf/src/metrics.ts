@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { METRICS_MD, STATE, listProjects, listTasks, loadConfig } from './lib.ts';
-import { parseReview, reviewCounts } from '@software-factory/core';
+import { logRecords, parseReview, recordCounts, reviewCounts } from '@software-factory/core';
 import { readEventLines } from './prune.ts';
 import { isHuman } from './human.ts';
 import { projectTokens, projectLimit } from './budget.ts';
@@ -60,6 +60,9 @@ export interface Row {
   must_fix: number;
   nits: number;
   review_rounds: number;
+  /** `assumption:` and `decision:` lines in the task's Log. */
+  assumptions: number;
+  decisions: number;
   rounds_with_must_fix: number;
   blocked: number;
   builder: Tokens;
@@ -104,6 +107,13 @@ export interface Metrics {
   events: FactoryEvent[];
 }
 
+const recordsOf = (file: string | undefined) => {
+  try {
+    return recordCounts(logRecords(file ? fs.readFileSync(file, 'utf8') : ''));
+  } catch {
+    return recordCounts([]);
+  }
+};
 const reviewOf = (file: string | undefined) => {
   try {
     return reviewCounts(parseReview(file ? fs.readFileSync(file, 'utf8') : ''));
@@ -161,6 +171,7 @@ export function compute(): Metrics {
     const started = first('builder_started') ?? first('worker_started');
     const sentBack = all('sent_back');
     const review = reviewOf(taskFile.get(name));
+    const records = recordsOf(taskFile.get(name));
     return {
       task: name,
       project: projectOf.get(name) ?? '-',
@@ -176,6 +187,8 @@ export function compute(): Metrics {
       must_fix: review.mustFix,
       nits: review.nits,
       review_rounds: review.rounds,
+      assumptions: records.assumptions,
+      decisions: records.decisions,
       rounds_with_must_fix: review.roundsWithMustFix,
       blocked: all('status').filter((e) => e.to === 'blocked').length,
       builder: tok(builders),
@@ -236,12 +249,12 @@ export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>, 
     '',
   );
   out.push(
-    '| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |',
+    '| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | assumptions | decisions | turns | tokens in/out (builder) | tokens in/out (reviewer) | commits | files | +/- |',
   );
-  out.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+  out.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const r of rows) {
     out.push(
-      `| ${r.task} | ${r.project} | ${r.status}${r.human ? ' (human)' : ''} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? '-'} | ${r.files ?? '-'} | ${r.added == null ? '-' : `+${r.added}/-${r.removed}`} |`,
+      `| ${r.task} | ${r.project} | ${r.status}${r.human ? ' (human)' : ''} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${r.commits ?? '-'} | ${r.files ?? '-'} | ${r.added == null ? '-' : `+${r.added}/-${r.removed}`} |`,
     );
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();

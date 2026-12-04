@@ -1,5 +1,5 @@
 // The planner's CLI (`sf-planner`): `task add` creates one task file in the planner's own project after
-// `validateNewTask` (core) accepted it; `log` and `assumption` go to the journal like any role CLI. The project
+// `validateNewTask` (core) accepted it; `log`, `assumption` and `decision` go to the journal like any role CLI. The project
 // comes from FACTORY_TASK (the project's folder name) and the factory folder from FACTORY_CONTROL, never from an
 // argument, and there is no verb that edits or deletes a task or project.md.
 
@@ -15,7 +15,8 @@ export const plannerUsage = `  task add --title <title> [--repo <name|.>] [--dep
            --goal <text> --details <text> --acceptance <text>   (one text may be "-": read from stdin;
            or --body - with "## Goal", "## Details" and "## Acceptance criteria" sections on stdin)
   log <text>
-  assumption <text>`;
+  assumption <text>
+  decision <text>`;
 
 const FLAGS = ['title', 'repo', 'depends-on', 'touches', 'assignee', 'check', 'goal', 'details', 'acceptance', 'body'];
 const IGNORED = ['task', 'project', 'role', 'run', 'journal', 'status-note'];

@@ -934,6 +934,53 @@ var init_phase = __esm({
   }
 });
 
+// packages/core/src/tasks/records.ts
+function logBody(markdown) {
+  const lines = markdown.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trimEnd() === "## Log");
+  if (start === -1) return [];
+  const out = [];
+  for (const l of lines.slice(start + 1)) {
+    if (l.startsWith("## ")) break;
+    out.push(l);
+  }
+  return out;
+}
+function parseLogRecord(line2) {
+  if (!line2.startsWith("- ")) return null;
+  let rest = line2.slice(2);
+  let ts2 = "";
+  const stamp = rest.slice(0, 16);
+  if (STAMP.test(stamp) && rest[16] === " ") {
+    ts2 = stamp;
+    rest = rest.slice(17);
+  }
+  for (const kind of LOG_RECORD_KINDS) {
+    const prefix = `${kind}:`;
+    if (rest.startsWith(prefix)) {
+      const text = rest.slice(prefix.length).trim();
+      return text === "" ? null : { kind, ts: ts2, text };
+    }
+  }
+  return null;
+}
+function logRecords(markdown) {
+  const out = [];
+  for (const l of logBody(markdown)) {
+    const r = parseLogRecord(l);
+    if (r) out.push(r);
+  }
+  return out;
+}
+var LOG_RECORD_KINDS, STAMP;
+var init_records = __esm({
+  "packages/core/src/tasks/records.ts"() {
+    "use strict";
+    LOG_RECORD_KINDS = ["assumption", "decision"];
+    STAMP = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+  }
+});
+
 // packages/core/src/tasks/review.ts
 function sectionBody(markdown) {
   const m = /^## Review[ \t]*$/m.exec(markdown);
@@ -1111,6 +1158,7 @@ var init_tasks = __esm({
     init_files();
     init_fields();
     init_phase();
+    init_records();
     init_review();
     init_types();
     init_validate();
@@ -1369,10 +1417,10 @@ var init_journal = __esm({
     "use strict";
     init_src();
     ROLE_VERBS = {
-      builder: ["log", "assumption", "result", "blocked"],
+      builder: ["log", "assumption", "decision", "result", "blocked"],
       reviewer: ["log", "finding", "verdict"],
       resolver: ["log", "blocked"],
-      planner: ["log", "assumption"]
+      planner: ["log", "assumption", "decision"]
     };
     ROLE_REGISTRY = {
       builder: { journal: ROLE_VERBS.builder, direct: [] },
@@ -2221,6 +2269,13 @@ function metricsByTask() {
   }
   return { by, total };
 }
+function recordsOf(file) {
+  try {
+    return logRecords(fs17.readFileSync(file, "utf8")).map((r) => ({ ...r, text: clean(r.text) }));
+  } catch {
+    return [];
+  }
+}
 function reviewOf(file) {
   const rounds = (() => {
     try {
@@ -2347,7 +2402,8 @@ function buildView(now = Date.now()) {
       info: clean(info),
       stats: m && m.turns > 0 ? `${m.turns}t ${kf(m.in)}/${kf(m.out)}` : "",
       workSeconds: m ? m.work / 1e3 : 0,
-      review: reviewOf(t.file)
+      review: reviewOf(t.file),
+      records: recordsOf(t.file)
     };
   }).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
   const logTail2 = readText(LOG).split("\n").filter((l) => l.trim()).slice(-7).map(clean);
@@ -2498,6 +2554,7 @@ function taskDetail(query) {
   const t = hits[0];
   const d = detail("task", t.name, t.title, t.project ? t.project.id : "", t.file);
   if ("error" in d) return d;
+  d.records = recordsOf(t.file);
   d.phase = phaseLabel(phaseOf(t, { tasks, cfg: loadConfig2() }));
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : "";

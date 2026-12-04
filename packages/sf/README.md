@@ -281,12 +281,13 @@ Text the dispatcher copies from outside into a task file (CI log tails, PR feedb
 
 ## Agent journal
 
-An agent reports through an append-only journal bound to its own task, `.dispatcher/journal/<task>.jsonl` (outside the worktree, never committed). Only the dispatcher turns journal entries into changes of the task file. The dispatcher starts each builder, reviewer, resolver and planner with `FACTORY_TASK`, `FACTORY_ROLE`, `FACTORY_RUN` (a run id, also stored in the agent's record) and `FACTORY_JOURNAL`. Each role has its own CLI over `src/agent-cli.ts`: `sf-builder` (`log`, `assumption`, `result`, `blocked`), `sf-reviewer` (`log`, `finding`, `verdict`), `sf-resolver` (`log`, `blocked`; for a resolver `blocked` only adds a Log line) and `sf-planner` (`task add`, `log`, `assumption`; it also gets `FACTORY_CONTROL`; its `task add` writes the task file itself after validation, see "Projects"), as `dist/sf-<role>.mjs`; the dispatcher puts launchers for them in `.dispatcher/bin/`, on the agent's `PATH`. The generic form is `dist/agent.mjs <role> <verb> [flags]`. The CLI takes the task from those variables only: a `--task` argument is ignored. It refuses a verb outside the role's allow-list (`ROLE_VERBS` in `src/journal.ts`), validates and caps the entry (4 KB per line, 2000 characters per text), and appends one line with a timestamp and the run id. Long text: `--text -` reads stdin.
+An agent reports through an append-only journal bound to its own task, `.dispatcher/journal/<task>.jsonl` (outside the worktree, never committed). Only the dispatcher turns journal entries into changes of the task file. The dispatcher starts each builder, reviewer, resolver and planner with `FACTORY_TASK`, `FACTORY_ROLE`, `FACTORY_RUN` (a run id, also stored in the agent's record) and `FACTORY_JOURNAL`. Each role has its own CLI over `src/agent-cli.ts`: `sf-builder` (`log`, `assumption`, `decision`, `result`, `blocked`), `sf-reviewer` (`log`, `finding`, `verdict`), `sf-resolver` (`log`, `blocked`; for a resolver `blocked` only adds a Log line) and `sf-planner` (`task add`, `log`, `assumption`, `decision`; it also gets `FACTORY_CONTROL`; its `task add` writes the task file itself after validation, see "Projects"), as `dist/sf-<role>.mjs`; the dispatcher puts launchers for them in `.dispatcher/bin/`, on the agent's `PATH`. The generic form is `dist/agent.mjs <role> <verb> [flags]`. The CLI takes the task from those variables only: a `--task` argument is ignored. It refuses a verb outside the role's allow-list (`ROLE_VERBS` in `src/journal.ts`), validates and caps the entry (4 KB per line, 2000 characters per text), and appends one line with a timestamp and the run id. Long text: `--text -` reads stdin.
 
 | Verb | Fields | Roles | Applied as |
 |---|---|---|---|
 | `log` | `--text` | all | a line in `## Log` |
-| `assumption` | `--text` | all | a `assumption:` line in `## Log` |
+| `assumption` | `--text` | builder, planner | a `assumption:` line in `## Log` |
+| `decision` | `--text` | builder, planner | a `decision:` line in `## Log` |
 | `finding` | `--severity must-fix\|nit\|info --text [--file --line]` | reviewer | a line in `## Review`, under a `### Round N` heading the first time a run writes there |
 | `verdict` | `--verdict approved\|changes_requested --sha` | reviewer | `review_verdict`, `reviewed_sha`, a line in `## Review` |
 | `result` | `--summary [--pr]` | builder | `## Result`, `pr`, and `status: review` (`done` for a task without a repo) |
@@ -343,7 +344,7 @@ Builders do not force-push: `auto` denies `git push --force-with-lease`. The eng
 
 ## Ambiguity and blocking
 
-- If something is unclear, make a reasonable assumption and proceed. Record every assumption in the Log.
+- If something is unclear, make a reasonable assumption and proceed. Record every assumption in the Log. The format is exact, so tools can list them: a Log line `- YYYY-MM-DD HH:MM assumption: <text>` (from `sf-builder assumption`) or `- YYYY-MM-DD HH:MM decision: <text>` (from `sf-builder decision`, for a choice between alternatives). Core's `logRecords(markdown)` parses them; `view` exposes `assumptions` and `decisions` per task, the sidebar overlay lists them, and `metrics` counts them per task. The planner reports decisions the same way; the plan's own decisions live in `project.md` `## Decisions`.
 - Set `blocked` only when progress is impossible (missing access, missing repo, failing dependency, contradictory requirements). Write the reason and what is needed in the Log.
 - A human unblocks by editing the task and setting `status: todo`.
 
@@ -354,6 +355,7 @@ Builders append to the task file, never rewrite the human-written part above the
 ```
 - 2026-11-30 14:02 dispatcher started builder in <worktree>
 - 2026-11-30 14:20 assumption: ...
+- 2026-11-30 14:35 decision: ...
 - 2026-11-30 15:05 PR opened: <url>
 ```
 

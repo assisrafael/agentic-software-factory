@@ -5573,6 +5573,54 @@ function recordPrState(task, state, sha) {
   } catch {
   }
 }
+var RELEASE_FILE = `${STATE}/merge-release.json`;
+function loadReleases() {
+  try {
+    return JSON.parse(fs28.readFileSync(RELEASE_FILE, "utf8")) ?? {};
+  } catch {
+    return {};
+  }
+}
+function saveReleases(all) {
+  fs28.mkdirSync(STATE, { recursive: true });
+  fs28.writeFileSync(`${RELEASE_FILE}.tmp`, JSON.stringify(all));
+  fs28.renameSync(`${RELEASE_FILE}.tmp`, RELEASE_FILE);
+}
+var isReleased = (task) => task in loadReleases();
+function clearRelease(task) {
+  const all = loadReleases();
+  if (!(task in all)) return;
+  delete all[task];
+  try {
+    saveReleases(all);
+  } catch {
+  }
+}
+function releaseTask(ref, cfg) {
+  const t = listTasks2().find((x) => x.name === ref);
+  if (!t) throw new Error(`no task "${ref}"`);
+  const { branch, pr } = t.fm;
+  const repo = repoOf(t);
+  if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}, not review`);
+  if (!pr || !branch || !repo) throw new Error(`${t.name} has no PR to merge`);
+  const liveKinds = ["builders", "reviewers", "resolvers"].filter((k4) => live2(k4, t.name));
+  if (liveKinds.length) throw new Error(`${t.name} has a live agent (${liveKinds.join(", ")}); stop it first`);
+  if (t.fm.review_verdict !== "approved") throw new Error(`${t.name} is not approved by the reviewer`);
+  if (!fs28.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
+    throw new Error(`${t.name} has no local branch ${branch}`);
+  if (t.fm.reviewed_sha !== git(repo, "rev-parse", branch))
+    throw new Error(`${t.name} is not approved at its current tip`);
+  const manual = mergeModeOf(t, cfg) !== "auto";
+  const hits = manual ? [] : protectedHits(t, cfg, repo, branch, baseBranch(repo, cfg));
+  if (!manual && !hits.length) throw new Error(`${t.name} is not held: the dispatcher merges it by itself`);
+  if (isReleased(t.name)) return `${t.name}: already released; the dispatcher lands it on its next pass`;
+  saveReleases({ ...loadReleases(), [t.name]: { at: ts() } });
+  appendLog2(
+    t.file,
+    `merge released by a person (${manual ? "merge: manual" : `protected path(s) ${logNames(hits)}`}); the dispatcher lands it on its next pass`
+  );
+  return `${t.name}: released; the dispatcher lands PR ${pr} on its next pass`;
+}
 function pushTip(t, worktree, branch) {
   try {
     pushBranch(worktree, branch);
@@ -5948,14 +5996,15 @@ function mergeApproved(cfg, say, act, budget) {
     const repo = repoOf(t);
     const worktree = worktreeOf(t, cfg);
     if (t.fm.status !== "review" || !runnable(t) || !repo || !branch) continue;
-    if (mergeModeOf(t, cfg) !== "auto") continue;
+    const released = isReleased(t.name);
+    if (mergeModeOf(t, cfg) !== "auto" && !released) continue;
     if (t.fm.review_verdict !== "approved") continue;
     if (!fs28.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     const tip = git(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha !== tip) continue;
     if (live2("reviewers", t.name) || live2("builders", t.name) || live2("resolvers", t.name)) continue;
     const base = baseBranch(repo, cfg);
-    if (holdForHuman(t, cfg, repo, branch, base, say, act)) continue;
+    if (!released && holdForHuman(t, cfg, repo, branch, base, say, act)) continue;
     if (!t.fm.pr) {
       const current = git(repo, "rev-parse", "--abbrev-ref", "HEAD");
       if (current !== base) {
@@ -6004,6 +6053,7 @@ function mergeApproved(cfg, say, act, budget) {
       try {
         if (t.fm.pr) {
           landPr(t, cfg, repo, branch, base);
+          if (released && !act.dry) clearRelease(t.name);
           say(`${t.name}: PR merged -> done`);
           continue;
         }
@@ -8327,7 +8377,7 @@ var COMMANDS = [
   { name: "prune", usage: "prune [--dry-run]", doc: "remove old logs of finished tasks" },
   { name: "gc", usage: "gc [--dry-run]", doc: "remove finished tasks' leftovers" },
   { name: "cancel", usage: "cancel <task>", doc: "cancel a task" },
-  { name: "task", usage: "task <done|add|set|review|push|show|logs|retry> ...", doc: "task actions" },
+  { name: "task", usage: "task <done|add|set|review|push|merge|show|logs|retry> ...", doc: "task actions" },
   { name: "history", usage: "history <task>", doc: "timeline of a task" },
   { name: "trace", usage: "trace <task> [--json]", doc: "requirement to merge chain" },
   { name: "cost", usage: "cost [<task>|--project <id>]", doc: "tokens and dollars of agent runs" },
@@ -8988,6 +9038,11 @@ async function main() {
         const rest = args.filter((a) => a !== "--lease");
         if (rest.length !== 1) throw new Error("usage: dispatch.mjs task push <task> [--lease]");
         console.log(pushTask(rest[0], { lease: args.includes("--lease") }));
+        return;
+      }
+      if (sub === "merge") {
+        if (process.argv.length !== 5) throw new Error("usage: dispatch.mjs task merge <task>");
+        console.log(releaseTask(process.argv[4], loadConfig2()));
         return;
       }
       if (sub === "review") {

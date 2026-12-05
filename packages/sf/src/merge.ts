@@ -207,6 +207,61 @@ function recordPrState(task: string, state: string, sha: unknown): void {
   }
 }
 
+// A person's release of a held task (merge: manual, or a protected path) that a reviewer approved: { "<task>": { at } } in
+// .dispatcher/merge-release.json. `task merge <task>` writes it; the merge pass consumes it when it lands the task.
+export const RELEASE_FILE = `${STATE}/merge-release.json`;
+function loadReleases(): Record<string, { at: string }> {
+  try {
+    return JSON.parse(fs.readFileSync(RELEASE_FILE, 'utf8')) ?? {};
+  } catch {
+    return {};
+  }
+}
+function saveReleases(all: Record<string, { at: string }>): void {
+  fs.mkdirSync(STATE, { recursive: true });
+  fs.writeFileSync(`${RELEASE_FILE}.tmp`, JSON.stringify(all));
+  fs.renameSync(`${RELEASE_FILE}.tmp`, RELEASE_FILE);
+}
+export const isReleased = (task: string): boolean => task in loadReleases();
+function clearRelease(task: string): void {
+  const all = loadReleases();
+  if (!(task in all)) return;
+  delete all[task];
+  try {
+    saveReleases(all);
+  } catch {
+    /* a stale entry is dropped by the next pass */
+  }
+}
+
+/** `task merge <task>`: queue an approved task whose PR is held for a human so the merge pass lands it. Never calls
+ *  `gh pr merge` itself. Refuses a task without a PR, not approved at its tip, not held, or with a live agent. */
+export function releaseTask(ref: string | undefined, cfg: Config): string {
+  const t = listTasks().find((x) => x.name === ref);
+  if (!t) throw new Error(`no task "${ref}"`);
+  const { branch, pr } = t.fm as Record<string, string | undefined>;
+  const repo = repoOf(t);
+  if (t.fm.status !== 'review') throw new Error(`${t.name} is ${t.fm.status}, not review`);
+  if (!pr || !branch || !repo) throw new Error(`${t.name} has no PR to merge`);
+  const liveKinds = ['builders', 'reviewers', 'resolvers'].filter((k) => live(k, t.name));
+  if (liveKinds.length) throw new Error(`${t.name} has a live agent (${liveKinds.join(', ')}); stop it first`);
+  if (t.fm.review_verdict !== 'approved') throw new Error(`${t.name} is not approved by the reviewer`);
+  if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))
+    throw new Error(`${t.name} has no local branch ${branch}`);
+  if (t.fm.reviewed_sha !== git(repo, 'rev-parse', branch))
+    throw new Error(`${t.name} is not approved at its current tip`);
+  const manual = mergeModeOf(t, cfg) !== 'auto';
+  const hits = manual ? [] : protectedHits(t, cfg, repo, branch, baseBranch(repo, cfg));
+  if (!manual && !hits.length) throw new Error(`${t.name} is not held: the dispatcher merges it by itself`);
+  if (isReleased(t.name)) return `${t.name}: already released; the dispatcher lands it on its next pass`;
+  saveReleases({ ...loadReleases(), [t.name]: { at: ts() } });
+  appendLog(
+    t.file,
+    `merge released by a person (${manual ? 'merge: manual' : `protected path(s) ${logNames(hits)}`}); the dispatcher lands it on its next pass`,
+  );
+  return `${t.name}: released; the dispatcher lands PR ${pr} on its next pass`;
+}
+
 // Push the task branch to its PR. A failure is logged once (it is retried by the next pass) and returned.
 function pushTip(t: Task, worktree: string, branch: string): string {
   try {
@@ -664,7 +719,8 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
     const worktree = worktreeOf(t, cfg);
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch) continue;
     // merge mode: the task's `merge:`, else its project's, else `merge.mode` in config.yml
-    if (mergeModeOf(t, cfg) !== 'auto') continue;
+    const released = isReleased(t.name);
+    if (mergeModeOf(t, cfg) !== 'auto' && !released) continue;
     if (t.fm.review_verdict !== 'approved') continue;
     if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
     const tip = git(repo, 'rev-parse', branch);
@@ -672,7 +728,7 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
     if (live('reviewers', t.name) || live('builders', t.name) || live('resolvers', t.name)) continue;
 
     const base = baseBranch(repo, cfg);
-    if (holdForHuman(t, cfg, repo, branch, base, say, act)) continue;
+    if (!released && holdForHuman(t, cfg, repo, branch, base, say, act)) continue;
     // A PR is merged on GitHub, so the main checkout may be on any branch and dirty (the dispatcher's own task files make it
     // so). Only the local fast-forward of a task without a PR needs the base branch checked out and clean.
     if (!t.fm.pr) {
@@ -727,6 +783,7 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
       try {
         if (t.fm.pr) {
           landPr(t, cfg, repo, branch, base);
+          if (released && !act.dry) clearRelease(t.name);
           say(`${t.name}: PR merged -> done`);
           continue;
         }

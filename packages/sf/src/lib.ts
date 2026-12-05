@@ -119,7 +119,16 @@ export function event(type: EventType, task: string | null, data: Record<string,
   try {
     fs.mkdirSync(STATE, { recursive: true });
     const t = Date.now();
-    fs.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + '\n');
+    fs.appendFileSync(
+      EVENTS,
+      JSON.stringify({
+        t,
+        at: new Date(t).toISOString(),
+        type,
+        task,
+        ...data,
+      }) + '\n',
+    );
   } catch {
     /* metrics must never break the dispatcher */
   }
@@ -203,7 +212,11 @@ const refreshSnapshot = (file: string): void => {
     }
     writeSnapshot(file, text);
   } catch (e) {
-    event('task_edit_reverted', name, { fields: [], role: null, error: `snapshot refresh failed: ${errMessage(e)}` });
+    event('task_edit_reverted', name, {
+      fields: [],
+      role: null,
+      error: `snapshot refresh failed: ${errMessage(e)}`,
+    });
     snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);
   }
 };
@@ -229,7 +242,10 @@ export function setFields(file: string, fields: Record<string, Scalar | undefine
   if (fields.status && path.basename(file) !== 'project.md') {
     const before = (fs.readFileSync(file, 'utf8').match(/^status:\s*(.*)$/m) || [])[1];
     if (fields.status !== before)
-      event('status', path.basename(file, '.md'), { from: before ?? null, to: fields.status });
+      event('status', path.basename(file, '.md'), {
+        from: before ?? null,
+        to: fields.status,
+      });
   }
   // leaving `blocked` drops its reason
   if (
@@ -387,19 +403,41 @@ export function cmdKind(cmd: string, args: string[]): string {
     ? `gh ${a[0] ?? ''} ${a[1] && !a[1].startsWith('-') ? a[1] : ''}`.trim()
     : `git ${a[0] ?? ''}`.trim();
 }
-/** Runs `fn` (a blocking command) and records how long it took and whether it threw. */
+/** Runs `fn` (a command, blocking or async) and records how long it took and whether it failed. */
 export function timed<T>(kind: string, fn: () => T): T {
   const start = Date.now();
-  let ok = true;
+  // only the live dispatcher records (not dry runs or CLI commands, which must not write events)
+  const record = (ok: boolean) => {
+    if (beatEnabled)
+      event('cmd', cmdTask, {
+        kind,
+        start,
+        ms: Date.now() - start,
+        ok,
+        pass: passId,
+      });
+  };
+  let result: T;
   try {
-    return fn();
+    result = fn();
   } catch (e) {
-    ok = false;
+    record(false);
     throw e;
-  } finally {
-    // only the live dispatcher records (not dry runs or CLI commands, which must not write events)
-    if (beatEnabled) event('cmd', cmdTask, { kind, start, ms: Date.now() - start, ok, pass: passId });
   }
+  if (result instanceof Promise) {
+    return result.then(
+      (v) => {
+        record(true);
+        return v;
+      },
+      (e) => {
+        record(false);
+        throw e;
+      },
+    ) as T;
+  }
+  record(true);
+  return result;
 }
 
 export function run(
@@ -433,6 +471,99 @@ export function run(
     return timed(kind, exec);
   }
   return timed(kind, () => withHeartbeat(exec));
+}
+
+export type RunOpts = {
+  cwd?: string;
+  long?: boolean;
+  maxBuffer?: number;
+  stderr?: 'pipe' | 'ignore';
+  input?: string;
+  env?: NodeJS.ProcessEnv;
+};
+/** Non-blocking twin of `run`: same limits, input, environment, output cap and timing event, but the event loop keeps
+ *  serving timers while the command works. A command over its limit is killed with SIGKILL and rejects with an error
+ *  like execFileSync's (`code: 'ETIMEDOUT'`, `killed`, `signal`, `stdout`, `stderr`, `status`). */
+export function runAsync(cmd: 'git' | 'gh', args: string[], opts: RunOpts = {}): Promise<string> {
+  const exec = () =>
+    new Promise<string>((resolve, reject) => {
+      const timeout = commandTimeoutMs(opts.long);
+      const maxBuffer = opts.maxBuffer ?? 1024 * 1024;
+      const child = spawn(cmd, args, {
+        cwd: opts.cwd,
+        stdio: [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', opts.stderr ?? 'pipe'],
+        ...(opts.env ? { env: opts.env } : {}),
+      });
+      const out: Buffer[] = [];
+      const err: Buffer[] = [];
+      let outLen = 0;
+      let errLen = 0;
+      let failure: Error | null = null;
+      let killed = false;
+      let settled = false;
+      const kill = () => {
+        killed = true;
+        child.kill('SIGKILL');
+      };
+      const timer = setTimeout(() => {
+        failure ??= Object.assign(new Error(`spawnAsync ${cmd} ETIMEDOUT`), {
+          code: 'ETIMEDOUT',
+        });
+        kill();
+      }, timeout);
+      const collect = (chunks: Buffer[], len: number, d: Buffer): number => {
+        chunks.push(d);
+        len += d.length;
+        if (len > maxBuffer && !killed) {
+          failure ??= Object.assign(new Error(`${cmd} stdout maxBuffer length exceeded`), {
+            code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+          });
+          kill();
+        }
+        return len;
+      };
+      child.stdout!.on('data', (d: Buffer) => (outLen = collect(out, outLen, d)));
+      child.stderr?.on('data', (d: Buffer) => (errLen = collect(err, errLen, d)));
+      child.on('error', (e) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(e);
+      });
+      child.on('close', (status, signal) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const stdout = Buffer.concat(out).toString('utf8');
+        const stderr = Buffer.concat(err).toString('utf8');
+        if (!failure && status === 0) return resolve(stdout);
+        const e = failure ?? new Error(`Command failed: ${cmd} ${args.join(' ')}\n${stderr}`);
+        reject(
+          Object.assign(e, {
+            pid: child.pid,
+            status,
+            signal,
+            killed: killed && !!failure,
+            stdout,
+            stderr: opts.stderr === 'ignore' ? null : stderr,
+          }),
+        );
+      });
+      if (opts.input !== undefined) {
+        child.stdin!.on('error', () => {
+          /* the command exited before reading its input: its exit status tells the rest */
+        });
+        child.stdin!.end(opts.input);
+      }
+    });
+  beatIfDue();
+  return timed(cmdKind(cmd, args), exec);
+}
+
+export function gitAsync(repo: string, ...args: string[]): Promise<string> {
+  return runAsync('git', ['-C', repo, ...args], {
+    long: args[0] === 'push',
+  }).then((o) => o.trim());
 }
 
 export function git(repo: string, ...args: string[]): string {
@@ -782,10 +913,17 @@ export function consolidateTaskJournal(name: string, say: Say, byName?: Map<stri
     });
     refreshSnapshot(t.file);
     const statusAfter = /^status:\s*(.*)$/m.exec(fs.readFileSync(t.file, 'utf8'))?.[1];
-    if (statusAfter !== statusBefore) event('status', name, { from: statusBefore ?? null, to: statusAfter ?? null });
+    if (statusAfter !== statusBefore)
+      event('status', name, {
+        from: statusBefore ?? null,
+        to: statusAfter ?? null,
+      });
     if (res.applied) event('journal_applied', name, { entries: res.applied });
     if (res.dropped) {
-      event('journal_dropped', name, { entries: res.dropped, reasons: res.reasons });
+      event('journal_dropped', name, {
+        entries: res.dropped,
+        reasons: res.reasons,
+      });
       say(`${name}: dropped ${res.dropped} journal entr${res.dropped === 1 ? 'y' : 'ies'} (${res.reasons.join('; ')})`);
     }
   } catch (e) {

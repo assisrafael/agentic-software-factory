@@ -124,7 +124,9 @@ const ICON: Record<string, string> = {
 const LIMIT_LABEL: Record<string, string> = { five_hour: '5h', seven_day: '7d', spend_limit: '$' };
 const until = (iso: string, now: number) => {
   const s = (Date.parse(iso) - now) / 1000;
-  return Number.isFinite(s) && s > 0 ? age(s) : '';
+  if (!Number.isFinite(s) || s <= 0) return '';
+  // From 24 hours: days and hours (`4d19h`); minutes add nothing at that scale.
+  return s >= 86400 ? `${Math.floor(s / 86400)}d${Math.floor((s % 86400) / 3600)}h` : age(s);
 };
 const hot = (p: number) => (p >= 90 ? 'red' : p >= 70 ? 'yellow' : 'green');
 

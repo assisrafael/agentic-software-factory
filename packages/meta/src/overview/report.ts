@@ -23,7 +23,7 @@ export function defaultAreas(factory: string, windowDays: number): Area[] {
       name: 'Cost',
       run: () => {
         const ev = readEvents(factory);
-        const tasks = readTasks(factory).map((t) => ({ name: t.name, status: t.status }));
+        const tasks = readTasks(factory).map((t) => ({ name: t.name, status: t.status, project: t.project }));
         return buildCostReport({ events: ev.events, tasks, eventsReason: ev.reason });
       },
     },

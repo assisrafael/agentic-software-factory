@@ -685,6 +685,147 @@ var EVENT_SPECS = {
 };
 var EVENT_TYPES = Object.keys(EVENT_SPECS);
 
+// packages/core/src/tasks/review.ts
+var normVerdict = (v) => v.trim().toLowerCase().replace(/[\s-]+/g, "_");
+var VERDICT = /^(approved|changes_requested|failed|pending)$/;
+function sectionBody(markdown) {
+  const m = /^## Review[ \t]*$/m.exec(markdown);
+  if (!m) return "";
+  const rest = markdown.slice(m.index + m[0].length);
+  const end = rest.search(/\n## /);
+  return end === -1 ? rest : rest.slice(0, end);
+}
+function splitLocation(s) {
+  const t2 = s.trim();
+  if (t2 === "" || /[\s`]/.test(t2)) return null;
+  const colon = t2.indexOf(":");
+  const file = colon === -1 ? t2 : t2.slice(0, colon);
+  const tail = colon === -1 ? "" : t2.slice(colon + 1);
+  if (file === "" || !(file.includes(".") || file.includes("/"))) return null;
+  if (tail !== "") {
+    const m = /^~?(\d+)(?:-\d+)?$/.exec(tail);
+    if (!m?.[1]) return null;
+    return { file, line: Number(m[1]) };
+  }
+  return file.includes("/") ? { file } : null;
+}
+var SEVERITY = /^(?:\*\*)?(must[- ]fix|nit|info)(?:\*\*)?(?=[\s:,.\-–—]|$)/i;
+function reviewerFinding(first, cont) {
+  const m = SEVERITY.exec(first);
+  if (!m || !m[1]) return null;
+  const severity = m[1].toLowerCase().replace(" ", "-");
+  let rest = first.slice(m[0].length);
+  rest = rest.replace(/^\s*[:,\-–—]?\s*/, "");
+  let file;
+  let line;
+  const tick = /^`([^`]+)`/.exec(rest);
+  if (tick?.[1]) {
+    const loc = splitLocation(tick[1]);
+    if (loc) {
+      file = loc.file;
+      line = loc.line;
+      rest = rest.slice(tick[0].length).replace(/^\s*[:,\-–—]?\s*/, "");
+    }
+  }
+  const text = [rest, ...cont.map((c) => c.trim())].join(" ").trim();
+  return { severity, ...file ? { file } : {}, ...line ? { line } : {}, text };
+}
+function humanFindings(lines) {
+  const out = [];
+  let cur = null;
+  const flush = () => {
+    if (cur) out.push({ ...cur, text: cur.text.trim() });
+    cur = null;
+  };
+  for (const l of lines) {
+    const inline = /^\s{2}- (.+?), ([^\s,:]+?)(?::(\d+))?:\s*$/.exec(l);
+    if (inline?.[2]) {
+      flush();
+      cur = { severity: "must-fix", file: inline[2], ...inline[3] ? { line: Number(inline[3]) } : {}, text: "" };
+      continue;
+    }
+    if (/^- .+\(\w+\):\s*$/.test(l)) {
+      flush();
+      cur = { severity: "must-fix", text: "" };
+      continue;
+    }
+    const q = /^\s*> ?(.*)$/.exec(l);
+    if (q && cur) cur.text += `${cur.text ? " " : ""}${q[1]}`;
+  }
+  flush();
+  return out.filter((f) => f.text || f.file);
+}
+function ciFindings(lines) {
+  const out = [];
+  for (const l of lines) {
+    const m = /^- check: (.+)$/.exec(l);
+    if (m?.[1]) out.push({ severity: "must-fix", text: `check: ${m[1].trim()}` });
+  }
+  return out;
+}
+function parseHead(line) {
+  const prefix = "### Round ";
+  if (!line.startsWith(prefix)) return null;
+  let end = prefix.length;
+  while (end < line.length && line.charCodeAt(end) >= 48 && line.charCodeAt(end) <= 57) end++;
+  if (end === prefix.length && line[end] === "?") end++;
+  const num = line.slice(prefix.length, end);
+  if (!num) return null;
+  let rest = line.slice(end);
+  let date;
+  if (rest.startsWith(" (")) {
+    const close = rest.indexOf(")");
+    if (close !== -1) {
+      date = rest.slice(2, close);
+      rest = rest.slice(close + 1);
+    }
+  }
+  const t2 = rest.trim();
+  if (t2 === "") return [line, num, date, void 0];
+  if (!t2.startsWith("- ") && t2 !== "-") return null;
+  return [line, num, date, t2.slice(1).trim()];
+}
+function parseReview(markdown) {
+  const body = sectionBody(markdown);
+  const rounds = [];
+  const parts = body.split(/^(?=### )/m).filter((p) => p.startsWith("### "));
+  for (const part of parts) {
+    const lines = part.split("\n");
+    const head = parseHead(lines[0] ?? "");
+    if (!head) continue;
+    const rest = lines.slice(1);
+    let verdict = normVerdict(head[3] ?? "");
+    if (!VERDICT.test(verdict)) {
+      const v = /\*\*Verdict: ([a-z_ -]+)\*\*/i.exec(part);
+      verdict = v?.[1] ? normVerdict(v[1]) : "";
+    }
+    const src = /^source: (ci|human)\b/m.exec(part)?.[1];
+    const source = src ?? "reviewer";
+    let findings;
+    if (source === "ci") findings = ciFindings(rest);
+    else if (source === "human") findings = humanFindings(rest);
+    else {
+      findings = [];
+      for (let i = 0; i < rest.length; i++) {
+        const m = /^- (.*)$/.exec(rest[i] ?? "");
+        if (!m) continue;
+        const cont = [];
+        while (i + 1 < rest.length && /^\s+\S/.test(rest[i + 1] ?? "")) cont.push(rest[++i] ?? "");
+        const f = reviewerFinding(m[1] ?? "", cont);
+        if (f) findings.push(f);
+      }
+    }
+    rounds.push({
+      round: head[1] === "?" || !head[1] ? null : Number(head[1]),
+      date: head[2] ?? "",
+      source,
+      verdict,
+      findings
+    });
+  }
+  return rounds;
+}
+
 // packages/core/src/locations/index.ts
 import fs3 from "node:fs";
 import path2 from "node:path";
@@ -852,6 +993,9 @@ function renderMarkdown(r) {
   }
   return lines.join("\n").replace(/\n+$/, "\n");
 }
+
+// packages/meta/src/review/report.ts
+import fs5 from "node:fs";
 
 // packages/meta/src/data/factory/events.ts
 import fs4 from "node:fs";
@@ -1209,6 +1353,38 @@ var prNumber = (pr) => {
   return m ? Number(m[1]) : null;
 };
 var taskId = (name) => name.match(/^[A-Z][A-Z0-9]*-\d+/)?.[0] ?? null;
+function computeFindings(input) {
+  if (!input.parsedRounds)
+    return {
+      findingRounds: null,
+      findingsReason: input.parsedReason ?? "the task files' review sections were not read",
+      findingEntriesSkipped: 0
+    };
+  const byRound = /* @__PURE__ */ new Map();
+  let skipped = 0;
+  for (const t2 of input.parsedRounds)
+    for (const r of t2.rounds) {
+      if (r.source !== "reviewer" || r.round === null) {
+        skipped++;
+        continue;
+      }
+      const f = byRound.get(r.round) ?? { round: r.round, entries: 0, findings: 0, mustFix: 0, nit: 0, info: 0 };
+      f.entries++;
+      for (const x of r.findings) {
+        f.findings++;
+        if (x.severity === "must-fix") f.mustFix++;
+        else if (x.severity === "nit") f.nit++;
+        else f.info++;
+      }
+      byRound.set(r.round, f);
+    }
+  const rounds = [...byRound.values()].sort((a, b) => a.round - b.round);
+  return {
+    findingRounds: rounds.length ? rounds : null,
+    findingsReason: rounds.length ? null : "no task has a parsed reviewer round in its ## Review section",
+    findingEntriesSkipped: skipped
+  };
+}
 function computeReview(input) {
   const decisive = /* @__PURE__ */ new Map();
   let undecided = 0;
@@ -1282,14 +1458,64 @@ function computeReview(input) {
     humanFix,
     flagged,
     problems,
-    noMergedPr
+    noMergedPr,
+    ...computeFindings(input)
   };
 }
 
 // packages/meta/src/review/report.ts
-var NO_FINDINGS = "no structured findings";
 var pct = (n, d) => Math.round(n / d * 1e3) / 10;
 var share = (name, n, d, why) => d === 0 ? unavailable(name, why, "%") : { name, value: pct(n, d), unit: "%" };
+function findingsSection(s) {
+  if (!s.findingRounds)
+    return {
+      title: "Findings",
+      metrics: [
+        unavailable("Findings per round", s.findingsReason ?? "no findings read"),
+        unavailable("Must-fix share per round", s.findingsReason ?? "no findings read", "%"),
+        unavailable("Severity per round", s.findingsReason ?? "no findings read")
+      ]
+    };
+  const rows = s.findingRounds;
+  const total = rows.reduce((a, r) => a + r.findings, 0);
+  const must = rows.reduce((a, r) => a + r.mustFix, 0);
+  return {
+    title: "Findings",
+    metrics: [
+      { name: "Findings", value: total },
+      share("Must-fix share of all findings", must, total, "no findings in any round")
+    ],
+    tables: [
+      {
+        title: "Findings, must-fix share and severity per round",
+        columns: [
+          "round",
+          "reviews",
+          "findings",
+          "findings per review",
+          "must-fix",
+          "nit",
+          "info",
+          "must-fix share (%)"
+        ],
+        rows: rows.map((r) => [
+          r.round,
+          r.entries,
+          r.findings,
+          Math.round(r.findings / r.entries * 100) / 100,
+          r.mustFix,
+          r.nit,
+          r.info,
+          r.findings === 0 ? "unavailable (no findings)" : pct(r.mustFix, r.findings)
+        ])
+      }
+    ],
+    notes: [
+      "Read from the ## Review section of each task file (the structured findings parser of @software-factory/core); only reviewer entries count, and an entry without findings (an approval) counts as a review with none.",
+      ...s.findingEntriesSkipped ? [`${s.findingEntriesSkipped} entry(ies) left out: human or CI feedback, or no round number.`] : []
+    ]
+  };
+}
 function buildReport(s, flagsReason, eventsReason) {
   const noApproval = "no approved review yet";
   const flagsWhy = flagsReason ?? "git and gh data unavailable";
@@ -1325,15 +1551,7 @@ function buildReport(s, flagsReason, eventsReason) {
         ],
         tables: [{ title: "Distribution", columns: ["rounds", "tasks"], rows: dist.map(([r, n]) => [r, n]) }]
       },
-      {
-        title: "Findings",
-        metrics: [
-          unavailable("Findings per round", NO_FINDINGS),
-          unavailable("Must-fix share per round", NO_FINDINGS, "%"),
-          unavailable("Severity per round", NO_FINDINGS)
-        ],
-        notes: ["Needs the structured review findings parser of task KGR-0007; not parsed here."]
-      },
+      findingsSection(s),
       {
         title: "Approved, then a problem",
         metrics: [
@@ -1356,8 +1574,18 @@ async function readReview(factory) {
   }));
   const ev = readEvents(factory);
   const q = await readQuality({ windowDays: 14, now: /* @__PURE__ */ new Date(), gatingWorkflows: gatingWorkflows(factory) });
+  const parsed = [];
+  let parsedReason;
+  try {
+    for (const t2 of listTasks({ control: factory }))
+      parsed.push({ task: t2.name, rounds: parseReview(fs5.readFileSync(t2.file, "utf8")) });
+  } catch (e) {
+    parsedReason = `task files unreadable: ${e.message}`;
+  }
   const input = {
     tasks,
+    parsedRounds: parsedReason ? null : parsed,
+    parsedReason,
     events: ev.events,
     flags: q.ok ? q.flags : null,
     flagsReason: q.ok ? void 0 : q.unavailable

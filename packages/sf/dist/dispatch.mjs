@@ -1258,7 +1258,10 @@ function validateNewTask(ctx2, project, input, number) {
   const deps = [];
   for (const ref of input.depends_on ?? []) {
     if (!NAME_PART.test(ref)) return fail(`depends_on entry "${ref}" is not a task name`);
-    const hit = resolveDep(own, ref) ?? tasks.find((t) => t.name === ref);
+    const hit = resolveDep(own, ref) ?? tasks.find((t) => t.name === ref) ?? (/^T\d{5,}$/.test(ref) ? resolveDep(
+      tasks.filter((t) => !t.project),
+      ref
+    ) : null);
     if (!hit) return fail(`depends_on "${ref}" is not a task of this project nor an existing task by name`);
     if (hit.name === name) return fail(`task depends on itself ("${ref}")`);
     deps.push(ref);
@@ -7337,8 +7340,17 @@ ${taskAddUsage}`);
   }
   if (v.priority !== void 0 && !["low", "medium", "high", "critical"].includes(v.priority))
     throw new Error("priority is one of low, medium, high, critical");
-  const slug = slugify(input.title);
   const dir = path29.join(control, "tasks");
+  const title = slugify(input.title);
+  if (!title) throw new Error("title has no letters or digits to build the file name from");
+  let max = 0;
+  if (fs36.existsSync(dir))
+    for (const f of fs36.readdirSync(dir)) {
+      const n = /^T(\d{5,})-.*\.md$/.exec(f);
+      if (n) max = Math.max(max, Number(n[1]));
+    }
+  if (max + 1 > 99999) throw new Error("no ad hoc task numbers left");
+  const slug = `T${String(max + 1).padStart(5, "0")}-${title}`;
   const stand = {
     name: "",
     dir: control,

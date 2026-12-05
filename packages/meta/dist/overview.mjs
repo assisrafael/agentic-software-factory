@@ -685,6 +685,147 @@ var EVENT_SPECS = {
 };
 var EVENT_TYPES = Object.keys(EVENT_SPECS);
 
+// packages/core/src/tasks/review.ts
+var normVerdict = (v) => v.trim().toLowerCase().replace(/[\s-]+/g, "_");
+var VERDICT = /^(approved|changes_requested|failed|pending)$/;
+function sectionBody(markdown) {
+  const m = /^## Review[ \t]*$/m.exec(markdown);
+  if (!m) return "";
+  const rest = markdown.slice(m.index + m[0].length);
+  const end = rest.search(/\n## /);
+  return end === -1 ? rest : rest.slice(0, end);
+}
+function splitLocation(s) {
+  const t2 = s.trim();
+  if (t2 === "" || /[\s`]/.test(t2)) return null;
+  const colon = t2.indexOf(":");
+  const file = colon === -1 ? t2 : t2.slice(0, colon);
+  const tail = colon === -1 ? "" : t2.slice(colon + 1);
+  if (file === "" || !(file.includes(".") || file.includes("/"))) return null;
+  if (tail !== "") {
+    const m = /^~?(\d+)(?:-\d+)?$/.exec(tail);
+    if (!m?.[1]) return null;
+    return { file, line: Number(m[1]) };
+  }
+  return file.includes("/") ? { file } : null;
+}
+var SEVERITY = /^(?:\*\*)?(must[- ]fix|nit|info)(?:\*\*)?(?=[\s:,.\-–—]|$)/i;
+function reviewerFinding(first, cont) {
+  const m = SEVERITY.exec(first);
+  if (!m || !m[1]) return null;
+  const severity = m[1].toLowerCase().replace(" ", "-");
+  let rest = first.slice(m[0].length);
+  rest = rest.replace(/^\s*[:,\-–—]?\s*/, "");
+  let file;
+  let line;
+  const tick = /^`([^`]+)`/.exec(rest);
+  if (tick?.[1]) {
+    const loc = splitLocation(tick[1]);
+    if (loc) {
+      file = loc.file;
+      line = loc.line;
+      rest = rest.slice(tick[0].length).replace(/^\s*[:,\-–—]?\s*/, "");
+    }
+  }
+  const text = [rest, ...cont.map((c) => c.trim())].join(" ").trim();
+  return { severity, ...file ? { file } : {}, ...line ? { line } : {}, text };
+}
+function humanFindings(lines) {
+  const out = [];
+  let cur = null;
+  const flush = () => {
+    if (cur) out.push({ ...cur, text: cur.text.trim() });
+    cur = null;
+  };
+  for (const l of lines) {
+    const inline = /^\s{2}- (.+?), ([^\s,:]+?)(?::(\d+))?:\s*$/.exec(l);
+    if (inline?.[2]) {
+      flush();
+      cur = { severity: "must-fix", file: inline[2], ...inline[3] ? { line: Number(inline[3]) } : {}, text: "" };
+      continue;
+    }
+    if (/^- .+\(\w+\):\s*$/.test(l)) {
+      flush();
+      cur = { severity: "must-fix", text: "" };
+      continue;
+    }
+    const q = /^\s*> ?(.*)$/.exec(l);
+    if (q && cur) cur.text += `${cur.text ? " " : ""}${q[1]}`;
+  }
+  flush();
+  return out.filter((f) => f.text || f.file);
+}
+function ciFindings(lines) {
+  const out = [];
+  for (const l of lines) {
+    const m = /^- check: (.+)$/.exec(l);
+    if (m?.[1]) out.push({ severity: "must-fix", text: `check: ${m[1].trim()}` });
+  }
+  return out;
+}
+function parseHead(line) {
+  const prefix = "### Round ";
+  if (!line.startsWith(prefix)) return null;
+  let end = prefix.length;
+  while (end < line.length && line.charCodeAt(end) >= 48 && line.charCodeAt(end) <= 57) end++;
+  if (end === prefix.length && line[end] === "?") end++;
+  const num4 = line.slice(prefix.length, end);
+  if (!num4) return null;
+  let rest = line.slice(end);
+  let date;
+  if (rest.startsWith(" (")) {
+    const close = rest.indexOf(")");
+    if (close !== -1) {
+      date = rest.slice(2, close);
+      rest = rest.slice(close + 1);
+    }
+  }
+  const t2 = rest.trim();
+  if (t2 === "") return [line, num4, date, void 0];
+  if (!t2.startsWith("- ") && t2 !== "-") return null;
+  return [line, num4, date, t2.slice(1).trim()];
+}
+function parseReview(markdown) {
+  const body = sectionBody(markdown);
+  const rounds = [];
+  const parts = body.split(/^(?=### )/m).filter((p) => p.startsWith("### "));
+  for (const part of parts) {
+    const lines = part.split("\n");
+    const head = parseHead(lines[0] ?? "");
+    if (!head) continue;
+    const rest = lines.slice(1);
+    let verdict = normVerdict(head[3] ?? "");
+    if (!VERDICT.test(verdict)) {
+      const v = /\*\*Verdict: ([a-z_ -]+)\*\*/i.exec(part);
+      verdict = v?.[1] ? normVerdict(v[1]) : "";
+    }
+    const src = /^source: (ci|human)\b/m.exec(part)?.[1];
+    const source = src ?? "reviewer";
+    let findings;
+    if (source === "ci") findings = ciFindings(rest);
+    else if (source === "human") findings = humanFindings(rest);
+    else {
+      findings = [];
+      for (let i = 0; i < rest.length; i++) {
+        const m = /^- (.*)$/.exec(rest[i] ?? "");
+        if (!m) continue;
+        const cont = [];
+        while (i + 1 < rest.length && /^\s+\S/.test(rest[i + 1] ?? "")) cont.push(rest[++i] ?? "");
+        const f = reviewerFinding(m[1] ?? "", cont);
+        if (f) findings.push(f);
+      }
+    }
+    rounds.push({
+      round: head[1] === "?" || !head[1] ? null : Number(head[1]),
+      date: head[2] ?? "",
+      source,
+      verdict,
+      findings
+    });
+  }
+  return rounds;
+}
+
 // packages/core/src/locations/index.ts
 import fs3 from "node:fs";
 import path2 from "node:path";
@@ -944,6 +1085,7 @@ var readTasks = (factory) => listTasks({ control: factory }).map(toTaskInfo);
 // packages/meta/src/cost/compute.ts
 var num2 = (v) => typeof v === "number" && Number.isFinite(v) ? v : 0;
 var sum = (xs) => xs.reduce((a, b) => a + b, 0);
+var round2 = (n) => Math.round(n * 100) / 100;
 var round1 = (n) => Math.round(n * 10) / 10;
 function runKind(type) {
   const m = /^(.+)_finished$/.exec(type);
@@ -979,6 +1121,7 @@ function extractRuns(events) {
       kind,
       tokensIn: u ? num2(u.in) + num2(u.cache_read) + num2(u.cache_create) : null,
       tokensOut: u ? num2(u.out) : null,
+      costUsd: typeof u?.cost_usd === "number" && Number.isFinite(u.cost_usd) ? u.cost_usd : null,
       wallMs: num2(e.wall_ms),
       model: u?.models?.length ? [...u.models].sort().join(" + ") : "unknown",
       category
@@ -988,6 +1131,14 @@ function extractRuns(events) {
 }
 var tokens = (rs) => sum(rs.map((r) => (r.tokensIn ?? 0) + (r.tokensOut ?? 0)));
 var wall = (rs) => sum(rs.map((r) => r.wallMs));
+function costOf(rs) {
+  const known = rs.filter((r) => r.costUsd !== null);
+  return {
+    usd: known.length ? Math.round(sum(known.map((r) => r.costUsd)) * 1e6) / 1e6 : null,
+    missing: rs.length - known.length
+  };
+}
+var usdCell = (usd) => usd === null ? "unavailable" : usd.toFixed(2);
 var secs = (ms) => round1(ms / 1e3);
 function groupBy(xs, key) {
   const out = /* @__PURE__ */ new Map();
@@ -1006,7 +1157,7 @@ function buildCostReport(input) {
   const planning = allRuns.filter((r) => r.kind === "planner" || r.kind === "scout");
   const runs = allRuns.filter((r) => r.kind !== "planner" && r.kind !== "scout");
   const title = "Cost and efficiency report";
-  const notes = ["Tokens and wall time only: the factory records no money, so no cost is computed."];
+  const notes = [];
   if (!allRuns.length) {
     const why = NO_EVENTS(input.eventsReason ?? null);
     const u = (name, unit) => unavailable(name, why, unit);
@@ -1016,9 +1167,15 @@ function buildCostReport(input) {
       sections: [
         {
           title: "Totals",
-          metrics: [u("Input tokens (incl. cache)", "tokens"), u("Output tokens", "tokens"), u("Wall time", "s")]
+          metrics: [
+            u("Input tokens (incl. cache)", "tokens"),
+            u("Output tokens", "tokens"),
+            u("Wall time", "s"),
+            u("Cost", "USD")
+          ]
         },
         { title: "Per merged line and PR", metrics: [u("Tokens per merged line"), u("Tokens per merged PR")] },
+        { title: "Cost", metrics: [u("Total cost", "USD"), u("Cost share of rework, conflicts and failed runs", "%")] },
         { title: "Rework, conflicts and failed runs", metrics: [u("Share of tokens"), u("Share of wall time")] }
       ]
     };
@@ -1069,8 +1226,8 @@ function buildCostReport(input) {
       hasLines ? "merged tasks changed no lines" : "no `done` event recorded lines"
     )
   ];
-  const ratio = (name, total, n, unit, ok, why) => {
-    const v = ok && n > 0 ? round1(total / n) : null;
+  const ratio = (name, total2, n, unit, ok, why) => {
+    const v = ok && n > 0 ? round1(total2 / n) : null;
     return v === null ? unavailable(name, ok ? noMerged : why, unit) : { name, value: v, unit };
   };
   const lineOk = hasLines && lines > 0 && merged.length > 0;
@@ -1090,7 +1247,7 @@ function buildCostReport(input) {
   ]);
   const totalTokens = tokens(allRuns);
   const totalWall = wall(allRuns);
-  const share3 = (rs, f, total) => total > 0 ? round1(100 * f(rs) / total) : null;
+  const share3 = (rs, f, total2) => total2 > 0 ? round1(100 * f(rs) / total2) : null;
   const cats = ["rework", "conflict", "failed"];
   const catRuns = (c) => allRuns.filter((r) => r.category === c);
   const shareMetrics = [];
@@ -1107,6 +1264,44 @@ function buildCostReport(input) {
     const rs = catRuns(c);
     return [c, rs.length, tokens(rs), secs(wall(rs))];
   });
+  const total = costOf(allRuns);
+  const projectOf = (n) => {
+    const t2 = input.tasks.find((x) => x.name === n);
+    return t2?.project === void 0 ? "(unknown project)" : t2.project ?? "(ad hoc)";
+  };
+  const costRows = (groups) => [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([k, rs]) => {
+    const c = costOf(rs);
+    return [k, rs.length, c.missing, usdCell(c.usd)];
+  });
+  const costCols = (first) => [first, "Runs", "Runs without recorded cost", "Cost (USD)"];
+  const costShare = (c) => {
+    const label = c === "rework" ? "Rework" : c === "conflict" ? "Merge conflicts (resolvers)" : "Failed or retried runs";
+    const name = `${label}: share of cost`;
+    const rs = catRuns(c);
+    if (total.usd === null || total.usd <= 0) return unavailable(name, "no run recorded a cost", "%");
+    if (!rs.length) return { name, value: 0, unit: "%" };
+    const k = costOf(rs);
+    if (k.usd === null) return unavailable(name, `none of the ${rs.length} run(s) recorded a cost`, "%");
+    return { name, value: round1(100 * k.usd / total.usd), unit: "%" };
+  };
+  const costSection = {
+    title: "Cost",
+    metrics: total.usd === null ? [unavailable("Total cost", "no run recorded a cost (all ran before cost recording)", "USD")] : [{ name: "Total cost", value: round2(total.usd), unit: "USD" }],
+    tables: [
+      { title: "Cost per task", columns: costCols("Task"), rows: costRows(groupBy(runs, (r) => r.task)) },
+      {
+        title: "Cost per project",
+        columns: costCols("Project"),
+        rows: costRows(groupBy(runs, (r) => projectOf(r.task)))
+      },
+      { title: "Cost per model", columns: costCols("Model"), rows: costRows(groupBy(allRuns, (r) => r.model)) }
+    ],
+    notes: [
+      total.missing ? `${total.missing} of ${allRuns.length} run(s) have no recorded cost (runs before cost recording, or a failed run): they are shown as unavailable and left out of every sum, so a total can be lower than the real spend.` : "Every run recorded its cost.",
+      ...planning.length ? ["Planner and scout runs count in the total and per model but belong to no task or project."] : []
+    ]
+  };
+  const costShares = cats.map(costShare);
   const sections = [
     {
       title: "Totals",
@@ -1114,11 +1309,13 @@ function buildCostReport(input) {
         { name: "Agent runs", value: allRuns.length },
         { name: "Input tokens (incl. cache)", value: sum(allRuns.map((r) => r.tokensIn ?? 0)), unit: "tokens" },
         { name: "Output tokens", value: sum(allRuns.map((r) => r.tokensOut ?? 0)), unit: "tokens" },
-        { name: "Wall time", value: secs(totalWall), unit: "s" }
+        { name: "Wall time", value: secs(totalWall), unit: "s" },
+        total.usd === null ? unavailable("Cost", "no run recorded a cost", "USD") : { name: "Cost", value: round2(total.usd), unit: "USD" }
       ],
       notes: planning.length ? [`${planning.length} planner or scout run(s) count in the totals and by model but belong to no task.`] : []
     },
     { title: "Per task", tables: [taskTable] },
+    costSection,
     {
       title: "Per merged line and PR",
       metrics: eff,
@@ -1139,7 +1336,7 @@ function buildCostReport(input) {
     },
     {
       title: "Rework, conflicts and failed runs",
-      metrics: shareMetrics,
+      metrics: [...shareMetrics, ...costShares],
       tables: [
         { title: "Runs by category", columns: ["Category", "Runs", "Tokens", "Wall time (s)"], rows: rowsByCat }
       ],
@@ -1244,9 +1441,9 @@ function computeDelivery(input) {
   const weekFigs = figs.filter((f) => f.doneWeek !== null);
   const keys = weekFigs.map((f) => f.doneWeek).sort();
   const weeks = keys.length ? weeksBetween(keys[0], keys.at(-1)).map((week) => {
-    const fs6 = weekFigs.filter((f) => f.doneWeek === week);
-    const gw = group(fs6);
-    return { week, done: fs6.length || null, lead: gw.lead, queue: gw.queue };
+    const fs7 = weekFigs.filter((f) => f.doneWeek === week);
+    const gw = group(fs7);
+    return { week, done: fs7.length || null, lead: gw.lead, queue: gw.queue };
   }) : [];
   const names = [...new Set(figs.map((f) => f.task.project))].sort(
     (a, b) => a === null ? 1 : b === null ? -1 : a.localeCompare(b)
@@ -1805,6 +2002,9 @@ async function readQuality(opts) {
   return { ok: true, flags: computeFlags(input, opts), notes };
 }
 
+// packages/meta/src/review/report.ts
+import fs6 from "node:fs";
+
 // packages/meta/src/review/compute.ts
 var PROBLEM_SIGNALS = ["revert", "fix-wording", "red-ci"];
 var prNumber = (pr) => {
@@ -1812,6 +2012,38 @@ var prNumber = (pr) => {
   return m ? Number(m[1]) : null;
 };
 var taskId = (name) => name.match(/^[A-Z][A-Z0-9]*-\d+/)?.[0] ?? null;
+function computeFindings(input) {
+  if (!input.parsedRounds)
+    return {
+      findingRounds: null,
+      findingsReason: input.parsedReason ?? "the task files' review sections were not read",
+      findingEntriesSkipped: 0
+    };
+  const byRound = /* @__PURE__ */ new Map();
+  let skipped = 0;
+  for (const t2 of input.parsedRounds)
+    for (const r of t2.rounds) {
+      if (r.source !== "reviewer" || r.round === null) {
+        skipped++;
+        continue;
+      }
+      const f = byRound.get(r.round) ?? { round: r.round, entries: 0, findings: 0, mustFix: 0, nit: 0, info: 0 };
+      f.entries++;
+      for (const x of r.findings) {
+        f.findings++;
+        if (x.severity === "must-fix") f.mustFix++;
+        else if (x.severity === "nit") f.nit++;
+        else f.info++;
+      }
+      byRound.set(r.round, f);
+    }
+  const rounds = [...byRound.values()].sort((a, b) => a.round - b.round);
+  return {
+    findingRounds: rounds.length ? rounds : null,
+    findingsReason: rounds.length ? null : "no task has a parsed reviewer round in its ## Review section",
+    findingEntriesSkipped: skipped
+  };
+}
 function computeReview(input) {
   const decisive = /* @__PURE__ */ new Map();
   let undecided = 0;
@@ -1885,14 +2117,64 @@ function computeReview(input) {
     humanFix,
     flagged,
     problems,
-    noMergedPr
+    noMergedPr,
+    ...computeFindings(input)
   };
 }
 
 // packages/meta/src/review/report.ts
-var NO_FINDINGS = "no structured findings";
 var pct3 = (n, d) => Math.round(n / d * 1e3) / 10;
 var share2 = (name, n, d, why) => d === 0 ? unavailable(name, why, "%") : { name, value: pct3(n, d), unit: "%" };
+function findingsSection(s) {
+  if (!s.findingRounds)
+    return {
+      title: "Findings",
+      metrics: [
+        unavailable("Findings per round", s.findingsReason ?? "no findings read"),
+        unavailable("Must-fix share per round", s.findingsReason ?? "no findings read", "%"),
+        unavailable("Severity per round", s.findingsReason ?? "no findings read")
+      ]
+    };
+  const rows = s.findingRounds;
+  const total = rows.reduce((a, r) => a + r.findings, 0);
+  const must = rows.reduce((a, r) => a + r.mustFix, 0);
+  return {
+    title: "Findings",
+    metrics: [
+      { name: "Findings", value: total },
+      share2("Must-fix share of all findings", must, total, "no findings in any round")
+    ],
+    tables: [
+      {
+        title: "Findings, must-fix share and severity per round",
+        columns: [
+          "round",
+          "reviews",
+          "findings",
+          "findings per review",
+          "must-fix",
+          "nit",
+          "info",
+          "must-fix share (%)"
+        ],
+        rows: rows.map((r) => [
+          r.round,
+          r.entries,
+          r.findings,
+          Math.round(r.findings / r.entries * 100) / 100,
+          r.mustFix,
+          r.nit,
+          r.info,
+          r.findings === 0 ? "unavailable (no findings)" : pct3(r.mustFix, r.findings)
+        ])
+      }
+    ],
+    notes: [
+      "Read from the ## Review section of each task file (the structured findings parser of @software-factory/core); only reviewer entries count, and an entry without findings (an approval) counts as a review with none.",
+      ...s.findingEntriesSkipped ? [`${s.findingEntriesSkipped} entry(ies) left out: human or CI feedback, or no round number.`] : []
+    ]
+  };
+}
 function buildReport3(s, flagsReason, eventsReason) {
   const noApproval = "no approved review yet";
   const flagsWhy = flagsReason ?? "git and gh data unavailable";
@@ -1928,15 +2210,7 @@ function buildReport3(s, flagsReason, eventsReason) {
         ],
         tables: [{ title: "Distribution", columns: ["rounds", "tasks"], rows: dist.map(([r, n]) => [r, n]) }]
       },
-      {
-        title: "Findings",
-        metrics: [
-          unavailable("Findings per round", NO_FINDINGS),
-          unavailable("Must-fix share per round", NO_FINDINGS, "%"),
-          unavailable("Severity per round", NO_FINDINGS)
-        ],
-        notes: ["Needs the structured review findings parser of task KGR-0007; not parsed here."]
-      },
+      findingsSection(s),
       {
         title: "Approved, then a problem",
         metrics: [
@@ -1959,8 +2233,18 @@ async function readReview(factory) {
   }));
   const ev = readEvents(factory);
   const q = await readQuality({ windowDays: 14, now: /* @__PURE__ */ new Date(), gatingWorkflows: gatingWorkflows(factory) });
+  const parsed = [];
+  let parsedReason;
+  try {
+    for (const t2 of listTasks({ control: factory }))
+      parsed.push({ task: t2.name, rounds: parseReview(fs6.readFileSync(t2.file, "utf8")) });
+  } catch (e) {
+    parsedReason = `task files unreadable: ${e.message}`;
+  }
   const input = {
     tasks,
+    parsedRounds: parsedReason ? null : parsed,
+    parsedReason,
     events: ev.events,
     flags: q.ok ? q.flags : null,
     flagsReason: q.ok ? void 0 : q.unavailable
@@ -1977,7 +2261,7 @@ function defaultAreas(factory, windowDays) {
       name: "Cost",
       run: () => {
         const ev = readEvents(factory);
-        const tasks = readTasks(factory).map((t2) => ({ name: t2.name, status: t2.status }));
+        const tasks = readTasks(factory).map((t2) => ({ name: t2.name, status: t2.status, project: t2.project }));
         return buildCostReport({ events: ev.events, tasks, eventsReason: ev.reason });
       }
     },

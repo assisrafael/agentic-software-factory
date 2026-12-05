@@ -415,6 +415,24 @@ export function breakerHold(_cfg: Config): Breaker | null {
   return b.until && Date.now() < b.until ? b : null;
 }
 
+// Memory hold: MemAvailable (MB) from /proc/meminfo, or null where it is unreadable (no hold then).
+export function readMemAvailableMb(file = '/proc/meminfo'): number | null {
+  try {
+    const m = /^MemAvailable:\s+(\d+)\s*kB/m.exec(fs.readFileSync(file, 'utf8'));
+    return m ? Math.floor(Number(m[1]) / 1024) : null;
+  } catch {
+    return null;
+  }
+}
+
+// A message when free memory is below `dispatcher.min_free_mb` (0 = off), else null.
+export function memoryHold(cfg: Config, read: () => number | null = readMemAvailableMb): string | null {
+  const min = cfg.dispatcher.min_free_mb;
+  if (!(min > 0)) return null;
+  const free = read();
+  return free !== null && free < min ? `low memory: ${free} MB available, below dispatcher.min_free_mb ${min}` : null;
+}
+
 // What holds new agents now: a usage limit, else an open breaker; null when nothing does.
 export function activeHold(cfg: Config): (Breaker & { why: string }) | null {
   const l = limitHold();

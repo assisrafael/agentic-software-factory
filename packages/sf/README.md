@@ -122,6 +122,8 @@ A scheduling pass that throws is logged and retried on the next poll. The consec
 
 Every `git` and `gh` call the engine makes goes through one helper (`run` in `src/lib.ts`) that kills the call after `dispatcher.command_timeout_seconds` (default 120; `git push`, `gh pr merge` and `gh run view --log-failed` get 3x as much). A timeout is an ordinary failure of that call: the caller's existing `catch` logs it once (a merge in progress is aborted), so a stalled network or credential prompt cannot freeze the single-threaded dispatcher. The setting is cached and re-read only when `config.yml` changes.
 
+**Low memory:** `dispatcher.min_free_mb` (default 256, `0` = off) holds new agents while `MemAvailable` in `/proc/meminfo` is below it, like the usage-limit hold: the pass says so (the line is collapsed in `dispatcher.log` like other waiting lines), eligible tasks wait, running agents are untouched, and the hold lifts on its own. Where `/proc/meminfo` is missing or unreadable (macOS) nothing is held.
+
 **Idle:** the dispatcher stays up when no task is left to do, until `stop` or the stop file, so a task added later starts without a restart. An idle dispatcher costs no tokens: only agents spend tokens, a pass is deterministic, with no open task it makes no `git` or `gh` call (tested in `test/idle.test.ts`), and the sleep is event-driven. `dispatcher.exit_when_idle: true` makes it exit instead when nothing is left (for smoke tests and CI; default `false`). `/sf:task:add` and `/sf:project:resume` say when no dispatcher is running.
 
 Each pass re-reads `config.yml` and then:

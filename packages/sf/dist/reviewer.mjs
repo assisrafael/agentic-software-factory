@@ -17,6 +17,7 @@ var DEFAULTS = {
     stale_doing_hours: 2,
     paused: false,
     command_timeout_seconds: 120,
+    min_free_mb: 256,
     max_pass_failures: 10,
     exit_when_idle: false
   },

@@ -15,6 +15,7 @@ var DEFAULTS = {
     stale_doing_hours: 2,
     paused: false,
     command_timeout_seconds: 120,
+    min_free_mb: 256,
     max_pass_failures: 10,
     exit_when_idle: false
   },
@@ -3309,6 +3310,20 @@ function breakerSuccess() {
 function breakerHold(_cfg) {
   const b = readBreaker();
   return b.until && Date.now() < b.until ? b : null;
+}
+function readMemAvailableMb(file = "/proc/meminfo") {
+  try {
+    const m = /^MemAvailable:\s+(\d+)\s*kB/m.exec(fs17.readFileSync(file, "utf8"));
+    return m ? Math.floor(Number(m[1]) / 1024) : null;
+  } catch {
+    return null;
+  }
+}
+function memoryHold(cfg, read = readMemAvailableMb) {
+  const min = cfg.dispatcher.min_free_mb;
+  if (!(min > 0)) return null;
+  const free = read();
+  return free !== null && free < min ? `low memory: ${free} MB available, below dispatcher.min_free_mb ${min}` : null;
 }
 function activeHold(cfg) {
   const l = limitHold();
@@ -6856,6 +6871,11 @@ function passBody(cfg, dry) {
     say(`${hold.why}: no new agents until ${hhmm(hold.until)} (${hold.message})`);
     cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
   }
+  const lowMem = hold ? null : memoryHold(cfg);
+  if (lowMem) {
+    say(`${lowMem}: no new agents until it recovers`);
+    cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
+  }
   const budget = agentBudget(cfg);
   mergeApproved(cfg, say, act, budget);
   for (const p of planningWaiting()) {
@@ -7000,7 +7020,7 @@ function passBody(cfg, dry) {
   }
   if (heldNames.length)
     say(
-      `${heldNames.length} task(s) eligible, but ${hold ? `${hold.why} holds new agents` : "dispatcher is paused"}: ${logNames(heldNames)}`
+      `${heldNames.length} task(s) eligible, but ${hold ? `${hold.why} holds new agents` : lowMem ? "low memory holds new agents" : "dispatcher is paused"}: ${logNames(heldNames)}`
     );
   if (waiting.length) say(`${waiting.length} task(s) waiting on dependencies (see status)`);
   act(() => writeMetricsFile(cfg.budget.default_max_tokens, cfg.budget.default_max_usd));

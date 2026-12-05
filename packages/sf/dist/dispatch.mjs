@@ -5596,6 +5596,24 @@ function clearRelease(task) {
   } catch {
   }
 }
+function pruneReleases() {
+  const all = loadReleases();
+  const names2 = Object.keys(all);
+  if (!names2.length) return;
+  const tasks = new Map(listTasks2().map((t) => [t.name, t]));
+  let changed = false;
+  for (const n of names2) {
+    const t = tasks.get(n);
+    if (t && t.fm.status === "review" && t.fm.review_verdict === "approved") continue;
+    delete all[n];
+    changed = true;
+  }
+  if (!changed) return;
+  try {
+    saveReleases(all);
+  } catch {
+  }
+}
 function releaseTask(ref, cfg) {
   const t = listTasks2().find((x) => x.name === ref);
   if (!t) throw new Error(`no task "${ref}"`);
@@ -5986,6 +6004,7 @@ function announceQueues(q, say, act) {
 function mergeApproved(cfg, say, act, budget) {
   const queues = computeQueues(cfg, !act.dry);
   announceQueues(queues, say, act);
+  if (!act.dry) pruneReleases();
   const handled = prSignals(cfg, say, act, budget, queues);
   if (cfg.dispatcher.paused) return;
   for (const t of listTasks2()) {

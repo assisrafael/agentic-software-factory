@@ -407,6 +407,22 @@ exit 0
     assert.equal(task(w.name).fm.status, 'done');
   });
 
+  test('task merge: a release is dropped when the verdict is reset, and the task is not merged', () => {
+    reset();
+    fs.rmSync(ghLog, { force: true });
+    const w = withPr({ fm: 'merge: manual' });
+    const c = cfg();
+    releaseTask(w.name, c);
+    const f = task(w.name).file;
+    fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('review_verdict: approved', 'review_verdict: changes_requested'));
+    run(c);
+    assert.equal(isReleased(w.name), false, 'pruned');
+    fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('review_verdict: changes_requested', 'review_verdict: approved'));
+    run(c);
+    assert.equal(ghCalls().includes('pr merge'), false, 'the new approval is not a release');
+    assert.equal(task(w.name).fm.status, 'review');
+  });
+
   test('task merge: refused for each ineligible state, and no gh pr merge is made', () => {
     fs.rmSync(ghLog, { force: true });
     const c = cfg();

@@ -230,7 +230,27 @@ function clearRelease(task: string): void {
   try {
     saveReleases(all);
   } catch {
-    /* a stale entry is dropped by the next pass */
+    /* a stale entry is dropped by the next pass (pruneReleases) */
+  }
+}
+// A release only lives while its task is in review with an approved verdict; rework, a block, a cancel or a retry ends it.
+function pruneReleases(): void {
+  const all = loadReleases();
+  const names = Object.keys(all);
+  if (!names.length) return;
+  const tasks = new Map(listTasks().map((t) => [t.name, t]));
+  let changed = false;
+  for (const n of names) {
+    const t = tasks.get(n);
+    if (t && t.fm.status === 'review' && t.fm.review_verdict === 'approved') continue;
+    delete all[n];
+    changed = true;
+  }
+  if (!changed) return;
+  try {
+    saveReleases(all);
+  } catch {
+    /* retried next pass */
   }
 }
 
@@ -708,6 +728,7 @@ function announceQueues(q: Queues, say: Say, act: Act): void {
 export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): void {
   const queues = computeQueues(cfg, !act.dry);
   announceQueues(queues, say, act);
+  if (!act.dry) pruneReleases();
   const handled = prSignals(cfg, say, act, budget, queues);
   if (cfg.dispatcher.paused) return;
   for (const t of listTasks()) {

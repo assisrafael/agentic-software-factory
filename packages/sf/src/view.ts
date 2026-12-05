@@ -380,7 +380,14 @@ export function buildView(now = Date.now()) {
   if (paused) attention.push('dispatcher is paused (dispatcher.paused in config.yml)');
   else if (!running && active > 0) attention.push('dispatcher is not running, work is waiting');
 
-  const n = (s: string) => rows.filter((r) => r.status === s).length;
+  // The overall bar counts open work only: tasks of active, paused, draft or planning projects, plus ad hoc tasks.
+  const openProjects = new Set(
+    listProjects()
+      .filter((p) => ['active', 'paused', 'draft', 'planning'].includes(p.status))
+      .map((p) => p.id),
+  );
+  const openRows = rows.filter((r) => !r.project || openProjects.has(r.project));
+  const n = (s: string) => openRows.filter((r) => r.status === s).length;
   const tally = (rs: Row[]) => {
     const c = (s: string) => rs.filter((r) => r.status === s).length;
     return {
@@ -450,11 +457,11 @@ export function buildView(now = Date.now()) {
     paused,
     heartbeatAge,
     maxAgents: String(cfg.dispatcher.max_parallel_workers ?? '?'),
-    builders: n('doing'),
+    builders: rows.filter((r) => r.status === 'doing').length,
     reviewers: reviewing,
     agents: { ...agentCounts, total: Object.values(agentCounts).reduce((a, b) => a + b, 0) },
     counts: {
-      total: rows.length - n('cancelled'),
+      total: openRows.length - n('cancelled'),
       cancelled: n('cancelled'),
       doing: n('doing'),
       review: n('review'),

@@ -3921,7 +3921,11 @@ function buildView(now = Date.now()) {
   if (restartFailed) attention.unshift(clean(restartFailed.join(" | ")));
   if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
   else if (!running && active > 0) attention.push("dispatcher is not running, work is waiting");
-  const n = (s) => rows.filter((r) => r.status === s).length;
+  const openProjects = new Set(
+    listProjects2().filter((p) => ["active", "paused", "draft", "planning"].includes(p.status)).map((p) => p.id)
+  );
+  const openRows = rows.filter((r) => !r.project || openProjects.has(r.project));
+  const n = (s) => openRows.filter((r) => r.status === s).length;
   const tally = (rs) => {
     const c = (s) => rs.filter((r) => r.status === s).length;
     return {
@@ -3984,11 +3988,11 @@ function buildView(now = Date.now()) {
     paused,
     heartbeatAge,
     maxAgents: String(cfg.dispatcher.max_parallel_workers ?? "?"),
-    builders: n("doing"),
+    builders: rows.filter((r) => r.status === "doing").length,
     reviewers: reviewing,
     agents: { ...agentCounts, total: Object.values(agentCounts).reduce((a, b) => a + b, 0) },
     counts: {
-      total: rows.length - n("cancelled"),
+      total: openRows.length - n("cancelled"),
       cancelled: n("cancelled"),
       doing: n("doing"),
       review: n("review"),
@@ -4424,7 +4428,7 @@ function draw() {
   const seg = { done: cell(c.done), review: cell(c.review), doing: cell(c.doing), blocked: cell(c.blocked), todo: 0 };
   seg.todo = Math.max(0, bw - seg.done - seg.review - seg.doing - seg.blocked);
   out.push(
-    ["done", "review", "doing", "blocked", "todo"].map((s) => col(s)(barChar(s).repeat(seg[s] ?? 0))).join("") + ` ${c.done}/${c.total}`
+    (c.total > 0 ? ["done", "review", "doing", "blocked", "todo"].map((s) => col(s)(barChar(s).repeat(seg[s] ?? 0))).join("") + " " : "") + `${c.done}/${c.total}`
   );
   out.push(
     D(

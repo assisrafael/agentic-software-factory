@@ -42,6 +42,7 @@ import type { Config, Priority, TaskPhase } from '@software-factory/core';
 import { overlapMode, readFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { projectSpend, projectLimit, projectUsdLimit, usd, spendBySubject, spendByDay } from './budget.ts';
+import { readEventLines } from './prune.ts';
 import {
   retryTask,
   requeueReview,
@@ -514,6 +515,14 @@ export function buildView(now = Date.now()) {
     projects,
     rows,
     heldPrs,
+    weekly: weeklySummary(
+      parseEvents(readEventLines().lines.join('\n')),
+      new Map([
+        ...tasks.filter((t) => t.project).map((t): [string, string] => [t.name, (t.project as { id: string }).id]),
+        ...listProjects().map((p): [string, string] => [p.name, p.id]),
+      ]),
+      typeof now === 'number' ? now : Date.now(),
+    ),
     attention,
     notes,
     logTail,
@@ -593,6 +602,79 @@ export function createNotifier() {
       primed = true;
       return first ? [] : out;
     },
+  };
+}
+
+export interface WeekSummary {
+  /** Monday of the week (UTC), YYYY-MM-DD */
+  week: string;
+  done: number;
+  merged: number;
+  usd: number;
+  /** done tasks that were never sent back for rework (conflicts aside) */
+  firstPass: number;
+  /** firstPass / done, 0 when nothing was done */
+  firstPassRate: number;
+}
+export interface WeeklyTrend {
+  weeks: WeekSummary[];
+  /** per project id ('' = ad hoc and unowned), dollars per week, aligned with `weeks` */
+  costPerProject: { project: string; usd: number[] }[];
+}
+
+const DAY = 86400000;
+const weekStart = (t: number): number => {
+  const d = Math.floor(t / DAY) * DAY;
+  return d - ((new Date(d).getUTCDay() + 6) % 7) * DAY; // back to Monday
+};
+
+/**
+ * Weekly summary (tasks done, PRs merged, cost, first-pass approval rate) and cost per project per week, from the
+ * event list. Covers the last `count` weeks up to the one containing `now`; weeks without events are zeros.
+ * `owner` maps an event subject (task or project name) to its project id.
+ */
+export function weeklySummary(
+  events: Record<string, unknown>[],
+  owner: Map<string, string>,
+  now: number,
+  count = 12,
+): WeeklyTrend {
+  const last = weekStart(now);
+  const starts = Array.from({ length: count }, (_, i) => last - (count - 1 - i) * 7 * DAY);
+  const idx = (t: number): number => starts.indexOf(weekStart(t));
+  const weeks: WeekSummary[] = starts.map((s) => ({
+    week: new Date(s).toISOString().slice(0, 10),
+    done: 0,
+    merged: 0,
+    usd: 0,
+    firstPass: 0,
+    firstPassRate: 0,
+  }));
+  const reworked = new Set(events.filter((e) => e.type === 'sent_back' && e.reason !== 'conflict').map((e) => e.task));
+  const perProject = new Map<string, number[]>();
+  for (const e of events) {
+    const t = e.t as number;
+    const i = idx(t);
+    if (i < 0) continue;
+    const w = weeks[i] as WeekSummary;
+    if (e.type === 'done') {
+      w.done++;
+      if (e.via === 'merged_by_dispatcher' || e.via === 'merged_by_person') w.merged++;
+      if (!reworked.has(e.task)) w.firstPass++;
+    }
+    const d = (e.usage as { cost_usd?: unknown } | undefined)?.cost_usd;
+    if (typeof d === 'number' && Number.isFinite(d)) {
+      w.usd += d;
+      const id = owner.get(String(e.task)) ?? '';
+      let a = perProject.get(id);
+      if (!a) perProject.set(id, (a = starts.map(() => 0)));
+      a[i] = (a[i] ?? 0) + d;
+    }
+  }
+  for (const w of weeks) w.firstPassRate = w.done ? w.firstPass / w.done : 0;
+  return {
+    weeks,
+    costPerProject: [...perProject].sort(([a], [b]) => a.localeCompare(b)).map(([project, usd]) => ({ project, usd })),
   };
 }
 

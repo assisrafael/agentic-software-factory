@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { taskAdd } from '../src/task-add.ts';
+import { findTask } from '@software-factory/core';
 
 const control = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-tadd-'));
 fs.mkdirSync(path.join(control, 'projects', 'alpha', 'tasks'), {
@@ -44,9 +45,18 @@ test('refuses unknown depends_on, a cycle and a path repo', () => {
 });
 
 test('ad hoc task goes to tasks/ with priority', () => {
-  assert.match(add(['--adhoc', '--priority', 'high', '--file', '-'], draft()), /added do-it/);
-  const t = fs.readFileSync(path.join(control, 'tasks', 'do-it.md'), 'utf8');
+  assert.match(add(['--adhoc', '--priority', 'high', '--file', '-'], draft()), /added T00001-do-it/);
+  const t = fs.readFileSync(path.join(control, 'tasks', 'T00001-do-it.md'), 'utf8');
   assert.match(t, /^---\nstatus: todo\npriority: high\ndepends_on: \[\]/);
-  assert.throws(() => add(['--adhoc', '--file', '-'], draft()), /exists already/);
+  assert.match(add(['--adhoc', '--file', '-'], draft()), /added T00002-do-it/);
+  // an old-format name still loads; the bare id resolves in depends_on
+  fs.writeFileSync(path.join(control, 'tasks', 'old-name.md'), '---\nstatus: todo\n---\n\n# old\n');
+  assert.match(add(['--adhoc', '--file', '-', '--depends-on', 'T00001'], draft()), /added T00003-do-it/);
+  assert.match(
+    fs.readFileSync(path.join(control, 'tasks', 'T00003-do-it.md'), 'utf8'),
+    /depends_on: \[T00001-do-it\]|depends_on: \[T00001\]/,
+  );
+  assert.ok(findTask({ control }, 'T00001'));
+  assert.ok(findTask({ control }, 'old-name'));
   assert.throws(() => add(['--file', '-'], draft()), /exactly one/);
 });

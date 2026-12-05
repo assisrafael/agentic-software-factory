@@ -131,3 +131,21 @@ test('an item that disappears is said so, not failed', async ($, on) => {
   await ui.unmount();
   await side.unmount();
 });
+
+test('plan-usage reset countdowns switch to days from 24 hours', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  const H = 3600_000;
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const limits = [
+    { kind: 'five_hour', percentUsed: 10, resetsAt: at(4 * H + 52 * 60_000 + 30_000) },
+    { kind: 'seven_day', percentUsed: 20, resetsAt: at(24 * H + 30_000) },
+    { kind: 'spend_limit', percentUsed: 30, resetsAt: at(115 * H + 2 * 60_000 + 30_000) },
+  ];
+  (on as (n: string, f: () => unknown) => void)('session.usage', () => ({ value: { rateLimits: limits } }));
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(await side.find({ type: 'Text', text: /↻4h52m/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /↻1d0h/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /↻4d19h/ })).toBeDefined();
+  await side.unmount();
+});

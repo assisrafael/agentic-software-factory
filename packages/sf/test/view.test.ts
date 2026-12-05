@@ -251,3 +251,48 @@ test('heldPrs lists held approved PRs with CI, verdict, reason and queued flag; 
   assert.match(taskAction('merge', 'HELD-1'), /has no PR to merge|no local branch/);
   assert.match(taskAction('merge', 'NOPE'), /no task/);
 });
+
+test('weeklySummary: per week done, merged, cost, first-pass rate and cost per project; empty weeks are zeros', async () => {
+  const { weeklySummary } = await import('../src/view.ts');
+  const now = Date.parse('2026-12-09T12:00:00Z'); // Wednesday; week starts Monday 2026-12-07
+  const ev = (t: string, type: string, task: string, more: Record<string, unknown> = {}) => ({
+    t: Date.parse(t),
+    type,
+    task,
+    ...more,
+  });
+  const owner = new Map([
+    ['A-1', 'A'],
+    ['A-2', 'A'],
+    ['B-1', 'B'],
+  ]);
+  const events = [
+    ev('2026-12-01T10:00:00Z', 'builder_finished', 'A-1', { usage: { cost_usd: 1.5 } }),
+    ev('2026-12-02T10:00:00Z', 'done', 'A-1', { via: 'merged_by_dispatcher' }),
+    ev('2026-12-03T10:00:00Z', 'sent_back', 'A-2', { reason: 'ci' }),
+    ev('2026-12-08T10:00:00Z', 'reviewer_finished', 'B-1', { usage: { cost_usd: 2 } }),
+    ev('2026-12-08T11:00:00Z', 'done', 'A-2', { via: 'merged_by_person' }),
+    ev('2026-12-08T12:00:00Z', 'done', 'B-1', { via: 'done_by_hand' }),
+    ev('2020-01-01T00:00:00Z', 'done', 'OLD', { via: 'merged_by_person' }),
+  ];
+  const r = weeklySummary(events, owner, now, 3);
+  assert.deepEqual(
+    r.weeks.map((w) => w.week),
+    ['2026-11-23', '2026-11-30', '2026-12-07'],
+  );
+  assert.deepEqual(r.weeks[0], { week: '2026-11-23', done: 0, merged: 0, usd: 0, firstPass: 0, firstPassRate: 0 });
+  assert.deepEqual(r.weeks[1], { week: '2026-11-30', done: 1, merged: 1, usd: 1.5, firstPass: 1, firstPassRate: 1 });
+  assert.deepEqual(r.weeks[2], { week: '2026-12-07', done: 2, merged: 1, usd: 2, firstPass: 1, firstPassRate: 0.5 });
+  assert.deepEqual(r.costPerProject, [
+    { project: 'A', usd: [0, 1.5, 0] },
+    { project: 'B', usd: [0, 0, 2] },
+  ]);
+  const empty = weeklySummary([], new Map(), now, 2);
+  assert.deepEqual(empty.costPerProject, []);
+  assert.ok(empty.weeks.every((w) => w.done + w.merged + w.usd + w.firstPassRate === 0));
+});
+
+test('buildView carries the weekly trend', () => {
+  const v = buildView(Date.now());
+  assert.equal(v.weekly.weeks.length, 12);
+});

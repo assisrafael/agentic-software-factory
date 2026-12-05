@@ -95,12 +95,13 @@ const noItem: TaskViewState = {
   gone: false,
   confirmDone: false,
   confirmCancel: false,
+  confirmProject: '',
   actionNotice: '',
   trace: '',
   traceOpen: false,
 };
 // Change the tag when TaskViewState's fields change.
-const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-4' });
+const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-5' });
 
 const COLOR: Record<string, string> = {
   doing: 'cyan',
@@ -333,6 +334,21 @@ async function taskAction($: EngineInterface, action: string, name: string) {
   await loadItem($);
 }
 
+// Run a project action of view.mjs from the overlay; a refusal comes back as the message and is shown there.
+async function projectAction($: EngineInterface, action: string, id: string) {
+  const ran = await runView($, ['project-action', action, id], 60000);
+  let message = ran.stderr.trim().slice(0, 300);
+  try {
+    message = JSON.parse(ran.stdout).message;
+  } catch {
+    /* keep stderr */
+  }
+  await update($, taskView, (s) => ({ ...s, confirmProject: '', actionNotice: String(message).slice(0, 600) }));
+  await loadItem($);
+}
+
+const PROJECT_LABEL: Record<string, string> = { approve: 'Approve', resume: 'Resume', pause: 'Pause', close: 'Close' };
+
 const ACTION_LABEL: Record<string, string> = {
   retry: 'RETRY',
   review: 'REVIEW AGAIN',
@@ -444,6 +460,30 @@ export const register: Register = (on) => {
                       ? update($, taskView, (s) => ({ ...s, confirmCancel: true }))
                       : taskAction($, a, d.name)
                   }
+                />
+              ),
+            )}
+          </Box>
+        )}
+        {d?.kind === 'project' && d.projectActions && d.projectActions.length > 0 && (
+          <Box flexDirection="row">
+            {d.projectActions.map((a) =>
+              t.confirmProject === a ? (
+                <Button
+                  key={`project-${a}`}
+                  label={`${PROJECT_LABEL[a] ?? a}? Click to confirm`}
+                  onPress={() => projectAction($, a, d.name)}
+                />
+              ) : (
+                <Button
+                  key={`project-${a}`}
+                  label={PROJECT_LABEL[a] ?? a}
+                  onPress={() => {
+                    void update($, taskView, (s) => ({ ...s, confirmProject: a, actionNotice: '' }));
+                    void $.clock.after(CONFIRM_MS, () =>
+                      update($, taskView, (s) => (s.confirmProject === a ? { ...s, confirmProject: '' } : s)),
+                    );
+                  }}
                 />
               ),
             )}

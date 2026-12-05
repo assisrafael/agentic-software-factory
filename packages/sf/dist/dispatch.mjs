@@ -4971,6 +4971,7 @@ function doneHumanTask(ref) {
 
 // packages/sf/src/merge.ts
 import fs27 from "node:fs";
+import { execFileSync as execFileSync5 } from "node:child_process";
 
 // packages/sf/src/feedback.ts
 import fs26 from "node:fs";
@@ -5455,6 +5456,34 @@ function pushTip(t, worktree, branch) {
     return err || "push failed";
   }
 }
+var rebuild = { command: "pnpm build" };
+function autoResolveGenerated(t, cfg, target, files) {
+  const worktree = worktreeOf(t, cfg);
+  if (!files.length || dropGenerated(t, cfg, files).length) return "not only generated files";
+  const restore = (why) => {
+    try {
+      git(worktree, "merge", "--abort");
+    } catch {
+    }
+    try {
+      git(worktree, "merge", "--no-edit", target);
+    } catch {
+    }
+    return why;
+  };
+  try {
+    git(worktree, "checkout", "--theirs", "--", ...files);
+    git(worktree, "add", "--", ...files);
+    execFileSync5("sh", ["-c", rebuild.command], { cwd: worktree, stdio: "pipe", timeout: 6e5 });
+    git(worktree, "add", "-u");
+    git(worktree, "commit", "--no-edit");
+    if (gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD")) return restore("merge still in progress");
+    return "";
+  } catch (e) {
+    const out = `${errStderr2(e)}${String(e?.stdout ?? "")}`.trim().split("\n");
+    return restore(`${rebuild.command} failed: ${(out.filter(Boolean).pop() ?? errMessage3(e)).slice(0, 200)}`);
+  }
+}
 function syncBranch(t, cfg, target, why, say, budget) {
   const { branch, pr } = t.fm;
   const repo = repoOf(t);
@@ -5465,6 +5494,7 @@ function syncBranch(t, cfg, target, why, say, budget) {
   const overlap = baseChanged.filter((f) => onBranch.has(f));
   const sensitiveRes = (cfg.merge.rereview_paths ?? []).map(globRe);
   const sensitive = baseChanged.filter((f) => sensitiveRes.some((re) => re.test(f)));
+  let autoNote = "";
   try {
     git(worktree, "merge", "--no-edit", target);
   } catch {
@@ -5476,8 +5506,18 @@ function syncBranch(t, cfg, target, why, say, budget) {
       }
       throw new Error(`merging ${target} failed without conflicts`);
     }
-    resolveConflict(t, cfg, files, say, budget);
-    return { result: "conflict", pushed: false };
+    const failed = autoResolveGenerated(t, cfg, target, files);
+    if (failed) {
+      if (failed !== "not only generated files")
+        appendLog2(
+          t.file,
+          `merge conflict only in generated files (${logNames(files)}) could not be resolved automatically: ${failed}; handing it to a resolver`
+        );
+      resolveConflict(t, cfg, files, say, budget);
+      return { result: "conflict", pushed: false };
+    }
+    event("conflict", t.name, { round: num3(t.fm.conflict_round), files, auto: true });
+    autoNote = `the conflict in ${logNames(files)} (generated files only) was resolved by taking the base version and rebuilding; `;
   }
   const tip = git(repo, "rev-parse", branch);
   const carry = cfg.merge.rereview === "never" || cfg.merge.rereview === "overlap" && overlap.length === 0 && sensitive.length === 0;
@@ -5496,7 +5536,7 @@ function syncBranch(t, cfg, target, why, say, budget) {
     setFields2(t.file, { reviewed_sha: tip, updated: ts() });
     appendLog2(
       t.file,
-      `merged ${target} cleanly${pushNote}; no file changed on both sides, so the approval carries over`
+      `merged ${target}${autoNote ? "" : " cleanly"}${pushNote}; ${autoNote}no file changed on both sides, so the approval carries over`
     );
     say(`${t.name}: ${why}, fixed by a clean merge${pushed ? ", pushed" : ""}; approval carried over`);
     return { result: "carried", pushed };
@@ -5511,7 +5551,10 @@ function syncBranch(t, cfg, target, why, say, budget) {
     if (err) labelNote = ` (could not remove the ${cfg.merge.pr_label} label: ${err})`;
   }
   setFields2(t.file, { updated: ts() });
-  appendLog2(t.file, `merged ${target} cleanly${pushNote}; ${detail}, so the new tip gets a new review${labelNote}`);
+  appendLog2(
+    t.file,
+    `merged ${target}${autoNote ? "" : " cleanly"}${pushNote}; ${autoNote}${detail}, so the new tip gets a new review${labelNote}`
+  );
   say(`${t.name}: ${why}, fixed by a clean merge${pushed ? ", pushed" : ""} -> needs a new review (${detail})`);
   return { result: "rereview", pushed };
 }

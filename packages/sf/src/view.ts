@@ -41,7 +41,7 @@ import type { Task, Project } from './lib.ts';
 import type { Config, Priority, TaskPhase } from '@software-factory/core';
 import { overlapMode, readFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
-import { projectSpend, projectLimit, projectUsdLimit, usd, spendBySubject } from './budget.ts';
+import { projectSpend, projectLimit, projectUsdLimit, usd, spendBySubject, spendByDay } from './budget.ts';
 import {
   retryTask,
   requeueReview,
@@ -409,8 +409,23 @@ export function buildView(now = Date.now()) {
       cancelled: c('cancelled'),
     };
   };
+  const byDay = spendByDay();
+  const days = (id: string) =>
+    [...(byDay.get(id) ?? [])].sort(([a], [b]) => a.localeCompare(b)).map(([day, dollars]) => ({ day, usd: dollars }));
+  const costOf = (id: string, maxUsd: number | null) => {
+    const perDay = days(id);
+    const spend = perDay.reduce((a, d) => a + d.usd, 0);
+    return {
+      usd: spend,
+      maxUsd,
+      remaining: maxUsd == null ? null : Math.max(0, maxUsd - spend),
+      share: maxUsd == null ? null : spend / maxUsd,
+      perDay,
+    };
+  };
   const projects = listProjects()
     .map((p) => ({
+      cost: costOf(p.id, projectUsdLimit(p, cfg.budget.default_max_usd)),
       id: clean(p.id),
       name: clean(p.name),
       status: clean(p.status),
@@ -451,6 +466,7 @@ export function buildView(now = Date.now()) {
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length)
     projects.push({
+      cost: costOf('', null),
       id: '',
       name: 'ad hoc',
       status: 'active',

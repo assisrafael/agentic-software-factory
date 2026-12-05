@@ -3208,6 +3208,17 @@ var init_feedback = __esm({
   }
 });
 
+// packages/sf/src/queue.ts
+var QUEUE_FILE;
+var init_queue = __esm({
+  "packages/sf/src/queue.ts"() {
+    "use strict";
+    init_lib();
+    init_merge();
+    QUEUE_FILE = `${STATE}/merge-queue.json`;
+  }
+});
+
 // packages/sf/src/merge.ts
 import fs18 from "node:fs";
 function resolveNow(ref, cfg) {
@@ -3286,6 +3297,7 @@ var init_merge = __esm({
     init_feedback();
     init_src();
     init_overlap();
+    init_queue();
     init_lib();
     num = (v) => Number(v) || 0;
     names = (out) => out.split("\n").filter(Boolean);
@@ -3969,7 +3981,8 @@ function buildView(now = Date.now()) {
     status: clean(p.status),
     priority: p.priority,
     planning: planningFor(p.name, now),
-    counts: tally(rows.filter((r) => r.project === p.id))
+    counts: tally(rows.filter((r) => r.project === p.id)),
+    workSeconds: rows.filter((r) => r.project === p.id).reduce((a, r) => a + r.workSeconds, 0)
   })).sort(
     (a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name)
   );
@@ -4002,7 +4015,8 @@ function buildView(now = Date.now()) {
       status: "active",
       priority: "",
       planning: "",
-      counts: tally(adhoc)
+      counts: tally(adhoc),
+      workSeconds: adhoc.reduce((a, r) => a + r.workSeconds, 0)
     });
   const reviewing = rows.filter((r) => r.status === "review" && r.verdict === "pending").length;
   return {
@@ -4023,7 +4037,6 @@ function buildView(now = Date.now()) {
       todo: n("todo"),
       done: n("done")
     },
-    doneSeconds: rows.filter((r) => r.status === "done").reduce((a, r) => a + r.workSeconds, 0),
     projects,
     rows,
     attention,
@@ -4448,7 +4461,7 @@ var col = (s) => COLOR[s] ?? GRY;
 var pick = (m, s) => m[s];
 var icon = (s) => ascii ? pick({ doing: "*", review: "~", blocked: "x", done: "+", you: ">" }, s) ?? "." : pick({ doing: "\u25CF", review: "\u25D0", blocked: "\u2717", done: "\u2713", you: "\u261E" }, s) ?? "\u25CB";
 var barChar = (s) => ascii ? pick({ done: "#", review: "=", doing: ">", blocked: "x" }, s) ?? "." : noColor ? pick({ done: "\u2588", review: "\u2593", doing: "\u2592", blocked: "\u259E" }, s) ?? "\u2591" : s === "todo" ? "\u2591" : "\u2588";
-var showDone = false;
+var showClosed = false;
 var msg = "";
 var confirm = "";
 function oneLine2(v) {
@@ -4509,7 +4522,7 @@ function draw() {
     3,
     lines - 1 - out.length - (footLines ? footLines + 1 : 0) - (tailLines ? tailLines + 1 : 0) - 1
   );
-  const visible = v.rows.filter((r) => showDone || r.status !== "done");
+  const visible = v.rows.filter((r) => r.status !== "done");
   for (const r of visible.slice(0, room)) {
     const info = infow >= 32 && r.stats && r.status !== "blocked" && r.status !== "todo" ? `${r.info}${r.info ? " \xB7 " : ""}${r.stats}` : r.info;
     const nm = fit2(r.name, namew);
@@ -4519,13 +4532,25 @@ function draw() {
     out.push(l);
   }
   if (visible.length > room) out.push(D(`  +${visible.length - room} more`));
-  if (!showDone && c.done > 0)
-    out.push(`${GRN(icon("done"))} ${D(fit2(`done ${c.done} \xB7 took ${age2(v.doneSeconds)} \xB7 d to show`, cols - 2))}`);
+  const closed = v.projects.filter((p) => p.status === "done" || p.status === "cancelled");
+  if (closed.length > 0) {
+    out.push(D(fit2(`${showClosed ? "c hide" : "c show"} closed projects (${closed.length})`, cols)));
+    if (showClosed)
+      for (const p of closed)
+        out.push(
+          D(
+            fit2(
+              `  ${p.id || p.name} ${p.status} ${p.counts.done}/${p.counts.total} \xB7 ${p.status === "done" ? "took" : "worked"} ${age2(p.workSeconds)}`,
+              cols
+            )
+          )
+        );
+  }
   if (footLines) {
     out.push("");
     if (v.totals) out.push(D(fit2(v.totals, cols)));
     out.push(D(fit2("t = turns, tokens in/out, finished runs only", cols)));
-    out.push(D(fit2("keys: p pause/resume \xB7 s start \xB7 x stop \xB7 d done \xB7 q quit", cols)));
+    out.push(D(fit2("keys: p pause/resume \xB7 s start \xB7 x stop \xB7 c closed projects \xB7 q quit", cols)));
   }
   if (tailLines && v.logTail.length) {
     out.push("");
@@ -4554,8 +4579,8 @@ function key(k2) {
     case "":
       process.exit(0);
       break;
-    case "d":
-      showDone = !showDone;
+    case "c":
+      showClosed = !showClosed;
       break;
     case "a":
       ascii = !ascii;

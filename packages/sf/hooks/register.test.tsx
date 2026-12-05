@@ -29,11 +29,32 @@ const DETAIL = {
   body: '## Goal\nShip it.\n',
   updated: 1,
 };
-const VIEW = {
+const VIEW: Record<string, unknown> = {
   state: 'ok',
+  running: true,
+  paused: false,
   counts: { total: 1, doing: 0, review: 1, blocked: 0, todo: 0, done: 0, cancelled: 0 },
   agents: { total: 0, builders: 0, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
-  projects: [],
+  projects: [
+    {
+      id: 'OPEN',
+      name: 'Open',
+      status: 'active',
+      priority: 'medium',
+      planning: '',
+      workSeconds: 0,
+      counts: { total: 2, doing: 0, review: 1, blocked: 0, todo: 0, done: 1, cancelled: 0 },
+    },
+    {
+      id: 'OLD',
+      name: 'Old',
+      status: 'done',
+      priority: 'medium',
+      planning: '',
+      workSeconds: 600,
+      counts: { total: 3, doing: 0, review: 0, blocked: 0, todo: 0, done: 3, cancelled: 0 },
+    },
+  ],
   attention: [],
   notes: [],
   logTail: [],
@@ -51,6 +72,8 @@ const VIEW = {
   ],
 };
 
+const actions: string[] = [];
+
 // The engine's side of the mod: env lookups, view.mjs answers, panes.
 function engine(
   on: (name: string, fn: (...a: never[]) => unknown) => void,
@@ -65,6 +88,10 @@ function engine(
     if (a[0] === 'printenv')
       return { value: { exitCode: 0, stdout: a[1] === 'FACTORY_CONTROL' ? '/f' : '/p', stderr: '' } };
     const cmd = a.slice(a.indexOf('node') + 2);
+    if (['pause', 'resume', 'start', 'stop'].includes(cmd[0] ?? '')) {
+      actions.push(cmd[0] as string);
+      return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'ok' }), stderr: '' } };
+    }
     const out = cmd[0] === 'json' ? view : detail();
     return { value: { exitCode: 0, stdout: JSON.stringify(out), stderr: '' } };
   });
@@ -187,5 +214,60 @@ test('log lines show [time-or-date task-id] with short PR links and a task butto
   expect(await texts(/^\] dispatcher started$/)).toBeDefined();
   await side.press({ key: `log:0:${view.rows[1].name}` });
   expect(opened).toContain('task-view');
+  await side.unmount();
+});
+
+const labels = async (ui: any) => (await ui.findAll({ type: 'Button' })).map((b: any) => b.props.label);
+
+test('a running dispatcher shows Pause and Stop, no Start, and no hotkeys', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  VIEW.running = true;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const l = await labels(side);
+  expect(l).toContain('Pause');
+  expect(l).toContain('Stop');
+  expect(l).not.toContain('Start');
+  for (const b of await side.findAll({ type: 'Button' })) expect(b.props.hotkey).toBeUndefined();
+  await side.unmount();
+});
+
+test('a stopped dispatcher shows only Start', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  VIEW.running = false;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const l = await labels(side);
+  expect(l).toContain('Start');
+  expect(l).not.toContain('Pause');
+  expect(l).not.toContain('Stop');
+  await side.unmount();
+  VIEW.running = true;
+});
+
+test('the first click on Stop asks to confirm and does not stop; the second stops', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  actions.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'stop' });
+  expect(actions).toEqual([]);
+  expect(await labels(side)).toContain('Stop the dispatcher? Click to confirm');
+  await side.press({ key: 'stop' });
+  expect(actions).toEqual(['stop']);
+  await side.unmount();
+});
+
+test('closed projects appear only after the toggle', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(await side.find({ type: 'Text', text: /OLD/ })).toBeUndefined();
+  expect(await labels(side)).toContain('Show closed projects');
+  await side.press({ key: 'closed' });
+  expect(await side.find({ type: 'Text', text: /OLD.*3\/3.*took 10m/ })).toBeDefined();
+  expect(await labels(side)).toContain('Hide closed projects');
+  await side.press({ key: 'closed' });
+  expect(await side.find({ type: 'Text', text: /OLD/ })).toBeUndefined();
   await side.unmount();
 });

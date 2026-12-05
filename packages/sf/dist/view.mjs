@@ -2829,6 +2829,9 @@ function startResolver(task, cfg, files) {
   });
 }
 
+// packages/sf/src/queue.ts
+var QUEUE_FILE = `${STATE}/merge-queue.json`;
+
 // packages/sf/src/merge.ts
 var num = (v) => Number(v) || 0;
 var names = (out) => out.split("\n").filter(Boolean);
@@ -3560,7 +3563,8 @@ function buildView(now = Date.now()) {
     status: clean(p.status),
     priority: p.priority,
     planning: planningFor(p.name, now),
-    counts: tally(rows.filter((r) => r.project === p.id))
+    counts: tally(rows.filter((r) => r.project === p.id)),
+    workSeconds: rows.filter((r) => r.project === p.id).reduce((a, r) => a + r.workSeconds, 0)
   })).sort(
     (a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name)
   );
@@ -3593,7 +3597,8 @@ function buildView(now = Date.now()) {
       status: "active",
       priority: "",
       planning: "",
-      counts: tally(adhoc)
+      counts: tally(adhoc),
+      workSeconds: adhoc.reduce((a, r) => a + r.workSeconds, 0)
     });
   const reviewing = rows.filter((r) => r.status === "review" && r.verdict === "pending").length;
   return {
@@ -3614,7 +3619,6 @@ function buildView(now = Date.now()) {
       todo: n("todo"),
       done: n("done")
     },
-    doneSeconds: rows.filter((r) => r.status === "done").reduce((a, r) => a + r.workSeconds, 0),
     projects,
     rows,
     attention,

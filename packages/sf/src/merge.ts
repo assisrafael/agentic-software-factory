@@ -8,6 +8,7 @@
 //   4. fast-forward the base branch to the task branch and mark the task done.
 
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { startResolver } from './agents/resolver.ts';
 import { classifyChecks, readView, rerunFailed, ciEntry, nextReviewRound } from './ci.ts';
 import type { Ci, PrView } from './ci.ts';
@@ -15,6 +16,8 @@ import { feedbackFor, closeThreads, appendReview } from './feedback.ts';
 import { logNames } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
 import { globRe, dropGenerated } from './overlap.ts';
+import { computeQueues, carryApproval } from './queue.ts';
+import type { Queues } from './queue.ts';
 import type { Act, Budget, Say, Task } from './lib.ts';
 import {
   STATE,
@@ -216,6 +219,43 @@ function pushTip(t: Task, worktree: string, branch: string): string {
   }
 }
 
+// The command that rebuilds generated files after an automatic conflict resolution, run in the task's worktree
+// (the repo's own hooks run the same `pnpm build`). Exported so a test can point it at something cheaper.
+export const rebuild = { command: 'pnpm build' };
+
+// A merge whose only conflicted files are generated ones (`scheduler.ignore`, `linguist-generated`): take the base's
+// version of each, rebuild in the worktree and commit the merge. Returns '' when done, or why it could not be: the merge
+// is then put back in its conflicted state for a resolver.
+function autoResolveGenerated(t: Task, cfg: Config, target: string, files: string[]): string {
+  const worktree = worktreeOf(t, cfg);
+  if (!files.length || dropGenerated(t, cfg, files).length) return 'not only generated files';
+  const restore = (why: string): string => {
+    try {
+      git(worktree, 'merge', '--abort');
+    } catch {
+      /* nothing */
+    }
+    try {
+      git(worktree, 'merge', '--no-edit', target);
+    } catch {
+      /* conflicts again, as before */
+    }
+    return why;
+  };
+  try {
+    git(worktree, 'checkout', '--theirs', '--', ...files);
+    git(worktree, 'add', '--', ...files);
+    execFileSync('sh', ['-c', rebuild.command], { cwd: worktree, stdio: 'pipe', timeout: 600000 });
+    git(worktree, 'add', '-u');
+    git(worktree, 'commit', '--no-edit');
+    if (gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')) return restore('merge still in progress');
+    return '';
+  } catch (e) {
+    const out = `${errStderr(e)}${String((e as { stdout?: unknown } | null)?.stdout ?? '')}`.trim().split('\n');
+    return restore(`${rebuild.command} failed: ${(out.filter(Boolean).pop() ?? errMessage(e)).slice(0, 200)}`);
+  }
+}
+
 // The one place the base is merged into a task branch (the PR pass and the merge stage both use it). A conflict goes to a
 // resolver ('conflict'); a clean merge is pushed when the task has a PR, then `merge.rereview` decides whether the approval
 // carries over or the new tip needs a new review. Returns what happened: 'carried' | 'rereview' | 'conflict'; `pushed`
@@ -236,6 +276,7 @@ function syncBranch(t: Task, cfg: Config, target: string, why: string, say: Say,
   // `merge.rereview_paths`: a base-side change to one of these forces a new review even without an overlap
   const sensitiveRes = (cfg.merge.rereview_paths ?? []).map(globRe);
   const sensitive = baseChanged.filter((f) => sensitiveRes.some((re) => re.test(f)));
+  let autoNote = '';
   try {
     git(worktree, 'merge', '--no-edit', target);
   } catch {
@@ -248,8 +289,19 @@ function syncBranch(t: Task, cfg: Config, target: string, why: string, say: Say,
       }
       throw new Error(`merging ${target} failed without conflicts`);
     }
-    resolveConflict(t, cfg, files, say, budget);
-    return { result: 'conflict', pushed: false };
+    const failed = autoResolveGenerated(t, cfg, target, files);
+    if (failed) {
+      if (failed !== 'not only generated files')
+        appendLog(
+          t.file,
+          `merge conflict only in generated files (${logNames(files)}) could not be resolved automatically: ${failed}; handing it to a resolver`,
+        );
+      resolveConflict(t, cfg, files, say, budget);
+      return { result: 'conflict', pushed: false };
+    }
+    // counted in the conflict statistics, but not in conflict_round (the resolver limit)
+    event('conflict', t.name, { round: num(t.fm.conflict_round), files, auto: true });
+    autoNote = `the conflict in ${logNames(files)} (generated files only) was resolved by taking the base version and rebuilding; `;
   }
   const tip = git(repo, 'rev-parse', branch as string);
   const carry =
@@ -268,9 +320,10 @@ function syncBranch(t: Task, cfg: Config, target: string, why: string, say: Say,
   }
   if (carry) {
     setFields(t.file, { reviewed_sha: tip, updated: ts() });
+    carryApproval(t.name, tip);
     appendLog(
       t.file,
-      `merged ${target} cleanly${pushNote}; no file changed on both sides, so the approval carries over`,
+      `merged ${target}${autoNote ? '' : ' cleanly'}${pushNote}; ${autoNote}no file changed on both sides, so the approval carries over`,
     );
     say(`${t.name}: ${why}, fixed by a clean merge${pushed ? ', pushed' : ''}; approval carried over`);
     return { result: 'carried', pushed };
@@ -285,7 +338,10 @@ function syncBranch(t: Task, cfg: Config, target: string, why: string, say: Say,
     if (err) labelNote = ` (could not remove the ${cfg.merge.pr_label} label: ${err})`;
   }
   setFields(t.file, { updated: ts() });
-  appendLog(t.file, `merged ${target} cleanly${pushNote}; ${detail}, so the new tip gets a new review${labelNote}`);
+  appendLog(
+    t.file,
+    `merged ${target}${autoNote ? '' : ' cleanly'}${pushNote}; ${autoNote}${detail}, so the new tip gets a new review${labelNote}`,
+  );
   say(`${t.name}: ${why}, fixed by a clean merge${pushed ? ', pushed' : ''} -> needs a new review (${detail})`);
   return { result: 'rereview', pushed };
 }
@@ -423,7 +479,7 @@ function pushUnseenTip(t: Task, repo: string, branch: string, tip: string, v: Pr
 // In order: conflicts or behind the base (approved tip: merge the base), CI red (back to the builder), CI pending (wait),
 // human feedback (back to the builder). What is left is green and up to date, and may be reviewed and merged.
 // `ci_state` in the task is what startReviews reads. Returns the names of the tasks that must not merge this cycle.
-export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget): Set<string> {
+export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget, queues?: Queues): Set<string> {
   const handled = new Set<string>();
   for (const t of listTasks()) {
     setCmdTask(t.name);
@@ -461,6 +517,10 @@ export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget): Set<
     if (approved && why) {
       handled.add(t.name);
       if (cfg.dispatcher.paused) continue;
+      if (queues?.isWaiting(t)) {
+        say(`${t.name}: PR ${pr} is ${why}, queued behind ${queues.headOf(t)}; left alone`);
+        continue;
+      }
       if (act.dry) say(`${t.name}: PR ${pr} is ${why} -> would merge the base`);
       else syncPr(t, cfg, why, say, budget);
       continue;
@@ -575,12 +635,30 @@ function holdForHuman(t: Task, cfg: Config, repo: string, branch: string, base: 
   return true;
 }
 
+// Tell the log who heads each repo's queue and who waits, once per task (appendLogOnce skips a repeat of the last line).
+function announceQueues(q: Queues, say: Say, act: Act): void {
+  if (act.dry) return;
+  const tasks = new Map(listTasks().map((t) => [t.name, t]));
+  for (const order of q.byRepo.values()) {
+    order.forEach((n, i) => {
+      const t = tasks.get(n);
+      if (!t) return;
+      const msg = i === 0 ? `head of the landing queue (${order.length} approved)` : `queued behind ${order[0]}`;
+      if (order.length === 1) return;
+      appendLogOnce(t.file, msg);
+    });
+  }
+}
+
 export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): void {
-  const handled = prSignals(cfg, say, act, budget);
+  const queues = computeQueues(cfg, !act.dry);
+  announceQueues(queues, say, act);
+  const handled = prSignals(cfg, say, act, budget, queues);
   if (cfg.dispatcher.paused) return;
   for (const t of listTasks()) {
     setCmdTask(t.name);
     if (handled.has(t.name)) continue; // the PR pass dealt with it (or CI is not green) this cycle
+    if (queues.isWaiting(t)) continue; // queued behind the head of its repo: nothing happens until its turn
     const { branch } = t.fm as Record<string, string | undefined>;
     const repo = repoOf(t);
     const worktree = worktreeOf(t, cfg);

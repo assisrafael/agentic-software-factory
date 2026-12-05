@@ -19,6 +19,9 @@ interface Pass {
   slotsFree: number | null;
   slotsMax: number | null;
   beatGap: number;
+  /** Tasks that could have started in this pass (null: the pass event predates the field). */
+  eligible: number | null;
+  eligibleTasks: string[];
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -60,6 +63,8 @@ export function passesOf(events: FactoryEvent[]): Pass[] {
       slotsFree: num(e.slots_free),
       slotsMax: num(e.slots_max),
       beatGap: num(e.max_beat_gap_ms) ?? 0,
+      eligible: num(e.eligible),
+      eligibleTasks: Array.isArray(e.eligible_tasks) ? e.eligible_tasks.filter((x) => typeof x === 'string') : [],
     });
   }
   return out;
@@ -110,24 +115,64 @@ export function waitsOf(passes: Pass[], cmds: Cmd[]): Wait[] {
 const STARTED = /^(builder|scout|review|resolver|planner)_started$/;
 const FINISHED = /^(builder|scout|reviewer|resolver|planner|worker)_finished$/;
 
+/** A pause between passes longer than this is taken as the dispatcher being stopped, not as a wait. */
+export const STOPPED_MS = 10 * 60_000;
+
 export interface Handoff {
   finished: FactoryEvent;
   started: FactoryEvent;
+  /** Time from the finish to the next start during which a task was eligible and a slot was free. */
   gap: number;
   slotsFree: number | null;
+  /** The first task that was eligible while the slot sat free. */
+  waiting: string | null;
 }
 
-/** For each agent that finished, the next agent start after it and the slots free in the pass that started it. */
-export function handoffsOf(events: FactoryEvent[], passes: Pass[]): Handoff[] {
+const qualifies = (p: Pass): boolean => (p.eligible ?? 0) > 0 && (p.slotsFree ?? 0) > 0;
+
+/**
+ * For each agent that finished after the first pass event, the next agent start after it. Only the time in which a
+ * pass saw an eligible task and a free slot counts (the state of a pass holds until the next pass); pauses between
+ * passes longer than STOPPED_MS are skipped. A finish with no such time is not a hand-off. `leftOut` counts the
+ * finishes before the first pass event, which carry no pass data.
+ */
+export function handoffsOf(events: FactoryEvent[], passes: Pass[]): { handoffs: Handoff[]; leftOut: number } {
+  const sorted = [...passes].sort((a, b) => a.start - b.start);
+  const first = sorted[0]?.start ?? Infinity;
   const starts = events.filter((e) => STARTED.test(e.type)).sort((a, b) => a.t - b.t);
   const out: Handoff[] = [];
+  let leftOut = 0;
   for (const f of events.filter((e) => FINISHED.test(e.type))) {
+    if (f.t < first) {
+      leftOut++;
+      continue;
+    }
     const s = starts.find((x) => x.t >= f.t);
     if (!s) continue;
-    const p = passes.find((x) => x.start <= s.t && s.t <= x.end);
-    out.push({ finished: f, started: s, gap: s.t - f.t, slotsFree: p?.slotsFree ?? null });
+    let gap = 0;
+    let at: Pass | null = null;
+    for (const [i, p] of sorted.entries()) {
+      if (!qualifies(p)) continue;
+      const next = sorted[i + 1];
+      const from = Math.max(f.t, p.start);
+      // the state holds until the next pass begins (or this pass ends, when it is the last or the pause was long)
+      const holdsTo = next && next.start - p.end <= STOPPED_MS ? next.start : p.end;
+      const to = Math.min(s.t, holdsTo);
+      if (to > from) {
+        gap += to - from;
+        at ??= p;
+      }
+    }
+    if (gap > 0)
+      out.push({
+        finished: f,
+        started: s,
+        gap,
+        slotsFree: at?.slotsFree ?? null,
+        waiting: at?.eligibleTasks[0] ?? null,
+      });
   }
-  return out.sort((a, b) => a.finished.t - b.finished.t);
+  return { handoffs: out.sort((a, b) => a.finished.t - b.finished.t), leftOut };
 }
 
 const quantile = (sorted: number[], q: number): number =>
@@ -217,11 +262,11 @@ export function buildWaitsReport(input: { events: FactoryEvent[]; eventsReason: 
   const beat = [...passes].sort((a, b) => b.beatGap - a.beatGap)[0];
 
   // handoffs
-  const hand = handoffsOf(input.events, passes);
+  const { handoffs: hand, leftOut } = handoffsOf(input.events, passes);
   const gaps = hand.map((h) => h.gap).sort((a, b) => a - b);
   const handTable: Table = {
-    title: 'Longest gaps from an agent finishing to the next agent starting',
-    columns: ['Finished (UTC)', 'Event', 'Next start', 'Gap (s)', 'Free slots in that pass'],
+    title: 'Longest waits from an agent finishing to the next agent starting, with a task eligible and a slot free',
+    columns: ['Finished (UTC)', 'Event', 'Next start', 'Gap (s)', 'Free slots', 'Task that waited'],
     rows: [...hand]
       .sort((a, b) => b.gap - a.gap)
       .slice(0, top)
@@ -231,6 +276,7 @@ export function buildWaitsReport(input: { events: FactoryEvent[]; eventsReason: 
         `${h.started.type} ${h.started.task}`,
         secs(h.gap),
         h.slotsFree,
+        h.waiting,
       ]),
   };
 
@@ -238,6 +284,7 @@ export function buildWaitsReport(input: { events: FactoryEvent[]; eventsReason: 
     title: 'Dispatcher waits',
     notes: [
       'Built from `cmd` and `pass` events. A task is seen through its own commands: its wait runs from the start of the pass to its first command; a task with no command in a pass is not listed. Commands run one at a time, so every second spent on another task counts as a second this task waited.',
+      'Agent hand-off counts only time with a task eligible and an agent slot free (as seen by the passes; pauses over 10 minutes between passes count as the dispatcher being stopped). Finishes before the first pass event are left out; pass events without eligibility data count as nothing eligible.',
       'The heartbeat gap counts the dispatcher process only; a call longer than 30 s is covered by a helper process and does not count.',
     ],
     sections: [
@@ -266,11 +313,18 @@ export function buildWaitsReport(input: { events: FactoryEvent[]; eventsReason: 
         title: 'Agent hand-off',
         metrics: gaps.length
           ? [
-              { name: 'Hand-offs', value: gaps.length },
+              { name: 'Hand-offs with a task waiting', value: gaps.length },
+              { name: 'p95 gap', value: secs(quantile(gaps, 0.95)), unit: 's' },
+              { name: 'Finishes before the first pass event (left out)', value: leftOut },
               { name: 'Median gap', value: secs(quantile(gaps, 0.5)), unit: 's' },
               { name: 'Longest gap', value: secs(gaps.at(-1) ?? 0), unit: 's' },
             ]
-          : [unavailable('Hand-offs', 'no agent finished before another started')],
+          : [
+              unavailable(
+                'Hand-offs with a task waiting',
+                `no agent finish was followed by a wait with an eligible task and a free slot; ${leftOut} finish(es) before the first pass event left out`,
+              ),
+            ],
         tables: gaps.length ? [handTable] : [],
       },
     ],

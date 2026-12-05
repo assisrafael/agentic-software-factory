@@ -234,7 +234,7 @@ test('endRun: a failed run keeps its output and records the event; a good run re
 test('memoryHold: below the threshold holds, above starts, unreadable starts, 0 is off', () => {
   const c = cfg();
   c.dispatcher.min_free_mb = 500;
-  assert.match(memoryHold(c, () => 100) ?? '', /low memory: 100 MB/);
+  assert.match(memoryHold(c, () => 100) ?? '', /low memory: below dispatcher\.min_free_mb/);
   assert.equal(
     memoryHold(c, () => 900),
     null,

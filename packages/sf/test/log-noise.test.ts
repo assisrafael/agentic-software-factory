@@ -45,3 +45,10 @@ test('readTail reads a bounded tail of a large log, cut at a line start', () => 
   fs.writeFileSync(f, 'a\nb\n');
   assert.equal(readTail(f), 'a\nb\n');
 });
+
+test('the low-memory hold line is collapsed while it repeats', () => {
+  const l = ['low memory: below dispatcher.min_free_mb 256: no new agents until it recovers'];
+  const p1 = logOnce(l, new Set());
+  assert.deepEqual(p1.out, l);
+  assert.deepEqual(logOnce(l, p1.seen).out, []);
+});

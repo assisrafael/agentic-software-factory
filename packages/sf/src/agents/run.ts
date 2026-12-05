@@ -430,7 +430,7 @@ export function memoryHold(cfg: Config, read: () => number | null = readMemAvail
   const min = cfg.dispatcher.min_free_mb;
   if (!(min > 0)) return null;
   const free = read();
-  return free !== null && free < min ? `low memory: ${free} MB available, below dispatcher.min_free_mb ${min}` : null;
+  return free !== null && free < min ? `low memory: below dispatcher.min_free_mb ${min}` : null;
 }
 
 // What holds new agents now: a usage limit, else an open breaker; null when nothing does.

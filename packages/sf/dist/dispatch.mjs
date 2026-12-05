@@ -2424,7 +2424,8 @@ var WAITING_PARTS = [
   ": approved, waiting for a planner",
   ": approved, no free agent slot",
   " task(s) waiting on dependencies",
-  " task(s) eligible, but"
+  " task(s) eligible, but",
+  "low memory: below dispatcher.min_free_mb"
 ];
 var WAITING_LINE = {
   test(l) {
@@ -3323,7 +3324,7 @@ function memoryHold(cfg, read = readMemAvailableMb) {
   const min = cfg.dispatcher.min_free_mb;
   if (!(min > 0)) return null;
   const free = read();
-  return free !== null && free < min ? `low memory: ${free} MB available, below dispatcher.min_free_mb ${min}` : null;
+  return free !== null && free < min ? `low memory: below dispatcher.min_free_mb ${min}` : null;
 }
 function activeHold(cfg) {
   const l = limitHold();

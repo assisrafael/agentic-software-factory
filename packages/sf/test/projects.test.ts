@@ -105,7 +105,7 @@ test('retryTask unblocks a task, resets counters on demand, refuses live agents;
   const mk = (n: number, reason: string, extra = '') =>
     fs.writeFileSync(
       f(n),
-      `---\nstatus: blocked\nblocked_reason: ${reason}\nrework_round: 3\nci_round: 2\nconflict_round: 1\nmerge_attempts: 2\nretries: 4\nretry_after: x\n${extra}---\n\n# t\n`,
+      `---\nstatus: blocked\nblocked_reason: ${reason}\nblocked_detail: why\nrework_round: 3\nci_round: 2\nconflict_round: 1\nmerge_attempts: 2\nretries: 4\nretry_after: x\n${extra}---\n\n# t\n`,
     );
   mk(1, 'rework_limit');
   mk(2, 'ci_limit');
@@ -115,6 +115,7 @@ test('retryTask unblocks a task, resets counters on demand, refuses live agents;
   assert.match(t1, /^status: todo$/m);
   assert.match(t1, /^rework_round: 3$/m);
   assert.doesNotMatch(t1, /^retry_after: x/m);
+  assert.doesNotMatch(t1, /^blocked_detail: \S/m);
   assert.match(t1, /retried by a person/);
   assert.throws(() => proj.retryTask('RT-0001-t'), /not blocked/);
   assert.match(proj.retryAll('rework_limit', { resetRounds: true }), /RT-0003-t back to todo/);

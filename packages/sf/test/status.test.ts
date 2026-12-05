@@ -19,6 +19,10 @@ w(
   'projects/alpha/tasks/AL-0002-blk.md',
   '---\nstatus: blocked\nblocked_reason: builder_failed\n---\n\n# Blk\n\n## Log\n- 2026-01-01 11:00 blocked: builder ended without a result\n- 2026-01-01 12:00 other\n',
 );
+w(
+  'projects/alpha/tasks/AL-0004-det.md',
+  '---\nstatus: blocked\nblocked_reason: builder_failed\nblocked_detail: the real reason\n---\n\n# Det\n\n## Log\n- 2026-01-01 11:00 blocked: the real reason\n- 2026-01-01 12:00 later noise\n',
+);
 w('projects/alpha/tasks/AL-0003-hum.md', '---\nstatus: todo\nassignee: human\ncheck: test -d /tmp\n---\n\n# Hum\n');
 w('projects/beta/tasks/BE-0001-x.md', '---\nstatus: todo\n---\n\n# X\n');
 process.env.FACTORY_CONTROL = control;
@@ -40,13 +44,19 @@ test('--project filters', () => {
 
 test('rows are JSON-serializable', () => {
   const back = JSON.parse(JSON.stringify({ tasks: statusRows() }));
-  assert.equal(back.tasks.length, 4);
+  assert.equal(back.tasks.length, 5);
 });
 
 test('a blocked task shows its reason and detail', () => {
   const r = statusRows().find((x) => x.task === 'AL-0002-blk')!;
   assert.equal(r.blocked_reason, 'builder_failed');
   assert.match(formatRow(r), /\[builder_failed\] blocked: builder ended without a result/);
+});
+
+test('a blocked task prefers blocked_detail over the last Log line', () => {
+  const r = statusRows().find((x) => x.task === 'AL-0004-det')!;
+  assert.equal(r.blocked_detail, 'the real reason');
+  assert.match(formatRow(r), /\[builder_failed\] the real reason/);
 });
 
 test('an open human task shows its check', () => {

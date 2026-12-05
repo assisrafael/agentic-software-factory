@@ -603,6 +603,10 @@ function validateNewTask(ctx, project, input, number) {
       return fail(`repo must be a folder name under .repos/ or "." (got "${input.repo}")`);
     if (input.repo.includes("..")) return fail(`repo must be a folder name under .repos/ or "." (got "${input.repo}")`);
   }
+  if (input.overlap !== void 0 && !["serialize", "off"].includes(input.overlap))
+    return fail(`overlap is "serialize" or "off" (got "${input.overlap}")`);
+  if (input.merge !== void 0 && !["auto", "manual"].includes(input.merge))
+    return fail(`merge is "auto" or "manual" (got "${input.merge}")`);
   for (const t of input.touches ?? [])
     if (!oneLine(t) || /[,[\]]/.test(t))
       return fail(`touches entry "${t}" is empty or has a comma, bracket or newline`);
@@ -639,6 +643,8 @@ function validateNewTask(ctx, project, input, number) {
     ...input.repo !== void 0 ? [`repo: ${input.repo}`] : [],
     `depends_on: [${deps.join(", ")}]`,
     ...input.touches?.length ? [`touches: [${input.touches.map((t) => t.trim()).join(", ")}]`] : [],
+    ...input.overlap !== void 0 ? [`overlap: ${input.overlap}`] : [],
+    ...input.merge !== void 0 ? [`merge: ${input.merge}`] : [],
     ...input.check !== void 0 ? [`check: ${input.check.trim()}`] : []
   ];
   const text = `---

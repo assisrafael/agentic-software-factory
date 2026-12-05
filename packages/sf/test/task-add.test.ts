@@ -50,3 +50,14 @@ test('ad hoc task goes to tasks/ with priority', () => {
   assert.throws(() => add(['--adhoc', '--file', '-'], draft()), /exists already/);
   assert.throws(() => add(['--file', '-'], draft()), /exactly one/);
 });
+
+test('a draft keeps overlap and merge; unknown keys and project priority are refused', () => {
+  const out = add(['--project', 'alpha', '--file', '-', '--title', 'Keeps'], draft('overlap: off\nmerge: manual\n'));
+  const t = fs.readFileSync(/: (.+)$/.exec(out)?.[1] as string, 'utf8');
+  assert.match(t, /\noverlap: off\nmerge: manual\n/);
+  assert.throws(() => add(['--project', 'alpha', '--file', '-'], draft('foo: 1\n')), /"foo"/);
+  assert.throws(() => add(['--project', 'alpha', '--file', '-'], draft('priority: high\n')), /priority/);
+  assert.throws(() => add(['--project', 'alpha', '--file', '-'], draft('overlap: maybe\n')), /overlap/);
+  assert.throws(() => add(['--project', 'alpha', '--file', '-'], draft('merge: x\n')), /merge/);
+  assert.throws(() => add(['--project', 'alpha', '--file', '-', '--overlap', 'bad'], draft()), /overlap/);
+});

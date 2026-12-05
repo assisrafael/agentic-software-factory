@@ -26,6 +26,7 @@ import {
   portablePath,
   mergeModeOf,
 } from '../lib.ts';
+import { classifyChecks, readView } from '../ci.ts';
 import { rulesLines } from './rules.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
@@ -59,7 +60,27 @@ export function reviewOutcome(verdict: string, timedOut: boolean, round: number,
   return 'failed';
 }
 
-export function reviewPrompt(task: Task, cfg: Config, tip: string): string {
+// The check names CI passed on `tip`, or null when there is no PR, the view is of another tip, or CI is not green with at least one check.
+export function passedChecks(task: Task, tip: string): string[] | null {
+  if (!task.fm.pr) return null;
+  try {
+    const v = readView(repoOf(task) as string, String(task.fm.pr));
+    if (v.headRefOid !== tip || !v.statusCheckRollup?.length || classifyChecks(v.statusCheckRollup).state !== 'green')
+      return null;
+    return [...new Set(v.statusCheckRollup.map((c: any) => String(c.name ?? c.context ?? 'check')))];
+  } catch {
+    return null;
+  }
+}
+
+export function checksLine(mode: Config['reviewer']['run_checks'], ciPassed: string[] | null): string {
+  if (mode === 'never') return "2. Checks: do not run the repository's tests; judge from reading.";
+  if (mode === 'when_no_ci' && ciPassed)
+    return `2. Checks: CI already passed on this exact tip (${ciPassed.join(', ')}). Do not re-run those checks or the full suite; run a check only to reproduce something specific the diff makes doubtful, and report failures.`;
+  return "2. Checks: run the repository's tests, typecheck and lint (whatever exists, see package.json scripts and the README) and report failures.";
+}
+
+export function reviewPrompt(task: Task, cfg: Config, tip: string, ciPassed: string[] | null = null): string {
   const round = num(task.fm.rework_round) + 1;
   return [
     'You are a code reviewer for the software factory task pool.',
@@ -70,9 +91,7 @@ export function reviewPrompt(task: Task, cfg: Config, tip: string): string {
     '',
     'Review against all of these:',
     '1. Acceptance criteria: does the change meet the Goal, Details and acceptance criteria written in the task file?',
-    cfg.reviewer.run_checks
-      ? "2. Checks: run the repository's tests, typecheck and lint (whatever exists, see package.json scripts and the README) and report failures."
-      : "2. Checks: do not run the repository's tests; judge from reading.",
+    checksLine(cfg.reviewer.run_checks, ciPassed),
     '3. Code quality: bugs, error handling at real boundaries, simplicity, consistency with the surrounding code, leftover debug code or dead code.',
     '4. Scope: changes unrelated to the task, or edits to areas that belong to other tasks.',
     '',
@@ -100,7 +119,7 @@ function startReviewer(task: Task, cfg: Config): void {
     cfg,
     model: cfg.reviewer.model ?? cfg.workers.model,
     effort: cfg.reviewer.effort ?? cfg.workers.effort,
-    prompt: reviewPrompt(task, cfg, tip),
+    prompt: reviewPrompt(task, cfg, tip, cfg.reviewer.run_checks === 'when_no_ci' ? passedChecks(task, tip) : null),
     addDirs: [ROOT, CONTROL, repo],
     logName: `${task.name}.review.log`,
     meta: { sha: tip, round: num(task.fm.rework_round) + 1 },

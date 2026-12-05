@@ -53,6 +53,7 @@ import {
   doneProject,
 } from './projects.ts';
 import { resolveNow, releaseTask, isReleased } from './merge.ts';
+import { historyOf } from './history.ts';
 import { showTask, taskLogs, formatLogs } from './taskshow.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
@@ -180,6 +181,16 @@ function metricsByTask() {
 function recordsOf(file: string): LogRecord[] {
   try {
     return logRecords(fs.readFileSync(file, 'utf8')).map((r) => ({ ...r, text: clean(r.text) }));
+  } catch {
+    return [];
+  }
+}
+
+function timelineOf(name: string, file: string) {
+  try {
+    return historyOf(name, fs.readFileSync(file, 'utf8'))
+      .slice(-100)
+      .map((i) => ({ at: i.at, source: i.source, text: clean(i.text).slice(0, 300) }));
   } catch {
     return [];
   }
@@ -786,6 +797,8 @@ type Detail =
       checkFailing?: string;
       /** tasks only: the task's assumptions and decisions (from its Log) */
       records?: LogRecord[];
+      /** tasks only: Log lines and events merged oldest first (the last 100) */
+      timeline?: { at: number; source: 'event' | 'log'; text: string }[];
       /** tasks only: the facts row (blocked reason, rounds, retries, tokens, cost, last agent run) */
       facts?: TaskFacts;
       /** tasks only: the overlay buttons that apply now (retry, review, resolve, cancel, pr, lastrun) */
@@ -845,6 +858,7 @@ export function taskDetail(query: unknown): Detail {
   const d = detail('task', t.name, t.title, t.project ? t.project.id : '', t.file);
   if ('error' in d) return d;
   d.records = recordsOf(t.file);
+  d.timeline = timelineOf(t.name, t.file);
   d.phase = phaseLabel(phaseOf(t, { tasks, cfg: loadConfig() }));
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : '';

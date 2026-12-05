@@ -42,7 +42,15 @@ import type { Config, Priority, TaskPhase } from '@software-factory/core';
 import { overlapMode, readFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { projectSpend, projectLimit, projectUsdLimit, usd, spendBySubject } from './budget.ts';
-import { retryTask, requeueReview, cancelTask } from './projects.ts';
+import {
+  retryTask,
+  requeueReview,
+  cancelTask,
+  approveProject,
+  pauseProject,
+  resumeProject,
+  doneProject,
+} from './projects.ts';
 import { resolveNow } from './merge.ts';
 import { showTask, taskLogs, formatLogs } from './taskshow.ts';
 import { activeHold, hhmm } from './agents/run.ts';
@@ -520,6 +528,35 @@ export function actionsOf(t: Task): string[] {
   return out;
 }
 
+export const PROJECT_ACTIONS = ['approve', 'resume', 'pause', 'close'] as const;
+
+// Which project actions apply to a status; the action itself checks again and refuses.
+export function projectActionsOf(p: Project): string[] {
+  switch (p.status) {
+    case 'draft':
+    case 'planning':
+      return ['approve'];
+    case 'active':
+      return ['pause', 'close'];
+    case 'paused':
+      return ['resume', 'close'];
+    default:
+      return [];
+  }
+}
+
+// Live agents working on a project: its planner or any agent of its tasks.
+const liveOfProject = (p: Project): string[] => {
+  const out: string[] = [];
+  const pl = readRecord('planners', p.name);
+  if (pl && isAlive(pl)) out.push('planner');
+  for (const t of listTasks().filter((x: Task) => x.project?.id === p.id)) {
+    const l = liveOf(t);
+    if (l.length) out.push(`${t.name}: ${l.join(', ')}`);
+  }
+  return out;
+};
+
 export function factsOf(t: Task): TaskFacts {
   const fm = t.fm as Record<string, unknown>;
   const n = (k: string): number => Number(fm[k]) || 0;
@@ -568,6 +605,8 @@ type Detail =
       facts?: TaskFacts;
       /** tasks only: the overlay buttons that apply now (retry, review, resolve, cancel, pr, lastrun) */
       actions?: string[];
+      /** projects only: the actions that apply to its status (approve, resume, pause, close) */
+      projectActions?: string[];
     }
   | { error: string };
 
@@ -661,7 +700,10 @@ export function projectDetail(query: unknown): Detail {
   const ps = listProjects();
   const p = ps.find((x: Project) => x.id.toLowerCase() === q) ?? ps.find((x: Project) => x.name.toLowerCase() === q);
   if (!p) return { error: `no project "${query}"` };
-  return detail('project', p.name, p.title, p.id, p.file);
+  const d = detail('project', p.name, p.title, p.id, p.file);
+  if ('error' in d) return d;
+  d.projectActions = projectActionsOf(p);
+  return d;
 }
 
 // ---------------------------------------------------------------- actions (each returns a message)
@@ -715,6 +757,31 @@ export function taskAction(action: string | undefined, ref: string | undefined):
         const l = taskLogs(t.name, {});
         return clean(formatLogs(l.entries.slice(-1), []).slice(0, 1500));
       }
+    }
+  } catch (e) {
+    return clean((e as Error).message);
+  }
+}
+
+// A project action runs what the matching `project` command does ('close' is `project done`), after a live-agent
+// refusal, and answers with the command's message; a refusal is a message too.
+export function projectAction(action: string | undefined, ref: string | undefined): string {
+  if (!PROJECT_ACTIONS.includes(action as never)) return `unknown project action "${clean(action ?? '')}"`;
+  const q = String(ref ?? '').toLowerCase();
+  const p = listProjects().find((x: Project) => x.id.toLowerCase() === q || x.name.toLowerCase() === q);
+  if (!p) return `no project "${clean(ref ?? '')}"`;
+  try {
+    const live = liveOfProject(p);
+    if (live.length) return `${p.name} has a live agent (${live.join('; ')}); wait for it or stop it first`;
+    switch (action) {
+      case 'approve':
+        return approveProject(p.id);
+      case 'pause':
+        return pauseProject(p.id);
+      case 'resume':
+        return resumeProject(p.id);
+      default:
+        return doneProject(p.id);
     }
   } catch (e) {
     return clean((e as Error).message);
@@ -775,10 +842,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   else if (cmd === 'done') console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
   else if ((OVERLAY_ACTIONS as readonly string[]).includes(cmd))
     console.log(JSON.stringify({ message: taskAction(cmd, process.argv[3]) }));
+  else if (cmd === 'project-action')
+    console.log(JSON.stringify({ message: projectAction(process.argv[3], process.argv[4]) }));
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
     console.error(
-      'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|pr|lastrun <task>|project <id or name>]',
+      'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>]',
     );
     process.exit(2);
   }

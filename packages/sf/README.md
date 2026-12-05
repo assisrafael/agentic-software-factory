@@ -68,7 +68,7 @@ Commands (`node dist/dispatch.mjs ...`):
 | Command | Effect |
 |---|---|
 | `project new <name> <ID> [priority] [--goal "<text>"]` | Create an `active` project; `--goal` replaces the placeholder under `## Goal` |
-| `task add (--project <name\|ID> \| --adhoc) --file <draft.md\|-> [--priority p]` | Add one `todo` task: numbers it, validates it with the planner's rules (`validateNewTask`: unknown `depends_on`, cycles, a path `repo` are refused) and writes it (ad hoc: as `tasks/T<5 digits>-<slug>.md`, the next free number); flags `--title --goal --details --acceptance --repo --depends-on --touches --assignee --check` replace or override the draft file |
+| `task add (--project <name\|ID> \| --adhoc) --file <draft.md\|-> [--priority p]` | Add one `todo` task: numbers it, validates it with the planner's rules (`validateNewTask`: unknown `depends_on`, cycles, a path `repo` are refused) and writes it (ad hoc: as `tasks/T<5 digits>-<slug>.md`, the next free number); flags `--title --goal --details --acceptance --repo --depends-on --touches --assignee --check --overlap --merge` replace or override the draft file; a draft keeps `overlap: serialize\|off` and `merge: auto\|manual`, any other frontmatter key (or `priority` with `--project`) is refused with the key named; `sf-planner task add` has no such flags |
 | `project draft <name> <ID> [priority]` | Create a `draft` project (what `/sf:project:plan` does); the dispatcher ignores it |
 | `project approve <id>` | Approve a draft (or a `change: draft`): refused with unchecked open questions; the dispatcher then runs a planner that writes the task files |
 | `project list` | Projects, their task counts, and problems found in ids and names |

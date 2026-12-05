@@ -3091,9 +3091,19 @@ function spawnClaude({
   fs17.mkdirSync(LOGS, { recursive: true });
   const logPath = path17.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
+  const run2 = randomUUID();
+  const transcript = outPath.replace(/\.out\.json$/, `.${run2}.jsonl`);
+  fs17.writeFileSync(outPath, "");
   const err = fs17.openSync(logPath, "a");
-  const out = fs17.openSync(outPath, "w");
-  const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
+  const out = fs17.openSync(transcript, "w", 384);
+  const args = [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--permission-mode",
+    cfg.workers.permission_mode
+  ];
   if (resumeSession) args.push("--resume", resumeSession);
   for (const d of addDirs) args.push("--add-dir", d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
@@ -3102,7 +3112,6 @@ function spawnClaude({
   args.push("--disallowedTools", denyRules(CONTROL, role ?? null).join(","));
   if (model) args.push("--model", String(model));
   if (effort) args.push("--effort", String(effort));
-  const run2 = randomUUID();
   const env = role ? {
     ...process.env,
     FACTORY_TASK: name,
@@ -3145,6 +3154,7 @@ function spawnClaude({
         pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
         log: logPath,
         out: outPath,
+        transcript,
         cwd,
         ...role ? { run: run2, snapHash } : {},
         ...meta
@@ -3160,8 +3170,50 @@ function spawnClaude({
   }
   return logPath;
 }
+var RUN_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+function transcriptsOf(outPath) {
+  const dir = path17.dirname(outPath);
+  const base = path17.basename(outPath).replace(/\.out\.json$/, "");
+  const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.${RUN_ID}\\.jsonl$`);
+  try {
+    return fs17.readdirSync(dir).filter((f) => re.test(f)).map((f) => path17.join(dir, f)).map((f) => [f, fs17.statSync(f).mtimeMs]).sort((a, b) => a[1] - b[1]).map((x) => x[0]);
+  } catch {
+    return [];
+  }
+}
+function ensureOut(outPath, final = false) {
+  try {
+    if (fs17.statSync(outPath).size > 0) return;
+  } catch {
+    if (!transcriptsOf(outPath).length) return;
+  }
+  const t = transcriptsOf(outPath).pop();
+  if (!t) return;
+  const st = fs17.statSync(t);
+  const lines = fs17.readFileSync(t, "utf8").split("\n");
+  let result = null;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = (lines[i] ?? "").trim();
+    if (!l) continue;
+    try {
+      if (JSON.parse(l)?.type === "result") {
+        result = l;
+        break;
+      }
+    } catch {
+    }
+  }
+  if (result !== null) {
+    fs17.writeFileSync(outPath, result + "\n");
+    fs17.utimesSync(outPath, st.atime, st.mtime);
+  } else if (!final) return;
+  const red = lines.map((l) => redact(l)).join("\n");
+  fs17.writeFileSync(t, red);
+  fs17.utimesSync(t, st.atime, st.mtime);
+}
 function readUsage(outPath) {
   try {
+    ensureOut(outPath);
     const d = JSON.parse(fs17.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
@@ -3188,6 +3240,7 @@ function readUsage(outPath) {
 }
 function endRun(kind, name, rec, extra = {}) {
   let ended = Date.now();
+  if (rec.out) ensureOut(rec.out, true);
   try {
     if (rec.out) ended = Math.min(ended, fs17.statSync(rec.out).mtimeMs);
   } catch {
@@ -3217,6 +3270,7 @@ var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
   let o;
   try {
+    ensureOut(outPath);
     const raw = fs17.readFileSync(outPath, "utf8");
     if (!raw.trim()) return { kind: "crash", message: "no output" };
     const d = JSON.parse(raw);
@@ -3233,6 +3287,7 @@ function classifyRun(outPath) {
 }
 function readSessionId(outPath) {
   try {
+    ensureOut(outPath);
     const d = JSON.parse(fs17.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return typeof o?.session_id === "string" && /^[\w-]+$/.test(o.session_id) ? o.session_id : null;
@@ -4382,6 +4437,7 @@ function parseTouches(text) {
 }
 function answerOf(outPath) {
   try {
+    ensureOut(outPath);
     const d = JSON.parse(fs23.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return o.result;
@@ -5683,6 +5739,25 @@ function prune(cfg, { dryRun = false, now = Date.now() } = {}) {
         out.push(`${dryRun ? "would remove" : "removed"} log ${f}`);
       } catch {
       }
+    }
+  }
+  const capMb = Number(cfg.retention.logs_max_mb ?? 500);
+  if (Number.isFinite(capMb) && capMb > 0) {
+    const gone = new Set(out.map((l) => l.split(" log ")[1]));
+    const ts3 = files.filter((f) => f.endsWith(".jsonl") && finished.some((n) => f.startsWith(`${n}.`)) && !gone.has(f)).map((f) => {
+      try {
+        const st = fs28.statSync(path22.join(LOGS, f));
+        return { f, size: st.size, mtime: st.mtimeMs };
+      } catch {
+        return null;
+      }
+    }).filter((x) => !!x).sort((a, b) => a.mtime - b.mtime);
+    let total = ts3.reduce((a, x) => a + x.size, 0);
+    for (const x of ts3) {
+      if (total <= capMb * 1048576) break;
+      if (!dryRun) fs28.rmSync(path22.join(LOGS, x.f), { force: true });
+      total -= x.size;
+      out.push(`${dryRun ? "would remove" : "removed"} log ${x.f} (transcripts over ${capMb} MB)`);
     }
   }
   if (Number.isFinite(maxMb) && maxMb > 0) {
@@ -7673,6 +7748,7 @@ function formatShow(s) {
 var KINDS = { builder: "", review: ".review", resolve: ".resolve" };
 function finalMessage(file) {
   try {
+    ensureOut(file);
     const d = JSON.parse(fs39.readFileSync(file, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return {
@@ -7696,7 +7772,13 @@ function logsOf(name, opts2 = {}, dir = LOGS) {
     const cur = `${name}${mid}.out.json`;
     const failedRe = new RegExp(`^${(name + mid).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.out\\..+\\.failed\\.json$`);
     if (files.includes(cur))
-      out.push({ kind, file: path29.join(dir, cur), failed: false, ...finalMessage(path29.join(dir, cur)) });
+      out.push({
+        kind,
+        file: path29.join(dir, cur),
+        failed: false,
+        transcripts: transcriptsOf(path29.join(dir, cur)).map((f) => path29.basename(f)),
+        ...finalMessage(path29.join(dir, cur))
+      });
     for (const f of files.filter((x) => failedRe.test(x)).sort())
       out.push({ kind, file: path29.join(dir, f), failed: true, ...finalMessage(path29.join(dir, f)) });
   }
@@ -7709,6 +7791,7 @@ function formatLogs(entries, failedCopies) {
       `== ${e.kind}: ${path29.basename(e.file)}${e.failed ? " (failed copy)" : ""}${e.is_error ? " (is_error)" : ""}`
     );
     o.push(e.result ?? "(no readable result)");
+    if (e.transcripts?.length) o.push(`transcript (redacted JSONL): ${e.transcripts[e.transcripts.length - 1]}`);
   }
   if (!entries.length) o.push("no run output");
   if (failedCopies.length) {

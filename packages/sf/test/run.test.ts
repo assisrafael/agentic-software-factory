@@ -257,3 +257,59 @@ test('readMemAvailableMb parses MemAvailable and tolerates a missing file', () =
   fs.rmSync(f);
   assert.equal(readMemAvailableMb(f), null);
 });
+
+test('spawnClaude: the transcript is JSONL, .out.json is its last result line, classification unchanged', async () => {
+  const fake = path.join(dir, 'fake-claude.mjs');
+  fs.writeFileSync(
+    fake,
+    `#!/usr/bin/env node
+const msg = process.env.FAKE_RESULT;
+console.log(JSON.stringify({ type: 'system', subtype: 'init' }));
+console.log(JSON.stringify({ type: 'assistant', message: { content: 'key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' } }));
+if (msg) console.log(JSON.stringify({ type: 'result', is_error: msg !== 'fine', result: msg, num_turns: 2, usage: { input_tokens: 5, output_tokens: 7 } }));
+`,
+    { mode: 0o755 },
+  );
+  const logs = path.join(STATE, 'logs');
+  for (const [res, kind] of [
+    ['fine', 'ok'],
+    ["You've hit your 5-hour limit", 'limit'],
+    ['boom', 'error'],
+    ['', 'crash'],
+  ] as const) {
+    process.env.FAKE_RESULT = res;
+    const c = cfg();
+    c.workers.claude_command = fake;
+    const name = `T-${kind}`;
+    const logPath = run.spawnClaude({
+      kind: 'scouts',
+      name,
+      cwd: dir,
+      prompt: 'hi',
+      cfg: c,
+      addDirs: [],
+      logName: `${name}.scout.log`,
+      onError: (e: Error) => assert.fail(String(e)),
+    });
+    const rec = JSON.parse(fs.readFileSync(path.join(STATE, 'scouts', `${name}.json`), 'utf8'));
+    for (let i = 0; i < 100 && !fs.readFileSync(rec.transcript, 'utf8').includes('system'); i++)
+      await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 200));
+    assert.match(path.basename(rec.transcript), /^T-.+\.scout\.[0-9a-f-]{36}\.jsonl$/);
+    assert.equal(classifyRun(rec.out).kind, kind, kind);
+    run.ensureOut(rec.out, true);
+    const lines = fs.readFileSync(rec.transcript, 'utf8').trim().split('\n');
+    assert.ok(
+      lines.every((l) => JSON.parse(l)),
+      'every transcript line is JSON',
+    );
+    assert.ok(!lines.join('').includes('sk-ant-api03-abc'), 'redacted');
+    if (res) {
+      assert.equal(JSON.parse(fs.readFileSync(rec.out, 'utf8')).result, res);
+      assert.equal(readUsage(rec.out)?.out, 7);
+    } else assert.equal(fs.readFileSync(rec.out, 'utf8'), '');
+    assert.ok(logPath.endsWith('.scout.log') && fs.existsSync(logs));
+    fs.rmSync(path.join(STATE, 'scouts', `${name}.json`));
+  }
+  delete process.env.FAKE_RESULT;
+});

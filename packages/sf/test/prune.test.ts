@@ -70,3 +70,24 @@ test('pruneIfDue runs once a day', () => {
   assert.equal(fs.existsSync(path.join(logs, 'P-0001-done.log')), true);
   assert.equal(pruneIfDue(cfg, now + 25 * 3600e3).length, 1);
 });
+
+test('transcripts: old ones of finished tasks go, live ones stay, the size cap removes the oldest', () => {
+  const old2 = (f: string, days: number, size = 1) => {
+    const t = new Date(Date.now() - days * 86400e3);
+    fs.writeFileSync(path.join(logs, f), 'x'.repeat(size));
+    fs.utimesSync(path.join(logs, f), t, t);
+  };
+  const id = (n: number) => `0000000${n}-0000-0000-0000-000000000000`;
+  old2(`P-0001-done.${id(1)}.jsonl`, 60);
+  old2(`P-0002-doing.${id(2)}.jsonl`, 60);
+  const cfg = loadConfig();
+  prune(cfg);
+  assert.ok(!fs.existsSync(path.join(logs, `P-0001-done.${id(1)}.jsonl`)));
+  assert.ok(fs.existsSync(path.join(logs, `P-0002-doing.${id(2)}.jsonl`)));
+  old2(`P-0001-done.${id(3)}.jsonl`, 2, 1048576);
+  old2(`P-0001-done.${id(4)}.jsonl`, 1, 1048576);
+  (cfg.retention as { logs_max_mb?: number }).logs_max_mb = 1.5;
+  prune(cfg);
+  assert.ok(!fs.existsSync(path.join(logs, `P-0001-done.${id(3)}.jsonl`)), 'oldest goes');
+  assert.ok(fs.existsSync(path.join(logs, `P-0001-done.${id(4)}.jsonl`)));
+});

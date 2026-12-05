@@ -2111,17 +2111,22 @@ var cmdTask = null;
 var passId = null;
 var passStart = 0;
 var passSlots = null;
+var passEligible = [];
 function setCmdTask(name) {
   cmdTask = name;
 }
 function beginPass() {
   passId = passStart = Date.now();
   passSlots = null;
+  passEligible = [];
   maxBeatGap = 0;
   cmdTask = null;
 }
 function notePassSlots(free, max) {
   passSlots = { free, max };
+}
+function notePassEligible(name) {
+  passEligible.push(name);
 }
 function endPass() {
   if (passId === null) return;
@@ -2133,7 +2138,9 @@ function endPass() {
     ms: end - passStart,
     slots_free: passSlots?.free ?? null,
     slots_max: passSlots?.max ?? null,
-    max_beat_gap_ms: maxBeatGap
+    max_beat_gap_ms: maxBeatGap,
+    eligible: passEligible.length,
+    eligible_tasks: passEligible.slice(0, 5)
   });
   passId = null;
   cmdTask = null;
@@ -7383,6 +7390,7 @@ function passBody(cfg, dry) {
         say(`${t.name}: eligible, scout is guessing its files`);
         continue;
       }
+      notePassEligible(t.name);
       if (scoutSlots <= 0 || budget.left <= 0) {
         say(`${t.name}: eligible, waiting for a ${scoutSlots <= 0 ? "scout" : "free agent"} slot`);
         continue;
@@ -7405,6 +7413,7 @@ function passBody(cfg, dry) {
       say(`${t.name}: held, overlaps ${held.by} (${logNames([held.on])})`);
       continue;
     }
+    notePassEligible(t.name);
     if (budget.left <= 0) {
       say(`${t.name}: eligible, no free agent slot`);
       continue;

@@ -15,7 +15,7 @@ A pool of tasks written in markdown and implemented by background agents. This f
 
 ## Task file format
 
-The template (frontmatter, `## Goal`, `## Details`, the agent-written `## Log`, `## Result` and `## Review`) is in [`rules/common.md`](rules/common.md), the single copy; `overlap: serialize|off` and `merge: manual|auto` override the settings for one task (see "The dispatcher", step 4, and "Merging").
+The template (frontmatter, the sections and what goes in each, the agent-written `## Log`, `## Result` and `## Review`) is defined once, in [`rules/common.md`](rules/common.md); `overlap: serialize|off` and `merge: manual|auto` override the settings for one task (see "The dispatcher", step 4, and "Merging").
 
 Optional frontmatter fields: the full list (name, type, who writes it, meaning) is in [`docs/FIELDS.md`](../../docs/FIELDS.md), generated from the field registry in `packages/core/src/tasks/fields.ts`. You may set `merge: manual|auto` (overrides `merge.mode` for one task; the same field in `project.md` does it for a project) and `overlap: serialize|off`; the dispatcher and agents set the rest.
 

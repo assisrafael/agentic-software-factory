@@ -2414,7 +2414,25 @@ function restoreAgentEdits(say, tasks = listTasks2()) {
     say(`${name}: reverted a direct edit of the task file by ${by}${changed.length ? ` (${changed.join(", ")})` : ""}`);
   }
 }
-var WAITING_LINE = /: (eligible, (but .* (holds new agents|is paused)|waiting for a|no free agent slot|scout is guessing)|held, overlaps|ready, but project|retry \d+ waits|approved, waiting for a planner|approved, no free agent slot)|CI on PR .*; waiting$|task\(s\) (waiting on dependencies|eligible, but)|^\d+ task\(s\) eligible, but/;
+var WAITING_PARTS = [
+  ": eligible, waiting for a",
+  ": eligible, no free agent slot",
+  ": eligible, scout is guessing",
+  ": held, overlaps",
+  ": ready, but project",
+  ": approved, waiting for a planner",
+  ": approved, no free agent slot",
+  " task(s) waiting on dependencies",
+  " task(s) eligible, but"
+];
+var WAITING_LINE = {
+  test(l) {
+    if (WAITING_PARTS.some((p) => l.includes(p))) return true;
+    if (l.includes(": eligible, but ") && (l.includes(" holds new agents") || l.includes(" is paused"))) return true;
+    if (/: retry \d+ waits/.test(l)) return true;
+    return l.includes("CI on PR ") && l.endsWith("; waiting");
+  }
+};
 function logOnce(lines, previous) {
   const seen = /* @__PURE__ */ new Set();
   const out = [];

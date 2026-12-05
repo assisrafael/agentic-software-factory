@@ -169,6 +169,24 @@ test('a click on a task row opens the overlay with the fetched content, the X cl
   await side.unmount();
 });
 
+test('the overlay renders the task timeline, oldest first', async ($, on) => {
+  const at = new Date(2026, 11, 5, 21, 0).getTime();
+  const timeline = [
+    { at, source: 'event', text: 'builder started (round 1)' },
+    { at: at + 60000, source: 'log', text: 'dispatcher started builder' },
+  ];
+  engine(on, () => ({ ...DETAIL, timeline }), [], []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'task:SF-0001-x' });
+  const ui = await $.ui.mount(OVERLAY);
+  expect(await ui.find({ type: 'Text', text: 'Timeline' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /2026-12-05 21:00 builder started \(round 1\)/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /2026-12-05 21:01 dispatcher started builder/ })).toBeDefined();
+  await ui.unmount();
+  await side.unmount();
+});
+
 test('an error from the view is shown', async ($, on) => {
   engine(on, () => ({ error: 'no task "SF-0001-x"' }), []);
   await start($);

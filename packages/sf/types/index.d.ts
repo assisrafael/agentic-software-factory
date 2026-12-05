@@ -63,6 +63,8 @@ export type ViewProject = {
   planning: string // age of the running planner, '' when none
   workSeconds: number // work time of all its tasks (how long a closed project took)
   counts: { total: number; doing: number; review: number; blocked: number; todo: number; done: number; cancelled: number }
+  /** dollars spent, the project's max_usd (null = none), and the spend per day (buildView's projects[].cost) */
+  cost?: { usd: number; maxUsd: number | null; share: number | null; perDay: { day: string; usd: number }[] }
 }
 
 /** A PR a reviewer approved that waits for a person to merge it (buildView's heldPrs). */

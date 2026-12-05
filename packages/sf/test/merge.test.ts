@@ -278,3 +278,73 @@ test('a dry run says what it would do and changes nothing', () => {
   assert.equal(sh(w.repo, 'rev-parse', w.branch), w.tip);
   assert.equal(task(w.name).fm.status, 'review');
 });
+
+// Automatic resolution of generated-file conflicts (no resolver run, approval kept).
+function genWorld(extraConflict: boolean) {
+  const n = ++seq;
+  const name = `P-000${n}-t`;
+  const repo = path.join(root, `repo${n}`);
+  const wt = path.join(root, '.worktrees', name);
+  fs.mkdirSync(repo);
+  sh(repo, 'init', '-q', '-b', 'main');
+  sh(repo, 'config', 'user.email', 'a@b.c');
+  sh(repo, 'config', 'user.name', 'a');
+  fs.mkdirSync(path.join(repo, 'dist'));
+  fs.writeFileSync(path.join(repo, 'dist/a.mjs'), 'v0\n');
+  fs.writeFileSync(path.join(repo, 'f.txt'), 'x\n');
+  sh(repo, 'add', '.');
+  sh(repo, 'commit', '-qm', 'init');
+  const branch = `task/${name}`;
+  sh(repo, 'worktree', 'add', '-q', '-b', branch, wt);
+  fs.writeFileSync(path.join(wt, 'dist/a.mjs'), 'task\n');
+  fs.writeFileSync(path.join(wt, 'h.txt'), 'task\n');
+  if (extraConflict) fs.writeFileSync(path.join(wt, 'f.txt'), 'task\n');
+  sh(wt, 'add', '.');
+  sh(wt, 'commit', '-qm', 'task');
+  fs.writeFileSync(path.join(repo, 'dist/a.mjs'), 'base\n');
+  if (extraConflict) fs.writeFileSync(path.join(repo, 'f.txt'), 'base\n');
+  sh(repo, 'commit', '-qam', 'base moves');
+  const tip = sh(repo, 'rev-parse', branch);
+  fs.writeFileSync(
+    path.join(control, 'projects/p/tasks', `${name}.md`),
+    `---\nstatus: review\nrepo: ${repo}\nbranch: ${branch}\nreview_verdict: approved\nreviewed_sha: ${tip}\n---\n\n# t\n\n## Log\n`,
+  );
+  return { name, repo, wt, tip };
+}
+
+test('a conflict only in dist/ is resolved without a resolver and the approval is kept', async () => {
+  reset();
+  const { rebuild } = await import('../src/merge.ts');
+  rebuild.command = 'true';
+  const w = genWorld(false);
+  run();
+  assert.equal(task(w.name).fm.status, 'done');
+  assert.ok(!readRecord('resolvers', w.name), 'no resolver started');
+  assert.equal(sh(w.repo, 'show', 'main:dist/a.mjs'), 'base');
+  assert.equal(Number(task(w.name).fm.conflict_round) || 0, 0);
+  assert.match(text(w.name), /generated files only\) was resolved by taking the base version and rebuilding/);
+});
+
+test('a failing rebuild falls back to the resolver and logs why', async () => {
+  reset();
+  const { rebuild } = await import('../src/merge.ts');
+  rebuild.command = 'echo boom >&2; exit 1';
+  const w = genWorld(false);
+  run();
+  rebuild.command = 'true';
+  assert.ok(readRecord('resolvers', w.name), 'resolver started');
+  assert.equal(task(w.name).fm.conflict_round, 1);
+  assert.match(text(w.name), /could not be resolved automatically: .*boom/);
+  removeRecord('resolvers', w.name);
+});
+
+test('a hand-written conflict as well still goes to the resolver', async () => {
+  reset();
+  const { rebuild } = await import('../src/merge.ts');
+  rebuild.command = 'true';
+  const w = genWorld(true);
+  run();
+  assert.ok(readRecord('resolvers', w.name), 'resolver started');
+  assert.equal(task(w.name).fm.conflict_round, 1);
+  removeRecord('resolvers', w.name);
+});

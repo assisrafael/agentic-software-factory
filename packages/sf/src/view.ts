@@ -51,7 +51,7 @@ import {
   resumeProject,
   doneProject,
 } from './projects.ts';
-import { resolveNow } from './merge.ts';
+import { resolveNow, releaseTask, isReleased } from './merge.ts';
 import { showTask, taskLogs, formatLogs } from './taskshow.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
@@ -476,6 +476,23 @@ export function buildView(now = Date.now()) {
       workSeconds: adhoc.reduce((a, r) => a + r.workSeconds, 0),
     });
   const reviewing = rows.filter((r) => r.status === 'review' && r.verdict === 'pending').length;
+  // PRs a reviewer approved that wait for a person: merge: manual, or protected paths matched (human_merge).
+  const heldPrs = rows
+    .filter((r) => r.status === 'review' && r.verdict === 'approved' && (r.humanMerge || r.merge !== 'auto'))
+    .map((r) => {
+      const t = tasks.find((x) => x.name === r.name);
+      const fm = (t?.fm ?? {}) as Record<string, unknown>;
+      return {
+        task: r.name,
+        project: r.project,
+        pr: clean(String(fm.pr ?? '')),
+        ci: clean(String(fm.ci_state ?? '')),
+        verdict: r.verdict,
+        why: r.humanMerge ? 'protected path' : 'merge: manual',
+        paths: r.humanMerge,
+        queued: isReleased(r.name),
+      };
+    });
   return {
     at: now,
     running,
@@ -496,6 +513,7 @@ export function buildView(now = Date.now()) {
     },
     projects,
     rows,
+    heldPrs,
     attention,
     notes,
     logTail,
@@ -588,7 +606,7 @@ export interface TaskFacts {
   lastRun: string;
 }
 
-export const OVERLAY_ACTIONS = ['retry', 'review', 'resolve', 'cancel', 'pr', 'lastrun'] as const;
+export const OVERLAY_ACTIONS = ['retry', 'review', 'resolve', 'cancel', 'merge', 'pr', 'lastrun'] as const;
 
 const FINISHED = ['done', 'cancelled'];
 const liveOf = (t: Task): string[] =>
@@ -836,6 +854,8 @@ export function taskAction(action: string | undefined, ref: string | undefined):
         return resolveNow(t.name, loadConfig());
       case 'cancel':
         return cancelTask(t.name);
+      case 'merge':
+        return releaseTask(t.name, loadConfig());
       case 'pr':
         return t.fm.pr ? clean(String(t.fm.pr)) : `${t.name} has no PR`;
       default: {
@@ -983,7 +1003,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
     console.error(
-      'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>]',
+      'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>]',
     );
     process.exit(2);
   }

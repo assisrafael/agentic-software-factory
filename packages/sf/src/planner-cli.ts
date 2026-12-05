@@ -13,12 +13,25 @@ import type { Entry } from './journal.ts';
 const VERBS = [...ROLE_REGISTRY.planner.direct, ...ROLE_REGISTRY.planner.journal];
 export const plannerUsage = `  task add --title <title> [--repo <name|.>] [--depends-on <a,b>] [--touches <a,b>] [--assignee human] [--check <cmd>]
            --goal <text> --details <text> --acceptance <text>   (one text may be "-": read from stdin;
-           or --body - with "## Goal", "## Details" and "## Acceptance criteria" sections on stdin)
+           or --body - with "## Goal", "## Details" and "## Acceptance criteria" and an optional
+           "## Implementation notes" sections on stdin; or --notes <text>)
   log <text>
   assumption <text>
   decision <text>`;
 
-const FLAGS = ['title', 'repo', 'depends-on', 'touches', 'assignee', 'check', 'goal', 'details', 'acceptance', 'body'];
+const FLAGS = [
+  'title',
+  'repo',
+  'depends-on',
+  'touches',
+  'assignee',
+  'check',
+  'goal',
+  'details',
+  'acceptance',
+  'notes',
+  'body',
+];
 const IGNORED = ['task', 'project', 'role', 'run', 'journal', 'status-note'];
 const list = (v: string): string[] =>
   v
@@ -31,9 +44,14 @@ function parseBody(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   let key: string | null = null;
   for (const line of text.split('\n')) {
-    const m = /^## (Goal|Details|Acceptance criteria)\s*$/.exec(line);
+    const m = /^## (Goal|Details|Acceptance criteria|Implementation notes)\s*$/.exec(line);
     if (m) {
-      key = m[1] === 'Acceptance criteria' ? 'acceptance' : (m[1] as string).toLowerCase();
+      key =
+        m[1] === 'Acceptance criteria'
+          ? 'acceptance'
+          : m[1] === 'Implementation notes'
+            ? 'notes'
+            : (m[1] as string).toLowerCase();
       out[key] = '';
     } else if (key) out[key] += `${line}\n`;
     else if (line.trim()) throw new Error(`--body: text before the first section: "${line.trim().slice(0, 40)}"`);
@@ -81,9 +99,9 @@ export function runPlannerCli(argv: string[], io: CliIo): CliResult {
       for (const [k, t] of Object.entries(parseBody(readStdin()))) if (v[k] === undefined) v[k] = t;
       delete v.body;
     } else if (v.body !== undefined) return refuse('--body only takes "-" (stdin)');
-    const dashed = ['goal', 'details', 'acceptance'].filter((k) => v[k] === '-');
+    const dashed = ['goal', 'details', 'acceptance', 'notes'].filter((k) => v[k] === '-');
     if (dashed.length > 1)
-      return refuse('only one of --goal/--details/--acceptance can be "-"; use --body - for several sections');
+      return refuse('only one of --goal/--details/--acceptance/--notes can be "-"; use --body - for several sections');
     for (const k of dashed) v[k] = readStdin();
   } catch (e) {
     return refuse(e instanceof Error ? e.message : String(e));
@@ -94,6 +112,7 @@ export function runPlannerCli(argv: string[], io: CliIo): CliResult {
     goal: v.goal ?? '',
     details: v.details ?? '',
     acceptance: v.acceptance ?? '',
+    ...(v.notes !== undefined ? { notes: v.notes } : {}),
     ...(v.repo !== undefined ? { repo: v.repo } : {}),
     ...(v['depends-on'] !== undefined ? { depends_on: list(v['depends-on']) } : {}),
     ...(v.touches !== undefined ? { touches: list(v.touches) } : {}),

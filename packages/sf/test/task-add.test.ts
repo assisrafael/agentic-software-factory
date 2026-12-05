@@ -71,3 +71,17 @@ test('a draft keeps overlap and merge; unknown keys and project priority are ref
   assert.throws(() => add(['--project', 'alpha', '--file', '-'], draft('merge: x\n')), /merge/);
   assert.throws(() => add(['--project', 'alpha', '--file', '-', '--overlap', 'bad'], draft()), /overlap/);
 });
+
+test('accepts an Implementation notes section, still refuses a Log section', () => {
+  const withNotes = `${draft()}\n## Implementation notes\nSee src/x.ts.\n`;
+  const out = add(['--project', 'alpha', '--file', '-', '--title', 'Notes task'], withNotes);
+  const name = /added (\S+):/.exec(out)?.[1] as string;
+  const t = fs.readFileSync(path.join(control, 'projects', 'alpha', 'tasks', `${name}.md`), 'utf8');
+  assert.match(t, /## Acceptance criteria\nA\n\n## Implementation notes\nSee src\/x\.ts\.\n$/);
+  const before = tasks().length;
+  assert.throws(
+    () => add(['--project', 'alpha', '--file', '-', '--title', 'Logged'], `${draft()}\n## Log\n- x\n`),
+    /## Log/,
+  );
+  assert.equal(tasks().length, before);
+});

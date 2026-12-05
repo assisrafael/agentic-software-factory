@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { listTasks, parseReview } from '@software-factory/core';
 import type { ReviewRound } from '@software-factory/core';
 import { readEvents } from '../data/factory/index.ts';
-import { readQuality } from '../quality/report.ts';
+import { gatingWorkflows, readQuality } from '../quality/report.ts';
 import { unavailable } from '../report/types.ts';
 import type { Metric, Report, Section } from '../report/types.ts';
 import { computeReview } from './compute.ts';
@@ -135,7 +135,7 @@ export async function readReview(factory: string): Promise<{ report: Report; sta
     reworkReason: t.fm.rework_reason ? String(t.fm.rework_reason) : null,
   }));
   const ev = readEvents(factory);
-  const q = await readQuality({ windowDays: 14, now: new Date() });
+  const q = await readQuality({ windowDays: 14, now: new Date(), gatingWorkflows: gatingWorkflows(factory) });
   const parsed: { task: string; rounds: ReviewRound[] }[] = [];
   let parsedReason: string | undefined;
   try {

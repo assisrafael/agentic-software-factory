@@ -60,6 +60,7 @@ export type ViewProject = {
   status: string // active | paused | done | cancelled
   priority: string
   planning: string // age of the running planner, '' when none
+  workSeconds: number // work time of all its tasks (how long a closed project took)
   counts: { total: number; doing: number; review: number; blocked: number; todo: number; done: number; cancelled: number }
 }
 
@@ -77,7 +78,6 @@ export type DispatcherView = {
   /** running agent processes per kind, and in all (the slots in use) */
   agents: { total: number; builders: number; reviewers: number; scouts: number; resolvers: number; planners: number }
   counts: { total: number; doing: number; review: number; blocked: number; todo: number; done: number; cancelled: number }
-  doneSeconds: number
   projects: ViewProject[]
   rows: ViewRow[]
   attention: string[]
@@ -86,11 +86,11 @@ export type DispatcherView = {
   totals: string
   // The plan's rate-limit windows from the last API response of this session (the pane's own, not view.mjs's)
   limits: PlanLimit[]
-  // The pane's own: a transient message, a stop waiting for its second press, the done toggle.
+  // The pane's own: a transient message, a stop waiting for its second press, the closed-projects toggle.
   notice: string
   stale: string // why the last poll failed while the previous view is still shown; '' when fresh
   confirm: '' | 'x'
-  showDone: boolean
+  showClosed: boolean
   showAllAttention: boolean
 }
 

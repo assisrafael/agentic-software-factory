@@ -53,6 +53,7 @@ async function locate($: EngineInterface) {
 const runView = ($: EngineInterface, args: string[], timeoutMs = 10000) =>
   $.process.run(['env', `FACTORY_CONTROL=${FACTORY}`, 'node', VIEW, ...args], { timeoutMs });
 const EVERY_MS = 5000;
+const CONFIRM_MS = 5000; // a Stop left unconfirmed falls back to `Stop`
 const WIDTH = 46;
 const NEXT = 5; // tasks listed after the ones in progress
 
@@ -68,7 +69,6 @@ const empty: DispatcherView = {
   reviewers: 0,
   agents: { total: 0, builders: 0, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
   counts: { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 },
-  doneSeconds: 0,
   projects: [],
   rows: [],
   attention: [],
@@ -79,12 +79,12 @@ const empty: DispatcherView = {
   notice: '',
   stale: '',
   confirm: '',
-  showDone: false,
+  showClosed: false,
   showAllAttention: false,
 };
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-9' });
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-10' });
 
 const noItem: TaskViewState = {
   open: false,
@@ -208,7 +208,7 @@ async function poll($: EngineInterface) {
     limits: keep.limits,
     notice: keep.notice,
     confirm: keep.confirm,
-    showDone: keep.showDone,
+    showClosed: keep.showClosed,
     showAllAttention: keep.showAllAttention,
   };
   try {
@@ -504,29 +504,24 @@ export const register: Register = (on) => {
       .map((s) => `${c[s]} ${s}`)
       .join(' · ');
 
-    const visible = v.rows.filter((r) => r.status !== 'cancelled' && (v.showDone || r.status !== 'done'));
+    const visible = v.rows.filter((r) => r.status !== 'cancelled' && r.status !== 'done');
     const longest = Math.max(0, ...v.rows.map((r) => r.name.length));
     const namew = Math.max(12, Math.min(longest, Math.floor((cols * 2) / 5) - 3));
     const infow = cols - 10 - namew - 1;
-    const projs = v.projects.filter(
-      (p) =>
-        p.status === 'active' ||
-        p.status === 'paused' ||
-        p.status === 'draft' ||
-        p.status === 'planning' ||
-        p.counts.total > p.counts.done,
-    );
+    const isClosed = (status: string) => status === 'done' || status === 'cancelled';
+    const closedCount = v.projects.filter((p) => isClosed(p.status)).length;
+    const projs = v.projects.filter((p) => !isClosed(p.status) || v.showClosed || p.counts.total > p.counts.done);
     const room = Math.max(
       3,
       (e.viewport?.rows ?? 30) -
         24 -
         (v.showAllAttention ? v.attention.length : Math.min(3, v.attention.length)) -
-        (projs.length ? projs.length + 5 : 0),
+        (projs.length ? projs.length + 5 : 0) -
+        (closedCount > 0 ? 1 : 0),
     );
     const inProgress = visible.filter((r) => r.status === 'doing' || r.status === 'review');
     const upcoming = visible.filter((r) => r.status === 'blocked' || r.status === 'todo').slice(0, NEXT);
-    const finished = visible.filter((r) => r.status === 'done');
-    const all = [...inProgress, ...upcoming, ...finished];
+    const all = [...inProgress, ...upcoming];
     const shown = all.slice(0, Math.max(room, inProgress.length));
 
     return (
@@ -656,11 +651,17 @@ export const register: Register = (on) => {
                           : p.priority === 'low'
                             ? { icon: '▽', color: 'gray' }
                             : { icon: ' ', color: 'gray' };
-                    const parts = [
-                      p.planning !== '' ? `planner · ${p.planning}` : p.status === 'planning' ? 'planner queued' : '',
-                      pc.doing + pc.review ? `${pc.doing + pc.review} active` : '',
-                      pc.blocked ? `${pc.blocked} blocked` : '',
-                    ].filter(Boolean);
+                    const parts = isClosed(p.status)
+                      ? [`${p.status === 'done' ? 'took' : 'cancelled ·'} ${age(p.workSeconds)}`]
+                      : [
+                          p.planning !== ''
+                            ? `planner · ${p.planning}`
+                            : p.status === 'planning'
+                              ? 'planner queued'
+                              : '',
+                          pc.doing + pc.review ? `${pc.doing + pc.review} active` : '',
+                          pc.blocked ? `${pc.blocked} blocked` : '',
+                        ].filter(Boolean);
                     const filled = pc.total > 0 ? Math.round((pc.done / pc.total) * barw) : 0;
                     const label = `${pc.done}/${pc.total}`;
                     const lpad = Math.floor((barw - label.length) / 2);
@@ -696,9 +697,16 @@ export const register: Register = (on) => {
                 </Box>
               );
             })()}
-            <Text> </Text>
           </Box>
         )}
+        {closedCount > 0 && (
+          <Button
+            key="closed"
+            label={v.showClosed ? 'Hide closed projects' : 'Show closed projects'}
+            onPress={() => update($, view, (s) => ({ ...s, showClosed: !s.showClosed }))}
+          />
+        )}
+        {(projs.length > 0 || closedCount > 0) && <Text> </Text>}
         <Text dimColor>{fit(`  ${'STAGE'.padEnd(7)} ${'TASK'.padEnd(namew)}${infow >= 8 ? ' STATE' : ''}`, cols)}</Text>
         {shown.map((r) => {
           const wide = infow >= 32 && r.stats !== '' && r.status !== 'blocked' && r.status !== 'todo';
@@ -716,44 +724,33 @@ export const register: Register = (on) => {
           );
         })}
         {visible.length > shown.length && <Text dimColor> +{visible.length - shown.length} more waiting</Text>}
-        {!v.showDone && c.done > 0 && (
-          <Text>
-            <Text color="green">✓</Text>{' '}
-            <Text dimColor>{fit(`done ${c.done} · took ${age(v.doneSeconds)}`, cols - 2)}</Text>
-          </Text>
-        )}
         <Text> </Text>
 
         {v.totals !== '' && <Text dimColor>{fit(v.totals, cols)}</Text>}
         <Text dimColor>{fit('t = turns, tokens in/out, finished runs only', cols)}</Text>
         <Box>
-          <Button key="pause" hotkey="p" onPress={() => act($, v.paused ? 'resume' : 'pause')}>
-            {v.paused ? 'p resume' : 'p pause'}
-          </Button>
-          <Text> </Text>
-          <Button key="start" hotkey="s" onPress={() => act($, 'start')}>
-            s start
-          </Button>
-          <Text> </Text>
-          <Button
-            key="stop"
-            hotkey="x"
-            onPress={() =>
-              v.confirm === 'x'
-                ? act($, 'stop')
-                : update($, view, (s) => ({
-                    ...s,
-                    notice: 'press x again to stop the dispatcher',
-                    confirm: 'x' as const,
-                  }))
-            }
-          >
-            {v.confirm === 'x' ? 'x confirm' : 'x stop'}
-          </Button>
-          <Text> </Text>
-          <Button key="done" hotkey="d" onPress={() => update($, view, (s) => ({ ...s, showDone: !s.showDone }))}>
-            d done
-          </Button>
+          {v.running ? (
+            <Box>
+              <Button
+                key="pause"
+                label={v.paused ? 'Resume' : 'Pause'}
+                onPress={() => act($, v.paused ? 'resume' : 'pause')}
+              />
+              <Text> </Text>
+              <Button
+                key="stop"
+                label={v.confirm === 'x' ? 'Stop the dispatcher? Click to confirm' : 'Stop'}
+                onPress={() =>
+                  v.confirm === 'x'
+                    ? act($, 'stop')
+                    : (update($, view, (s) => ({ ...s, confirm: 'x' as const })),
+                      void $.clock.after(CONFIRM_MS, () => update($, view, (s) => ({ ...s, confirm: '' as const }))))
+                }
+              />
+            </Box>
+          ) : (
+            <Button key="start" label="Start" onPress={() => act($, 'start')} />
+          )}
         </Box>
 
         {v.logTail.length > 0 && <Text> </Text>}

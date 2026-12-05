@@ -408,6 +408,7 @@ export function buildView(now = Date.now()) {
       priority: p.priority as Priority | '',
       planning: planningFor(p.name, now),
       counts: tally(rows.filter((r) => r.project === p.id)),
+      workSeconds: rows.filter((r) => r.project === p.id).reduce((a, r) => a + r.workSeconds, 0),
     }))
     // highest priority first (critical, high, medium, low), then by name; the ad hoc row is added last
     .sort(
@@ -447,6 +448,7 @@ export function buildView(now = Date.now()) {
       priority: '' as Priority | '',
       planning: '',
       counts: tally(adhoc),
+      workSeconds: adhoc.reduce((a, r) => a + r.workSeconds, 0),
     });
   const reviewing = rows.filter((r) => r.status === 'review' && r.verdict === 'pending').length;
   return {
@@ -467,7 +469,6 @@ export function buildView(now = Date.now()) {
       todo: n('todo'),
       done: n('done'),
     },
-    doneSeconds: rows.filter((r) => r.status === 'done').reduce((a, r) => a + r.workSeconds, 0),
     projects,
     rows,
     attention,

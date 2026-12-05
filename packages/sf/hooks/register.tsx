@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code';
 import type { EngineInterface, Register } from 'claude-code';
 
-import type { AddFormState, DetailView, DispatcherView, TaskViewState } from '../types';
+import type { AddFormState, DetailView, DispatcherView, TaskViewState, ViewRow } from '../types';
 
 // A right sidebar that mirrors dist/watch.mjs. All data and actions come from
 // packages/sf/dist/view.mjs (run with node), the same module the terminal dashboard uses; this
@@ -78,6 +78,7 @@ const empty: DispatcherView = {
   totals: '',
   limits: [],
   notice: '',
+  alerts: [],
   stale: '',
   confirm: '',
   mergeConfirm: '',
@@ -87,7 +88,7 @@ const empty: DispatcherView = {
 };
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-11' });
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-12' });
 
 const noItem: TaskViewState = {
   open: false,
@@ -287,6 +288,7 @@ async function poll($: EngineInterface) {
     ...empty,
     limits: keep.limits,
     notice: keep.notice,
+    alerts: keep.alerts,
     confirm: keep.confirm,
     mergeConfirm: keep.mergeConfirm,
     mergeNotice: keep.mergeNotice,
@@ -325,7 +327,59 @@ async function poll($: EngineInterface) {
     /* keep the last reading */
   }
   await update($, view, () => next);
+  await notify($, next.state === 'ok');
   await loadItem($);
+}
+
+// One toast per new notification (a task went blocked, a review finished, a human task became yours); the same
+// task ids stay on the sidebar as buttons, because a toast cannot be clicked. The notifier remembers what it sent.
+// A hooks module cannot import dist/view.mjs, so this mirrors createNotifier of src/view.ts (same keys and rules).
+const seenKeys = new Set<string>();
+let primed = false;
+let prevYours = new Set<string>();
+const turns = new Map<string, number>();
+function fresh(rows: ViewRow[], text: string) {
+  const found: { key: string; task: string; message: string }[] = [];
+  for (const l of text.split('\n')) {
+    let e: Record<string, unknown>;
+    try {
+      e = JSON.parse(l);
+    } catch {
+      continue;
+    }
+    if (!e || typeof e.task !== 'string' || typeof e.t !== 'number') continue;
+    if (e.type === 'status' && e.to === 'blocked')
+      found.push({ key: `blocked:${e.task}:${e.t}`, task: e.task, message: `${e.task} is blocked` });
+    else if (e.type === 'reviewer_finished')
+      found.push({ key: `review:${e.task}:${e.t}`, task: e.task, message: `review finished: ${e.task}` });
+  }
+  const yours = new Set(rows.filter((r) => r.assignee === 'human' && r.stage === 'you').map((r) => r.name));
+  for (const name of yours)
+    if (!prevYours.has(name)) {
+      const n = (turns.get(name) ?? 0) + 1;
+      turns.set(name, n);
+      found.push({ key: `human:${name}:${n}`, task: name, message: `${name} needs you` });
+    }
+  prevYours = yours;
+  const out = found.filter((n) => !seenKeys.has(n.key) && seenKeys.add(n.key));
+  const first = !primed;
+  primed = true;
+  return first ? [] : out;
+}
+async function notify($: EngineInterface, ok: boolean) {
+  if (!ok) return;
+  try {
+    const ev = await $.process.run(['tail', '-n', '500', `${FACTORY}/.dispatcher/events.jsonl`], { timeoutMs: 5000 });
+    const list = fresh((await read($, view)).rows, ev.exitCode === 0 ? ev.stdout : '');
+    if (list.length === 0) return;
+    for (const n of list) $.ui.toast(n.message, { timeoutMs: 8000 });
+    await update($, view, (v) => ({
+      ...v,
+      alerts: [...list.map((n) => ({ task: n.task, message: n.message })), ...v.alerts].slice(0, 5),
+    }));
+  } catch (error) {
+    $.ui.log(`notifications failed: ${String(error).slice(0, 200)}`);
+  }
 }
 
 // Read the open task or project with view.mjs. A first failure shows the error; a failure after a good read means the item is gone.
@@ -670,6 +724,14 @@ export const register: Register = (on) => {
         </Text>
         <Text dimColor>{fit(agentsLine(v), cols)}</Text>
         {v.notice !== '' && <Text color="yellow">{fit(v.notice, cols)}</Text>}
+        {v.alerts.map((a) => (
+          <Button
+            key={`alert:${a.task}`}
+            label={fit(a.message, cols)}
+            plain
+            onPress={() => openItem($, 'task', a.task)}
+          />
+        ))}
         {v.stale !== '' && (
           <Text color="yellow" dimColor>
             {fit(`stale: ${v.stale}`, cols)}

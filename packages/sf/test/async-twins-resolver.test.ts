@@ -66,8 +66,8 @@ const mkRepo = (name: string, mode: 'clean' | 'conflict') => {
 };
 const sameSeq = (a: string[], b: string[], da: string, db: string) =>
   assert.deepEqual(
-    a.map((l) => l.split(da).join('<V>')),
-    b.map((l) => l.split(db).join('<V>')),
+    a.map((l) => l.split(da).join('<V>').replace(/\b[0-9a-f]{40}\b/g, '<SHA>')),
+    b.map((l) => l.split(db).join('<V>').replace(/\b[0-9a-f]{40}\b/g, '<SHA>')),
   );
 
 for (const mode of ['clean', 'conflict'] as const) {

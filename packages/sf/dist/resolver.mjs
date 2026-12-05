@@ -1679,6 +1679,10 @@ import path10 from "node:path";
 import { spawn as spawn2 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
+// packages/sf/src/selfupdate.ts
+var RECORD_FORMAT = 1;
+var RESTART_STALE_MS = 2 * 6e4;
+
 // packages/sf/src/agents/guard.ts
 import path9 from "node:path";
 var CONTROL_PATHS = ["projects", "tasks", "config.yml", ".dispatcher"];
@@ -1784,6 +1788,7 @@ function spawnClaude({
     fs10.writeFileSync(
       recordFile(kind, name),
       JSON.stringify({
+        format: RECORD_FORMAT,
         pid: child.pid,
         started: Date.now(),
         pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,

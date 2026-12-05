@@ -7,17 +7,18 @@ import {
   createUpdater,
   readSnapshot,
   sourcesNewer,
+  sourcesHash,
   writeRestartMark,
   confirmRestart,
   restartFailure,
   type Deps,
 } from '../src/selfupdate.ts';
 
-const mk = (over: Partial<Deps> & { snap: { version: string; hash: string } }) => {
+const mk = (over: Partial<Deps> & { snap: { version: string; hash: string; recordFormat?: number } }) => {
   const calls = { restart: 0, build: 0, logs: [] as string[] };
   const { snap, ...rest } = over;
   const deps: Deps = {
-    read: () => ({ ...snap }),
+    read: () => ({ recordFormat: 1, ...snap }),
     srcNewer: () => false,
     srcStamp: () => 1,
     canBuild: () => true,
@@ -32,13 +33,14 @@ const mk = (over: Partial<Deps> & { snap: { version: string; hash: string } }) =
   return { deps, calls };
 };
 
-test('a version change drains, then restarts exactly once', () => {
-  const snap = { version: '1', hash: 'a' };
+test('an incompatible record format drains, then restarts exactly once', () => {
+  const snap: { version: string; hash: string; recordFormat?: number } = { version: '1', hash: 'a' };
   let live = 2;
   const { deps, calls } = mk({ snap, liveAgents: () => live });
   const u = createUpdater(deps);
   assert.equal(u.step().hold, false);
-  snap.version = '2';
+  snap.hash = 'b';
+  snap.recordFormat = 2;
   assert.equal(u.step().hold, true);
   assert.equal(calls.restart, 0);
   live = 0;
@@ -144,7 +146,10 @@ test('readSnapshot reads the version and hashes dist; sourcesNewer compares mtim
 });
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sf-restart-'));
-const snaps = { from: { version: '1', hash: 'a' }, to: { version: '2', hash: 'b' } };
+const snaps = {
+  from: { version: '1', hash: 'a', recordFormat: 1 },
+  to: { version: '2', hash: 'b', recordFormat: 1 },
+};
 
 test('a restart marks restart.json first; confirming removes it', () => {
   const dir = tmp();
@@ -192,4 +197,44 @@ test('no second restart while the last one is unconfirmed', () => {
   u.step();
   assert.equal(calls.restart, 0);
   assert.equal(calls.logs.filter((l) => /not confirmed/.test(l)).length, 1);
+});
+
+test('an unchanged record format restarts at once with agents running', () => {
+  const snap = { version: '1', hash: 'a' };
+  const { deps, calls } = mk({ snap, liveAgents: () => 3 });
+  const u = createUpdater(deps);
+  snap.hash = 'b';
+  assert.equal(u.step().hold, true);
+  assert.equal(calls.restart, 1);
+  assert.ok(calls.logs.some((l) => /3 running agent\(s\) keep going/.test(l)));
+});
+
+test('readSnapshot reads recordFormat from plugin.json, default 1', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-rf-'));
+  fs.mkdirSync(path.join(root, '.claude-plugin'));
+  fs.mkdirSync(path.join(root, 'dist'));
+  fs.writeFileSync(path.join(root, '.claude-plugin', 'plugin.json'), '{"version":"1"}');
+  assert.equal(readSnapshot(root).recordFormat, 1);
+  fs.writeFileSync(path.join(root, '.claude-plugin', 'plugin.json'), '{"version":"1","recordFormat":2}');
+  assert.equal(readSnapshot(root).recordFormat, 2);
+});
+
+test('sourcesNewer decides by content hash: matching stamp skips the build, a mismatch builds', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-sh-'));
+  fs.mkdirSync(path.join(root, 'dist'));
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.writeFileSync(path.join(root, 'dist', 'x.mjs'), 'a');
+  fs.writeFileSync(path.join(root, 'src', 'x.ts'), 'a');
+  fs.writeFileSync(path.join(root, 'dist', '.src-hash'), sourcesHash(root) + '\n');
+  const old = new Date(Date.now() - 10_000);
+  fs.utimesSync(path.join(root, 'dist', 'x.mjs'), old, old); // sources look newer by mtime
+  assert.equal(sourcesNewer(root), false);
+  fs.writeFileSync(path.join(root, 'src', 'x.ts'), 'changed');
+  assert.equal(sourcesNewer(root), true);
+});
+
+test('build.mjs writes the stamp sourcesHash() computes', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const stamp = path.join(root, 'dist', '.src-hash');
+  if (fs.existsSync(stamp)) assert.equal(fs.readFileSync(stamp, 'utf8').trim(), sourcesHash(root));
 });

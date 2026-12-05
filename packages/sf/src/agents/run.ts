@@ -22,6 +22,7 @@ import {
   ROOT,
 } from '../lib.ts';
 import type { AgentRecord, Task } from '../lib.ts';
+import { RECORD_FORMAT } from '../selfupdate.ts';
 import { denyRules } from './guard.ts';
 import { agentExits } from '../wake.ts';
 import { redact } from '@software-factory/core';
@@ -175,6 +176,7 @@ export function spawnClaude({
     fs.writeFileSync(
       recordFile(kind, name),
       JSON.stringify({
+        format: RECORD_FORMAT,
         pid: child.pid,
         started: Date.now(),
         pstart: child.pid ? (procStart(child.pid) ?? undefined) : undefined,

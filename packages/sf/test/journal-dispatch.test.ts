@@ -82,7 +82,7 @@ test('a journal with no task is skipped', () => {
 test("a replaced record keeps the previous run's unread entries", async () => {
   const { name, file } = mkTask();
   const bin = path.join(control, 'fake-claude');
-  fs.writeFileSync(bin, '#!/bin/sh\nenv > "$OUTFILE"\n', { mode: 0o755 });
+  fs.writeFileSync(bin, '#!/bin/sh\nenv > "$OUTFILE.tmp"\nmv "$OUTFILE.tmp" "$OUTFILE"\n', { mode: 0o755 });
   record('builders', name, { run: 'old', pid: 1 });
   agent(name, 'builder', 'old', ['log', 'from the old run']);
   const cfg = structuredClone(DEFAULTS);

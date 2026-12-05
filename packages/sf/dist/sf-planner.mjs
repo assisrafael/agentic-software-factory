@@ -618,6 +618,11 @@ function validateNewTask(ctx, project, input, number) {
     const bad = section(label, v);
     if (bad) return fail(bad);
   }
+  if (input.notes !== void 0 && input.notes.trim() !== "") {
+    if (human) return fail("a human task has no Implementation notes (its Details are the steps)");
+    const bad = section("Implementation notes", input.notes);
+    if (bad) return fail(bad);
+  }
   const slug = slugify(input.title);
   if (!slug) return fail("title has no letters or digits to build the file name from");
   const dir = path3.join(project.dir, "tasks");
@@ -650,6 +655,10 @@ function validateNewTask(ctx, project, input, number) {
     ...input.merge !== void 0 ? [`merge: ${input.merge}`] : [],
     ...input.check !== void 0 ? [`check: ${input.check.trim()}`] : []
   ];
+  const notes = input.notes?.trim() ? `
+## Implementation notes
+${input.notes.trim()}
+` : "";
   const text = `---
 ${fm.join("\n")}
 ---
@@ -664,7 +673,7 @@ ${input.details.trim()}
 
 ## Acceptance criteria
 ${input.acceptance.trim()}
-`;
+${notes}`;
   return { ok: true, name, file, text };
 }
 function addTask(ctx, projectName, input) {
@@ -868,20 +877,33 @@ ${usage(role)}`);
 var VERBS = [...ROLE_REGISTRY.planner.direct, ...ROLE_REGISTRY.planner.journal];
 var plannerUsage = `  task add --title <title> [--repo <name|.>] [--depends-on <a,b>] [--touches <a,b>] [--assignee human] [--check <cmd>]
            --goal <text> --details <text> --acceptance <text>   (one text may be "-": read from stdin;
-           or --body - with "## Goal", "## Details" and "## Acceptance criteria" sections on stdin)
+           or --body - with "## Goal", "## Details" and "## Acceptance criteria" and an optional
+           "## Implementation notes" sections on stdin; or --notes <text>)
   log <text>
   assumption <text>
   decision <text>`;
-var FLAGS2 = ["title", "repo", "depends-on", "touches", "assignee", "check", "goal", "details", "acceptance", "body"];
+var FLAGS2 = [
+  "title",
+  "repo",
+  "depends-on",
+  "touches",
+  "assignee",
+  "check",
+  "goal",
+  "details",
+  "acceptance",
+  "notes",
+  "body"
+];
 var IGNORED2 = ["task", "project", "role", "run", "journal", "status-note"];
 var list = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
 function parseBody(text) {
   const out = {};
   let key = null;
   for (const line of text.split("\n")) {
-    const m = /^## (Goal|Details|Acceptance criteria)\s*$/.exec(line);
+    const m = /^## (Goal|Details|Acceptance criteria|Implementation notes)\s*$/.exec(line);
     if (m) {
-      key = m[1] === "Acceptance criteria" ? "acceptance" : m[1].toLowerCase();
+      key = m[1] === "Acceptance criteria" ? "acceptance" : m[1] === "Implementation notes" ? "notes" : m[1].toLowerCase();
       out[key] = "";
     } else if (key) out[key] += `${line}
 `;
@@ -930,9 +952,9 @@ ${plannerUsage}`);
       for (const [k, t] of Object.entries(parseBody(readStdin()))) if (v[k] === void 0) v[k] = t;
       delete v.body;
     } else if (v.body !== void 0) return refuse('--body only takes "-" (stdin)');
-    const dashed = ["goal", "details", "acceptance"].filter((k) => v[k] === "-");
+    const dashed = ["goal", "details", "acceptance", "notes"].filter((k) => v[k] === "-");
     if (dashed.length > 1)
-      return refuse('only one of --goal/--details/--acceptance can be "-"; use --body - for several sections');
+      return refuse('only one of --goal/--details/--acceptance/--notes can be "-"; use --body - for several sections');
     for (const k of dashed) v[k] = readStdin();
   } catch (e) {
     return refuse(e instanceof Error ? e.message : String(e));
@@ -942,6 +964,7 @@ ${plannerUsage}`);
     goal: v.goal ?? "",
     details: v.details ?? "",
     acceptance: v.acceptance ?? "",
+    ...v.notes !== void 0 ? { notes: v.notes } : {},
     ...v.repo !== void 0 ? { repo: v.repo } : {},
     ...v["depends-on"] !== void 0 ? { depends_on: list(v["depends-on"]) } : {},
     ...v.touches !== void 0 ? { touches: list(v.touches) } : {},

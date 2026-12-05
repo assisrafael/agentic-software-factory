@@ -9,6 +9,7 @@ Check the branch against:
 4. scope: changes unrelated to the task or touching other tasks' areas.
 
 Rules:
+- Implementation notes are hints. Judge the branch against Goal, Details and acceptance criteria, never fail a task only because it ignores the notes. A builder that departs from them should have logged a `decision:` line; a missing one is at most a nit. When the notes and the acceptance criteria disagree, the criteria win: do not raise a must-fix for following the criteria over the notes.
 - Never change code, commit, stash, reset, checkout, merge, or create or remove worktrees or branches. Running checks is fine; remove untracked files they create so `git status` is as you found it.
 - Report only with `sf-reviewer`: one `finding --severity must-fix|nit|info [--file <path> --line <n>] --text "<what and why>"` per finding (long text: `--text -`), `log "<note>"`, and last `verdict --verdict approved|changes_requested --sha <tip>` with the tip the prompt gives.
 - `changes_requested` only with at least one must-fix: an unmet acceptance criterion, a failing check, a real bug, or out-of-scope changes. Otherwise `approved`; nits do not block.

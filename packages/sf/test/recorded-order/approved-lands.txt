@@ -1,0 +1,27 @@
+gh pr view https://example/pr/2 --json mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state
+git -C <tmp>/r2 rev-parse --verify refs/heads/task/P-0002-t
+git -C <tmp>/r2 rev-parse task/P-0002-t
+git -C <tmp>/r2 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r2 rev-parse --verify refs/heads/main
+git -C <tmp>/r2 diff --name-only main...task/P-0002-t
+git -C <tmp>/.worktrees/P-0002-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/r2 rev-parse --verify refs/heads/task/P-0002-t
+git -C <tmp>/r2 rev-parse task/P-0002-t
+git -C <tmp>/r2 rev-parse --verify refs/heads/task/P-0002-t
+git -C <tmp>/r2 rev-parse task/P-0002-t
+git -C <tmp>/r2 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r2 rev-parse --verify refs/heads/main
+git -C <tmp>/r2 diff --name-only main...task/P-0002-t
+git -C <tmp>/.worktrees/P-0002-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/r2 merge-base --is-ancestor main task/P-0002-t
+git -C <tmp>/r2 rev-parse main
+git -C <tmp>/r2 push origin task/P-0002-t
+gh label create approved --color 0E8A16 --description Approved by the factory reviewer
+gh pr edit https://example/pr/2 --add-label approved
+gh pr merge https://example/pr/2 --squash
+git -C <tmp>/r2 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r2 rev-parse --verify refs/heads/main
+git -C <tmp>/r2 fetch origin main
+git -C <tmp>/r2 rev-parse --abbrev-ref HEAD
+git -C <tmp>/r2 merge --ff-only origin/main
+git -C <tmp>/r2 worktree remove <tmp>/.worktrees/P-0002-t

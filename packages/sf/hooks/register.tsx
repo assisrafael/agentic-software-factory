@@ -292,7 +292,7 @@ async function openItem($: EngineInterface, kind: 'task' | 'project', name: stri
 
 // Run a task action of view.mjs from the overlay and show its answer there.
 async function taskAction($: EngineInterface, action: string, name: string) {
-  const ran = await runView($, [action, name]);
+  const ran = await runView($, [action, name], 60000);
   let message = ran.stderr.trim().slice(0, 300);
   try {
     message = JSON.parse(ran.stdout).message;

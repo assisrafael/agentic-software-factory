@@ -162,7 +162,12 @@ test('notifications: first load is silent, each transition fires once, a repeat 
   assert.deepEqual(n.next(rows, old), []);
   assert.deepEqual(n.next(rows, old), []);
 
-  const events = [...old, ev('status', 'C', 3, { to: 'blocked' }), ev('reviewer_finished', 'D', 4), ev('status', 'E', 5, { to: 'doing' })];
+  const events = [
+    ...old,
+    ev('status', 'C', 3, { to: 'blocked' }),
+    ev('reviewer_finished', 'D', 4),
+    ev('status', 'E', 5, { to: 'doing' }),
+  ];
   const rows2 = [...rows, { name: 'H2', stage: 'you', assignee: 'human' }];
   const got = n.next(rows2, events);
   assert.deepEqual(got.map((x) => x.kind).sort(), ['blocked', 'human', 'review']);

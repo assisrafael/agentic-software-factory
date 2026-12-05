@@ -4312,7 +4312,8 @@ __export(view_exports, {
   startDispatcher: () => startDispatcher,
   taskAction: () => taskAction,
   taskDetail: () => taskDetail,
-  traceText: () => traceText
+  traceText: () => traceText,
+  weeklySummary: () => weeklySummary
 });
 import fs26 from "node:fs";
 import path24 from "node:path";
@@ -4624,6 +4625,14 @@ function buildView(now = Date.now()) {
     projects,
     rows,
     heldPrs,
+    weekly: weeklySummary(
+      parseEvents(readEventLines().lines.join("\n")),
+      new Map([
+        ...tasks.filter((t) => t.project).map((t) => [t.name, t.project.id]),
+        ...listProjects2().map((p) => [p.name, p.id])
+      ]),
+      typeof now === "number" ? now : Date.now()
+    ),
     attention,
     notes,
     logTail: logTail2,
@@ -4676,6 +4685,45 @@ function createNotifier() {
       primed = true;
       return first ? [] : out;
     }
+  };
+}
+function weeklySummary(events, owner, now, count = 12) {
+  const last = weekStart(now);
+  const starts = Array.from({ length: count }, (_, i) => last - (count - 1 - i) * 7 * DAY);
+  const idx = (t) => starts.indexOf(weekStart(t));
+  const weeks = starts.map((s) => ({
+    week: new Date(s).toISOString().slice(0, 10),
+    done: 0,
+    merged: 0,
+    usd: 0,
+    firstPass: 0,
+    firstPassRate: 0
+  }));
+  const reworked = new Set(events.filter((e) => e.type === "sent_back" && e.reason !== "conflict").map((e) => e.task));
+  const perProject = /* @__PURE__ */ new Map();
+  for (const e of events) {
+    const t = e.t;
+    const i = idx(t);
+    if (i < 0) continue;
+    const w = weeks[i];
+    if (e.type === "done") {
+      w.done++;
+      if (e.via === "merged_by_dispatcher" || e.via === "merged_by_person") w.merged++;
+      if (!reworked.has(e.task)) w.firstPass++;
+    }
+    const d = e.usage?.cost_usd;
+    if (typeof d === "number" && Number.isFinite(d)) {
+      w.usd += d;
+      const id = owner.get(String(e.task)) ?? "";
+      let a = perProject.get(id);
+      if (!a) perProject.set(id, a = starts.map(() => 0));
+      a[i] = (a[i] ?? 0) + d;
+    }
+  }
+  for (const w of weeks) w.firstPassRate = w.done ? w.firstPass / w.done : 0;
+  return {
+    weeks,
+    costPerProject: [...perProject].sort(([a], [b]) => a.localeCompare(b)).map(([project, usd2]) => ({ project, usd: usd2 }))
   };
 }
 function actionsOf(t) {
@@ -4936,7 +4984,7 @@ function startDispatcher() {
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }
-var STOP, LOG, clean, short, KIND2, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, OVERLAY_ACTIONS, FINISHED2, liveOf, PROJECT_ACTIONS, liveOfProject, plainName;
+var STOP, LOG, clean, short, KIND2, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, DAY, weekStart, OVERLAY_ACTIONS, FINISHED2, liveOf, PROJECT_ACTIONS, liveOfProject, plainName;
 var init_view = __esm({
   "packages/sf/src/view.ts"() {
     "use strict";
@@ -4945,6 +4993,7 @@ var init_view = __esm({
     init_overlap();
     init_phase2();
     init_budget();
+    init_prune();
     init_projects();
     init_merge();
     init_taskshow();
@@ -5000,6 +5049,11 @@ var init_view = __esm({
     mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
     MAX_BODY = 200 * 1024;
     cleanBody = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").replace(/\r\n?/g, "\n");
+    DAY = 864e5;
+    weekStart = (t) => {
+      const d = Math.floor(t / DAY) * DAY;
+      return d - (new Date(d).getUTCDay() + 6) % 7 * DAY;
+    };
     OVERLAY_ACTIONS = ["retry", "review", "resolve", "cancel", "merge", "pr", "lastrun"];
     FINISHED2 = ["done", "cancelled"];
     liveOf = (t) => AGENT_KINDS.filter((k2) => {

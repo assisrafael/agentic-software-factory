@@ -4195,6 +4195,14 @@ function buildView(now = Date.now()) {
     projects,
     rows,
     heldPrs,
+    weekly: weeklySummary(
+      parseEvents(readEventLines().lines.join("\n")),
+      new Map([
+        ...tasks.filter((t) => t.project).map((t) => [t.name, t.project.id]),
+        ...listProjects2().map((p) => [p.name, p.id])
+      ]),
+      typeof now === "number" ? now : Date.now()
+    ),
     attention,
     notes,
     logTail: logTail2,
@@ -4249,6 +4257,50 @@ function createNotifier() {
       primed = true;
       return first ? [] : out;
     }
+  };
+}
+var DAY = 864e5;
+var weekStart = (t) => {
+  const d = Math.floor(t / DAY) * DAY;
+  return d - (new Date(d).getUTCDay() + 6) % 7 * DAY;
+};
+function weeklySummary(events, owner, now, count = 12) {
+  const last = weekStart(now);
+  const starts = Array.from({ length: count }, (_, i) => last - (count - 1 - i) * 7 * DAY);
+  const idx = (t) => starts.indexOf(weekStart(t));
+  const weeks = starts.map((s) => ({
+    week: new Date(s).toISOString().slice(0, 10),
+    done: 0,
+    merged: 0,
+    usd: 0,
+    firstPass: 0,
+    firstPassRate: 0
+  }));
+  const reworked = new Set(events.filter((e) => e.type === "sent_back" && e.reason !== "conflict").map((e) => e.task));
+  const perProject = /* @__PURE__ */ new Map();
+  for (const e of events) {
+    const t = e.t;
+    const i = idx(t);
+    if (i < 0) continue;
+    const w = weeks[i];
+    if (e.type === "done") {
+      w.done++;
+      if (e.via === "merged_by_dispatcher" || e.via === "merged_by_person") w.merged++;
+      if (!reworked.has(e.task)) w.firstPass++;
+    }
+    const d = e.usage?.cost_usd;
+    if (typeof d === "number" && Number.isFinite(d)) {
+      w.usd += d;
+      const id = owner.get(String(e.task)) ?? "";
+      let a = perProject.get(id);
+      if (!a) perProject.set(id, a = starts.map(() => 0));
+      a[i] = (a[i] ?? 0) + d;
+    }
+  }
+  for (const w of weeks) w.firstPassRate = w.done ? w.firstPass / w.done : 0;
+  return {
+    weeks,
+    costPerProject: [...perProject].sort(([a], [b]) => a.localeCompare(b)).map(([project, usd2]) => ({ project, usd: usd2 }))
   };
 }
 var OVERLAY_ACTIONS = ["retry", "review", "resolve", "cancel", "merge", "pr", "lastrun"];
@@ -4590,5 +4642,6 @@ export {
   startDispatcher,
   taskAction,
   taskDetail,
-  traceText
+  traceText,
+  weeklySummary
 };

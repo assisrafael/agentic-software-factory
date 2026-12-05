@@ -343,6 +343,7 @@ let cmdTask: string | null = null;
 let passId: number | null = null;
 let passStart = 0;
 let passSlots: { free: number; max: number } | null = null;
+let passEligible: string[] = [];
 /** The task the commands that follow are for (null: shared work). Set per task by the loops of the pass. */
 export function setCmdTask(name: string | null): void {
   cmdTask = name;
@@ -350,11 +351,16 @@ export function setCmdTask(name: string | null): void {
 export function beginPass(): void {
   passId = passStart = Date.now();
   passSlots = null;
+  passEligible = [];
   maxBeatGap = 0;
   cmdTask = null;
 }
 export function notePassSlots(free: number, max: number): void {
   passSlots = { free, max };
+}
+/** A task that could start now were an agent slot free (eligible, not held by dependencies, overlap or a pause). */
+export function notePassEligible(name: string): void {
+  passEligible.push(name);
 }
 export function endPass(): void {
   if (passId === null) return;
@@ -367,6 +373,8 @@ export function endPass(): void {
     slots_free: passSlots?.free ?? null,
     slots_max: passSlots?.max ?? null,
     max_beat_gap_ms: maxBeatGap,
+    eligible: passEligible.length,
+    eligible_tasks: passEligible.slice(0, 5),
   });
   passId = null;
   cmdTask = null;

@@ -35,6 +35,7 @@ import {
   beginPass,
   endPass,
   notePassSlots,
+  notePassEligible,
   setCmdTask,
 } from './lib.ts';
 import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
@@ -333,6 +334,7 @@ function passBody(cfg: Config, dry: boolean): string[] {
         say(`${t.name}: eligible, scout is guessing its files`);
         continue;
       }
+      notePassEligible(t.name);
       if (scoutSlots <= 0 || budget.left <= 0) {
         say(`${t.name}: eligible, waiting for a ${scoutSlots <= 0 ? 'scout' : 'free agent'} slot`);
         continue;
@@ -355,6 +357,7 @@ function passBody(cfg: Config, dry: boolean): string[] {
       say(`${t.name}: held, overlaps ${held.by} (${logNames([held.on])})`);
       continue;
     }
+    notePassEligible(t.name);
     if (budget.left <= 0) {
       say(`${t.name}: eligible, no free agent slot`);
       continue;

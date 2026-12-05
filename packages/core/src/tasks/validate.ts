@@ -136,7 +136,15 @@ export function validateNewTask(ctx: FactoryContext, project: Project, input: Ne
   const deps: string[] = [];
   for (const ref of input.depends_on ?? []) {
     if (!NAME_PART.test(ref)) return fail(`depends_on entry "${ref}" is not a task name`);
-    const hit = resolveDep(own, ref) ?? tasks.find((t) => t.name === ref);
+    const hit =
+      resolveDep(own, ref) ??
+      tasks.find((t) => t.name === ref) ??
+      (/^T\d{5,}$/.test(ref)
+        ? resolveDep(
+            tasks.filter((t) => !t.project),
+            ref,
+          )
+        : null);
     if (!hit) return fail(`depends_on "${ref}" is not a task of this project nor an existing task by name`);
     if (hit.name === name) return fail(`task depends on itself ("${ref}")`);
     deps.push(ref);

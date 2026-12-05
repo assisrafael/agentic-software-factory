@@ -41,4 +41,6 @@ This repo must stay portable: everything an agent needs to work here lives in it
 
 ## Human-only paths
 
-The paths listed in `.github/CODEOWNERS` (`.github/`, `.githooks/`, `package.json`, `pnpm-lock.yaml`, `packages/sf/src/`, `packages/core/src/`, `docs/`) are human-only: agents do not decide changes there on their own, and the owner reviews every PR that touches them.
+What is enforced is `merge.protected_paths` (default `.github/**`, `.githooks/**`, `package.json`, `pnpm-lock.yaml`, `**/CODEOWNERS`, `.oxlintrc.json`, plus any `protected_paths:` of a project or task): the dispatcher never merges a PR that touches them, the owner reviews and merges it.
+
+`.github/CODEOWNERS` also lists `packages/sf/src/`, `packages/core/src/` and `docs/`, but those are **not** in `merge.protected_paths`: under `merge: auto` the dispatcher may merge a reviewed PR that touches them. For them the accepted control is the agent reviewer plus the re-review forced by `merge.rereview_paths` (`packages/*/src/**`) when the base moves under a branch. Agents still do not decide changes there on their own: follow the task and have the reviewer check them.

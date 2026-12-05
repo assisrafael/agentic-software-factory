@@ -1961,7 +1961,16 @@ function event(type, task, data = {}) {
   try {
     fs11.mkdirSync(STATE, { recursive: true });
     const t = Date.now();
-    fs11.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + "\n");
+    fs11.appendFileSync(
+      EVENTS,
+      JSON.stringify({
+        t,
+        at: new Date(t).toISOString(),
+        type,
+        task,
+        ...data
+      }) + "\n"
+    );
   } catch {
   }
 }
@@ -2015,7 +2024,11 @@ var refreshSnapshot = (file) => {
     }
     writeSnapshot(file, text);
   } catch (e) {
-    event("task_edit_reverted", name, { fields: [], role: null, error: `snapshot refresh failed: ${errMessage(e)}` });
+    event("task_edit_reverted", name, {
+      fields: [],
+      role: null,
+      error: `snapshot refresh failed: ${errMessage(e)}`
+    });
     snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);
   }
 };
@@ -2023,7 +2036,10 @@ function setFields2(file, fields) {
   if (fields.status && path10.basename(file) !== "project.md") {
     const before = (fs11.readFileSync(file, "utf8").match(/^status:\s*(.*)$/m) || [])[1];
     if (fields.status !== before)
-      event("status", path10.basename(file, ".md"), { from: before ?? null, to: fields.status });
+      event("status", path10.basename(file, ".md"), {
+        from: before ?? null,
+        to: fields.status
+      });
   }
   if (fields.status && fields.status !== "blocked" && (!("blocked_reason" in fields) || !("blocked_detail" in fields))) {
     const text = fs11.readFileSync(file, "utf8");
@@ -2152,15 +2168,37 @@ function cmdKind(cmd, args) {
 }
 function timed(kind, fn) {
   const start = Date.now();
-  let ok = true;
+  const record = (ok) => {
+    if (beatEnabled)
+      event("cmd", cmdTask, {
+        kind,
+        start,
+        ms: Date.now() - start,
+        ok,
+        pass: passId
+      });
+  };
+  let result;
   try {
-    return fn();
+    result = fn();
   } catch (e) {
-    ok = false;
+    record(false);
     throw e;
-  } finally {
-    if (beatEnabled) event("cmd", cmdTask, { kind, start, ms: Date.now() - start, ok, pass: passId });
   }
+  if (result instanceof Promise) {
+    return result.then(
+      (v) => {
+        record(true);
+        return v;
+      },
+      (e) => {
+        record(false);
+        throw e;
+      }
+    );
+  }
+  record(true);
+  return result;
 }
 function run(cmd, args, opts2 = {}) {
   const exec = () => execFileSync2(cmd, args, {
@@ -2432,10 +2470,17 @@ function consolidateTaskJournal(name, say, byName) {
     });
     refreshSnapshot(t.file);
     const statusAfter = /^status:\s*(.*)$/m.exec(fs11.readFileSync(t.file, "utf8"))?.[1];
-    if (statusAfter !== statusBefore) event("status", name, { from: statusBefore ?? null, to: statusAfter ?? null });
+    if (statusAfter !== statusBefore)
+      event("status", name, {
+        from: statusBefore ?? null,
+        to: statusAfter ?? null
+      });
     if (res.applied) event("journal_applied", name, { entries: res.applied });
     if (res.dropped) {
-      event("journal_dropped", name, { entries: res.dropped, reasons: res.reasons });
+      event("journal_dropped", name, {
+        entries: res.dropped,
+        reasons: res.reasons
+      });
       say(`${name}: dropped ${res.dropped} journal entr${res.dropped === 1 ? "y" : "ies"} (${res.reasons.join("; ")})`);
     }
   } catch (e) {

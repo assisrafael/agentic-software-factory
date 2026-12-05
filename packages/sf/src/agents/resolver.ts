@@ -13,6 +13,11 @@ import {
   appendLog,
   git,
   gitOk,
+  gitAsync,
+  gitOkAsync,
+  baseBranchAsync,
+  pushBranchAsync,
+  setApprovedLabelAsync,
   isAlive,
   taskAgentAlive,
   baseBranch,
@@ -27,7 +32,7 @@ import {
   portablePath,
 } from '../lib.ts';
 import { rulesLines, provenanceLine, provenanceTrailers } from './rules.ts';
-import { installTrailerHook } from './trailerhook.ts';
+import { installTrailerHook, installTrailerHookAsync } from './trailerhook.ts';
 import { checkProvenance } from './builder.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
@@ -43,6 +48,17 @@ export function incoming(repo: string, base: string, branch: string): { mb: stri
   try {
     const mb = git(repo, 'merge-base', base, branch);
     const log = git(repo, 'log', '--format=%h %an: %s', '--max-count=40', `${mb}..${base}`);
+    return { mb, log: log || '(none)' };
+  } catch {
+    return { mb: '?', log: '(unavailable)' };
+  }
+}
+
+/** Non-blocking twin of `incoming`: the same git commands, the same result. */
+export async function incomingAsync(repo: string, base: string, branch: string): Promise<{ mb: string; log: string }> {
+  try {
+    const mb = await gitAsync(repo, 'merge-base', base, branch);
+    const log = await gitAsync(repo, 'log', '--format=%h %an: %s', '--max-count=40', `${mb}..${base}`);
     return { mb, log: log || '(none)' };
   } catch {
     return { mb: '?', log: '(unavailable)' };
@@ -135,6 +151,78 @@ export function startResolver(task: Task, cfg: Config, files: string[]): void {
       appendLog(task.file, `resolver failed to start: ${e.message}`);
     },
   });
+}
+
+/**
+ * Non-blocking twin of the git part of `startResolver`: the same commands in the same order (base branch, tip,
+ * incoming commits, trailer hook). Returns what the caller needs to build the prompt and spawn the agent.
+ */
+export async function prepareResolverAsync(
+  task: Task,
+  cfg: Config,
+): Promise<{ repo: string; worktree: string; base: string; tip: string; inc: { mb: string; log: string } }> {
+  if (taskAgentAlive(task.name)) throw new Error('another agent of this task is still running');
+  const { branch } = task.fm as { branch: string };
+  const repo = repoOf(task) as string;
+  const worktree = worktreeOf(task, cfg);
+  const base = await baseBranchAsync(repo, cfg);
+  const tip = await gitAsync(repo, 'rev-parse', branch);
+  const inc = await incomingAsync(repo, base, branch);
+  await installTrailerHookAsync(
+    worktree,
+    provenanceTrailers(
+      'resolver',
+      task.name,
+      cfg.resolver.model ?? cfg.workers.model,
+      cfg.resolver.effort ?? cfg.workers.effort,
+    ),
+  );
+  return { repo, worktree, base, tip, inc };
+}
+
+/** Non-blocking twin of the abort in `startResolver`/`collectResolvers`: errors are ignored (nothing to abort). */
+export async function abortMergeAsync(worktree: string): Promise<void> {
+  try {
+    await gitAsync(worktree, 'merge', '--abort');
+  } catch {
+    /* nothing to abort */
+  }
+}
+
+/** Non-blocking twin of the result check in `collectResolvers`: same git reads, same verdict. */
+export async function resolverOutcomeAsync(
+  t: Task,
+  cfg: Config,
+  recTip: string | undefined,
+  timedOut: boolean,
+): Promise<{ inProgress: boolean; newTip: string | undefined; resolved: boolean }> {
+  const branch = t.fm.branch as string | undefined;
+  const repo = repoOf(t);
+  const worktree = repo ? worktreeOf(t, cfg) : undefined;
+  const inProgress = !!(
+    worktree &&
+    fs.existsSync(worktree) &&
+    (await gitOkAsync(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'))
+  );
+  const newTip =
+    repo && branch && (await gitOkAsync(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))
+      ? await gitAsync(repo, 'rev-parse', branch)
+      : recTip;
+  return { inProgress, newTip, resolved: !timedOut && !inProgress && newTip !== recTip };
+}
+
+/** Non-blocking twin of the publish step of `collectResolvers` for a resolved task with a PR. */
+export async function publishResolvedAsync(t: Task, cfg: Config): Promise<void> {
+  const branch = t.fm.branch as string | undefined;
+  const repo = repoOf(t);
+  if (!(t.fm.pr && repo && branch)) return;
+  try {
+    await pushBranchAsync(repo, branch);
+    appendLog(t.file, `pushed ${branch} to PR ${t.fm.pr}`);
+  } catch (e: any) {
+    appendLog(t.file, `could not push ${branch}: ${String(e.message).split('\n')[0]}`);
+  }
+  await setApprovedLabelAsync(repo, String(t.fm.pr), cfg.merge.pr_label, false);
 }
 
 export const resolving = (name: string): boolean => !!readRecord(KIND, name);

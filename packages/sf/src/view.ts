@@ -494,6 +494,74 @@ const MAX_BODY = 200 * 1024;
 // Like clean(), but a body keeps its line breaks and tabs.
 const cleanBody = (s: string): string => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').replace(/\r\n?/g, '\n');
 
+/** One thing worth telling the person about. `key` is stable, so a key seen once never fires again. */
+export interface Notification {
+  key: string;
+  kind: 'blocked' | 'review' | 'human';
+  task: string;
+  message: string;
+}
+
+/** The slice of a snapshot row that notifications read. */
+export type NotifyRow = Pick<Row, 'name' | 'stage' | 'assignee'>;
+
+/** Parsed lines of the event file (`.dispatcher/events.jsonl`); torn or foreign lines are skipped. */
+export function parseEvents(text: string): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (const l of text.split('\n')) {
+    if (!l) continue;
+    try {
+      const e = JSON.parse(l);
+      if (e && typeof e === 'object' && typeof e.task === 'string' && typeof e.t === 'number') out.push(e);
+    } catch {
+      /* torn line */
+    }
+  }
+  return out;
+}
+
+/**
+ * Notifications from the event file (a task went blocked, a review finished) and from the diff between consecutive
+ * snapshots (a human task became yours). The first `next()` call only records what already exists and returns
+ * nothing; later calls return each key once.
+ */
+export function createNotifier() {
+  const seen = new Set<string>();
+  let primed = false;
+  let prevYours = new Set<string>();
+  const turns = new Map<string, number>(); // how many times a human task became yours
+  return {
+    next(rows: NotifyRow[], events: Record<string, unknown>[]): Notification[] {
+      const found: Notification[] = [];
+      for (const e of events) {
+        const task = String(e.task);
+        if (e.type === 'status' && e.to === 'blocked')
+          found.push({ key: `blocked:${task}:${e.t}`, kind: 'blocked', task, message: `${task} is blocked` });
+        else if (e.type === 'reviewer_finished')
+          found.push({ key: `review:${task}:${e.t}`, kind: 'review', task, message: `review finished: ${task}` });
+      }
+      const yours = new Set(rows.filter((r) => r.assignee === 'human' && r.stage === 'you').map((r) => r.name));
+      for (const name of yours)
+        if (!prevYours.has(name)) {
+          const n = (turns.get(name) ?? 0) + 1;
+          turns.set(name, n);
+          found.push({ key: `human:${name}:${n}`, kind: 'human', task: name, message: `${name} needs you` });
+        }
+      prevYours = yours;
+      const out: Notification[] = [];
+      for (const n of found) {
+        if (!seen.has(n.key)) {
+          seen.add(n.key);
+          out.push(n);
+        }
+      }
+      const first = !primed;
+      primed = true;
+      return first ? [] : out;
+    },
+  };
+}
+
 export interface TaskFacts {
   reason: string;
   detail: string;

@@ -118,3 +118,51 @@ test('project action refused while an agent works on the project', async () => {
   assert.match(msg, /live agent/);
   assert.match(fs.readFileSync(path.join(control, 'projects/lv/project.md'), 'utf8'), /status: active/);
 });
+
+const { addTask, addTaskArgs } = await import('../src/view.ts');
+
+test('addTask: a minimal and a full call build the task add arguments', () => {
+  assert.deepEqual(addTaskArgs({ title: 'T', goal: 'G', details: 'D', acceptance: 'A', project: 'p' }), [
+    '--project=p',
+    '--title=T',
+    '--goal=G',
+    '--details=D',
+    '--acceptance=A',
+  ]);
+  assert.deepEqual(
+    addTaskArgs({
+      title: 'T',
+      description: 'G',
+      details: 'D',
+      acceptance: 'A',
+      overlap: 'off',
+      merge: 'manual',
+      priority: 'high',
+    }),
+    [
+      '--adhoc',
+      '--title=T',
+      '--goal=G',
+      '--details=D',
+      '--acceptance=A',
+      '--overlap=off',
+      '--merge=manual',
+      '--priority=high',
+    ],
+  );
+});
+
+test('addTask: adds a task, and refuses an unknown project or an empty title with the command message', () => {
+  const ok = { goal: 'G', details: 'D', acceptance: 'A' };
+  assert.match(addTask({ ...ok, title: 'Fresh one', project: 'p', merge: 'manual' }), /^added P-\d+-fresh-one/);
+  assert.match(addTask({ ...ok, title: 'Adhoc one', priority: 'high' }), /^added T\d+-adhoc-one/);
+  assert.equal(addTask({ ...ok, title: 'X', project: 'nope' }), 'no project "nope"');
+  assert.match(addTask({ ...ok, title: '', project: 'p' }), /title is empty/);
+});
+
+test('addTask: values starting with -- are values, not flags', () => {
+  const m = addTask({ title: '--adhoc', goal: '--project=zzz', details: '--merge', acceptance: '--x', project: 'p' });
+  assert.match(m, /^added P-\d+-adhoc/);
+  const f = fs.readdirSync(path.join(control, 'projects/p/tasks')).find((x) => /adhoc/.test(x)) as string;
+  assert.match(fs.readFileSync(path.join(control, 'projects/p/tasks', f), 'utf8'), /--project=zzz/);
+});

@@ -152,6 +152,34 @@ const agentsLine = (v: DispatcherView) => {
     .map((k) => `${v.agents[k]} ${KIND[k]}${v.agents[k] > 1 ? 's' : ''}`);
   return [`agents ${v.agents.total}/${v.maxAgents}`, ...parts].join(' · ');
 };
+const TASK_ID = /^(?:[A-Z][A-Z0-9]*-\d+|T\d+)(?=-|$)/;
+const PR_URL = /(?:\bPR )?https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/(\d+)\S*/g;
+// Display-only shortening of a log line (a copy of src/logline.ts): [<time-or-date> <task-id>] <message>.
+const logParts = (line: string, names: string[], today: string) => {
+  const m = /^\[(\d{4})-(\d\d-\d\d)(?: (\d\d:\d\d)(?::\d\d)?)?\] ?(.*)$/.exec(line);
+  if (!m) return { stamp: '', id: '', name: '', text: line.replace(PR_URL, 'PR #$1') };
+  const [, year = '', md = '', hm = '', rest = ''] = m;
+  const stamp = `${year}-${md}` === today && hm ? hm : year === today.slice(0, 4) ? md : `${year}-${md}`;
+  let text = rest;
+  let id = '';
+  let name = '';
+  const t = /^([A-Za-z0-9][\w.-]*): (.*)$/.exec(rest);
+  const tok = t?.[1] ?? '';
+  if (t) {
+    const full = names.find((n) => n === tok) ?? names.find((n) => n.startsWith(tok));
+    const idm = TASK_ID.exec(tok);
+    if (full || idm) {
+      name = full ?? '';
+      id = idm ? idm[0] : (full ?? tok);
+      text = t[2] ?? '';
+    }
+  }
+  return { stamp, id, name, text: text.replace(PR_URL, 'PR #$1') };
+};
+const localDate = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 const fit = (t: string, w: number) => (t.length > w ? `${t.slice(0, Math.max(1, w - 1))}…` : t);
 const age = (s: number) =>
   s < 60
@@ -754,9 +782,29 @@ export const register: Register = (on) => {
         </Box>
 
         {v.logTail.length > 0 && <Text> </Text>}
-        {v.logTail.slice(-4).map((l) => (
-          <Text dimColor>{fit(l.replace(/^\[\d{4}-/, '['), cols)}</Text>
-        ))}
+        {v.logTail.slice(-4).map((l, i) => {
+          const p = logParts(
+            l,
+            v.rows.map((r) => r.name),
+            localDate(),
+          );
+          const tail = `] ${p.text}`;
+          const head = `[${p.stamp}${p.id ? ' ' : ''}`;
+          const room = Math.max(1, cols - head.length - p.id.length);
+          return (
+            <Box key={`log:${i}`}>
+              <Text dimColor>{head}</Text>
+              {p.id && p.name ? (
+                <Button key={`log:${i}:${p.name}`} plain onPress={() => openItem($, 'task', p.name)}>
+                  {p.id}
+                </Button>
+              ) : (
+                <Text dimColor>{p.id}</Text>
+              )}
+              <Text dimColor>{fit(tail, room)}</Text>
+            </Box>
+          );
+        })}
       </Box>
     );
   });

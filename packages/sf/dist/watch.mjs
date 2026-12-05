@@ -4431,6 +4431,34 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path6.resolve(process.
   console.log(logError(name, rest.join(" ")));
 }
 
+// packages/sf/src/logline.ts
+var TASK_ID = /^(?:[A-Z][A-Z0-9]*-\d+|T\d+)(?=-|$)/;
+var PR_URL = /(?:\bPR )?https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/(\d+)\S*/g;
+function logParts(line2, names2, today) {
+  const m = /^\[(\d{4})-(\d\d-\d\d)(?: (\d\d:\d\d)(?::\d\d)?)?\] ?(.*)$/.exec(line2);
+  if (!m) return { stamp: "", id: "", name: "", text: line2.replace(PR_URL, "PR #$1") };
+  const [, year = "", md = "", hm = "", rest = ""] = m;
+  const date = `${year}-${md}`;
+  const stamp = date === today && hm ? hm : year === today.slice(0, 4) ? md : date;
+  let text = rest;
+  let id = "";
+  let name = "";
+  const t = /^([A-Za-z0-9][\w.-]*): (.*)$/.exec(rest);
+  const tok = t?.[1] ?? "";
+  if (t) {
+    const full = names2.find((n) => n === tok) ?? names2.find((n) => n.startsWith(tok));
+    const idm = TASK_ID.exec(tok);
+    if (full || idm) {
+      name = full ?? "";
+      id = idm ? idm[0] : full ?? tok;
+      text = t[2] ?? "";
+    }
+  }
+  return { stamp, id, name, text: text.replace(PR_URL, "PR #$1") };
+}
+var logLine = (p) => `[${p.stamp}${p.id ? ` ${p.id}` : ""}] ${p.text}`;
+var localDate = (now = /* @__PURE__ */ new Date()) => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
 // packages/sf/src/watch.ts
 var buildView2;
 var setPaused2;
@@ -4571,7 +4599,21 @@ function draw() {
   }
   if (tailLines && v.logTail.length) {
     out.push("");
-    for (const l of v.logTail.slice(-tailLines)) out.push(D(fit2(l.replace(/^\[\d{4}-/, "["), cols)));
+    for (const l of v.logTail.slice(-tailLines))
+      out.push(
+        D(
+          fit2(
+            logLine(
+              logParts(
+                l,
+                v.rows.map((r) => r.name),
+                localDate()
+              )
+            ),
+            cols
+          )
+        )
+      );
   }
   process.stdout.write(`\x1B[H\x1B[J${out.slice(0, lines - 1).join("\n")}`);
 }

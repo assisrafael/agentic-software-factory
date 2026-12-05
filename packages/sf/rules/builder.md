@@ -18,6 +18,10 @@ Each builder handles exactly one task. Read the task's Goal, Details and accepta
 - Run `sf-builder blocked --reason "<why>"` only when progress is impossible (missing access, missing repo, failing dependency, contradictory requirements), with what is needed.
 - Progress goes in with `sf-builder log "<one line>"`.
 
+## External commands
+
+- Any new command the engine runs (git, gh, setup, build) goes through the engine's one runner (`run()` in `src/lib.ts`). Do not add a new blocking call (`execFileSync`, `spawnSync` and the like) outside it. When you cannot use the runner, say why with `sf-builder log` and `sf-builder decision`. Leave existing blocking calls alone: the async-dispatcher project converts them.
+
 ## Never
 
 - Edit the task file, or the copy of it a monorepo worktree holds (it would pollute the pull request).

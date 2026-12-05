@@ -112,7 +112,7 @@ test('git and file operations on dist files are not denied', () => {
 test('every agent is started with the deny rules', async () => {
   const out = path.join(control, 'argv.txt');
   const fake = path.join(control, 'fake-claude');
-  fs.writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > ${out}\ncat > /dev/null\n`, { mode: 0o755 });
+  fs.writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > ${out}.tmp\nmv ${out}.tmp ${out}\ncat > /dev/null\n`, { mode: 0o755 });
   const { name } = mkTask();
   const cfg = { ...DEFAULTS, workers: { ...DEFAULTS.workers, claude_command: fake } };
   spawnClaude({

@@ -75,6 +75,30 @@ export function projectSpend(): Map<string, Spend> {
   return used;
 }
 
+// Dollars per project (by project id, '' = ad hoc and unowned subjects) and per UTC day (YYYY-MM-DD), from events.jsonl.
+export function spendByDay(): Map<string, Map<string, number>> {
+  const owner = new Map<string, string>();
+  for (const t of listTasks()) if (t.project) owner.set(t.name, t.project.id);
+  for (const p of listProjects()) owner.set(p.name, p.id);
+  const out = new Map<string, Map<string, number>>();
+  for (const l of readEventLines().lines) {
+    let e: { t?: number; task?: string; usage?: EventUsage };
+    try {
+      e = JSON.parse(l);
+    } catch {
+      continue;
+    }
+    const d = e.usage?.cost_usd;
+    if (!e.task || typeof d !== 'number' || typeof e.t !== 'number' || !Number.isFinite(e.t)) continue;
+    const day = new Date(e.t).toISOString().slice(0, 10);
+    const id = owner.get(e.task) ?? '';
+    let m = out.get(id);
+    if (!m) out.set(id, (m = new Map()));
+    m.set(day, (m.get(day) ?? 0) + d);
+  }
+  return out;
+}
+
 // Budget tokens used per project (by project id).
 export function projectTokens(): Map<string, number> {
   return new Map([...projectSpend()].map(([id, s]) => [id, s.tokens]));

@@ -73,6 +73,7 @@ const VIEW: Record<string, unknown> = {
 };
 
 const actions: string[] = [];
+let REFUSAL = 'Open has a live agent';
 
 // The engine's side of the mod: env lookups, view.mjs answers, panes.
 function engine(
@@ -91,6 +92,10 @@ function engine(
     if (['pause', 'resume', 'start', 'stop'].includes(cmd[0] ?? '')) {
       actions.push(cmd[0] as string);
       return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'ok' }), stderr: '' } };
+    }
+    if (cmd[0] === 'project-action') {
+      actions.push(`project-action ${cmd[1]}`);
+      return { value: { exitCode: 0, stdout: JSON.stringify({ message: REFUSAL }), stderr: '' } };
     }
     const out = cmd[0] === 'json' ? view : detail();
     return { value: { exitCode: 0, stdout: JSON.stringify(out), stderr: '' } };
@@ -269,5 +274,25 @@ test('closed projects appear only after the toggle', async ($, on) => {
   expect(await labels(side)).toContain('Hide closed projects');
   await side.press({ key: 'closed' });
   expect(await side.find({ type: 'Text', text: /OLD/ })).toBeUndefined();
+  await side.unmount();
+});
+
+test('the project overlay shows the buttons of its status; one click confirms, two run, a refusal shows', async ($, on) => {
+  const PROJECT = { ...DETAIL, kind: 'project', name: 'Open', projectActions: ['pause', 'close'] };
+  engine(on, () => PROJECT, []);
+  actions.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'project:OPEN' });
+  const ui = await $.ui.mount({ ...OVERLAY, props: { ...OVERLAY.props, title: 'Open' } });
+  expect(await labels(ui)).toEqual(expect.arrayContaining(['Pause', 'Close']));
+  expect(await labels(ui)).not.toContain('Approve');
+  await ui.press({ key: 'project-pause' });
+  expect(actions).toEqual([]);
+  expect(await labels(ui)).toContain('Pause? Click to confirm');
+  await ui.press({ key: 'project-pause' });
+  expect(actions).toEqual(['project-action pause']);
+  expect(await ui.find({ type: 'Text', text: /live agent/ })).toBeDefined();
+  await ui.unmount();
   await side.unmount();
 });

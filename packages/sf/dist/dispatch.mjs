@@ -5660,7 +5660,7 @@ function pushTip(t, worktree, branch) {
     return err || "push failed";
   }
 }
-var rebuild = { command: "pnpm build" };
+var rebuild = { command: "pnpm build", timeoutMs: 6e5 };
 function autoResolveGenerated(t, cfg, target, files) {
   const worktree = worktreeOf(t, cfg);
   if (!files.length || dropGenerated(t, cfg, files).length) return "not only generated files";

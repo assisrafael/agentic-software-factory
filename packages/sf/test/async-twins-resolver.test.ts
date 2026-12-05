@@ -40,7 +40,11 @@ const { git } = await import('../src/lib.ts');
 type Task = import('../src/lib.ts').Task;
 
 const g = (cwd: string, ...a: string[]) =>
-  execFileSync(realGit, ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
+  execFileSync(realGit, ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], {
+    encoding: 'utf8',
+    // fixed dates: two repos built in different seconds must still get identical commit ids
+    env: { ...process.env, GIT_AUTHOR_DATE: '2020-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2020-01-01T00:00:00Z' },
+  }).trim();
 
 const record = async <T>(f: () => Promise<T> | T): Promise<{ value: T; seq: string[] }> => {
   fs.rmSync(seqLog, { force: true });

@@ -35,6 +35,16 @@ export type DetailView =
       canDone?: boolean // tasks: show DONE (open human task, dependencies done)
       checkFailing?: string // tasks: output of a failing `check:`, '' = none
       records?: { kind: 'assumption' | 'decision'; ts: string; text: string }[] // tasks: Log assumptions and decisions
+      facts?: {
+        reason: string
+        detail: string
+        rounds: { rework: number; ci: number; conflict: number }
+        retries: number
+        tokens: number
+        cost: number | null
+        lastRun: string
+      } // tasks: the facts row
+      actions?: string[] // tasks: overlay buttons that apply (retry, review, resolve, cancel, pr, lastrun)
     }
   | { error: string }
 
@@ -97,6 +107,10 @@ export type TaskViewState = {
   gone: boolean
   /** the DONE button waits for a second press */
   confirmDone: boolean
+  /** the CANCEL button waits for a second press */
+  confirmCancel: boolean
+  /** what the last overlay action answered */
+  actionNotice: string
   /** the Trace section: '' = not asked for, else the text (or the error) of \`view trace\` */
   trace: string
   traceOpen: boolean

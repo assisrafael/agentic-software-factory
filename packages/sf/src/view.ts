@@ -34,12 +34,17 @@ import {
   isAlive,
   loadConfig,
   liveAgentCounts,
+  AGENT_KINDS,
+  findTask,
 } from './lib.ts';
 import type { Task, Project } from './lib.ts';
 import type { Config, Priority, TaskPhase } from '@software-factory/core';
 import { overlapMode, readFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
-import { projectSpend, projectLimit, projectUsdLimit, usd } from './budget.ts';
+import { projectSpend, projectLimit, projectUsdLimit, usd, spendBySubject } from './budget.ts';
+import { retryTask, requeueReview, cancelTask } from './projects.ts';
+import { resolveNow } from './merge.ts';
+import { showTask, taskLogs, formatLogs } from './taskshow.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
 import { restartFailure } from './selfupdate.ts';
@@ -472,6 +477,68 @@ const MAX_BODY = 200 * 1024;
 // Like clean(), but a body keeps its line breaks and tabs.
 const cleanBody = (s: string): string => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').replace(/\r\n?/g, '\n');
 
+export interface TaskFacts {
+  reason: string;
+  detail: string;
+  rounds: { rework: number; ci: number; conflict: number };
+  retries: number;
+  tokens: number;
+  cost: number | null;
+  lastRun: string;
+}
+
+export const OVERLAY_ACTIONS = ['retry', 'review', 'resolve', 'cancel', 'pr', 'lastrun'] as const;
+
+const FINISHED = ['done', 'cancelled'];
+const liveOf = (t: Task): string[] =>
+  AGENT_KINDS.filter((k) => {
+    const r = readRecord(k, t.name);
+    return r && isAlive(r);
+  }).map((k) => k.replace(/s$/, ''));
+
+// Which overlay buttons apply to a task now; the actions themselves check again and refuse.
+export function actionsOf(t: Task): string[] {
+  const fm = t.fm as Record<string, unknown>;
+  const st = String(fm.status ?? '');
+  const out: string[] = [];
+  const agentTask = !isHuman(t);
+  const idle = liveOf(t).length === 0;
+  if (agentTask && st === 'blocked' && idle) out.push('retry');
+  if (st === 'review' && fm.review_verdict === 'failed' && idle) out.push('review');
+  if (st === 'review' && fm.branch && fm.repo && idle) out.push('resolve');
+  if (!FINISHED.includes(st) && idle) out.push('cancel');
+  if (fm.pr) out.push('pr');
+  if (!['todo', ''].includes(st) || fm.rework_round || fm.retries) out.push('lastrun');
+  return out;
+}
+
+export function factsOf(t: Task): TaskFacts {
+  const fm = t.fm as Record<string, unknown>;
+  const n = (k: string): number => Number(fm[k]) || 0;
+  let lastRun = '';
+  try {
+    const s = showTask(t.name);
+    const r = s.last_run;
+    if (r)
+      lastRun = clean(
+        `${r.role}${r.is_error ? ' (error)' : ''}: ${(r.result ?? '').replace(/\s+/g, ' ').slice(0, 200)}`,
+      );
+  } catch {
+    /* none */
+  }
+  const sp = spendBySubject().get(t.name);
+  const blocked = fm.status === 'blocked';
+  return {
+    reason: blocked ? clean(fm.blocked_reason ?? '') : '',
+    detail: blocked ? clean(fm.blocked_detail ?? '').slice(0, 300) : '',
+    rounds: { rework: n('rework_round'), ci: n('ci_round'), conflict: n('conflict_round') },
+    retries: n('retries'),
+    tokens: sp?.tokens ?? 0,
+    cost: sp && sp.usd > 0 ? sp.usd : null,
+    lastRun,
+  };
+}
+
 type Detail =
   | {
       kind: 'task' | 'project';
@@ -489,6 +556,10 @@ type Detail =
       checkFailing?: string;
       /** tasks only: the task's assumptions and decisions (from its Log) */
       records?: LogRecord[];
+      /** tasks only: the facts row (blocked reason, rounds, retries, tokens, cost, last agent run) */
+      facts?: TaskFacts;
+      /** tasks only: the overlay buttons that apply now (retry, review, resolve, cancel, pr, lastrun) */
+      actions?: string[];
     }
   | { error: string };
 
@@ -545,6 +616,8 @@ export function taskDetail(query: unknown): Detail {
   d.phase = phaseLabel(phaseOf(t, { tasks, cfg: loadConfig() }));
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : '';
+  d.facts = factsOf(t);
+  d.actions = actionsOf(t);
   return d;
 }
 
@@ -609,6 +682,37 @@ export function markDone(ref: string | undefined): string {
   }
 }
 
+// The overlay's buttons: each runs the engine function behind the matching `dispatch` command, after the same
+// live-agent refusal, and answers with a message (a refusal is a message too).
+export function taskAction(action: string | undefined, ref: string | undefined): string {
+  if (!OVERLAY_ACTIONS.includes(action as never)) return `unknown task action "${clean(action ?? '')}"`;
+  const t = findTask(String(ref));
+  if (!t) return `no task "${clean(ref ?? '')}"`;
+  try {
+    const live = liveOf(t);
+    if (['retry', 'review', 'resolve', 'cancel'].includes(action as string) && live.length)
+      return `${t.name} has a live agent (${live.join(', ')}); wait for it or stop it first`;
+    switch (action) {
+      case 'retry':
+        return retryTask(t.name);
+      case 'review':
+        return requeueReview(t.name);
+      case 'resolve':
+        return resolveNow(t.name, loadConfig());
+      case 'cancel':
+        return cancelTask(t.name);
+      case 'pr':
+        return t.fm.pr ? clean(String(t.fm.pr)) : `${t.name} has no PR`;
+      default: {
+        const l = taskLogs(t.name, {});
+        return clean(formatLogs(l.entries.slice(-1), []).slice(0, 1500));
+      }
+    }
+  } catch (e) {
+    return clean((e as Error).message);
+  }
+}
+
 export function requestStop(): string {
   const v = buildView();
   if (!v.running) return 'dispatcher is not running';
@@ -661,10 +765,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   else if (cmd === 'trace') console.log(JSON.stringify(traceText(process.argv[3])));
   else if (cmd === 'project') console.log(JSON.stringify(projectDetail(process.argv[3])));
   else if (cmd === 'done') console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
+  else if ((OVERLAY_ACTIONS as readonly string[]).includes(cmd))
+    console.log(JSON.stringify({ message: taskAction(cmd, process.argv[3]) }));
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
     console.error(
-      'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|project <id or name>]',
+      'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|pr|lastrun <task>|project <id or name>]',
     );
     process.exit(2);
   }

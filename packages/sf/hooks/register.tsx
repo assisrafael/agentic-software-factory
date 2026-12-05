@@ -94,11 +94,13 @@ const noItem: TaskViewState = {
   error: '',
   gone: false,
   confirmDone: false,
+  confirmCancel: false,
+  actionNotice: '',
   trace: '',
   traceOpen: false,
 };
 // Change the tag when TaskViewState's fields change.
-const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-3' });
+const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-4' });
 
 const COLOR: Record<string, string> = {
   doing: 'cyan',
@@ -288,6 +290,28 @@ async function openItem($: EngineInterface, kind: 'task' | 'project', name: stri
   await loadItem($);
 }
 
+// Run a task action of view.mjs from the overlay and show its answer there.
+async function taskAction($: EngineInterface, action: string, name: string) {
+  const ran = await runView($, [action, name]);
+  let message = ran.stderr.trim().slice(0, 300);
+  try {
+    message = JSON.parse(ran.stdout).message;
+  } catch {
+    /* keep stderr */
+  }
+  await update($, taskView, (s) => ({ ...s, confirmCancel: false, actionNotice: String(message).slice(0, 600) }));
+  await loadItem($);
+}
+
+const ACTION_LABEL: Record<string, string> = {
+  retry: 'RETRY',
+  review: 'REVIEW AGAIN',
+  resolve: 'RESOLVE',
+  cancel: 'CANCEL',
+  pr: 'OPEN PR',
+  lastrun: 'LAST RUN',
+};
+
 async function closeItem($: EngineInterface) {
   await update($, taskView, () => noItem);
   await $.ui.close({ id: OVERLAY });
@@ -356,6 +380,46 @@ export const register: Register = (on) => {
         )}
         {!t.gone && t.error !== '' && <Text color="red">{t.error}</Text>}
         {d === null && t.error === '' && <Text dimColor>Loading…</Text>}
+        {d?.kind === 'task' && d.facts && (
+          <Box flexDirection="column">
+            <Text>
+              {[
+                d.facts.reason && `blocked: ${d.facts.reason}${d.facts.detail ? ` — ${d.facts.detail}` : ''}`,
+                `rounds rework ${d.facts.rounds.rework} · CI ${d.facts.rounds.ci} · conflict ${d.facts.rounds.conflict}`,
+                d.facts.retries > 0 && `retries ${d.facts.retries}`,
+                d.facts.tokens > 0 && `tokens ${d.facts.tokens}`,
+                d.facts.cost !== null && `cost $${d.facts.cost.toFixed(2)}`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+            {d.facts.lastRun !== '' && <Text dimColor>last run {d.facts.lastRun}</Text>}
+          </Box>
+        )}
+        {d?.kind === 'task' && d.actions && d.actions.length > 0 && (
+          <Box flexDirection="row">
+            {d.actions.map((a) =>
+              a === 'cancel' && t.confirmCancel ? (
+                <Button
+                  key="cancel-confirm"
+                  label={`Cancel ${d.name}? Press to confirm`}
+                  onPress={() => taskAction($, 'cancel', d.name)}
+                />
+              ) : (
+                <Button
+                  key={a}
+                  label={ACTION_LABEL[a] ?? a}
+                  onPress={() =>
+                    a === 'cancel'
+                      ? update($, taskView, (s) => ({ ...s, confirmCancel: true }))
+                      : taskAction($, a, d.name)
+                  }
+                />
+              ),
+            )}
+          </Box>
+        )}
+        {t.actionNotice !== '' && <Text color="yellow">{t.actionNotice}</Text>}
         {d?.kind === 'task' && d.canDone && (
           <Box flexDirection="column">
             {d.checkFailing ? <Text color="yellow">check failing: {d.checkFailing}</Text> : null}

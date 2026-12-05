@@ -12,6 +12,7 @@
 //   p, x and s write config.yml / .dispatcher/ and start a process: run it where the box may do that.
 
 import { errorHeadline, logError } from './errorlog.ts';
+import { localDate, logLine, logParts } from './logline.ts';
 import type * as View from './view.ts';
 
 type View = typeof View;
@@ -178,7 +179,21 @@ function draw() {
   }
   if (tailLines && v.logTail.length) {
     out.push('');
-    for (const l of v.logTail.slice(-tailLines)) out.push(D(fit(l.replace(/^\[\d{4}-/, '['), cols)));
+    for (const l of v.logTail.slice(-tailLines))
+      out.push(
+        D(
+          fit(
+            logLine(
+              logParts(
+                l,
+                v.rows.map((r) => r.name),
+                localDate(),
+              ),
+            ),
+            cols,
+          ),
+        ),
+      );
   }
   process.stdout.write(`\x1b[H\x1b[J${out.slice(0, lines - 1).join('\n')}`);
 }

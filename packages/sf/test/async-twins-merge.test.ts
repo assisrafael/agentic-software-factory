@@ -16,6 +16,11 @@ const seqLog = path.join(root, 'seq.log');
 fs.mkdirSync(path.join(control, '.dispatcher'), { recursive: true });
 fs.mkdirSync(ws);
 fs.mkdirSync(bin);
+// CI runners have no git identity: the engine's own commits and merges need one.
+for (const k of ['AUTHOR', 'COMMITTER']) {
+  process.env[`GIT_${k}_NAME`] = 't';
+  process.env[`GIT_${k}_EMAIL`] = 't@t';
+}
 process.env.FACTORY_CONTROL = control;
 process.env.FACTORY_WORKSPACE = ws;
 const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();

@@ -118,9 +118,11 @@ function draw() {
   const seg = { done: cell(c.done), review: cell(c.review), doing: cell(c.doing), blocked: cell(c.blocked), todo: 0 };
   seg.todo = Math.max(0, bw - seg.done - seg.review - seg.doing - seg.blocked);
   out.push(
-    ['done', 'review', 'doing', 'blocked', 'todo']
-      .map((s) => col(s)(barChar(s).repeat((seg as Record<string, number>)[s] ?? 0)))
-      .join('') + ` ${c.done}/${c.total}`,
+    (c.total > 0
+      ? ['done', 'review', 'doing', 'blocked', 'todo']
+          .map((s) => col(s)(barChar(s).repeat((seg as Record<string, number>)[s] ?? 0)))
+          .join('') + ' '
+      : '') + `${c.done}/${c.total}`,
   );
   out.push(
     D(

@@ -573,11 +573,13 @@ export const register: Register = (on) => {
         )}
 
         <Text>
-          {seg(cDone, 'green', '█')}
-          {seg(cReview, 'yellow', '█')}
-          {seg(cDoing, 'cyan', '█')}
-          {seg(cBlocked, 'red', '█')}
-          {seg(cTodo, 'gray', '░')} {c.done}/{c.total}
+          {c.total > 0 && seg(cDone, 'green', '█')}
+          {c.total > 0 && seg(cReview, 'yellow', '█')}
+          {c.total > 0 && seg(cDoing, 'cyan', '█')}
+          {c.total > 0 && seg(cBlocked, 'red', '█')}
+          {c.total > 0 && seg(cTodo, 'gray', '░')}
+          {c.total > 0 ? ' ' : ''}
+          {c.done}/{c.total}
         </Text>
         <Text dimColor>{fit(counts, cols)}</Text>
         <Text> </Text>

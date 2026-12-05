@@ -72,7 +72,18 @@ const VIEW: Record<string, unknown> = {
   ],
 };
 
+const HELD = (queued: boolean) => ({
+  task: 'SF-0001-x',
+  project: 'SF',
+  pr: 'https://example.test/pr/1',
+  ci: 'success',
+  verdict: 'approved',
+  why: 'protected path',
+  queued,
+});
 const actions: string[] = [];
+let refuseMerge = false;
+let queued = false;
 let REFUSAL = 'Open has a live agent';
 
 // The engine's side of the mod: env lookups, view.mjs answers, panes.
@@ -99,11 +110,18 @@ function engine(
       const message = input.title ? 'added T00001-x: /f/tasks/T00001-x.md' : 'title is required';
       return { value: { exitCode: 0, stdout: JSON.stringify({ message }), stderr: '' } };
     }
+    if (cmd[0] === 'merge') {
+      actions.push(`merge ${cmd[1]}`);
+      if (refuseMerge)
+        return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'CI is failing' }), stderr: '' } };
+      queued = true;
+      return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'merge queued' }), stderr: '' } };
+    }
     if (cmd[0] === 'project-action') {
       actions.push(`project-action ${cmd[1]}`);
       return { value: { exitCode: 0, stdout: JSON.stringify({ message: REFUSAL }), stderr: '' } };
     }
-    const out = cmd[0] === 'json' ? view : detail();
+    const out = cmd[0] === 'json' ? { ...(view as object), heldPrs: [HELD(queued)] } : detail();
     return { value: { exitCode: 0, stdout: JSON.stringify(out), stderr: '' } };
   });
   o('fs.exists', () => ({ value: true }));
@@ -322,5 +340,38 @@ test('the add-a-task form submits its fields, shows a refusal, and clears on suc
   expect(actions[1]).toBe('add-task {"title":"Fix it","description":"The goal","project":"OPEN"}');
   expect(await side.find({ type: 'Text', text: /Added T00001-x/ })).toBeDefined();
   expect((await side.find({ key: 'add-title' }))?.props.value).toBe('');
+  await side.unmount();
+});
+
+test('held PRs: listed with CI, verdict and why; MERGE confirms before acting; queued is shown', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  actions.length = 0;
+  refuseMerge = false;
+  queued = false;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(await side.find({ type: 'Text', text: /CI success · approved · protected path/ })).toBeDefined();
+  await side.press({ key: 'held-open:SF-0001-x' });
+  await side.press({ key: 'merge:SF-0001-x' });
+  expect(actions).not.toContain('merge SF-0001-x');
+  await side.press({ key: 'merge-confirm:SF-0001-x' });
+  expect(actions).toContain('merge SF-0001-x');
+  expect(await side.find({ type: 'Text', text: /merge queued/ })).toBeDefined();
+  expect(await side.find({ key: 'merge:SF-0001-x' })).toBeUndefined();
+  await side.unmount();
+});
+
+test('held PRs: a refusal is shown and MERGE stays', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  actions.length = 0;
+  refuseMerge = true;
+  queued = false;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'merge:SF-0001-x' });
+  await side.press({ key: 'merge-confirm:SF-0001-x' });
+  expect(await side.find({ type: 'Text', text: /CI is failing/ })).toBeDefined();
+  expect(await side.find({ key: 'merge:SF-0001-x' })).toBeDefined();
+  refuseMerge = false;
   await side.unmount();
 });

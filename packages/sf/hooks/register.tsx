@@ -71,6 +71,7 @@ const empty: DispatcherView = {
   counts: { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 },
   projects: [],
   rows: [],
+  heldPrs: [],
   attention: [],
   notes: [],
   logTail: [],
@@ -79,12 +80,14 @@ const empty: DispatcherView = {
   notice: '',
   stale: '',
   confirm: '',
+  mergeConfirm: '',
+  mergeNotice: {},
   showClosed: false,
   showAllAttention: false,
 };
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-10' });
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-11' });
 
 const noItem: TaskViewState = {
   open: false,
@@ -285,6 +288,8 @@ async function poll($: EngineInterface) {
     limits: keep.limits,
     notice: keep.notice,
     confirm: keep.confirm,
+    mergeConfirm: keep.mergeConfirm,
+    mergeNotice: keep.mergeNotice,
     showClosed: keep.showClosed,
     showAllAttention: keep.showAllAttention,
   };
@@ -421,6 +426,21 @@ async function act($: EngineInterface, action: string, confirm: DispatcherView['
     /* keep stderr */
   }
   await update($, view, (v) => ({ ...v, notice, confirm }));
+  await poll($);
+}
+
+// MERGE on a held PR: the first press asks, the second runs view.mjs merge (it queues the release for the
+// dispatcher; the mod never runs gh). The answer, queued or a refusal, stays under the entry.
+async function mergeHeld($: EngineInterface, task: string) {
+  await update($, view, (v) => ({ ...v, mergeConfirm: '' }));
+  const ran = await runView($, ['merge', task], 60000);
+  let message = ran.stderr.trim().slice(0, 300);
+  try {
+    message = JSON.parse(ran.stdout).message;
+  } catch {
+    /* keep stderr */
+  }
+  await update($, view, (v) => ({ ...v, mergeNotice: { ...v.mergeNotice, [task]: String(message).slice(0, 300) } }));
   await poll($);
 }
 
@@ -841,6 +861,45 @@ export const register: Register = (on) => {
           );
         })}
         {visible.length > shown.length && <Text dimColor> +{visible.length - shown.length} more waiting</Text>}
+        {v.heldPrs.length > 0 && (
+          <Box flexDirection="column">
+            <Text> </Text>
+            <Text bold>Held PRs ({v.heldPrs.length})</Text>
+            {v.heldPrs.map((hp) => (
+              <Box key={`held:${hp.task}`} flexDirection="column">
+                <Button key={`held-open:${hp.task}`} plain onPress={() => openItem($, 'task', hp.task)}>
+                  {fit(hp.task, cols)}
+                </Button>
+                <Text dimColor>
+                  {fit(`  CI ${hp.ci || '?'} · ${hp.verdict} · ${hp.why}${hp.pr ? ` · ${hp.pr}` : ''}`, cols)}
+                </Text>
+                {hp.queued ? (
+                  <Text color="green"> merge queued</Text>
+                ) : v.mergeConfirm === hp.task ? (
+                  <Button
+                    key={`merge-confirm:${hp.task}`}
+                    label={`Merge ${hp.task}? Click to confirm`}
+                    onPress={() => mergeHeld($, hp.task)}
+                  />
+                ) : (
+                  <Button
+                    key={`merge:${hp.task}`}
+                    label="MERGE"
+                    onPress={() => {
+                      void update($, view, (s) => ({ ...s, mergeConfirm: hp.task }));
+                      void $.clock.after(CONFIRM_MS, () =>
+                        update($, view, (s) => (s.mergeConfirm === hp.task ? { ...s, mergeConfirm: '' } : s)),
+                      );
+                    }}
+                  />
+                )}
+                {v.mergeNotice[hp.task] ? (
+                  <Text color={hp.queued ? 'green' : 'yellow'}>{fit(v.mergeNotice[hp.task] as string, cols)}</Text>
+                ) : null}
+              </Box>
+            ))}
+          </Box>
+        )}
         <Text> </Text>
         <Box flexDirection="column">
           <Button

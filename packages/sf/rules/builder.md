@@ -14,6 +14,7 @@ Each builder handles exactly one task. Read the task's Goal, Details and accepta
 ## Ambiguity and blocking
 
 - If something is unclear, make a reasonable assumption and proceed, unless the prompt says to block. Record every assumption with `sf-builder assumption "<text>"` (Log line `assumption: <text>`); a choice between alternatives with `sf-builder decision "<text>"` (`decision: <text>`).
+- Implementation notes are hints, not requirements. You may choose a different approach; when you do something other than the notes suggest, record `sf-builder decision "<what you did instead and why>"`. When the notes and the acceptance criteria disagree, the criteria win.
 - Run `sf-builder blocked --reason "<why>"` only when progress is impossible (missing access, missing repo, failing dependency, contradictory requirements), with what is needed.
 - Progress goes in with `sf-builder log "<one line>"`.
 

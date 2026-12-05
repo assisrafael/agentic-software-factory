@@ -136,3 +136,35 @@ test('taskDetail carries no trace; traceText answers on demand', () => {
   assert.match(t.trace, /AL-0002/);
   assert.ok('error' in (traceText('nope-x') as object));
 });
+
+test('taskDetail merges the Log and the task events into one ordered timeline', () => {
+  w(
+    'projects/alpha/tasks/AL-0030-timeline.md',
+    '---\nstatus: review\n---\n\n# Timeline\n\n## Log\n\n- 2026-12-05 21:00 dispatcher started builder\n- 2026-12-05 21:30 merged PR\n',
+  );
+  const t = (h: number, m: number) => new Date(2026, 11, 5, h, m, 30).getTime();
+  const ev = (o: object) => JSON.stringify(o);
+  fs.mkdirSync(path.join(control, '.dispatcher'), { recursive: true });
+  fs.writeFileSync(
+    path.join(control, '.dispatcher', 'events.jsonl'),
+    [
+      ev({ t: t(21, 10), task: 'AL-0030-timeline', type: 'review_started', round: 1 }),
+      ev({ t: t(21, 0), task: 'AL-0030-timeline', type: 'builder_started', round: 1 }),
+      ev({ t: t(21, 10), task: 'OTHER', type: 'blocked' }),
+      'torn{',
+    ].join('\n') + '\n',
+  );
+  const d = taskDetail('AL-0030');
+  assert.ok(!('error' in d));
+  if ('error' in d) return;
+  const tl = d.timeline ?? [];
+  assert.deepEqual(
+    tl.map((i) => `${i.source}: ${i.text}`),
+    [
+      'event: builder started (round 1)',
+      'log: dispatcher started builder',
+      'event: review started (round 1)',
+      'log: merged PR',
+    ],
+  );
+});

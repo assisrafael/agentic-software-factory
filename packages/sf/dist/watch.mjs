@@ -306,11 +306,11 @@ function setFieldsText(text, fields) {
   const m = text.match(FM);
   if (!m) throw new Error("no frontmatter");
   let block = m[1];
-  for (const [k2, v] of Object.entries(fields)) {
+  for (const [k3, v] of Object.entries(fields)) {
     if (v === null || v === void 0) continue;
-    const re = new RegExp(`^${k2}:.*$`, "m");
-    block = re.test(block) ? block.replace(re, () => `${k2}: ${fmtValue(v)}`) : `${block}
-${k2}: ${fmtValue(v)}`;
+    const re = new RegExp(`^${k3}:.*$`, "m");
+    block = re.test(block) ? block.replace(re, () => `${k3}: ${fmtValue(v)}`) : `${block}
+${k3}: ${fmtValue(v)}`;
   }
   return `---
 ${block}
@@ -1714,21 +1714,21 @@ function validateEntry(e) {
   const o = e;
   const spec = typeof o.type === "string" ? ENTRY_TYPES[o.type] : void 0;
   if (!spec) return `unknown entry type ${JSON.stringify(o.type)}`;
-  for (const k2 of ["ts", "run"]) if (typeof o[k2] !== "string" || !o[k2]) return `missing ${k2}`;
+  for (const k3 of ["ts", "run"]) if (typeof o[k3] !== "string" || !o[k3]) return `missing ${k3}`;
   if (!isRole(o.role)) return "missing or unknown role";
-  for (const k2 of Object.keys(o))
-    if (!ENVELOPE.includes(k2) && !LEGACY[o.type]?.includes(k2) && !spec.required.includes(k2) && !spec.optional.includes(k2))
-      return `unknown field ${k2} for ${o.type}`;
-  for (const k2 of spec.required) if (o[k2] === void 0 || o[k2] === "") return `${o.type} needs ${k2}`;
-  for (const k2 of [...spec.required, ...spec.optional]) {
-    const v = o[k2];
+  for (const k3 of Object.keys(o))
+    if (!ENVELOPE.includes(k3) && !LEGACY[o.type]?.includes(k3) && !spec.required.includes(k3) && !spec.optional.includes(k3))
+      return `unknown field ${k3} for ${o.type}`;
+  for (const k3 of spec.required) if (o[k3] === void 0 || o[k3] === "") return `${o.type} needs ${k3}`;
+  for (const k3 of [...spec.required, ...spec.optional]) {
+    const v = o[k3];
     if (v === void 0) continue;
-    switch (FIELD_KIND[k2]) {
+    switch (FIELD_KIND[k3]) {
       case "text":
-        if (typeof v !== "string" || v.length > MAX_TEXT) return `${k2} is not text of at most ${MAX_TEXT} characters`;
+        if (typeof v !== "string" || v.length > MAX_TEXT) return `${k3} is not text of at most ${MAX_TEXT} characters`;
         break;
       case "ref":
-        if (typeof v !== "string" || v.length > MAX_REF) return `${k2} is not text of at most ${MAX_REF} characters`;
+        if (typeof v !== "string" || v.length > MAX_REF) return `${k3} is not text of at most ${MAX_REF} characters`;
         break;
       case "line":
         if (!Number.isInteger(v) || v < 1 || v > 1e7) return "line is not a positive integer";
@@ -1769,7 +1769,7 @@ function reviewOp(e, round, line2) {
   };
 }
 function toOps(e, run2, hasRepo) {
-  const s = (k2) => String(e[k2]);
+  const s = (k3) => String(e[k3]);
   switch (e.type) {
     case "log":
       return [{ log: oneLine2(s("text")) }];
@@ -2310,7 +2310,7 @@ var init_lib = __esm({
       if (AGENT_ROLES[kind]) consolidateTaskJournal(name, () => {
       });
       fs11.rmSync(recordFile(kind, name), { force: true });
-      if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k2) => readRecord(k2, name))) {
+      if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k3) => readRecord(k3, name))) {
         fs11.rmSync(path10.join(SNAPSHOTS, `${name}.md`), { force: true });
         unlockTask(name);
       }
@@ -2324,10 +2324,10 @@ var init_lib = __esm({
     };
     AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
     liveAgentCounts = () => Object.fromEntries(
-      AGENT_KINDS.map((k2) => [
-        k2,
-        listRecords(k2).filter((name) => {
-          const r = readRecord(k2, name);
+      AGENT_KINDS.map((k3) => [
+        k3,
+        listRecords(k3).filter((name) => {
+          const r = readRecord(k3, name);
           return r && isAlive(r);
         }).length
       ])
@@ -2340,8 +2340,8 @@ var init_lib = __esm({
       planners: "planner"
     };
     journalFile = (task) => path10.join(JOURNAL, `${task}.jsonl`);
-    taskAgentAlive = (name) => AGENT_KINDS.some((k2) => {
-      const r = readRecord(k2, name);
+    taskAgentAlive = (name) => AGENT_KINDS.some((k3) => {
+      const r = readRecord(k3, name);
       return !!r && isAlive(r);
     });
     taskFile = (name, byName) => (byName ?? taskMap()).get(name)?.file;
@@ -3170,7 +3170,7 @@ function retryTask(ref, opts2 = {}) {
         const fm = m ? m[1] : "";
         if (!/^status: blocked$/m.test(fm)) throw new Error(`${t.name} changed status meanwhile; retry again`);
         const present = Object.fromEntries(
-          keys.filter((k2) => new RegExp(`^${k2}:`, "m").test(fm)).map((k2) => [k2, opts2.resetRounds && RETRY_COUNTERS.includes(k2) ? 0 : ""])
+          keys.filter((k3) => new RegExp(`^${k3}:`, "m").test(fm)).map((k3) => [k3, opts2.resetRounds && RETRY_COUNTERS.includes(k3) ? 0 : ""])
         );
         return setFieldsText(text, { ...present, status: "todo", updated: ts() });
       }
@@ -3194,7 +3194,7 @@ function requeueReview(ref) {
         if (!/^status: review$/m.test(fm) || !/^review_verdict: failed$/m.test(fm))
           throw new Error(`${t.name} changed meanwhile; try again`);
         const present = Object.fromEntries(
-          ["review_verdict", "reviewed_sha"].filter((k2) => new RegExp(`^${k2}:`, "m").test(fm)).map((k2) => [k2, ""])
+          ["review_verdict", "reviewed_sha"].filter((k3) => new RegExp(`^${k3}:`, "m").test(fm)).map((k3) => [k3, ""])
         );
         return setFieldsText(text, { ...present, updated: ts() });
       }
@@ -3284,10 +3284,10 @@ var init_projects = __esm({
     errMessage2 = (e) => e instanceof Error ? e.message : String(e);
     errStderr2 = (e) => String(e?.stderr ?? "");
     tasksOf = (p) => listTasks2().filter((t) => t.project && t.project.name === p.name);
-    liveAgentsOf = (t) => AGENT_KINDS.filter((k2) => {
-      const r = readRecord(k2, t.name);
+    liveAgentsOf = (t) => AGENT_KINDS.filter((k3) => {
+      const r = readRecord(k3, t.name);
       return r && isAlive(r);
-    }).map((k2) => k2.replace(/s$/, ""));
+    }).map((k3) => k3.replace(/s$/, ""));
     RETRY_COUNTERS = ["rework_round", "ci_round", "conflict_round", "merge_attempts", "retries"];
     RETRY_CLEARED = ["blocked_reason", "blocked_detail", "blocked_dep", "retry_after"];
     doneProject = (ref) => closeProject(ref, "done");
@@ -3648,7 +3648,7 @@ function releaseTask(ref, cfg) {
   const repo = repoOf(t);
   if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}, not review`);
   if (!pr || !branch || !repo) throw new Error(`${t.name} has no PR to merge`);
-  const liveKinds = ["builders", "reviewers", "resolvers"].filter((k2) => live2(k2, t.name));
+  const liveKinds = ["builders", "reviewers", "resolvers"].filter((k3) => live2(k3, t.name));
   if (liveKinds.length) throw new Error(`${t.name} has a live agent (${liveKinds.join(", ")}); stop it first`);
   if (t.fm.review_verdict !== "approved") throw new Error(`${t.name} is not approved by the reviewer`);
   if (!fs20.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
@@ -3702,14 +3702,114 @@ var init_merge = __esm({
   }
 });
 
-// packages/sf/src/taskshow.ts
+// packages/sf/src/history.ts
 import fs21 from "node:fs";
-import path20 from "node:path";
-function eventsOf(name, file) {
-  const out = [];
+function describe(e) {
+  const files = Array.isArray(e.files) ? ` (${e.files.length} file${e.files.length === 1 ? "" : "s"})` : "";
+  switch (e.type) {
+    case "status":
+      return `status ${e.from ?? "-"} -> ${e.to ?? "-"}`;
+    case "done":
+      return `done${e.via ? ` via ${e.via}` : ""}${e.why ? `: ${e.why}` : ""}`;
+    case "sent_back":
+      return `sent back (${e.reason}, round ${e.round})`;
+    case "conflict":
+      return `conflict with the base, round ${e.round}${files}`;
+    case "synced":
+      return "base merged into the task branch";
+    case "review_started":
+      return `review started (round ${e.round})`;
+    case "builder_started":
+      return `builder started (round ${e.round}${e.reason ? `, ${e.reason}` : ""})`;
+    case "resolver_started":
+      return `resolver started (round ${e.round})${files}`;
+    case "eligible":
+      return "eligible to start";
+    case "builder_finished":
+    case "worker_finished":
+    case "reviewer_finished":
+    case "scout_finished":
+    case "resolver_finished":
+    case "planner_finished": {
+      const role = e.type.replace(/_finished$/, "").replace("worker", "builder");
+      const u = e.usage ?? null;
+      const secs = typeof e.wall_ms === "number" ? `${Math.round(e.wall_ms / 1e3)}s` : "?";
+      if (!u) return `${role} run ended after ${secs}`;
+      const models = u.models?.length ? u.models.join(",") : "unknown model";
+      const extra = [
+        u.is_error ? `ERROR${u.subtype ? ` (${u.subtype})` : ""}` : "",
+        u.permission_denials?.length ? `${u.permission_denials.length} permission denial(s)` : "",
+        typeof u.cost_usd === "number" ? `$${u.cost_usd.toFixed(2)}` : "",
+        u.result ? `result: ${u.result.replace(/\s+/g, " ").slice(0, 120)}` : ""
+      ].filter(Boolean);
+      return `${role} run ended after ${secs}: ${models}, ${k(u.in ?? 0)} in / ${k(u.out ?? 0)} out tokens${extra.length ? `; ${extra.join("; ")}` : ""}`;
+    }
+    default:
+      return e.type.replace(/_/g, " ");
+  }
+}
+function eventsOf(name, file = EVENTS) {
   let lines = [];
   try {
     lines = fs21.readFileSync(file, "utf8").split("\n").filter(Boolean);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const l of lines) {
+    try {
+      const e = JSON.parse(l);
+      if (e && e.task === name && typeof e.t === "number") out.push(e);
+    } catch {
+    }
+  }
+  return out;
+}
+function logOf(text) {
+  const idx = text.indexOf("\n## Log");
+  if (idx === -1) return [];
+  const next = text.indexOf("\n## ", idx + 1);
+  const out = [];
+  for (const l of text.slice(idx, next === -1 ? text.length : next).split("\n")) {
+    const m = l.match(/^- (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) (.*)$/);
+    if (m) {
+      const [, y, mo, d, h, mi, text2] = m.map((x, i) => i && i < 6 ? Number(x) : x);
+      out.push({ at: new Date(y, mo - 1, d, h, mi).getTime(), source: "log", text: text2 });
+    }
+  }
+  return out;
+}
+function historyOf(name, taskText, eventsFile = EVENTS) {
+  const items = [
+    ...eventsOf(name, eventsFile).map((e) => ({
+      at: e.t,
+      source: "event",
+      text: describe(e)
+    })),
+    ...logOf(taskText)
+  ];
+  const key2 = (i) => i.source === "log" ? i.at : Math.floor(i.at / 6e4) * 6e4;
+  return items.map((it, n) => ({ it, n })).sort(
+    (a, b) => key2(a.it) - key2(b.it) || (a.it.source === b.it.source ? a.n - b.n : a.it.source === "event" ? -1 : 1)
+  ).map((x) => x.it);
+}
+var k;
+var init_history = __esm({
+  "packages/sf/src/history.ts"() {
+    "use strict";
+    init_lib();
+    k = (n) => n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+  }
+});
+
+// packages/sf/src/taskshow.ts
+import fs22 from "node:fs";
+import path20 from "node:path";
+function eventsOf2(name, file) {
+  const out = [];
+  let lines = [];
+  try {
+    lines = fs22.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return out;
   }
@@ -3723,7 +3823,7 @@ function eventsOf(name, file) {
   return out;
 }
 function lastRunOf(name, eventsFile = EVENTS) {
-  const fin = eventsOf(name, eventsFile).filter((e2) => e2.type.endsWith("_finished"));
+  const fin = eventsOf2(name, eventsFile).filter((e2) => e2.type.endsWith("_finished"));
   const e = fin[fin.length - 1];
   if (!e) return null;
   const u = e.usage ?? {};
@@ -3748,19 +3848,19 @@ function showTask(ref) {
   if (!t) throw new Error(`no task "${ref}"`);
   const cfg = loadConfig2();
   const fm = t.fm;
-  const n = (k2) => Number(fm[k2]) || 0;
-  const text = fs21.readFileSync(t.file, "utf8");
+  const n = (k3) => Number(fm[k3]) || 0;
+  const text = fs22.readFileSync(t.file, "utf8");
   const prUrl = fm.pr ? String(fm.pr) : null;
   const prStates = readPrStates();
   const ps = prStates[t.name];
   const prState = ps == null ? null : typeof ps === "string" ? ps : String(ps.state ?? "") || null;
   const live3 = [];
-  for (const k2 of AGENT_KINDS) {
-    const r = readRecord(k2, t.name);
-    if (r && isAlive(r)) live3.push({ kind: k2.replace(/s$/, ""), pid: r.pid ?? null });
+  for (const k3 of AGENT_KINDS) {
+    const r = readRecord(k3, t.name);
+    if (r && isAlive(r)) live3.push({ kind: k3.replace(/s$/, ""), pid: r.pid ?? null });
   }
   const wt = worktreeOf(t, cfg);
-  const exists = fs21.existsSync(wt);
+  const exists = fs22.existsSync(wt);
   let dirty = null;
   if (exists) {
     try {
@@ -3792,7 +3892,7 @@ function showTask(ref) {
 function finalMessage(file) {
   try {
     ensureOut(file);
-    const d = JSON.parse(fs21.readFileSync(file, "utf8"));
+    const d = JSON.parse(fs22.readFileSync(file, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return {
       result: o?.result == null ? null : redact(String(o.result)),
@@ -3806,7 +3906,7 @@ function logsOf(name, opts2 = {}, dir = LOGS) {
   if (opts2.kind && !(opts2.kind in KINDS)) throw new Error("--kind must be builder, review or resolve");
   let files = [];
   try {
-    files = fs21.readdirSync(dir);
+    files = fs22.readdirSync(dir);
   } catch {
   }
   const out = [];
@@ -3867,11 +3967,11 @@ var init_taskshow = __esm({
 });
 
 // packages/sf/src/passerror.ts
-import fs22 from "node:fs";
+import fs23 from "node:fs";
 import path21 from "node:path";
 function readPassError(file = ERROR_FILE) {
   try {
-    const e = JSON.parse(fs22.readFileSync(file, "utf8"));
+    const e = JSON.parse(fs23.readFileSync(file, "utf8"));
     return typeof e?.count === "number" ? e : null;
   } catch {
     return null;
@@ -3888,7 +3988,7 @@ var init_passerror = __esm({
 });
 
 // packages/sf/src/task-add.ts
-import fs23 from "node:fs";
+import fs24 from "node:fs";
 import path22 from "node:path";
 function parseDraft(text) {
   const out = {};
@@ -3940,8 +4040,8 @@ ${taskAddUsage}`);
 ${taskAddUsage}`);
   if (v.priority !== void 0 && !adhoc) throw new Error("--priority is only for an ad hoc task");
   if (v.file !== void 0) {
-    const text2 = v.file === "-" ? readStdin() : fs23.readFileSync(v.file, "utf8");
-    for (const [k2, t] of Object.entries(parseDraft(text2))) if (v[k2] === void 0) v[k2] = t;
+    const text2 = v.file === "-" ? readStdin() : fs24.readFileSync(v.file, "utf8");
+    for (const [k3, t] of Object.entries(parseDraft(text2))) if (v[k3] === void 0) v[k3] = t;
     if (v.priority !== void 0 && !adhoc) throw new Error('the draft key "priority" is only for an ad hoc task');
   }
   const input = {
@@ -3973,8 +4073,8 @@ ${taskAddUsage}`);
   const title = slugify(input.title);
   if (!title) throw new Error("title has no letters or digits to build the file name from");
   let max = 0;
-  if (fs23.existsSync(dir))
-    for (const f of fs23.readdirSync(dir)) {
+  if (fs24.existsSync(dir))
+    for (const f of fs24.readdirSync(dir)) {
       const n = /^T(\d{5,})-.*\.md$/.exec(f);
       if (n) max = Math.max(max, Number(n[1]));
     }
@@ -4044,7 +4144,7 @@ var init_task_add = __esm({
 });
 
 // packages/sf/src/graph.ts
-import fs24 from "node:fs";
+import fs25 from "node:fs";
 import path23 from "node:path";
 function currentGraph(cfg) {
   const tasks = listTasks2();
@@ -4054,7 +4154,7 @@ function currentGraph(cfg) {
 }
 function readGraphFile() {
   try {
-    return fs24.readFileSync(GRAPH_FILE, "utf8");
+    return fs25.readFileSync(GRAPH_FILE, "utf8");
   } catch {
     return null;
   }
@@ -4072,11 +4172,11 @@ var init_graph2 = __esm({
 });
 
 // packages/sf/src/trace.ts
-import fs25 from "node:fs";
-function eventsOf2(name, file) {
+import fs26 from "node:fs";
+function eventsOf3(name, file) {
   let lines;
   try {
-    lines = fs25.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs26.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return [];
   }
@@ -4113,13 +4213,13 @@ function commitsOf(deps, repo, base, branch) {
   return null;
 }
 function traceTask(t, deps, repoPath = void 0) {
-  const text = fs25.readFileSync(t.file, "utf8");
+  const text = fs26.readFileSync(t.file, "utf8");
   const fm = t.fm;
-  const str2 = (k2) => fm[k2] === void 0 || fm[k2] === "" ? null : String(fm[k2]);
+  const str2 = (k3) => fm[k3] === void 0 || fm[k3] === "" ? null : String(fm[k3]);
   const missing = [];
   let project = null;
   if (t.project) {
-    const goal = section2(fs25.readFileSync(t.project.file, "utf8"), "Goal");
+    const goal = section2(fs26.readFileSync(t.project.file, "utf8"), "Goal");
     project = { id: t.project.id, title: t.project.title, goal };
     if (!goal) missing.push("project goal");
   } else missing.push("project (ad hoc task)");
@@ -4161,7 +4261,7 @@ function traceTask(t, deps, repoPath = void 0) {
   const ci = { state: str2("ci_state"), rounds: Number(fm.ci_round) || 0 };
   if (!ci.state) missing.push("CI state");
   const runs = [];
-  const events = eventsOf2(t.name, deps.eventsFile);
+  const events = eventsOf3(t.name, deps.eventsFile);
   for (const e of events) {
     if (!e.type.endsWith("_finished")) continue;
     const u = e.usage ?? null;
@@ -4185,7 +4285,7 @@ function traceTask(t, deps, repoPath = void 0) {
     { in: 0, out: 0, usd: 0 }
   );
   if (t.project) {
-    const ptext = fs25.readFileSync(t.project.file, "utf8");
+    const ptext = fs26.readFileSync(t.project.file, "utf8");
     const line2 = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
     if (line2) people.push(`project approved by a person (project approve): ${line2.slice(2).trim()}`);
   }
@@ -4237,13 +4337,13 @@ function formatTrace(r) {
     const cost = typeof u.costUsd === "number" ? `, $${u.costUsd.toFixed(2)}` : "";
     const err = u.isError ? `, ERROR${u.subtype ? ` (${u.subtype})` : ""}` : "";
     out.push(
-      `  ${u.role} ${u.seconds ?? "?"}s: ${u.models.join(",") || "unknown model"}, ${k(u.tokensIn)} in / ${k(u.tokensOut)} out${cost}${err}`
+      `  ${u.role} ${u.seconds ?? "?"}s: ${u.models.join(",") || "unknown model"}, ${k2(u.tokensIn)} in / ${k2(u.tokensOut)} out${cost}${err}`
     );
     if (u.permissionDenials?.length) out.push(`    permission denials: ${u.permissionDenials.join("; ")}`);
     if (u.result) out.push(`    result: ${u.result.replace(/\s+/g, " ").slice(0, 200)}`);
   }
   if (r.runs.length)
-    out.push(`  total: ${k(r.totals.in)} in / ${k(r.totals.out)} out, ${"$" + r.totals.usd.toFixed(2)}`);
+    out.push(`  total: ${k2(r.totals.in)} in / ${k2(r.totals.out)} out, ${"$" + r.totals.usd.toFixed(2)}`);
   out.push("", "people:", ...r.people.length ? r.people.map((p) => `  - ${p}`) : ["  -"]);
   if (r.missing.length) out.push("", `missing: ${r.missing.join("; ")}`);
   return out.join("\n");
@@ -4253,7 +4353,7 @@ function traceOf(ref, deps = realDeps()) {
   if (!t) throw new Error(`no task "${ref}"`);
   return traceTask(t, deps, repoOf(t));
 }
-var section2, bullets, SEP, realDeps, k;
+var section2, bullets, SEP, realDeps, k2;
 var init_trace = __esm({
   "packages/sf/src/trace.ts"() {
     "use strict";
@@ -4281,7 +4381,7 @@ var init_trace = __esm({
       },
       eventsFile: EVENTS
     });
-    k = (n) => n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+    k2 = (n) => n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
   }
 });
 
@@ -4315,7 +4415,7 @@ __export(view_exports, {
   traceText: () => traceText,
   weeklySummary: () => weeklySummary
 });
-import fs26 from "node:fs";
+import fs27 from "node:fs";
 import path24 from "node:path";
 import { spawn as spawn3 } from "node:child_process";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -4343,7 +4443,14 @@ function metricsByTask() {
 }
 function recordsOf(file) {
   try {
-    return logRecords(fs26.readFileSync(file, "utf8")).map((r) => ({ ...r, text: clean(r.text) }));
+    return logRecords(fs27.readFileSync(file, "utf8")).map((r) => ({ ...r, text: clean(r.text) }));
+  } catch {
+    return [];
+  }
+}
+function timelineOf(name, file) {
+  try {
+    return historyOf(name, fs27.readFileSync(file, "utf8")).slice(-100).map((i) => ({ at: i.at, source: i.source, text: clean(i.text).slice(0, 300) }));
   } catch {
     return [];
   }
@@ -4351,7 +4458,7 @@ function recordsOf(file) {
 function reviewOf(file) {
   const rounds = (() => {
     try {
-      return parseReview(fs26.readFileSync(file, "utf8"));
+      return parseReview(fs27.readFileSync(file, "utf8"));
     } catch {
       return [];
     }
@@ -4363,7 +4470,7 @@ function planningFor(name, now) {
   const r = readRecord("planners", name);
   return r && r.started && isAlive(r) ? age(Math.floor((now - r.started) / 1e3)) : "";
 }
-function describe(t, p, now, mtime, cfg) {
+function describe2(t, p, now, mtime, cfg) {
   const fm = t.fm;
   const a = age((now - mtime) / 1e3);
   const started = (kind) => {
@@ -4407,7 +4514,7 @@ function buildView(now = Date.now()) {
   const tasks = listTasks2();
   const prStates = readPrStates();
   const inflight = readFootprints();
-  const logOf = (t) => {
+  const logOf2 = (t) => {
     let sec = "";
     let last = "";
     for (const line2 of readText(t.file).split("\n")) {
@@ -4428,13 +4535,13 @@ function buildView(now = Date.now()) {
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
     let mtime = 0;
     try {
-      mtime = fs26.statSync(t.file).mtimeMs;
+      mtime = fs27.statSync(t.file).mtimeMs;
     } catch {
     }
     const m = by.get(t.name);
-    const last = logOf(t);
+    const last = logOf2(t);
     const ph = phaseOf(t, { tasks, cfg, prStates, inflight, now });
-    let info = describe(t, ph, now, mtime, cfg);
+    let info = describe2(t, ph, now, mtime, cfg);
     if (ph.phase === "blocked")
       info = `! ${t.fm.blocked_reason ? `[${clean(String(t.fm.blocked_reason))}] ` : ""}${t.fm.blocked_detail ? clean(String(t.fm.blocked_detail)) : last}`;
     else if (st === "todo" && t.project && t.project.status === "paused") info = "project paused";
@@ -4755,7 +4862,7 @@ function projectActionsOf(p) {
 }
 function factsOf(t) {
   const fm = t.fm;
-  const n = (k2) => Number(fm[k2]) || 0;
+  const n = (k3) => Number(fm[k3]) || 0;
   let lastRun = "";
   try {
     const s = showTask(t.name);
@@ -4782,18 +4889,18 @@ function detail(kind, name, title, project, file) {
   let text;
   let mtime = 0;
   try {
-    text = fs26.readFileSync(file, "utf8");
-    mtime = fs26.statSync(file).mtimeMs;
+    text = fs27.readFileSync(file, "utf8");
+    mtime = fs27.statSync(file).mtimeMs;
   } catch {
     return { error: `cannot read ${kind} "${name}"` };
   }
   const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
   const frontmatter = {};
-  for (const [k2, v] of Object.entries(m ? parseFrontmatter(`---
+  for (const [k3, v] of Object.entries(m ? parseFrontmatter(`---
 ${m[1]}
 ---
 `) : {}))
-    frontmatter[clean(k2)] = clean(fmtValue(v));
+    frontmatter[clean(k3)] = clean(fmtValue(v));
   let body = cleanBody(m ? text.slice(m[0].length) : text);
   if (Buffer.byteLength(body) > MAX_BODY)
     body = `${Buffer.from(body).subarray(0, MAX_BODY).toString("utf8").replace(/\uFFFD$/, "")}
@@ -4821,6 +4928,7 @@ function taskDetail(query) {
   const d = detail("task", t.name, t.title, t.project ? t.project.id : "", t.file);
   if ("error" in d) return d;
   d.records = recordsOf(t.file);
+  d.timeline = timelineOf(t.name, t.file);
   d.phase = phaseLabel(phaseOf(t, { tasks, cfg: loadConfig2() }));
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : "";
@@ -4865,7 +4973,7 @@ function setPaused(paused) {
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
   if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
     return `could not find dispatcher.paused in ${CONFIG_FILE}`;
-  fs26.writeFileSync(file, out);
+  fs27.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
 function markDone(ref) {
@@ -4934,8 +5042,8 @@ function projectAction(action, ref) {
 }
 function addTaskArgs(input) {
   const args2 = [];
-  const put = (k2, v) => {
-    if (v !== void 0 && v !== null) args2.push(`--${k2}=${String(v)}`);
+  const put = (k3, v) => {
+    if (v !== void 0 && v !== null) args2.push(`--${k3}=${String(v)}`);
   };
   if (input.project !== void 0 && input.project !== null && input.adhoc)
     throw new Error("give a project or ad hoc, not both");
@@ -4960,22 +5068,22 @@ function addTask2(input) {
 function requestStop() {
   const v = buildView();
   if (!v.running) return "dispatcher is not running";
-  fs26.mkdirSync(STATE, { recursive: true });
-  fs26.writeFileSync(STOP, String(Date.now()));
+  fs27.mkdirSync(STATE, { recursive: true });
+  fs27.writeFileSync(STOP, String(Date.now()));
   return "stop requested (within 15 s); running agents keep going";
 }
 function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs26.statSync(path24.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs27.statSync(path24.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
-  fs26.mkdirSync(STATE, { recursive: true });
-  const out = fs26.openSync(LOG, "a");
+  fs27.mkdirSync(STATE, { recursive: true });
+  const out = fs27.openSync(LOG, "a");
   const here = path24.dirname(fileURLToPath3(import.meta.url));
-  const dispatcher = [path24.join(here, "dispatch.mjs"), path24.join(here, "dispatch.ts")].find((f) => fs26.existsSync(f)) ?? path24.join(here, "dispatch.mjs");
+  const dispatcher = [path24.join(here, "dispatch.mjs"), path24.join(here, "dispatch.ts")].find((f) => fs27.existsSync(f)) ?? path24.join(here, "dispatch.mjs");
   const child = spawn3(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,
@@ -4996,6 +5104,7 @@ var init_view = __esm({
     init_prune();
     init_projects();
     init_merge();
+    init_history();
     init_taskshow();
     init_run();
     init_passerror();
@@ -5017,7 +5126,7 @@ var init_view = __esm({
     };
     agentsLine = (v) => {
       const a = v.agents ?? { total: 0 };
-      const parts = Object.entries(KIND2).filter(([k2]) => (a[k2] ?? 0) > 0).map(([k2, w]) => `${a[k2]} ${w}${(a[k2] ?? 0) > 1 ? "s" : ""}`);
+      const parts = Object.entries(KIND2).filter(([k3]) => (a[k3] ?? 0) > 0).map(([k3, w]) => `${a[k3]} ${w}${(a[k3] ?? 0) > 1 ? "s" : ""}`);
       return [`agents ${a.total}/${v.maxAgents}`, ...parts].join(" \xB7 ");
     };
     age = (s) => s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}m`;
@@ -5025,7 +5134,7 @@ var init_view = __esm({
     fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
     readText = (f) => {
       try {
-        return fs26.readFileSync(f, "utf8");
+        return fs27.readFileSync(f, "utf8");
       } catch {
         return "";
       }
@@ -5033,17 +5142,17 @@ var init_view = __esm({
     readTail = (f, bytes = 64 * 1024) => {
       let fd;
       try {
-        fd = fs26.openSync(f, "r");
-        const size = fs26.fstatSync(fd).size;
+        fd = fs27.openSync(f, "r");
+        const size = fs27.fstatSync(fd).size;
         const start = Math.max(0, size - bytes);
         const buf = Buffer.alloc(size - start);
-        fs26.readSync(fd, buf, 0, buf.length, start);
+        fs27.readSync(fd, buf, 0, buf.length, start);
         const text = buf.toString("utf8");
         return start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
       } catch {
         return "";
       } finally {
-        if (fd !== void 0) fs26.closeSync(fd);
+        if (fd !== void 0) fs27.closeSync(fd);
       }
     };
     mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
@@ -5056,10 +5165,10 @@ var init_view = __esm({
     };
     OVERLAY_ACTIONS = ["retry", "review", "resolve", "cancel", "merge", "pr", "lastrun"];
     FINISHED2 = ["done", "cancelled"];
-    liveOf = (t) => AGENT_KINDS.filter((k2) => {
-      const r = readRecord(k2, t.name);
+    liveOf = (t) => AGENT_KINDS.filter((k3) => {
+      const r = readRecord(k3, t.name);
       return r && isAlive(r);
-    }).map((k2) => k2.replace(/s$/, ""));
+    }).map((k3) => k3.replace(/s$/, ""));
     PROJECT_ACTIONS = ["approve", "resume", "pause", "close"];
     liveOfProject = (p) => {
       const out = [];
@@ -5254,7 +5363,7 @@ function draw() {
   const cols = process.stdout.columns || 44;
   const lines = process.stdout.rows || 24;
   const c = v.counts;
-  const cn = (k2) => c[k2] ?? 0;
+  const cn = (k3) => c[k3] ?? 0;
   const out = [];
   const dotc = v.paused ? YEL : v.running ? GRN : RED;
   out.push(
@@ -5345,9 +5454,9 @@ function draw() {
   }
   process.stdout.write(`\x1B[H\x1B[J${out.slice(0, lines - 1).join("\n")}`);
 }
-function key(k2) {
-  if (k2 !== "x" && k2 !== "q") confirm = "";
-  switch (k2) {
+function key(k3) {
+  if (k3 !== "x" && k3 !== "q") confirm = "";
+  switch (k3) {
     case "q":
     case "":
       process.exit(0);
@@ -5411,10 +5520,10 @@ if (process.stdin.isTTY) {
   process.stdin.setRawMode(true);
   process.stdin.resume();
   process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (k2) => {
+  process.stdin.on("data", (k3) => {
     msg = "";
     try {
-      key(k2);
+      key(k3);
     } catch (e) {
       msg = errorHeadline(e);
       logError("watch", e);

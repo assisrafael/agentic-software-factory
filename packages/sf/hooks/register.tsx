@@ -413,6 +413,12 @@ async function loadTrace($: EngineInterface, name: string) {
   await update($, taskView, (s) => (s.open && s.name === name ? { ...s, trace: text } : s));
 }
 
+const clockOf = (ms: number): string => {
+  const d = new Date(ms);
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
 // Open the details overlay for a task or project; where no pane can be seated the press does nothing visible.
 async function openItem($: EngineInterface, kind: 'task' | 'project', name: string) {
   await update($, taskView, () => ({ ...noItem, open: true, kind, name }));
@@ -632,6 +638,17 @@ export const register: Register = (on) => {
                 onPress={() => update($, taskView, (s) => ({ ...s, confirmDone: true }))}
               />
             )}
+          </Box>
+        )}
+        {d?.kind === 'task' && d.timeline && d.timeline.length > 0 && (
+          <Box flexDirection="column">
+            <Text> </Text>
+            <Text bold>Timeline</Text>
+            {d.timeline.map((e, i) => (
+              <Text key={i} dimColor={e.source === 'event'}>
+                {clockOf(e.at)} {e.text}
+              </Text>
+            ))}
           </Box>
         )}
         {d?.kind === 'task' && d.records && d.records.length > 0 && (

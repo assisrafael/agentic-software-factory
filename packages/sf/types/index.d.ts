@@ -35,6 +35,7 @@ export type DetailView =
       canDone?: boolean // tasks: show DONE (open human task, dependencies done)
       checkFailing?: string // tasks: output of a failing `check:`, '' = none
       records?: { kind: 'assumption' | 'decision'; ts: string; text: string }[] // tasks: Log assumptions and decisions
+      timeline?: { at: number; source: 'event' | 'log'; text: string }[] // tasks: Log and events, oldest first
       facts?: {
         reason: string
         detail: string

@@ -80,3 +80,50 @@ The guess in Decisions ("the loop and the pass assume nothing else runs while a 
 - (a) keeps all eleven assumptions as they are; it only changes how a call waits.
 - (b) keeps 1 to 5 and 7 to 10 if tasks are handled one after another, but needs 6 checked (module state) and a rule for what `await` may interleave with (the stop file, the sidebar).
 - (c) breaks 2, 3, 4, 6, 7 and 9 and needs a per-task lock plus a shared view cache and budget with ownership.
+
+## Numbers
+
+**Result: the existing log is too thin to give pass duration, per-command time or heartbeat gaps. None of the three is recorded, so no figure is invented below.** What exists is reported, with the commands to repeat it.
+
+### What is and is not recorded
+
+| Wanted | Recorded? | Why |
+|---|---|---|
+| Pass duration (median, p95, max) | No | `dispatcher.log` gets a line only when something happens (`dispatch.ts:594`); a pass that does nothing writes nothing, and no start/end of a pass is logged. `events.jsonl` and `metrics.tsv` are per task (queue, work, review times), not per pass. |
+| Longest single external command, and which | No | `run()` (`lib.ts:337`) does not time or log its calls. A timeout would only show as a failed call, and there are 0 matches for `timed out`, `ETIMEDOUT` or `SIGKILL` in the log. |
+| Longest time without a heartbeat | No | `.dispatcher/heartbeat` holds only the last value (an epoch second, rewritten in place); there is no history. |
+
+### Window
+
+- Log: `examples/factory/.dispatcher/dispatcher.log`, 23128 lines, 2026-12-02 00:18 to 2026-12-05 10:23, 90 dispatcher starts.
+- Final loop: started 2026-12-05 03:49 (pid 1661175, log line 22747), 382 log lines up to 10:23. FHD-0005 (heartbeat during long passes, #120, merged 2026-12-04 16:03) predates it; the Map's read of `b67be97` already counted FHD-0026 and FHD-0032 as merged.
+- Passes covered: **not countable** from the log (idle passes leave no line). With `poll_interval_minutes` = 1 the 6 h 34 min window holds at most about 390 passes; this is an upper bound from the config, not a measurement.
+
+### What the log does show
+
+- `pass failed` lines: 5, all on 2026-12-04 between 12:18 and 12:21 (up to 4 in a row), all `ENOMEM ... scandir '.../examples/factory/projects'` (the host ran out of memory; not a slow call). None since.
+- No command timeout recorded in the whole window.
+- Builder run time (`builder_finished.wall_ms`): longest 1 386 604 ms (23 min), median 88 047 ms (1 min 28 s). These are agents (async, they never block a pass), not engine commands.
+- Gaps between consecutive events reach hours, but that is idle time with nothing to do, not pass time.
+
+### Commands used (repeatable)
+
+Run from `examples/factory/.dispatcher`:
+
+```sh
+head -1 dispatcher.log; tail -1 dispatcher.log                      # window
+wc -l < dispatcher.log; grep -c 'dispatcher started' dispatcher.log
+grep -ciE 'timed out|ETIMEDOUT|SIGKILL' dispatcher.log              # command timeouts: 0
+grep -E '^\[.*\] pass failed' dispatcher.log | cut -c1-120         # failed passes
+jq -r 'select(.type=="builder_finished")|.wall_ms' events.jsonl | sort -n   # agent wall times
+```
+
+To get the real numbers the engine has to record them first (out of scope here, `packages/` is untouched): a log line or metric per pass (start, end), the elapsed time of each `run()` call with its command, and a heartbeat history or a "longest gap" counter. A timed `dispatch.mjs dry-run` would give one pass duration (it makes the same `gh` calls), but it was not run for this task.
+
+### Where time goes and what can hang (from the Map, not measured)
+
+1. A pass is the sum of its synchronous calls; with N review tasks it makes about N `gh pr view` calls (`ci.ts` `readView`) plus per-task local `git`, and has no budget of its own.
+2. The largest costs by design are network calls: `gh pr merge` and `git push` (360 s limit each) and `landPr`, a chain of up to 9 serial calls.
+3. Local `git merge`, `merge --ff-only` and `worktree add` run repo hooks that rebuild `dist/` (`pnpm build`), so "local" calls can also take minutes.
+4. Every call is bounded (120 s, 360 s, 20 min for a repo setup command), so the worst pass is long but finite; only the heartbeat is served meanwhile and the stop file is read once per loop.
+5. The one real failure in the window was memory (`ENOMEM`), not a hang; whether passes are slow is unknown until per-pass timing exists, the first thing milestone 2 should add.

@@ -1762,6 +1762,7 @@ function repoOf(t, workspace = WORKSPACE) {
 function worktreeOf(t, cfg = loadConfig2(), workspace = WORKSPACE) {
   return path9.resolve(workspace, cfg.git.worktree_dir, t.name);
 }
+var mergeModeOf = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
 var loadConfig2 = () => loadConfig(CONFIG_FILE);
 function event(type, task, data = {}) {
   try {
@@ -3251,7 +3252,57 @@ function resolveNow(ref, cfg) {
 }
 var PR_STATE_FILE = `${STATE}/pr-state.json`;
 var RELEASE_FILE = `${STATE}/merge-release.json`;
+function loadReleases() {
+  try {
+    return JSON.parse(fs19.readFileSync(RELEASE_FILE, "utf8")) ?? {};
+  } catch {
+    return {};
+  }
+}
+function saveReleases(all) {
+  fs19.mkdirSync(STATE, { recursive: true });
+  fs19.writeFileSync(`${RELEASE_FILE}.tmp`, JSON.stringify(all));
+  fs19.renameSync(`${RELEASE_FILE}.tmp`, RELEASE_FILE);
+}
+var isReleased = (task) => task in loadReleases();
+function releaseTask(ref, cfg) {
+  const t = listTasks2().find((x) => x.name === ref);
+  if (!t) throw new Error(`no task "${ref}"`);
+  const { branch, pr } = t.fm;
+  const repo = repoOf(t);
+  if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}, not review`);
+  if (!pr || !branch || !repo) throw new Error(`${t.name} has no PR to merge`);
+  const liveKinds = ["builders", "reviewers", "resolvers"].filter((k2) => live2(k2, t.name));
+  if (liveKinds.length) throw new Error(`${t.name} has a live agent (${liveKinds.join(", ")}); stop it first`);
+  if (t.fm.review_verdict !== "approved") throw new Error(`${t.name} is not approved by the reviewer`);
+  if (!fs19.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
+    throw new Error(`${t.name} has no local branch ${branch}`);
+  if (t.fm.reviewed_sha !== git(repo, "rev-parse", branch))
+    throw new Error(`${t.name} is not approved at its current tip`);
+  const manual = mergeModeOf(t, cfg) !== "auto";
+  const hits = manual ? [] : protectedHits(t, cfg, repo, branch, baseBranch(repo, cfg));
+  if (!manual && !hits.length) throw new Error(`${t.name} is not held: the dispatcher merges it by itself`);
+  if (isReleased(t.name)) return `${t.name}: already released; the dispatcher lands it on its next pass`;
+  saveReleases({ ...loadReleases(), [t.name]: { at: ts() } });
+  appendLog2(
+    t.file,
+    `merge released by a person (${manual ? "merge: manual" : `protected path(s) ${logNames(hits)}`}); the dispatcher lands it on its next pass`
+  );
+  return `${t.name}: released; the dispatcher lands PR ${pr} on its next pass`;
+}
 var RERUN_WAIT_MS = 2 * 60 * 1e3;
+var asGlobs = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
+function protectedHits(t, cfg, repo, branch, base) {
+  const globs = [
+    ...cfg.merge.protected_paths ?? [],
+    ...asGlobs(t.project?.fm.protected_paths),
+    ...asGlobs(t.fm.protected_paths)
+  ];
+  if (!globs.length) return [];
+  const res = globs.map(globRe);
+  const changed = names(git(repo, "diff", "--name-only", `${base}...${branch}`));
+  return dropGenerated(t, cfg, changed).filter((f) => res.some((r) => r.test(f)));
+}
 
 // packages/sf/src/taskshow.ts
 import fs20 from "node:fs";
@@ -4109,6 +4160,20 @@ function buildView(now = Date.now()) {
       workSeconds: adhoc.reduce((a, r) => a + r.workSeconds, 0)
     });
   const reviewing = rows.filter((r) => r.status === "review" && r.verdict === "pending").length;
+  const heldPrs = rows.filter((r) => r.status === "review" && r.verdict === "approved" && (r.humanMerge || r.merge !== "auto")).map((r) => {
+    const t = tasks.find((x) => x.name === r.name);
+    const fm = t?.fm ?? {};
+    return {
+      task: r.name,
+      project: r.project,
+      pr: clean(String(fm.pr ?? "")),
+      ci: clean(String(fm.ci_state ?? "")),
+      verdict: r.verdict,
+      why: r.humanMerge ? "protected path" : "merge: manual",
+      paths: r.humanMerge,
+      queued: isReleased(r.name)
+    };
+  });
   return {
     at: now,
     running,
@@ -4129,6 +4194,7 @@ function buildView(now = Date.now()) {
     },
     projects,
     rows,
+    heldPrs,
     attention,
     notes,
     logTail: logTail2,
@@ -4185,7 +4251,7 @@ function createNotifier() {
     }
   };
 }
-var OVERLAY_ACTIONS = ["retry", "review", "resolve", "cancel", "pr", "lastrun"];
+var OVERLAY_ACTIONS = ["retry", "review", "resolve", "cancel", "merge", "pr", "lastrun"];
 var FINISHED2 = ["done", "cancelled"];
 var liveOf = (t) => AGENT_KINDS.filter((k2) => {
   const r = readRecord(k2, t.name);
@@ -4374,6 +4440,8 @@ function taskAction(action, ref) {
         return resolveNow(t.name, loadConfig2());
       case "cancel":
         return cancelTask(t.name);
+      case "merge":
+        return releaseTask(t.name, loadConfig2());
       case "pr":
         return t.fm.pr ? clean(String(t.fm.pr)) : `${t.name} has no PR`;
       default: {
@@ -4492,7 +4560,7 @@ if (process.argv[1] === fileURLToPath2(import.meta.url)) {
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
     console.error(
-      "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>]"
+      "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>]"
     );
     process.exit(2);
   }

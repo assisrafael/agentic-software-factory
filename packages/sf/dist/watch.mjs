@@ -2178,7 +2178,7 @@ function unlockTask(name, byName) {
   const f = taskFile(name, byName);
   if (f && !(fs11.statSync(f).mode & 128)) fs11.chmodSync(f, 420);
 }
-var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, updateTask2, errMessage, errStderr, LONG_FACTOR, timeoutCache, beatEnabled, lastBeat, maxBeatGap, beatIfDue, HELPER, cmdTask, passId, gitOk, procStart, isAlive, recordFile, readRecord, removeRecord, listRecords, AGENT_KINDS, liveAgentCounts, taskMap, AGENT_ROLES, journalFile, taskAgentAlive, taskFile;
+var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, mergeModeOf, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, updateTask2, errMessage, errStderr, LONG_FACTOR, timeoutCache, beatEnabled, lastBeat, maxBeatGap, beatIfDue, HELPER, cmdTask, passId, gitOk, procStart, isAlive, recordFile, readRecord, removeRecord, listRecords, AGENT_KINDS, liveAgentCounts, taskMap, AGENT_ROLES, journalFile, taskAgentAlive, taskFile;
 var init_lib = __esm({
   "packages/sf/src/lib.ts"() {
     "use strict";
@@ -2204,6 +2204,7 @@ var init_lib = __esm({
     ELIGIBLE = path10.join(STATE, "eligible.json");
     JOURNAL = path10.join(STATE, "journal");
     METRICS_MD = path10.join(STATE, "metrics.md");
+    mergeModeOf = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
     loadConfig2 = () => loadConfig(CONFIG_FILE);
     ctx = { control: CONTROL };
     listProjects2 = () => listProjects(ctx);
@@ -3628,7 +3629,55 @@ function resolveNow(ref, cfg) {
   }
   return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
 }
-var num, names, live2, PR_STATE_FILE, RELEASE_FILE, RERUN_WAIT_MS;
+function loadReleases() {
+  try {
+    return JSON.parse(fs20.readFileSync(RELEASE_FILE, "utf8")) ?? {};
+  } catch {
+    return {};
+  }
+}
+function saveReleases(all) {
+  fs20.mkdirSync(STATE, { recursive: true });
+  fs20.writeFileSync(`${RELEASE_FILE}.tmp`, JSON.stringify(all));
+  fs20.renameSync(`${RELEASE_FILE}.tmp`, RELEASE_FILE);
+}
+function releaseTask(ref, cfg) {
+  const t = listTasks2().find((x) => x.name === ref);
+  if (!t) throw new Error(`no task "${ref}"`);
+  const { branch, pr } = t.fm;
+  const repo = repoOf(t);
+  if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}, not review`);
+  if (!pr || !branch || !repo) throw new Error(`${t.name} has no PR to merge`);
+  const liveKinds = ["builders", "reviewers", "resolvers"].filter((k2) => live2(k2, t.name));
+  if (liveKinds.length) throw new Error(`${t.name} has a live agent (${liveKinds.join(", ")}); stop it first`);
+  if (t.fm.review_verdict !== "approved") throw new Error(`${t.name} is not approved by the reviewer`);
+  if (!fs20.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
+    throw new Error(`${t.name} has no local branch ${branch}`);
+  if (t.fm.reviewed_sha !== git(repo, "rev-parse", branch))
+    throw new Error(`${t.name} is not approved at its current tip`);
+  const manual = mergeModeOf(t, cfg) !== "auto";
+  const hits = manual ? [] : protectedHits(t, cfg, repo, branch, baseBranch(repo, cfg));
+  if (!manual && !hits.length) throw new Error(`${t.name} is not held: the dispatcher merges it by itself`);
+  if (isReleased(t.name)) return `${t.name}: already released; the dispatcher lands it on its next pass`;
+  saveReleases({ ...loadReleases(), [t.name]: { at: ts() } });
+  appendLog2(
+    t.file,
+    `merge released by a person (${manual ? "merge: manual" : `protected path(s) ${logNames(hits)}`}); the dispatcher lands it on its next pass`
+  );
+  return `${t.name}: released; the dispatcher lands PR ${pr} on its next pass`;
+}
+function protectedHits(t, cfg, repo, branch, base) {
+  const globs = [
+    ...cfg.merge.protected_paths ?? [],
+    ...asGlobs(t.project?.fm.protected_paths),
+    ...asGlobs(t.fm.protected_paths)
+  ];
+  if (!globs.length) return [];
+  const res = globs.map(globRe);
+  const changed = names(git(repo, "diff", "--name-only", `${base}...${branch}`));
+  return dropGenerated(t, cfg, changed).filter((f) => res.some((r) => r.test(f)));
+}
+var num, names, live2, PR_STATE_FILE, RELEASE_FILE, isReleased, RERUN_WAIT_MS, asGlobs;
 var init_merge = __esm({
   "packages/sf/src/merge.ts"() {
     "use strict";
@@ -3647,7 +3696,9 @@ var init_merge = __esm({
     };
     PR_STATE_FILE = `${STATE}/pr-state.json`;
     RELEASE_FILE = `${STATE}/merge-release.json`;
+    isReleased = (task) => task in loadReleases();
     RERUN_WAIT_MS = 2 * 60 * 1e3;
+    asGlobs = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
   }
 });
 
@@ -4538,6 +4589,20 @@ function buildView(now = Date.now()) {
       workSeconds: adhoc.reduce((a, r) => a + r.workSeconds, 0)
     });
   const reviewing = rows.filter((r) => r.status === "review" && r.verdict === "pending").length;
+  const heldPrs = rows.filter((r) => r.status === "review" && r.verdict === "approved" && (r.humanMerge || r.merge !== "auto")).map((r) => {
+    const t = tasks.find((x) => x.name === r.name);
+    const fm = t?.fm ?? {};
+    return {
+      task: r.name,
+      project: r.project,
+      pr: clean(String(fm.pr ?? "")),
+      ci: clean(String(fm.ci_state ?? "")),
+      verdict: r.verdict,
+      why: r.humanMerge ? "protected path" : "merge: manual",
+      paths: r.humanMerge,
+      queued: isReleased(r.name)
+    };
+  });
   return {
     at: now,
     running,
@@ -4558,6 +4623,7 @@ function buildView(now = Date.now()) {
     },
     projects,
     rows,
+    heldPrs,
     attention,
     notes,
     logTail: logTail2,
@@ -4783,6 +4849,8 @@ function taskAction(action, ref) {
         return resolveNow(t.name, loadConfig2());
       case "cancel":
         return cancelTask(t.name);
+      case "merge":
+        return releaseTask(t.name, loadConfig2());
       case "pr":
         return t.fm.pr ? clean(String(t.fm.pr)) : `${t.name} has no PR`;
       default: {
@@ -4932,7 +5000,7 @@ var init_view = __esm({
     mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
     MAX_BODY = 200 * 1024;
     cleanBody = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").replace(/\r\n?/g, "\n");
-    OVERLAY_ACTIONS = ["retry", "review", "resolve", "cancel", "pr", "lastrun"];
+    OVERLAY_ACTIONS = ["retry", "review", "resolve", "cancel", "merge", "pr", "lastrun"];
     FINISHED2 = ["done", "cancelled"];
     liveOf = (t) => AGENT_KINDS.filter((k2) => {
       const r = readRecord(k2, t.name);
@@ -4983,7 +5051,7 @@ var init_view = __esm({
       else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
       else {
         console.error(
-          "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>]"
+          "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>]"
         );
         process.exit(2);
       }

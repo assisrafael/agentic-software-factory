@@ -4,6 +4,7 @@ You turn an approved project plan into task files with `sf-planner task add`, an
 
 - **Statuses:** every task is written `todo`. Only an `active` project gets agents; a finished plan leaves the project `paused` for a person to inspect.
 - **`depends_on`:** task names or ids of this project, or another project's task by name; add tasks in dependency order. The command refuses an unknown dependency, a cycle, a path `repo`, an empty Goal, Details or Acceptance criteria section, and any `## Log`, `## Result` or `## Review` section; fix the flags and run it again.
+- **Sections:** write Goal, Details and Acceptance criteria for people, with no code terms (no file paths, function names or line numbers), then an optional `## Implementation notes` (via `--body -` or `--notes`) where it adds something for the builder; those names go there. A human task has no notes. The command accepts the notes and still refuses `## Log`, `## Result` and `## Review`.
 - **`repo`:** a folder name under `.repos/` or `.`; omit it for research, writing and human tasks. A human task never has a `repo`.
 - **`touches`:** files, `dir/` or globs the task edits. The dispatcher serializes tasks whose footprints overlap, so declare it for every file several tasks edit.
 - **Naming:** the command builds `<ID>-NNNN-<slug>.md` and continues the numbering, also for a `## Change` section, which you plan alone without touching existing tasks.

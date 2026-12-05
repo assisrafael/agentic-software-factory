@@ -1249,6 +1249,11 @@ function validateNewTask(ctx2, project, input, number) {
     const bad = section(label, v);
     if (bad) return fail(bad);
   }
+  if (input.notes !== void 0 && input.notes.trim() !== "") {
+    if (human) return fail("a human task has no Implementation notes (its Details are the steps)");
+    const bad = section("Implementation notes", input.notes);
+    if (bad) return fail(bad);
+  }
   const slug = slugify(input.title);
   if (!slug) return fail("title has no letters or digits to build the file name from");
   const dir = path3.join(project.dir, "tasks");
@@ -1281,6 +1286,10 @@ function validateNewTask(ctx2, project, input, number) {
     ...input.merge !== void 0 ? [`merge: ${input.merge}`] : [],
     ...input.check !== void 0 ? [`check: ${input.check.trim()}`] : []
   ];
+  const notes = input.notes?.trim() ? `
+## Implementation notes
+${input.notes.trim()}
+` : "";
   const text = `---
 ${fm.join("\n")}
 ---
@@ -1295,7 +1304,7 @@ ${input.details.trim()}
 
 ## Acceptance criteria
 ${input.acceptance.trim()}
-`;
+${notes}`;
   return { ok: true, name, file, text };
 }
 function addTask(ctx2, projectName, input) {
@@ -4600,7 +4609,7 @@ function plannerPrompt(p, existing) {
     "",
     "Create every task with `sf-planner task add` (already on your PATH, bound to this project) and in no other way:",
     '  sf-planner task add --title "<title>" [--repo <name|.>] [--depends-on <task,task>] [--touches <path,path>] [--assignee human] [--check "<cmd>"] --goal "<text>" --details "<text>" --acceptance "<text>"',
-    "For long text use `--body -` with a heredoc on stdin holding the sections `## Goal`, `## Details` and `## Acceptance criteria`. `--repo` is a folder name under .repos/ or `.` for the workspace root (omit it for research, writing and human tasks); `--depends-on` takes task names (or ids) of this project, or another project's task by name. The command builds the file name and number itself (" + (existing.length ? `continuing after ${existing[existing.length - 1]}` : "starting at 0001") + "), always writes `status: todo` and refuses a task that breaks a rule, naming the reason: fix the flags and run it again. Add tasks in dependency order, so a task's dependencies exist when you add it.",
+    "For long text use `--body -` with a heredoc on stdin holding the sections `## Goal`, `## Details`, `## Acceptance criteria` and, where it adds something for the builder, a last `## Implementation notes` (the only place for file paths, function names and line numbers; Goal and Details carry no code terms; a human task has no notes). `--repo` is a folder name under .repos/ or `.` for the workspace root (omit it for research, writing and human tasks); `--depends-on` takes task names (or ids) of this project, or another project's task by name. The command builds the file name and number itself (" + (existing.length ? `continuing after ${existing[existing.length - 1]}` : "starting at 0001") + "), always writes `status: todo` and refuses a task that breaks a rule, naming the reason: fix the flags and run it again. Add tasks in dependency order, so a task's dependencies exist when you add it.",
     'Also available: `sf-planner log "<one line>"` `sf-planner assumption "<what you assumed>"` (Log line `assumption: <text>`) and `sf-planner decision "<a planning choice and why>"` (Log line `decision: <text>`). Do not edit project.md yourself: a decision that shapes the plan is reported with `sf-planner decision`, and the human-approved `## Decisions` section stays authoritative.',
     "",
     "Rules for good tasks:",
@@ -4608,7 +4617,7 @@ function plannerPrompt(p, existing) {
     "- Follow the milestone order through `depends_on`. Tasks that do not depend on each other must not share files when you can avoid it; declare `touches` for files several tasks edit, so the dispatcher serializes them.",
     `- Shared files: ${SHARED_FILES_RULE}`,
     "- Prefer splitting the work so independent tasks own separate files; a task that does not need a shared file should not edit it.",
-    '- Write each section as "Task sections" in the common rules defines it.',
+    '- Write each section as "Task sections" in the common rules defines it: Goal and Details in plain words with no code terms (no file paths, function names or line numbers), code names only in an Implementation notes section, which you add only where it helps a builder.',
     `- Do not invent scope: every task must trace to the plan's goal or milestones, and nothing in "Non-goals" may be planned.`,
     '- Human steps: a step only a person can do (repository or organization settings, enabling a service such as GitHub Pages, secrets and tokens or their permissions, DNS, accounts, approvals) becomes its own task with `assignee: human`, placed before the work that needs it. Its Details are a clear numbered instruction list. When it can be tested from a shell, add a `--check` command that exits 0 once the step is done (for example `--check "gh api repos/<owner>/<repo>/pages"`). A check runs without a shell, only if it matches the allow-list `human.check_allow`: it starts with `gh api` (reads only), `gh repo view`, `gh run list`, `git ls-remote`, `test`, `[`, `curl -fsS` (add other flags after it, for example `curl -fsS -L <url>`), `dig` or `nslookup`, or is a committed script `./probe.sh`. Write plain words and simple single or double quotes only: no `;`, `&&`, `||`, `&`, pipes, `$`, backtick, backslash, braces, globs (`*`, `?`), `~`, `!`, `#`, redirection or newline; pipes and `&&` are not available (put such a probe in a committed script). Those commands take only read-only options (`gh api`: `--jq`, `-H`, `--paginate`; `curl`: `-L`, `-I`, `-H`, `--max-time`, http(s) URLs; `git ls-remote`: `--heads`, `--tags`, `--refs`); a header value never starts with `@`. Otherwise leave the check out: the person closes the task by hand. A check does not see `GH_TOKEN` or `GITHUB_TOKEN` (minimal environment): when the `gh` auth of this factory is env-based (`doctor` warns about it), do not use `gh` in a `--check`. Tasks that need the step list it in `depends_on`. Do not invent human steps the plan does not require, and never give a human task a `repo`.',
     "",
@@ -7258,7 +7267,7 @@ var taskAddUsage = `usage: dispatch.mjs task add (--project <name|ID> | --adhoc)
   (--file <draft.md|-> | --title <t> --goal <text> --details <text> --acceptance <text>)
   [--repo <name|.>] [--depends-on a,b] [--touches a,b] [--assignee human] [--check <cmd>]
   [--overlap serialize|off] [--merge auto|manual]
-  A draft file is "# Title" plus "## Goal", "## Details", "## Acceptance criteria" sections and an optional
+  A draft file is "# Title" plus "## Goal", "## Details", "## Acceptance criteria" sections, an optional "## Implementation notes" section and an optional
   frontmatter (repo, depends_on, touches, assignee, check, overlap, merge, priority (ad hoc); any other key is refused); flags override it.`;
 var FLAGS = [
   "project",
@@ -7274,9 +7283,16 @@ var FLAGS = [
   "merge",
   "goal",
   "details",
-  "acceptance"
+  "acceptance",
+  "notes"
 ];
 var list2 = (v) => v.replace(/^\[|\]$/g, "").split(",").map((x) => x.trim()).filter(Boolean);
+var SECTION_KEYS = {
+  Goal: "goal",
+  Details: "details",
+  "Acceptance criteria": "acceptance",
+  "Implementation notes": "notes"
+};
 var DRAFT_KEYS = ["status", "repo", "depends-on", "touches", "assignee", "check", "overlap", "merge", "priority"];
 function parseDraft(text) {
   const out = {};
@@ -7295,10 +7311,10 @@ function parseDraft(text) {
   let key = null;
   for (const line2 of body.split("\n")) {
     const t = /^# (.+)$/.exec(line2);
-    const s = /^## (Goal|Details|Acceptance criteria)\s*$/.exec(line2);
+    const s = /^## (Goal|Details|Acceptance criteria|Implementation notes)\s*$/.exec(line2);
     if (t && key === null) out.title = t[1].trim();
     else if (s) {
-      key = s[1] === "Acceptance criteria" ? "acceptance" : s[1].toLowerCase();
+      key = SECTION_KEYS[s[1]];
       out[key] = "";
     } else if (key) out[key] += `${line2}
 `;
@@ -7337,6 +7353,7 @@ ${taskAddUsage}`);
     goal: v.goal ?? "",
     details: v.details ?? "",
     acceptance: v.acceptance ?? "",
+    ...v.notes !== void 0 ? { notes: v.notes } : {},
     ...v.repo !== void 0 ? { repo: v.repo } : {},
     ...v["depends-on"] !== void 0 ? { depends_on: list2(v["depends-on"]) } : {},
     ...v.touches !== void 0 ? { touches: list2(v.touches) } : {},

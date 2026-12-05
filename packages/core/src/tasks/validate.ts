@@ -16,6 +16,8 @@ export interface NewTaskInput {
   goal: string;
   details: string;
   acceptance: string;
+  /** Optional "Implementation notes" for builders (not for human tasks); written as the last section. */
+  notes?: string;
   /** Only `todo` is accepted; a new task always starts there. */
   status?: string;
   /** `human` for a step only a person can do (no repo; optional `check`). */
@@ -121,6 +123,11 @@ export function validateNewTask(ctx: FactoryContext, project: Project, input: Ne
     const bad = section(label, v);
     if (bad) return fail(bad);
   }
+  if (input.notes !== undefined && input.notes.trim() !== '') {
+    if (human) return fail('a human task has no Implementation notes (its Details are the steps)');
+    const bad = section('Implementation notes', input.notes);
+    if (bad) return fail(bad);
+  }
 
   const slug = slugify(input.title);
   if (!slug) return fail('title has no letters or digits to build the file name from');
@@ -161,7 +168,8 @@ export function validateNewTask(ctx: FactoryContext, project: Project, input: Ne
     ...(input.merge !== undefined ? [`merge: ${input.merge}`] : []),
     ...(input.check !== undefined ? [`check: ${input.check.trim()}`] : []),
   ];
-  const text = `---\n${fm.join('\n')}\n---\n\n# ${input.title.trim()}\n\n## Goal\n${input.goal.trim()}\n\n## Details\n${input.details.trim()}\n\n## Acceptance criteria\n${input.acceptance.trim()}\n`;
+  const notes = input.notes?.trim() ? `\n## Implementation notes\n${input.notes.trim()}\n` : '';
+  const text = `---\n${fm.join('\n')}\n---\n\n# ${input.title.trim()}\n\n## Goal\n${input.goal.trim()}\n\n## Details\n${input.details.trim()}\n\n## Acceptance criteria\n${input.acceptance.trim()}\n${notes}`;
   return { ok: true, name, file, text };
 }
 

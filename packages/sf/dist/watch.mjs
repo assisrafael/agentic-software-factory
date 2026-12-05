@@ -2454,6 +2454,7 @@ __export(view_exports, {
   kf: () => kf,
   markDone: () => markDone,
   projectDetail: () => projectDetail,
+  readTail: () => readTail,
   requestStop: () => requestStop,
   setPaused: () => setPaused,
   startDispatcher: () => startDispatcher,
@@ -2623,7 +2624,9 @@ function buildView(now = Date.now()) {
       records: recordsOf(t.file)
     };
   }).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
-  const logTail2 = readText(LOG).split("\n").filter((l) => l.trim()).slice(-7).map(clean);
+  const logText = readTail(LOG);
+  const logLinesAll = logText.split("\n");
+  const logTail2 = logLinesAll.filter((l) => l.trim()).slice(-7).map(clean);
   const attention = [...humanLines];
   const notes = [];
   for (const r of rows) {
@@ -2638,7 +2641,7 @@ function buildView(now = Date.now()) {
       attention.push(`${r.name}: PR head was not written by the factory; ${r.last.replace(/^.*needs a person: /, "")}`);
     else if (r.verdict === "failed") attention.push(`${r.name}: review failed, read its ## Review and Log`);
     else if (r.verdict === "approved") {
-      const mine = readText(LOG).split("\n").filter((l) => l.includes(`${r.name}:`)).slice(-4).map(clean);
+      const mine = logLinesAll.filter((l) => l.includes(`${r.name}:`)).slice(-4).map(clean);
       let streak = 0;
       for (const l of mine) streak = l.includes("waiting to merge") ? streak + 1 : 0;
       const why = (mine[mine.length - 1] || "").split("waiting to merge: ")[1] ?? "";
@@ -2861,7 +2864,7 @@ function startDispatcher() {
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }
-var STOP, LOG, clean, short, KIND, agentsLine, age, kf, fit, readText, mergeMode, MAX_BODY, cleanBody, plainName;
+var STOP, LOG, clean, short, KIND, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, plainName;
 var init_view = __esm({
   "packages/sf/src/view.ts"() {
     "use strict";
@@ -2900,6 +2903,22 @@ var init_view = __esm({
         return fs17.readFileSync(f, "utf8");
       } catch {
         return "";
+      }
+    };
+    readTail = (f, bytes = 64 * 1024) => {
+      let fd;
+      try {
+        fd = fs17.openSync(f, "r");
+        const size = fs17.fstatSync(fd).size;
+        const start = Math.max(0, size - bytes);
+        const buf = Buffer.alloc(size - start);
+        fs17.readSync(fd, buf, 0, buf.length, start);
+        const text = buf.toString("utf8");
+        return start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
+      } catch {
+        return "";
+      } finally {
+        if (fd !== void 0) fs17.closeSync(fd);
       }
     };
     mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);

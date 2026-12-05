@@ -83,3 +83,38 @@ test('retry and cancel work when idle', () => {
   assert.match(taskAction('cancel', 'P-0003-todo'), /P-0003-todo/);
   assert.match(fs.readFileSync(path.join(control, 'projects/p/tasks/P-0003-todo.md'), 'utf8'), /status: cancelled/);
 });
+
+test('project actions: offered per status, run like the commands, refused when they refuse', async () => {
+  const { projectDetail, projectAction } = await import('../src/view.ts');
+  const mk = (n: string, id: string, status: string, extra = '', body = '# X\n') =>
+    w(`projects/${n}/project.md`, `---\nid: ${id}\nstatus: ${status}\n${extra}---\n${body}`);
+  mk('dr', 'DR', 'draft', '', '# DR\n\n## Goal\nReal goal.\n');
+  mk('dq', 'DQ', 'draft', '', '# DQ\n\n## Goal\nReal goal.\n\n## Open questions\n- [ ] what?\n');
+  mk('pl', 'PL', 'planning');
+  mk('pa', 'PA', 'paused');
+  mk('dn', 'DN', 'done');
+  const acts = (q: string) => (projectDetail(q) as any).projectActions;
+  assert.deepEqual(acts('DR'), ['approve']);
+  assert.deepEqual(acts('PL'), ['approve']);
+  assert.deepEqual(acts('P'), ['pause', 'close']);
+  assert.deepEqual(acts('PA'), ['resume', 'close']);
+  assert.deepEqual(acts('DN'), []);
+  assert.match(projectAction('approve', 'DQ'), /open questions/);
+  assert.match(fs.readFileSync(path.join(control, 'projects/dq/project.md'), 'utf8'), /status: draft/);
+  assert.match(projectAction('approve', 'DR'), /approved/);
+  assert.match(fs.readFileSync(path.join(control, 'projects/dr/project.md'), 'utf8'), /status: planning/);
+  assert.match(projectAction('resume', 'PA'), /resumed/);
+  assert.match(projectAction('close', 'PA'), /done/);
+  assert.match(projectAction('pause', 'DN'), /only an active/);
+  assert.match(projectAction('nope', 'PA'), /unknown project action/);
+  assert.match(projectAction('pause', 'ZZ'), /no project/);
+});
+
+test('project action refused while an agent works on the project', async () => {
+  const { projectAction } = await import('../src/view.ts');
+  w('projects/lv/project.md', '---\nid: LV\nstatus: active\n---\n# LV\n');
+  w('.dispatcher/planners/lv.json', JSON.stringify({ pid: process.pid, started: Date.now() }));
+  const msg = projectAction('pause', 'LV');
+  assert.match(msg, /live agent/);
+  assert.match(fs.readFileSync(path.join(control, 'projects/lv/project.md'), 'utf8'), /status: active/);
+});

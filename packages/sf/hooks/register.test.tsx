@@ -93,6 +93,12 @@ function engine(
       actions.push(cmd[0] as string);
       return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'ok' }), stderr: '' } };
     }
+    if (cmd[0] === 'add-task') {
+      const input = JSON.parse(cmd[1] ?? '{}');
+      actions.push(`add-task ${JSON.stringify(input)}`);
+      const message = input.title ? 'added T00001-x: /f/tasks/T00001-x.md' : 'title is required';
+      return { value: { exitCode: 0, stdout: JSON.stringify({ message }), stderr: '' } };
+    }
     if (cmd[0] === 'project-action') {
       actions.push(`project-action ${cmd[1]}`);
       return { value: { exitCode: 0, stdout: JSON.stringify({ message: REFUSAL }), stderr: '' } };
@@ -294,5 +300,27 @@ test('the project overlay shows the buttons of its status; one click confirms, t
   expect(actions).toEqual(['project-action pause']);
   expect(await ui.find({ type: 'Text', text: /live agent/ })).toBeDefined();
   await ui.unmount();
+  await side.unmount();
+});
+
+test('the add-a-task form submits its fields, shows a refusal, and clears on success', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  actions.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'add-toggle' });
+  expect(await side.find({ type: 'Text', text: /overlap and merge|Overlap and merge/i })).toBeDefined();
+  // empty title: the refusal is shown and the form stays
+  await side.press({ key: 'add-submit' });
+  expect(actions).toEqual(['add-task {"title":"","description":""}']);
+  expect(await side.find({ type: 'Text', text: /title is required/ })).toBeDefined();
+  // fill the fields, pick the first project, submit
+  await (await side.find({ key: 'add-title' }))?.props.onChange('Fix it');
+  await (await side.find({ key: 'add-description' }))?.props.onChange('The goal');
+  await side.press({ key: 'add-project' });
+  await side.press({ key: 'add-submit' });
+  expect(actions[1]).toBe('add-task {"title":"Fix it","description":"The goal","project":"OPEN"}');
+  expect(await side.find({ type: 'Text', text: /Added T00001-x/ })).toBeDefined();
+  expect((await side.find({ key: 'add-title' }))?.props.value).toBe('');
   await side.unmount();
 });

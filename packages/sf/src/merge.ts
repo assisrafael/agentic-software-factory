@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import { startResolver } from './agents/resolver.ts';
-import { classifyChecks, readView, rerunFailed, ciEntry } from './ci.ts';
+import { classifyChecks, readView, rerunFailed, ciEntry, nextReviewRound } from './ci.ts';
 import type { Ci, PrView } from './ci.ts';
 import { feedbackFor, closeThreads, appendReview } from './feedback.ts';
 import { logNames } from '@software-factory/core';
@@ -358,7 +358,7 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
     );
     return;
   }
-  appendReview(t.file, ciEntry(repo, pr, ci, num(t.fm.rework_round) + round + 1));
+  appendReview(t.file, ciEntry(repo, pr, ci, nextReviewRound(t)));
   say(`${t.name}: CI red on PR ${pr} -> todo (CI round ${round + 1})`);
   event('sent_back', t.name, { reason: 'ci', round: round + 1 });
   setFields(t.file, {

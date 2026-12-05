@@ -1,7 +1,10 @@
 // CI signals of a pull request, read by the dispatcher itself (no agent): classify `statusCheckRollup`,
 // rerun failed jobs once, and write the `source: ci` entry for `## Review` when a red PR goes back to the builder.
 
+import fs from 'node:fs';
+import { parseReview } from '@software-factory/core';
 import { run, ts } from './lib.ts';
+import type { Task } from '@software-factory/core';
 
 export type Failure = { name: string; workflow: string; url: string; runId: string };
 export type Ci = { state: 'green' | 'pending' | 'red'; failed: Failure[] };
@@ -95,12 +98,74 @@ export function rerunFailed(repo: string, failed: Failure[]): number {
   return n;
 }
 
-const tail = (s: string, lines = 60, chars = 4000): string => {
-  const t = s.split('\n').slice(-lines).join('\n');
-  return t.length > chars ? t.slice(-chars) : t;
-};
+// One counter for `## Review`: the next entry (reviewer, CI or human feedback) is numbered one above the highest
+// `### Round N` already there, so headings never repeat. Without a readable file it falls back to the task's counters.
+export function nextReviewRound(task: Pick<Task, 'file' | 'fm'>): number {
+  try {
+    const rounds = parseReview(fs.readFileSync(task.file, 'utf8')).map((r) => r.round ?? 0);
+    return Math.max(0, ...rounds) + 1;
+  } catch {
+    return (Number(task.fm.rework_round) || 0) + (Number(task.fm.ci_round) || 0) + 1;
+  }
+}
 
-// The `## Review` entry for a red PR: the failing check, the failing step and the tail of the failed log (data, quoted).
+const NOISE = /^\s*(UNKNOWN STEP|Post job cleanup|##\[group\]Post|Cleaning up orphan|Removing includeIf)/i;
+
+// `gh run view --log-failed` lines are `<job>\t<step>\t<timestamp> <text>`. Keep the failing step's section (its lines
+// before the last `##[error]`), dropping post-job cleanup noise; else the `##[error]` lines; else the tail.
+export function failureExcerpt(log: string, step = '', maxLines = 40, maxChars = 4000): string {
+  const rows = log.split('\n').filter((l) => l.trim());
+  const parse = (l: string): { step: string; text: string } => {
+    const p = l.split('\t');
+    return p.length >= 3
+      ? {
+          step: p[1] ?? '',
+          text: p
+            .slice(2)
+            .join('\t')
+            .replace(/^\S+Z /, ''),
+        }
+      : { step: '', text: l };
+  };
+  const parsed = rows.map(parse);
+  const isErr = (t: string): boolean => t.includes('##[error]');
+  const real = parsed.filter((r) => !NOISE.test(r.step) && !NOISE.test(r.text));
+  const errSteps = new Set(real.filter((r) => isErr(r.text)).map((r) => r.step));
+  const failing = step && real.some((r) => r.step === step) ? step : errSteps.size ? [...errSteps].pop()! : '';
+  let pick = failing ? real.filter((r) => r.step === failing) : [];
+  if (!pick.length) pick = real.filter((r) => isErr(r.text));
+  if (!pick.length) pick = real;
+  const text = pick
+    .map((r) => r.text)
+    .slice(-maxLines)
+    .join('\n');
+  return text.length > maxChars ? text.slice(-maxChars) : text;
+}
+
+export type Alert = { rule: string; path: string; line: number | null; message: string };
+
+export const isCodeScanning = (name: string): boolean => /codeql|code.?scanning/i.test(name);
+
+// Open code-scanning alerts of the PR head (ref refs/pull/<n>/head): rule, file and line.
+export function parseAlerts(json: string): Alert[] {
+  const data = JSON.parse(json);
+  if (!Array.isArray(data)) return [];
+  return data.map((a: any) => ({
+    rule: String(a?.rule?.id ?? a?.rule?.name ?? 'alert'),
+    path: String(a?.most_recent_instance?.location?.path ?? ''),
+    line: a?.most_recent_instance?.location?.start_line ?? null,
+    message: String(a?.most_recent_instance?.message?.text ?? a?.rule?.description ?? ''),
+  }));
+}
+
+function codeScanningAlerts(repo: string, pr: string): Alert[] {
+  const n = String(pr).match(/(\d+)\s*$/)?.[1] ?? String(pr);
+  return parseAlerts(
+    gh(repo, 'api', `repos/{owner}/{repo}/code-scanning/alerts?ref=refs/pull/${n}/head&state=open&per_page=30`),
+  );
+}
+
+// The `## Review` entry for a red PR: the failing check, the failing step and the failing section of the log (data, quoted).
 export function ciEntry(repo: string, pr: string, ci: Ci, round: number): string {
   const lines = [
     `### Round ${round} (${ts()}) - changes_requested`,
@@ -111,6 +176,7 @@ export function ciEntry(repo: string, pr: string, ci: Ci, round: number): string
   for (const f of ci.failed) {
     let step = '';
     let log = '';
+    let alerts: Alert[] = [];
     if (f.runId) {
       try {
         const jobs: any[] = JSON.parse(gh(repo, 'run', 'view', f.runId, '--json', 'jobs')).jobs ?? [];
@@ -123,15 +189,26 @@ export function ciEntry(repo: string, pr: string, ci: Ci, round: number): string
         /* no step name */
       }
       try {
-        log = tail(gh(repo, 'run', 'view', f.runId, '--log-failed'));
+        log = failureExcerpt(gh(repo, 'run', 'view', f.runId, '--log-failed'), step);
       } catch {
         /* no log */
+      }
+    }
+    if (isCodeScanning(f.name) || isCodeScanning(f.workflow)) {
+      try {
+        alerts = codeScanningAlerts(repo, pr);
+      } catch {
+        /* no access to the alerts */
       }
     }
     lines.push(`- check: ${f.workflow ? `${f.workflow} / ` : ''}${f.name}`);
     if (step) lines.push(`  step: ${step}`);
     if (f.url) lines.push(`  url: ${f.url}`);
-    if (log) lines.push('  log tail:', ...log.split('\n').map((l) => `  > ${l}`));
+    for (const a of alerts)
+      lines.push(
+        `  alert: ${a.rule} at ${a.path}${a.line ? `:${a.line}` : ''}${a.message ? ` - ${a.message.split('\n')[0]}` : ''}`,
+      );
+    if (log) lines.push('  log:', ...log.split('\n').map((l) => `  > ${l}`));
   }
   return lines.join('\n');
 }

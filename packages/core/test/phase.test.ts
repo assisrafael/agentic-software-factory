@@ -39,6 +39,12 @@ const cases: [string, Record<string, string | number>, Partial<PhaseContext>, Ta
     { phase: 'rework_queued', reason: 'ci' },
   ],
   [
+    'rework_queued (CI send-back, no rework_round)',
+    { status: 'todo', ci_round: 1, rework_reason: 'ci' },
+    {},
+    { phase: 'rework_queued', reason: 'ci' },
+  ],
+  [
     'rework_queued (review)',
     { status: 'review', review_verdict: 'sent_back' },
     {},

@@ -105,8 +105,18 @@ export function taskAdd(args: string[], control: string, readStdin: () => string
 
   if (v.priority !== undefined && !['low', 'medium', 'high', 'critical'].includes(v.priority))
     throw new Error('priority is one of low, medium, high, critical');
-  const slug = slugify(input.title);
   const dir = path.join(control, 'tasks');
+  const title = slugify(input.title);
+  if (!title) throw new Error('title has no letters or digits to build the file name from');
+  // `T<5 digits>-<slug>`: one more than the highest ad hoc number in tasks/ (old-format names carry none).
+  let max = 0;
+  if (fs.existsSync(dir))
+    for (const f of fs.readdirSync(dir)) {
+      const n = /^T(\d{5,})-.*\.md$/.exec(f);
+      if (n) max = Math.max(max, Number(n[1]));
+    }
+  if (max + 1 > 99999) throw new Error('no ad hoc task numbers left');
+  const slug = `T${String(max + 1).padStart(5, '0')}-${title}`;
   // Same rules as a project task: validate against a stand-in project, then use the slug as the ad hoc name.
   const stand = {
     name: '',

@@ -143,7 +143,11 @@ test('1. a builder that ended ok without a result is resumed once, then a second
 
 test('1. the resume passes --resume <session_id> to claude', () => {
   const argsFile = path.join(root, 'args.txt');
-  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\necho "$@" > ${argsFile}\nsleep 5\n`, { mode: 0o755 });
+  fs.writeFileSync(
+    path.join(bin, 'claude'),
+    `#!/bin/sh\necho "$@" > ${argsFile}.tmp\nmv ${argsFile}.tmp ${argsFile}\nsleep 5\n`,
+    { mode: 0o755 },
+  );
   try {
     write('p', 'P-0001-a', `status: doing\nrepo: ${repo}\nupdated: ${stamp()}`);
     okRun('P-0001-a');

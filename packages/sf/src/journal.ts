@@ -24,6 +24,15 @@ interface Spec {
   required: string[];
   optional: string[];
 }
+/** First line of a block detail, redacted and capped: stored as `blocked_detail` when a task is blocked. */
+export function blockedDetail(msg: string): string {
+  const line = redact(String(msg))
+    .split('\n')[0]!
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .trim();
+  return line.length > 200 ? `${line.slice(0, 199)}…` : line;
+}
+
 /** Entry types and their fields (besides the `type`, `ts`, `run` and `role` the library adds). */
 export const ENTRY_TYPES: Record<string, Spec> = {
   log: { required: ['text'], optional: [] },
@@ -221,7 +230,14 @@ function toOps(e: Entry, run: RunInfo, hasRepo: boolean): TaskOp[] {
     default: // blocked: a builder blocks its task, a resolver only reports (its task stays in review)
       return run.role === 'builder'
         ? [
-            { set: { status: 'blocked', blocked_reason: 'needs_human', updated: ts() } },
+            {
+              set: {
+                status: 'blocked',
+                blocked_reason: 'needs_human',
+                blocked_detail: blockedDetail(`blocked: ${oneLine(s('reason'))}`),
+                updated: ts(),
+              },
+            },
             { log: `blocked: ${oneLine(s('reason'))}` },
           ]
         : [{ log: `${run.role} blocked: ${oneLine(s('reason'))}` }];

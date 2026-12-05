@@ -726,6 +726,14 @@ var FIELDS = [
     description: "Code explaining `status: blocked` (see docs/TAXONOMY.md); cleared when the task leaves `blocked`."
   },
   {
+    name: "blocked_detail",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "dispatcher, journal",
+    description: "First line of the detail behind `blocked_reason` (redacted, capped), captured when the task is blocked; cleared when it leaves `blocked`."
+  },
+  {
     name: "done_via",
     scope: T,
     type: "string",
@@ -1676,6 +1684,10 @@ var MAX_TEXT = 2e3;
 var MAX_REF = 300;
 var SEVERITIES = ["must-fix", "nit", "info"];
 var VERDICTS = ["approved", "changes_requested"];
+function blockedDetail(msg) {
+  const line2 = redact(String(msg)).split("\n")[0].replace(/[\x00-\x1f\x7f]/g, "").trim();
+  return line2.length > 200 ? `${line2.slice(0, 199)}\u2026` : line2;
+}
 var ENTRY_TYPES = {
   log: { required: ["text"], optional: [] },
   assumption: { required: ["text"], optional: [] },
@@ -1800,7 +1812,14 @@ function toOps(e, run2, hasRepo) {
       ];
     default:
       return run2.role === "builder" ? [
-        { set: { status: "blocked", blocked_reason: "needs_human", updated: ts() } },
+        {
+          set: {
+            status: "blocked",
+            blocked_reason: "needs_human",
+            blocked_detail: blockedDetail(`blocked: ${oneLine2(s("reason"))}`),
+            updated: ts()
+          }
+        },
         { log: `blocked: ${oneLine2(s("reason"))}` }
       ] : [{ log: `${run2.role} blocked: ${oneLine2(s("reason"))}` }];
   }
@@ -1980,8 +1999,11 @@ function setFields2(file, fields) {
     if (fields.status !== before)
       event("status", path10.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
-  if (fields.status && fields.status !== "blocked" && !("blocked_reason" in fields) && /^blocked_reason:/m.test(fs11.readFileSync(file, "utf8")))
-    fields = { ...fields, blocked_reason: "" };
+  if (fields.status && fields.status !== "blocked" && (!("blocked_reason" in fields) || !("blocked_detail" in fields))) {
+    const text = fs11.readFileSync(file, "utf8");
+    if (!("blocked_reason" in fields) && /^blocked_reason:/m.test(text)) fields = { ...fields, blocked_reason: "" };
+    if (!("blocked_detail" in fields) && /^blocked_detail:/m.test(text)) fields = { ...fields, blocked_detail: "" };
+  }
   setFields(file, fields);
   refreshSnapshot(file);
 }
@@ -3456,8 +3478,14 @@ function startBuilder(task, cfg) {
     addDirs: repo ? [ROOT, CONTROL, repo] : [ROOT, CONTROL],
     logName: `${name}.log`,
     onError: (e) => {
-      setFields2(task.file, { status: "blocked", blocked_reason: "start_failed", updated: ts() });
-      appendLog2(task.file, `builder failed to start: ${e.message}`);
+      const why = `builder failed to start: ${e.message}`;
+      setFields2(task.file, {
+        status: "blocked",
+        blocked_reason: "start_failed",
+        blocked_detail: blockedDetail(why),
+        updated: ts()
+      });
+      appendLog2(task.file, why);
     }
   });
 }
@@ -3470,12 +3498,15 @@ function checkProvenance(t, cfg) {
     if (r.rewritten.length)
       appendLog2(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(", ")} (message only)`);
     if (r.pushedBad.length) {
-      appendLogOnce2(
-        t.file,
-        `commits ${r.pushedBad.join(", ")} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`
-      );
+      const why = `commits ${r.pushedBad.join(", ")} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`;
+      appendLogOnce2(t.file, why);
       if (t.fm.status !== "done" && t.fm.status !== "blocked")
-        setFields2(t.file, { status: "blocked", blocked_reason: "needs_human", updated: ts() });
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "needs_human",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
       return false;
     }
   } catch (e) {
@@ -3506,8 +3537,14 @@ function collectBuilders(tasks, cfg, say, act) {
               process.kill(-w.pid, "SIGTERM");
             } catch {
             }
-            setFields2(t.file, { status: "blocked", blocked_reason: "builder_timeout", updated: ts() });
-            appendLog2(t.file, `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`);
+            const why = `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`;
+            setFields2(t.file, {
+              status: "blocked",
+              blocked_reason: "builder_timeout",
+              blocked_detail: blockedDetail(why),
+              updated: ts()
+            });
+            appendLog2(t.file, why);
             endRun("builders", t.name, w, { outcome: "timeout" });
           });
         }
@@ -3561,8 +3598,14 @@ function collectBuilders(tasks, cfg, say, act) {
             logName: `${t.name}.log`,
             resumeSession: session,
             onError: (e) => {
-              setFields2(t.file, { status: "blocked", blocked_reason: "start_failed", updated: ts() });
-              appendLog2(t.file, `builder failed to resume: ${e.message}`);
+              const why = `builder failed to resume: ${e.message}`;
+              setFields2(t.file, {
+                status: "blocked",
+                blocked_reason: "start_failed",
+                blocked_detail: blockedDetail(why),
+                updated: ts()
+              });
+              appendLog2(t.file, why);
             }
           });
         });
@@ -3573,11 +3616,14 @@ function collectBuilders(tasks, cfg, say, act) {
       );
       act(() => {
         breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || "no message"}`);
-        setFields2(t.file, { status: "blocked", blocked_reason: "builder_failed", updated: ts() });
-        appendLog2(
-          t.file,
-          `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${portablePath(w.log)})`
-        );
+        const why = `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${portablePath(w.log)})`;
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "builder_failed",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+        appendLog2(t.file, why);
         endRun("builders", t.name, w, { outcome: "no_result" });
       });
     } else {
@@ -3963,16 +4009,15 @@ function collectReviews(cfg, say, act) {
       if (outcome === "blocked") {
         say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
         act(() => {
+          const why = `review still requests changes after ${round} rework round(s); see ## Review, needs a human`;
           setFields2(t.file, {
             status: "blocked",
             blocked_reason: "rework_limit",
+            blocked_detail: blockedDetail(why),
             reviewed_sha: rec.sha,
             updated: ts()
           });
-          appendLog2(
-            t.file,
-            `review still requests changes after ${round} rework round(s); see ## Review, needs a human`
-          );
+          appendLog2(t.file, why);
         });
       } else {
         say(`${name}: review requested changes -> todo (rework round ${round + 1})`);
@@ -4025,8 +4070,14 @@ function startReviews(cfg, say, act, dry, budget) {
       if (t.fm.review_verdict === "sent_back") {
         say(`${t.name}: rework made no new commits -> blocked`);
         act(() => {
-          setFields2(t.file, { status: "blocked", blocked_reason: "no_commits", updated: ts() });
-          appendLog2(t.file, "rework finished without new commits; see ## Review");
+          const why = "rework finished without new commits; see ## Review";
+          setFields2(t.file, {
+            status: "blocked",
+            blocked_reason: "no_commits",
+            blocked_detail: blockedDetail(why),
+            updated: ts()
+          });
+          appendLog2(t.file, why);
         });
       }
       continue;
@@ -5066,18 +5117,17 @@ function feedbackFor(cfg, t, say, act) {
     if (err) appendLogOnce2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
     if (round >= limit) {
       say(`${t.name}: human feedback on PR ${pr} after ${round} rework round(s) -> blocked`);
+      const why = `human feedback on PR ${pr} (${fb.count} item(s), see ## Review), but the rework limit (reviewer.max_rework_rounds = ${limit}) is reached; needs a human`;
       setFields2(t.file, {
         status: "blocked",
         blocked_reason: "rework_limit",
+        blocked_detail: blockedDetail(why),
         review_verdict: "changes_requested",
         feedback_at: fb.at,
         feedback_threads: threads,
         updated: ts()
       });
-      appendLog2(
-        t.file,
-        `human feedback on PR ${pr} (${fb.count} item(s), see ## Review), but the rework limit (reviewer.max_rework_rounds = ${limit}) is reached; needs a human`
-      );
+      appendLog2(t.file, why);
       return;
     }
     say(`${t.name}: human feedback on PR ${pr} -> todo (rework round ${round + 1})`);
@@ -5127,11 +5177,14 @@ function resolveConflict(t, cfg, files, say, budget) {
   if (n >= cfg.merge.max_conflict_rounds) {
     git(worktree, "merge", "--abort");
     say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
-    setFields2(t.file, { status: "blocked", blocked_reason: "conflict_limit", updated: ts() });
-    appendLog2(
-      t.file,
-      `merging the base branch conflicted in ${list3}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`
-    );
+    const why = `merging the base branch conflicted in ${list3}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`;
+    setFields2(t.file, {
+      status: "blocked",
+      blocked_reason: "conflict_limit",
+      blocked_detail: blockedDetail(why),
+      updated: ts()
+    });
+    appendLog2(t.file, why);
     return;
   }
   if (budget.left <= 0) {
@@ -5359,16 +5412,15 @@ function sendBackRed(t, cfg, ci, tip, say) {
   const names2 = ci.failed.map((f) => f.name).join(", ");
   if (round >= cfg.ci.max_rounds) {
     say(`${t.name}: CI red on PR ${pr} after ${round} CI round(s) -> blocked`);
+    const why = `CI is red on PR ${pr} (${names2}), but the limit (ci.max_rounds = ${cfg.ci.max_rounds}) is reached; needs a human`;
     setFields2(t.file, {
       status: "blocked",
       blocked_reason: "ci_limit",
+      blocked_detail: blockedDetail(why),
       review_verdict: "changes_requested",
       updated: ts()
     });
-    appendLog2(
-      t.file,
-      `CI is red on PR ${pr} (${names2}), but the limit (ci.max_rounds = ${cfg.ci.max_rounds}) is reached; needs a human`
-    );
+    appendLog2(t.file, why);
     return;
   }
   appendReview(t.file, ciEntry(repo, pr, ci, nextReviewRound(t)));
@@ -5572,8 +5624,14 @@ function mergeApproved(cfg, say, act, budget) {
     if (num3(t.fm.merge_attempts) >= cfg.merge.max_attempts) {
       say(`${t.name}: merge failed ${t.fm.merge_attempts} times -> blocked`);
       act(() => {
-        setFields2(t.file, { status: "blocked", blocked_reason: "merge_attempts", updated: ts() });
-        appendLog2(t.file, `could not fast-forward ${base} after ${t.fm.merge_attempts} attempts; needs a human`);
+        const why = `could not fast-forward ${base} after ${t.fm.merge_attempts} attempts; needs a human`;
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "merge_attempts",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+        appendLog2(t.file, why);
       });
       continue;
     }
@@ -6492,7 +6550,7 @@ function cancelTask(ref) {
   return `${t.name} cancelled${notes.length ? ` (${notes.join("; ")})` : ""}`;
 }
 var RETRY_COUNTERS = ["rework_round", "ci_round", "conflict_round", "merge_attempts", "retries"];
-var RETRY_CLEARED = ["blocked_reason", "blocked_dep", "retry_after"];
+var RETRY_CLEARED = ["blocked_reason", "blocked_detail", "blocked_dep", "retry_after"];
 function retryTask(ref, opts2 = {}) {
   const t = findTask2(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
@@ -6831,8 +6889,14 @@ function passBody(cfg, dry) {
       } else if (state === "CLOSED") {
         say(`${t.name}: PR closed unmerged -> blocked`);
         act(() => {
-          setFields2(t.file, { status: "blocked", blocked_reason: "pr_closed", updated: ts() });
-          appendLog2(t.file, "PR closed without merging");
+          const why = "PR closed without merging";
+          setFields2(t.file, {
+            status: "blocked",
+            blocked_reason: "pr_closed",
+            blocked_detail: blockedDetail(why),
+            updated: ts()
+          });
+          appendLog2(t.file, why);
         });
       }
       continue;
@@ -6844,8 +6908,14 @@ function passBody(cfg, dry) {
     if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
       say(`${t.name}: branch ${branch} is gone -> blocked`);
       act(() => {
-        setFields2(t.file, { status: "blocked", blocked_reason: "branch_gone", updated: ts() });
-        appendLog2(t.file, `branch ${branch} no longer exists and was not recorded as merged`);
+        const why = `branch ${branch} no longer exists and was not recorded as merged`;
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "branch_gone",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+        appendLog2(t.file, why);
       });
       continue;
     }
@@ -6853,8 +6923,14 @@ function passBody(cfg, dry) {
     if (tip === t.fm.base_sha) {
       say(`${t.name}: branch has no commits -> blocked`);
       act(() => {
-        setFields2(t.file, { status: "blocked", blocked_reason: "no_commits", updated: ts() });
-        appendLog2(t.file, "builder finished but the branch has no commits");
+        const why = "builder finished but the branch has no commits";
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "no_commits",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+        appendLog2(t.file, why);
       });
     } else if (gitOk(repo, "merge-base", "--is-ancestor", branch, base)) {
       say(`${t.name}: ${branch} merged into ${base} -> done`);
@@ -6910,16 +6986,15 @@ function passBody(cfg, dry) {
       if (gone) {
         say(`${t.name}: depends on ${gone.name}, which was cancelled -> blocked`);
         act(() => {
+          const why = `blocked: it depends on ${gone.name}, which was cancelled; change depends_on or cancel this task, it resumes by itself once it no longer depends on it`;
           setFields2(t.file, {
             status: "blocked",
             blocked_reason: "dep_cancelled",
+            blocked_detail: blockedDetail(why),
             blocked_dep: gone.name,
             updated: ts()
           });
-          appendLog2(
-            t.file,
-            `blocked: it depends on ${gone.name}, which was cancelled; change depends_on or cancel this task, it resumes by itself once it no longer depends on it`
-          );
+          appendLog2(t.file, why);
         });
       }
     } else if (t.fm.status === "blocked" && t.fm.blocked_dep) {
@@ -6954,8 +7029,14 @@ function passBody(cfg, dry) {
     if (repoErr) {
       say(`${t.name}: ${repoErr} -> blocked`);
       act(() => {
-        setFields2(t.file, { status: "blocked", blocked_reason: "repo_unusable", updated: ts() });
-        appendLogOnce2(t.file, repoErr);
+        const why = repoErr;
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "repo_unusable",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+        appendLogOnce2(t.file, why);
       });
       continue;
     }
@@ -7013,8 +7094,14 @@ function passBody(cfg, dry) {
         startBuilder(t, cfg);
       } catch (e) {
         breakerFailure(cfg, `could not start ${t.name}: ${errMessage5(e)}`);
-        setFields2(t.file, { status: "blocked", blocked_reason: "start_failed", updated: ts() });
-        appendLogOnce2(t.file, `dispatcher could not start the task: ${errMessage5(e)}`);
+        const why = `dispatcher could not start the task: ${errMessage5(e)}`;
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "start_failed",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+        appendLogOnce2(t.file, why);
         say(`${t.name}: could not start -> blocked (${errMessage5(e)})`);
       }
     });
@@ -7627,7 +7714,7 @@ function showTask(ref) {
     status,
     phase: phaseLabel(phaseOf(t, { tasks: listTasks2(), cfg, prStates })),
     blocked_reason: status === "blocked" && fm.blocked_reason ? redact(String(fm.blocked_reason)) : null,
-    blocked_log: status === "blocked" ? redact(blockedLogLine(text) ?? "") || null : null,
+    blocked_log: status === "blocked" ? redact(fm.blocked_detail ? String(fm.blocked_detail) : blockedLogLine(text) ?? "") || null : null,
     rounds: {
       rework: n("rework_round"),
       ci: n("ci_round"),
@@ -7763,7 +7850,7 @@ function statusRows(opts2 = {}) {
     if (status === "blocked") {
       reason = t.fm.blocked_reason ? firstLine2(String(t.fm.blocked_reason)) : null;
       const line2 = blockedLogLine(fs40.readFileSync(t.file, "utf8"));
-      detail = line2 ? firstLine2(line2.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*/, "")) || null : null;
+      detail = t.fm.blocked_detail ? firstLine2(String(t.fm.blocked_detail)) || null : line2 ? firstLine2(line2.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*/, "")) || null : null;
       note = `  ${reason ? `[${reason}] ` : ""}${detail ?? ""}`.replace(/\s+$/, "");
       if (!reason && !detail) note = "";
     }

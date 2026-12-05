@@ -278,7 +278,7 @@ export function buildView(now = Date.now()) {
       const ph = phaseOf(t, { tasks, cfg, prStates, inflight, now });
       let info = describe(t, ph, now, mtime, cfg);
       if (ph.phase === 'blocked')
-        info = `! ${t.fm.blocked_reason ? `[${clean(String(t.fm.blocked_reason))}] ` : ''}${last}`;
+        info = `! ${t.fm.blocked_reason ? `[${clean(String(t.fm.blocked_reason))}] ` : ''}${t.fm.blocked_detail ? clean(String(t.fm.blocked_detail)) : last}`;
       else if (st === 'todo' && t.project && t.project.status === 'paused') info = 'project paused';
       else if (ph.phase === 'done') info = m && m.work > 0 ? `took ${age(m.work / 1000)}` : '';
       else if (info == null) info = st;
@@ -319,7 +319,7 @@ export function buildView(now = Date.now()) {
         merge: clean(mergeMode(t, cfg)),
         overlap,
         unmet,
-        last,
+        last: st === 'blocked' && t.fm.blocked_detail ? clean(String(t.fm.blocked_detail)) : last,
         blockedReason: st === 'blocked' ? clean(String(t.fm.blocked_reason ?? '')) : '',
         info: clean(info),
         stats: m && m.turns > 0 ? `${m.turns}t ${usd(m.usd)}` : '',

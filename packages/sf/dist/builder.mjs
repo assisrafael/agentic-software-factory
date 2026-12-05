@@ -1741,11 +1741,15 @@ function runCommand(cmd, cwd, kind = "setup") {
       )
     );
   } catch (e) {
-    const x = e;
-    const out = `${String(x.stderr ?? "")}
-${String(x.stdout ?? "")}`.trim().split("\n").filter(Boolean).slice(-3);
-    throw new Error(`\`${cmd}\` failed: ${out.join(" | ") || String(x.message ?? e).split("\n")[0]}`);
+    throw commandFailure(cmd, e);
   }
+}
+function commandFailure(cmd, e, sync = true) {
+  const x = e;
+  const out = `${String(x.stderr ?? "")}
+${String(x.stdout ?? "")}`.trim().split("\n").filter(Boolean).slice(-3);
+  const msg = !sync && x.code === "ETIMEDOUT" ? "spawnSync sh ETIMEDOUT" : String(x.message ?? e).split("\n")[0];
+  return new Error(`\`${cmd}\` failed: ${out.join(" | ") || msg}`);
 }
 function runSetup(t, cfg, wt) {
   const key = repoKey(t);

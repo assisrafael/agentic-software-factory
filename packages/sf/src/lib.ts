@@ -480,14 +480,18 @@ export type RunOpts = {
   stderr?: 'pipe' | 'ignore';
   input?: string;
   env?: NodeJS.ProcessEnv;
+  /** Overrides the limit derived from `long` (declared setup commands get a multiple of it). */
+  timeoutMs?: number;
+  /** Timing event kind, when not derived from the command (`setup`, `fixup`). */
+  kind?: string;
 };
 /** Non-blocking twin of `run`: same limits, input, environment, output cap and timing event, but the event loop keeps
  *  serving timers while the command works. A command over its limit is killed with SIGKILL and rejects with an error
  *  like execFileSync's (`code: 'ETIMEDOUT'`, `killed`, `signal`, `stdout`, `stderr`, `status`). */
-export function runAsync(cmd: 'git' | 'gh', args: string[], opts: RunOpts = {}): Promise<string> {
+export function runAsync(cmd: 'git' | 'gh' | 'sh', args: string[], opts: RunOpts = {}): Promise<string> {
   const exec = () =>
     new Promise<string>((resolve, reject) => {
-      const timeout = commandTimeoutMs(opts.long);
+      const timeout = opts.timeoutMs ?? commandTimeoutMs(opts.long);
       const maxBuffer = opts.maxBuffer ?? 1024 * 1024;
       const child = spawn(cmd, args, {
         cwd: opts.cwd,
@@ -530,7 +534,12 @@ export function runAsync(cmd: 'git' | 'gh', args: string[], opts: RunOpts = {}):
         clearTimeout(timer);
         reject(e);
       });
-      child.on('close', (status, signal) => {
+      // a killed shell can leave a grandchild holding the pipes: do not wait for them to close
+      child.on('exit', (status, signal) => {
+        if (failure) finish(status, signal);
+      });
+      child.on('close', (status, signal) => finish(status, signal));
+      const finish = (status: number | null, signal: NodeJS.Signals | null) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
@@ -548,7 +557,7 @@ export function runAsync(cmd: 'git' | 'gh', args: string[], opts: RunOpts = {}):
             stderr: opts.stderr === 'ignore' ? null : stderr,
           }),
         );
-      });
+      };
       if (opts.input !== undefined) {
         child.stdin!.on('error', () => {
           /* the command exited before reading its input: its exit status tells the rest */
@@ -557,7 +566,7 @@ export function runAsync(cmd: 'git' | 'gh', args: string[], opts: RunOpts = {}):
       }
     });
   beatIfDue();
-  return timed(cmdKind(cmd, args), exec);
+  return timed(opts.kind ?? cmdKind(cmd, args), exec);
 }
 
 export function gitAsync(repo: string, ...args: string[]): Promise<string> {

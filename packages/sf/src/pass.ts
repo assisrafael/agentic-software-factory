@@ -41,7 +41,7 @@ import { collectPlanners, planningWaiting, startPlanner } from './agents/planner
 import { isHuman, collectHumanChecks } from './human.ts';
 import { mergeApproved } from './merge.ts';
 import { readView, startViewCache, stopViewCache } from './ci.ts';
-import { inflightFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
+import { inflightFootprints, writeFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
 import { writeGraphFile } from './graph.ts';
 import { enforceTokenBudgets } from './projects.ts';
@@ -221,6 +221,7 @@ function passBody(cfg: Config, dry: boolean): string[] {
   const waiting: string[] = [];
   const heldNames: string[] = [];
   const inflight = inflightFootprints(tasks, cfg);
+  if (!dry) writeFootprints(inflight);
   let scoutSlots = Math.max(0, cfg.scheduler.max_parallel_scouts - liveScouts());
 
   // Dependents of a cancelled task need a human re-plan: block them (and name the cancelled task);

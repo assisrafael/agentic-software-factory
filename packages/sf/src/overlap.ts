@@ -5,7 +5,8 @@
 // actually changed so far. A held task starts once the task it overlaps has landed.
 
 import fs from 'node:fs';
-import { git, gitOk, baseBranch, repoOf, worktreeOf } from './lib.ts';
+import path from 'node:path';
+import { git, gitOk, baseBranch, repoOf, worktreeOf, STATE } from './lib.ts';
 import type { Task } from './lib.ts';
 import type { Config, Scalar } from '@software-factory/core';
 
@@ -170,4 +171,25 @@ export function blockedBy(t: Task, inflight: Inflight[], cfg: Config): { by: str
     if (on) return { by: o.name, on };
   }
   return null;
+}
+
+// The pass writes the in-flight footprints here once per pass so the sidebar's poll reads a file instead of running
+// git for every in-flight task: { at, inflight: Inflight[] } in .dispatcher/footprints.json.
+export const FOOTPRINTS_FILE = path.join(STATE, 'footprints.json');
+export function writeFootprints(inflight: Inflight[]): void {
+  try {
+    fs.mkdirSync(STATE, { recursive: true });
+    fs.writeFileSync(`${FOOTPRINTS_FILE}.tmp`, JSON.stringify({ at: Date.now(), inflight }));
+    fs.renameSync(`${FOOTPRINTS_FILE}.tmp`, FOOTPRINTS_FILE);
+  } catch {
+    /* the sidebar just shows no overlap holds */
+  }
+}
+export function readFootprints(): Inflight[] {
+  try {
+    const j = JSON.parse(fs.readFileSync(FOOTPRINTS_FILE, 'utf8'));
+    return Array.isArray(j.inflight) ? j.inflight : [];
+  } catch {
+    return [];
+  }
 }

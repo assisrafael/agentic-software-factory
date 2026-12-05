@@ -37,7 +37,7 @@ import {
 } from './lib.ts';
 import type { Task, Project } from './lib.ts';
 import type { Config, Priority, TaskPhase } from '@software-factory/core';
-import { overlapMode, inflightFootprints } from './overlap.ts';
+import { overlapMode, readFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { projectSpend, projectLimit, projectUsdLimit, usd } from './budget.ts';
 import { activeHold, hhmm } from './agents/run.ts';
@@ -241,7 +241,7 @@ export function buildView(now = Date.now()) {
 
   const tasks = listTasks();
   const prStates = readPrStates();
-  const inflight = inflightFootprints(tasks, cfg);
+  const inflight = readFootprints(); // written by the pass: no git calls per poll
   const logOf = (t: Task): string => {
     let sec = '';
     let last = '';
@@ -404,10 +404,7 @@ export function buildView(now = Date.now()) {
         a.name.localeCompare(b.name),
     );
   // An active project whose tasks are all done (cancelled ones aside, at least one done) is ready to close; never closed automatically.
-  for (const p of projects) {
-    if (p.status === 'active' && p.counts.total > 0 && p.counts.done === p.counts.total)
-      attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
-  }
+  const ready = projects.filter((p) => p.status === 'active' && p.counts.total > 0 && p.counts.done === p.counts.total);
   const spent = projectSpend();
   for (const p of listProjects()) {
     const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
@@ -423,6 +420,12 @@ export function buildView(now = Date.now()) {
         `${clean(p.name)} paused: token budget reached (${n} of ${limit}); raise max_tokens in its project.md, then /sf:project:resume ${clean(p.id)}`,
       );
   }
+  // Folded into one line after the blocked and failing items, so it never crowds them out.
+  if (ready.length === 1) {
+    const p = ready[0] as (typeof ready)[number];
+    attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
+  } else if (ready.length > 1)
+    attention.push(`${ready.length} projects ready to close: ${ready.map((p) => p.id).join(', ')}`);
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length)
     projects.push({

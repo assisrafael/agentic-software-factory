@@ -84,6 +84,8 @@ const HELD = (queued: boolean) => ({
 const actions: string[] = [];
 let refuseMerge = false;
 let queued = false;
+const toasts: string[] = [];
+let eventsText = '';
 let REFUSAL = 'Open has a live agent';
 
 // The engine's side of the mod: env lookups, view.mjs answers, panes.
@@ -99,6 +101,7 @@ function engine(
     const a = e.argv;
     if (a[0] === 'printenv')
       return { value: { exitCode: 0, stdout: a[1] === 'FACTORY_CONTROL' ? '/f' : '/p', stderr: '' } };
+    if (a[0] === 'tail') return { value: { exitCode: 0, stdout: eventsText, stderr: '' } };
     const cmd = a.slice(a.indexOf('node') + 2);
     if (['pause', 'resume', 'start', 'stop'].includes(cmd[0] ?? '')) {
       actions.push(cmd[0] as string);
@@ -132,6 +135,10 @@ function engine(
   });
   o('ui.close', (_: unknown, e: { id: string }) => {
     closed.push(e.id);
+    return { value: undefined };
+  });
+  o('ui.toast', (_: unknown, e: { text: string }) => {
+    toasts.push(e.text);
     return { value: undefined };
   });
   o('clock.every', () => ({ value: () => {} }));
@@ -373,5 +380,50 @@ test('held PRs: a refusal is shown and MERGE stays', async ($, on) => {
   expect(await side.find({ type: 'Text', text: /CI is failing/ })).toBeDefined();
   expect(await side.find({ key: 'merge:SF-0001-x' })).toBeDefined();
   refuseMerge = false;
+  await side.unmount();
+});
+
+test('toasts: a new blocked task, finished review and human task each show one toast; a repeat does not', async ($, on) => {
+  toasts.length = 0;
+  eventsText = '';
+  const opened: string[] = [];
+  engine(on, () => DETAIL, opened);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  // the command starts a poll without waiting for it
+  const poll = async () => {
+    await $.command.run({ command: 'dispatcher-status', args: '' });
+    await new Promise((r) => setTimeout(r, 150));
+  };
+  await poll(); // the first read only records what exists
+  expect(toasts).toEqual([]);
+  eventsText = [
+    { t: 1, type: 'status', to: 'blocked', task: 'SF-0002-b' },
+    { t: 2, type: 'reviewer_finished', task: 'SF-0001-x' },
+  ]
+    .map((e) => JSON.stringify(e))
+    .join('\n');
+  await poll();
+  expect(toasts.sort()).toEqual(['SF-0002-b is blocked', 'review finished: SF-0001-x']);
+  await poll(); // the same events again: nothing new
+  expect(toasts).toHaveLength(2);
+  const human = {
+    name: 'SF-0003-h',
+    project: 'SF',
+    status: 'todo',
+    stage: 'you',
+    assignee: 'human',
+    info: '',
+    stats: '',
+  };
+  (VIEW.rows as unknown[]).push(human);
+  await poll();
+  expect(toasts).toHaveLength(3);
+  expect(toasts[2]).toBe('SF-0003-h needs you');
+  await poll();
+  expect(toasts).toHaveLength(3);
+  (VIEW.rows as unknown[]).pop();
+  await side.press({ key: 'alert:SF-0002-b' });
+  expect(opened).toContain('task-view');
   await side.unmount();
 });

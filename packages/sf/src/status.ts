@@ -6,6 +6,7 @@ import { redact } from '@software-factory/core';
 import { readBuilder } from './agents/builder.ts';
 import { overlapMode, inflightFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
+import { queuePosition } from './queue.ts';
 import { blockedLogLine } from './taskshow.ts';
 
 export interface StatusRow {
@@ -50,6 +51,8 @@ export function statusRows(opts: StatusOpts = {}): StatusRow[] {
     else if (p.phase === 'awaiting_review' && t.fm.review_verdict) note = `  [review: ${t.fm.review_verdict}]`;
     else if (p.phase === 'waiting_deps' || p.phase === 'eligible') note = '';
     else if (p.phase !== 'done' && p.phase !== 'cancelled' && p.phase !== 'blocked') note = `  [${phaseLabel(p)}]`;
+    const q = status === 'review' ? queuePosition(t.name) : null;
+    if (q && q.total > 1) note += `  [queue ${q.pos}/${q.total}]`;
     if (overlapMode(t, cfg) === 'off' && (t.fm.overlap != null || t.project?.fm.overlap != null))
       note += '  [overlap off]';
     let reason: string | null = null;

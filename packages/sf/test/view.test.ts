@@ -221,3 +221,33 @@ test('missing cost file yields zeros', () => {
   const demo = buildView(Date.now()).projects.find((p) => p.id === 'DEMO')!;
   assert.deepEqual(demo.cost, { usd: 0, maxUsd: 8, remaining: 8, share: 0, perDay: [] });
 });
+
+test('heldPrs lists held approved PRs with CI, verdict, reason and queued flag; the merge action passes refusals through', async () => {
+  write(
+    'tasks/HELD-1.md',
+    '---\nstatus: review\nreview_verdict: approved\nmerge: manual\npr: https://x/pr/1\nci_state: green\n---\n\n# Manual\n',
+  );
+  write(
+    'tasks/HELD-2.md',
+    '---\nstatus: review\nreview_verdict: approved\nmerge: auto\nhuman_merge: .github/ci.yml\npr: https://x/pr/2\nci_state: red\n---\n\n# Protected\n',
+  );
+  write(
+    'tasks/HELD-3.md',
+    '---\nstatus: review\nreview_verdict: approved\nmerge: auto\npr: https://x/pr/3\n---\n\n# Auto\n',
+  );
+  write('.dispatcher/merge-release.json', JSON.stringify({ 'HELD-2': { at: '2026-01-01 10:00' } }));
+  const v = buildView(Date.now());
+  const by = Object.fromEntries(v.heldPrs.map((h) => [h.task, h]));
+  assert.equal(by['HELD-3'], undefined);
+  assert.deepEqual(
+    [by['HELD-1']?.pr, by['HELD-1']?.ci, by['HELD-1']?.verdict, by['HELD-1']?.why, by['HELD-1']?.queued],
+    ['https://x/pr/1', 'green', 'approved', 'merge: manual', false],
+  );
+  assert.deepEqual(
+    [by['HELD-2']?.ci, by['HELD-2']?.why, by['HELD-2']?.paths, by['HELD-2']?.queued],
+    ['red', 'protected path', '.github/ci.yml', true],
+  );
+  const { taskAction } = await import('../src/view.ts');
+  assert.match(taskAction('merge', 'HELD-1'), /has no PR to merge|no local branch/);
+  assert.match(taskAction('merge', 'NOPE'), /no task/);
+});

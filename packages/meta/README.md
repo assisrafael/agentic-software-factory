@@ -15,6 +15,7 @@ node packages/meta/dist/<command>.mjs [--json] [--factory <folder>] [--window-da
 | `overview` | The headline figures of the four reports below, one section each. An area that fails shows its error as an unavailable metric and does not hide the others. |
 | `delivery` | How reliably tasks are delivered: outcomes, first-pass approval, rework by reason, CI failures, lead and queue time, weekly trend, per project. |
 | `cost` | What delivery spends: tokens, wall time and dollars (the `usage.cost_usd` of each run) per task, per project and per model, per merged line and PR, and the share spent on rework, conflicts and failed runs. A run without a recorded cost is shown as unavailable, never as $0, and left out of the sums. |
+| `waits` | Where the dispatcher makes work wait, from the `cmd` and `pass` events (every git, gh, setup, fixup, check and build command is timed with its task and outcome; every pass with its start, end and free agent slots): longest passes, per pass and task the time spent behind other tasks' commands, commands by kind (p95, max), slowest commands, the longest time without a heartbeat, and the gap from an agent finishing to the next one starting. Needs a dispatcher restarted on the code that records them. |
 | `quality` | Per merged PR, signs it was not good enough (four signals, below). |
 | `review` | How well the reviewer works: verdicts and rounds, rounds to approval, first-round approvals, findings, must-fix share and severity per round (from the `## Review` sections of the task files), problems after approval. |
 

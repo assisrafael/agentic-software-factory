@@ -23,6 +23,7 @@ import {
   WORKSPACE,
   portablePath,
   blockedDetail,
+  setCmdTask,
 } from '../lib.ts';
 import { rulesLines, provenanceLine, provenanceTrailers } from './rules.ts';
 import { fixBranchProvenance } from './provenance.ts';
@@ -229,6 +230,7 @@ export function checkProvenance(t: Task, cfg: Config): boolean {
 // Builders that ended (or ran too long), and `doing` tasks nobody is working on.
 export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act): void {
   for (const t of tasks) {
+    setCmdTask(t.name);
     if (t.fm.status !== 'doing') {
       const w0 = readBuilder(t.name);
       if (w0 && !isAlive(w0))
@@ -383,6 +385,7 @@ export function recoverFailures(tasks: Task[], cfg: Config, say: Say, act: Act):
     return l[l.length - 1] ?? '';
   };
   for (const t of tasks) {
+    setCmdTask(t.name);
     const n = (Number(t.fm.retries) || 0) + 1;
     if (t.fm.status === 'blocked') {
       if (readBuilder(t.name)) continue;

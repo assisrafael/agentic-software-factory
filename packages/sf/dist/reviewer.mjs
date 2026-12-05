@@ -881,6 +881,8 @@ var EVENT_SPECS = {
   scout_finished: "A scout run ended, with usage.",
   resolver_finished: "A resolver run ended, with usage.",
   planner_finished: "A planner run ended, with usage.",
+  cmd: "A command the dispatcher ran and waited for (`kind`, `ms`, `ok`, `start`, `pass`; `task` is the task it was for, null when shared). Timing for the wait report.",
+  pass: "One scheduling pass ended (`pass`, `start`, `end`, `ms`, `slots_free`, `slots_max`, `max_beat_gap_ms`).",
   worker_finished: "Legacy name of `builder_finished`; still read by metrics."
 };
 var EVENT_TYPES = Object.keys(EVENT_SPECS);
@@ -1451,8 +1453,11 @@ function commandTimeoutMs(long = false) {
 }
 var beatEnabled = false;
 var lastBeat = 0;
-function writeBeat() {
-  lastBeat = Date.now();
+var maxBeatGap = 0;
+function writeBeat(covered = false) {
+  const now = Date.now();
+  if (!covered && lastBeat) maxBeatGap = Math.max(maxBeatGap, now - lastBeat);
+  lastBeat = now;
   try {
     fs7.mkdirSync(STATE, { recursive: true });
     fs7.writeFileSync(BEAT, String(Math.floor(lastBeat / 1e3)));
@@ -1478,7 +1483,29 @@ function withHeartbeat(fn) {
     return fn();
   } finally {
     helper?.kill("SIGKILL");
-    writeBeat();
+    writeBeat(!!helper);
+  }
+}
+var cmdTask = null;
+var passId = null;
+function setCmdTask(name) {
+  cmdTask = name;
+}
+function cmdKind(cmd, args) {
+  if (cmd !== "git" && cmd !== "gh") return cmd;
+  const a = args[0] === "-C" ? args.slice(2) : args;
+  return cmd === "gh" ? `gh ${a[0] ?? ""} ${a[1] && !a[1].startsWith("-") ? a[1] : ""}`.trim() : `git ${a[0] ?? ""}`.trim();
+}
+function timed(kind, fn) {
+  const start = Date.now();
+  let ok = true;
+  try {
+    return fn();
+  } catch (e) {
+    ok = false;
+    throw e;
+  } finally {
+    if (beatEnabled) event("cmd", cmdTask, { kind, start, ms: Date.now() - start, ok, pass: passId });
   }
 }
 function run(cmd, args, opts2 = {}) {
@@ -1492,11 +1519,12 @@ function run(cmd, args, opts2 = {}) {
     killSignal: "SIGKILL",
     ...opts2.maxBuffer ? { maxBuffer: opts2.maxBuffer } : {}
   });
+  const kind = cmdKind(cmd, args);
   if (commandTimeoutMs(opts2.long) < 3e4) {
     beatIfDue();
-    return exec();
+    return timed(kind, exec);
   }
-  return withHeartbeat(exec);
+  return timed(kind, () => withHeartbeat(exec));
 }
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
@@ -2236,6 +2264,7 @@ function startReviews(cfg, say, act, dry, budget) {
   }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
   for (const t of listTasks2()) {
+    setCmdTask(t.name);
     if (t.fm.status !== "review" || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
     const repo = repoOf(t);
     const branch = String(t.fm.branch);

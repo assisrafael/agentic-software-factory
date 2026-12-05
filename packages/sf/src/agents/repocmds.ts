@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { Config } from '@software-factory/core';
-import { git, repoOf, commandTimeoutMs, withHeartbeat, WORKSPACE } from '../lib.ts';
+import { git, repoOf, commandTimeoutMs, withHeartbeat, timed, WORKSPACE } from '../lib.ts';
 import type { Task } from '../lib.ts';
 import { provenanceTrailers } from './rules.ts';
 
@@ -20,17 +20,19 @@ export function repoKey(t: Task): string | undefined {
 const CMD_FACTOR = 10;
 
 /** Runs one declared command through the shell in `cwd`; throws an Error whose message ends with the output tail. */
-export function runCommand(cmd: string, cwd: string): void {
+export function runCommand(cmd: string, cwd: string, kind = 'setup'): void {
   try {
-    withHeartbeat(() =>
-      execFileSync('sh', ['-c', cmd], {
-        cwd,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: commandTimeoutMs() * CMD_FACTOR,
-        killSignal: 'SIGKILL',
-        maxBuffer: 16 * 1024 * 1024,
-      }),
+    timed(kind, () =>
+      withHeartbeat(() =>
+        execFileSync('sh', ['-c', cmd], {
+          cwd,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: commandTimeoutMs() * CMD_FACTOR,
+          killSignal: 'SIGKILL',
+          maxBuffer: 16 * 1024 * 1024,
+        }),
+      ),
     );
   } catch (e) {
     const x = e as { stderr?: unknown; stdout?: unknown; message?: string };
@@ -58,7 +60,7 @@ export function runFixups(t: Task, cfg: Config, dir: string): { failures: string
   if (!cmds.length || dir === repoOf(t)) return { failures, committed: false };
   for (const cmd of cmds) {
     try {
-      runCommand(cmd, dir);
+      runCommand(cmd, dir, 'fixup');
     } catch (e) {
       failures.push((e as Error).message);
     }

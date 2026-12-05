@@ -297,8 +297,11 @@ export function commandTimeoutMs(long = false): number {
 // helper process keeps writing the file until the call returns. Only the dispatcher enables it.
 let beatEnabled = false;
 let lastBeat = 0;
-export function writeBeat(): void {
-  lastBeat = Date.now();
+let maxBeatGap = 0; // longest in-process stretch without a beat in the current pass (helper-covered calls excluded)
+export function writeBeat(covered = false): void {
+  const now = Date.now();
+  if (!covered && lastBeat) maxBeatGap = Math.max(maxBeatGap, now - lastBeat);
+  lastBeat = now;
   try {
     fs.mkdirSync(STATE, { recursive: true });
     fs.writeFileSync(BEAT, String(Math.floor(lastBeat / 1000)));
@@ -330,7 +333,64 @@ export function withHeartbeat<T>(fn: () => T): T {
     return fn();
   } finally {
     helper?.kill('SIGKILL');
-    writeBeat();
+    writeBeat(!!helper); // a helper kept the file fresh during the call
+  }
+}
+
+// ---- timing (ASY-0006): every command the dispatcher waits for is recorded as a `cmd` event, every pass as a `pass`
+// event. Nothing here changes what runs; the cost is one appended line per command.
+let cmdTask: string | null = null;
+let passId: number | null = null;
+let passStart = 0;
+let passSlots: { free: number; max: number } | null = null;
+/** The task the commands that follow are for (null: shared work). Set per task by the loops of the pass. */
+export function setCmdTask(name: string | null): void {
+  cmdTask = name;
+}
+export function beginPass(): void {
+  passId = passStart = Date.now();
+  passSlots = null;
+  maxBeatGap = 0;
+  cmdTask = null;
+}
+export function notePassSlots(free: number, max: number): void {
+  passSlots = { free, max };
+}
+export function endPass(): void {
+  if (passId === null) return;
+  const end = Date.now();
+  event('pass', null, {
+    pass: passId,
+    start: passStart,
+    end,
+    ms: end - passStart,
+    slots_free: passSlots?.free ?? null,
+    slots_max: passSlots?.max ?? null,
+    max_beat_gap_ms: maxBeatGap,
+  });
+  passId = null;
+  cmdTask = null;
+}
+/** Kind of a command for the report: `gh pr merge`, `git push`, `setup`. */
+export function cmdKind(cmd: string, args: string[]): string {
+  if (cmd !== 'git' && cmd !== 'gh') return cmd;
+  const a = args[0] === '-C' ? args.slice(2) : args;
+  return cmd === 'gh'
+    ? `gh ${a[0] ?? ''} ${a[1] && !a[1].startsWith('-') ? a[1] : ''}`.trim()
+    : `git ${a[0] ?? ''}`.trim();
+}
+/** Runs `fn` (a blocking command) and records how long it took and whether it threw. */
+export function timed<T>(kind: string, fn: () => T): T {
+  const start = Date.now();
+  let ok = true;
+  try {
+    return fn();
+  } catch (e) {
+    ok = false;
+    throw e;
+  } finally {
+    // only the live dispatcher records (not dry runs or CLI commands, which must not write events)
+    if (beatEnabled) event('cmd', cmdTask, { kind, start, ms: Date.now() - start, ok, pass: passId });
   }
 }
 
@@ -359,11 +419,12 @@ export function run(
       ...(opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),
     });
   // a call that can outlast a third of the freshness window gets the helper; shorter ones just beat around it
+  const kind = cmdKind(cmd, args);
   if (commandTimeoutMs(opts.long) < 30e3) {
     beatIfDue();
-    return exec();
+    return timed(kind, exec);
   }
-  return withHeartbeat(exec);
+  return timed(kind, () => withHeartbeat(exec));
 }
 
 export function git(repo: string, ...args: string[]): string {

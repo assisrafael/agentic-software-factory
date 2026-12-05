@@ -17,6 +17,8 @@ import {
   setFields,
   appendLog,
   event,
+  timed,
+  setCmdTask,
   depRefs,
   resolveDep,
 } from './lib.ts';
@@ -151,15 +153,17 @@ export interface CheckResult {
 export function runCheck(command: string, timeoutSeconds: number, allow: string[]): CheckResult {
   const p = parseCheck(command, allow);
   if ('refusal' in p) return { ok: false, line: `check not allowed: ${p.refusal}` };
-  const r = spawnSync(p.argv[0] as string, p.argv.slice(1), {
-    shell: false,
-    cwd: CONTROL,
-    env: checkEnv(),
-    encoding: 'utf8',
-    timeout: Math.max(1, timeoutSeconds) * 1000,
-    killSignal: 'SIGKILL',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const r = timed('check', () =>
+    spawnSync(p.argv[0] as string, p.argv.slice(1), {
+      shell: false,
+      cwd: CONTROL,
+      env: checkEnv(),
+      encoding: 'utf8',
+      timeout: Math.max(1, timeoutSeconds) * 1000,
+      killSignal: 'SIGKILL',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }),
+  );
   const first = (s: unknown): string =>
     String(s ?? '')
       .split('\n')
@@ -193,6 +197,7 @@ export function collectHumanChecks(cfg: Config, say: Say, act: Act): void {
   const failed: string[] = [];
   const waiting: string[] = [];
   for (const t of tasks) {
+    setCmdTask(t.name);
     if (t.fm.status !== 'todo' || !isHuman(t) || !t.fm.check) continue;
     if (depRefs(t).some((d) => resolveDep(tasks, d)?.fm.status !== 'done')) continue;
     if (!runnable(t)) {

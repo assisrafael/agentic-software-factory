@@ -151,3 +151,31 @@ test('a blocked task shows blocked_detail in info and last, even after later Log
   // an older task without blocked_detail falls back to the last Log line
   assert.equal(by['DEMO-0004-fourth']?.info, '! bad[31m thing');
 });
+
+const { createNotifier, parseEvents } = await import('../src/view.ts');
+
+test('notifications: first load is silent, each transition fires once, a repeat fires none', () => {
+  const n = createNotifier();
+  const ev = (type: string, task: string, t: number, extra = {}) => ({ type, task, t, ...extra });
+  const old = [ev('status', 'A', 1, { to: 'blocked' }), ev('reviewer_finished', 'B', 2)];
+  const rows = [{ name: 'H', stage: 'you', assignee: 'human' }];
+  assert.deepEqual(n.next(rows, old), []);
+  assert.deepEqual(n.next(rows, old), []);
+
+  const events = [...old, ev('status', 'C', 3, { to: 'blocked' }), ev('reviewer_finished', 'D', 4), ev('status', 'E', 5, { to: 'doing' })];
+  const rows2 = [...rows, { name: 'H2', stage: 'you', assignee: 'human' }];
+  const got = n.next(rows2, events);
+  assert.deepEqual(got.map((x) => x.kind).sort(), ['blocked', 'human', 'review']);
+  assert.deepEqual(got.map((x) => x.task).sort(), ['C', 'D', 'H2']);
+  assert.deepEqual(n.next(rows2, events), []);
+});
+
+test('notifications: a human task that stops being yours and returns fires again; parseEvents skips torn lines', () => {
+  const n = createNotifier();
+  const yours = [{ name: 'H', stage: 'you', assignee: 'human' }];
+  n.next([], []);
+  assert.equal(n.next(yours, []).length, 1);
+  assert.equal(n.next([], []).length, 0);
+  assert.equal(n.next(yours, []).length, 1);
+  assert.equal(parseEvents('{"task":"A","t":1,"type":"x"}\n{torn\n{"t":2}\n').length, 1);
+});

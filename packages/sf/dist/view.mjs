@@ -4099,6 +4099,54 @@ function buildView(now = Date.now()) {
 }
 var MAX_BODY = 200 * 1024;
 var cleanBody = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").replace(/\r\n?/g, "\n");
+function parseEvents(text) {
+  const out = [];
+  for (const l of text.split("\n")) {
+    if (!l) continue;
+    try {
+      const e = JSON.parse(l);
+      if (e && typeof e === "object" && typeof e.task === "string" && typeof e.t === "number") out.push(e);
+    } catch {
+    }
+  }
+  return out;
+}
+function createNotifier() {
+  const seen = /* @__PURE__ */ new Set();
+  let primed = false;
+  let prevYours = /* @__PURE__ */ new Set();
+  const turns = /* @__PURE__ */ new Map();
+  return {
+    next(rows, events) {
+      const found = [];
+      for (const e of events) {
+        const task = String(e.task);
+        if (e.type === "status" && e.to === "blocked")
+          found.push({ key: `blocked:${task}:${e.t}`, kind: "blocked", task, message: `${task} is blocked` });
+        else if (e.type === "reviewer_finished")
+          found.push({ key: `review:${task}:${e.t}`, kind: "review", task, message: `review finished: ${task}` });
+      }
+      const yours = new Set(rows.filter((r) => r.assignee === "human" && r.stage === "you").map((r) => r.name));
+      for (const name of yours)
+        if (!prevYours.has(name)) {
+          const n = (turns.get(name) ?? 0) + 1;
+          turns.set(name, n);
+          found.push({ key: `human:${name}:${n}`, kind: "human", task: name, message: `${name} needs you` });
+        }
+      prevYours = yours;
+      const out = [];
+      for (const n of found) {
+        if (!seen.has(n.key)) {
+          seen.add(n.key);
+          out.push(n);
+        }
+      }
+      const first = !primed;
+      primed = true;
+      return first ? [] : out;
+    }
+  };
+}
 var OVERLAY_ACTIONS = ["retry", "review", "resolve", "cancel", "pr", "lastrun"];
 var FINISHED2 = ["done", "cancelled"];
 var liveOf = (t) => AGENT_KINDS.filter((k2) => {
@@ -4421,10 +4469,12 @@ export {
   agentsLine,
   buildView,
   clean,
+  createNotifier,
   factsOf,
   fit,
   kf,
   markDone,
+  parseEvents,
   projectAction,
   projectActionsOf,
   projectDetail,

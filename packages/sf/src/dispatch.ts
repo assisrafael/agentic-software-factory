@@ -32,6 +32,7 @@ import {
   agentsReady,
   AGENT_KINDS,
   liveAgents,
+  logOnce,
 } from './lib.ts';
 import { pass } from './pass.ts';
 import { guardedPass, readPassError, passErrorLine } from './passerror.ts';
@@ -571,6 +572,7 @@ async function main(): Promise<void> {
     }
   }
   let failures = 0;
+  let seenWaiting: ReadonlySet<string> = new Set();
   for (;;) {
     beat();
     let cfg = loadConfig();
@@ -580,7 +582,9 @@ async function main(): Promise<void> {
     failures = o.failures;
     // also runs for `once` and a dispatcher that did not just restart: removing a missing marker is harmless
     if (o.failures === 0) confirmRestart(RESTART_FILE); // the new code got through a pass
-    for (const l of o.lines) log(l);
+    const once = logOnce(o.lines, seenWaiting);
+    seenWaiting = once.seen;
+    for (const l of once.out) log(l);
     try {
       for (const l of pruneIfDue(cfg)) log(l);
     } catch (e) {

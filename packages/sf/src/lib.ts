@@ -824,3 +824,21 @@ export function restoreAgentEdits(say: Say, tasks: Task[] = listTasks()): void {
     say(`${name}: reverted a direct edit of the task file by ${by}${changed.length ? ` (${changed.join(', ')})` : ''}`);
   }
 }
+
+/** Lines of a "waiting" state: logged once, again only after the line changed or went away for a pass. */
+export const WAITING_LINE =
+  /: (eligible, (but .* (holds new agents|is paused)|waiting for a|no free agent slot|scout is guessing)|held, overlaps|ready, but project|retry \d+ waits|approved, waiting for a planner|approved, no free agent slot)|CI on PR .*; waiting$|task\(s\) (waiting on dependencies|eligible, but)|^\d+ task\(s\) eligible, but/;
+
+/** Drops the waiting lines a pass repeats from the pass before; returns the lines to log and the set to pass to the next call. */
+export function logOnce(lines: string[], previous: ReadonlySet<string>): { out: string[]; seen: Set<string> } {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const l of lines) {
+    if (WAITING_LINE.test(l)) {
+      seen.add(l);
+      if (previous.has(l)) continue;
+    }
+    out.push(l);
+  }
+  return { out, seen };
+}

@@ -85,6 +85,24 @@ const readText = (f: string): string => {
   }
 };
 
+/** The last `bytes` of a file (whole file if smaller), cut at a line start: the view never reads a large log whole. */
+export const readTail = (f: string, bytes = 64 * 1024): string => {
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(f, 'r');
+    const size = fs.fstatSync(fd).size;
+    const start = Math.max(0, size - bytes);
+    const buf = Buffer.alloc(size - start);
+    fs.readSync(fd, buf, 0, buf.length, start);
+    const text = buf.toString('utf8');
+    return start > 0 ? text.slice(text.indexOf('\n') + 1) : text;
+  } catch {
+    return '';
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+};
+
 interface Row {
   name: string;
   project: string;
@@ -312,8 +330,9 @@ export function buildView(now = Date.now()) {
     })
     .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
 
-  const logTail = readText(LOG)
-    .split('\n')
+  const logText = readTail(LOG);
+  const logLinesAll = logText.split('\n');
+  const logTail = logLinesAll
     .filter((l) => l.trim())
     .slice(-7)
     .map(clean);
@@ -333,8 +352,7 @@ export function buildView(now = Date.now()) {
       attention.push(`${r.name}: PR head was not written by the factory; ${r.last.replace(/^.*needs a person: /, '')}`);
     else if (r.verdict === 'failed') attention.push(`${r.name}: review failed, read its ## Review and Log`);
     else if (r.verdict === 'approved') {
-      const mine = readText(LOG)
-        .split('\n')
+      const mine = logLinesAll
         .filter((l) => l.includes(`${r.name}:`))
         .slice(-4)
         .map(clean);

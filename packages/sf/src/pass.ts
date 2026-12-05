@@ -195,6 +195,7 @@ function passBody(cfg: Config, dry: boolean): string[] {
   // 4. scouts and builders for eligible tasks
   tasks = listTasks();
   const waiting: string[] = [];
+  const heldNames: string[] = [];
   const inflight = inflightFootprints(tasks, cfg);
   let scoutSlots = Math.max(0, cfg.scheduler.max_parallel_scouts - liveScouts());
 
@@ -273,7 +274,7 @@ function passBody(cfg: Config, dry: boolean): string[] {
     }
     act(() => markEligible(t.name));
     if (cfg.dispatcher.paused) {
-      say(`${t.name}: eligible, but ${hold ? `${hold.why} holds new agents` : 'dispatcher is paused'}`);
+      heldNames.push(t.name);
       continue;
     }
     if (needsScout(t, cfg)) {
@@ -325,6 +326,10 @@ function passBody(cfg: Config, dry: boolean): string[] {
       }
     });
   }
+  if (heldNames.length)
+    say(
+      `${heldNames.length} task(s) eligible, but ${hold ? `${hold.why} holds new agents` : 'dispatcher is paused'}: ${logNames(heldNames)}`,
+    );
   if (waiting.length) say(`${waiting.length} task(s) waiting on dependencies (see status)`);
 
   act(() => writeMetricsFile(cfg.budget.default_max_tokens, cfg.budget.default_max_usd));

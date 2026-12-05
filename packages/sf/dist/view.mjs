@@ -2170,6 +2170,22 @@ var readText = (f) => {
     return "";
   }
 };
+var readTail = (f, bytes = 64 * 1024) => {
+  let fd;
+  try {
+    fd = fs16.openSync(f, "r");
+    const size = fs16.fstatSync(fd).size;
+    const start = Math.max(0, size - bytes);
+    const buf = Buffer.alloc(size - start);
+    fs16.readSync(fd, buf, 0, buf.length, start);
+    const text = buf.toString("utf8");
+    return start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
+  } catch {
+    return "";
+  } finally {
+    if (fd !== void 0) fs16.closeSync(fd);
+  }
+};
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
   const total = { work: 0, turns: 0, in: 0, out: 0, usd: 0 };
@@ -2330,7 +2346,9 @@ function buildView(now = Date.now()) {
       records: recordsOf(t.file)
     };
   }).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
-  const logTail2 = readText(LOG).split("\n").filter((l) => l.trim()).slice(-7).map(clean);
+  const logText = readTail(LOG);
+  const logLinesAll = logText.split("\n");
+  const logTail2 = logLinesAll.filter((l) => l.trim()).slice(-7).map(clean);
   const attention = [...humanLines];
   const notes = [];
   for (const r of rows) {
@@ -2345,7 +2363,7 @@ function buildView(now = Date.now()) {
       attention.push(`${r.name}: PR head was not written by the factory; ${r.last.replace(/^.*needs a person: /, "")}`);
     else if (r.verdict === "failed") attention.push(`${r.name}: review failed, read its ## Review and Log`);
     else if (r.verdict === "approved") {
-      const mine = readText(LOG).split("\n").filter((l) => l.includes(`${r.name}:`)).slice(-4).map(clean);
+      const mine = logLinesAll.filter((l) => l.includes(`${r.name}:`)).slice(-4).map(clean);
       let streak = 0;
       for (const l of mine) streak = l.includes("waiting to merge") ? streak + 1 : 0;
       const why = (mine[mine.length - 1] || "").split("waiting to merge: ")[1] ?? "";
@@ -2607,6 +2625,7 @@ export {
   kf,
   markDone,
   projectDetail,
+  readTail,
   requestStop,
   setPaused,
   startDispatcher,

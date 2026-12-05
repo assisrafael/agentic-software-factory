@@ -2414,6 +2414,19 @@ function restoreAgentEdits(say, tasks = listTasks2()) {
     say(`${name}: reverted a direct edit of the task file by ${by}${changed.length ? ` (${changed.join(", ")})` : ""}`);
   }
 }
+var WAITING_LINE = /: (eligible, (but .* (holds new agents|is paused)|waiting for a|no free agent slot|scout is guessing)|held, overlaps|ready, but project|retry \d+ waits|approved, waiting for a planner|approved, no free agent slot)|CI on PR .*; waiting$|task\(s\) (waiting on dependencies|eligible, but)|^\d+ task\(s\) eligible, but/;
+function logOnce(lines, previous) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const l of lines) {
+    if (WAITING_LINE.test(l)) {
+      seen.add(l);
+      if (previous.has(l)) continue;
+    }
+    out.push(l);
+  }
+  return { out, seen };
+}
 
 // packages/sf/src/pass.ts
 import fs34 from "node:fs";
@@ -6849,6 +6862,7 @@ function passBody(cfg, dry) {
   startReviews(cfg, say, act, dry, budget);
   tasks = listTasks2();
   const waiting = [];
+  const heldNames = [];
   const inflight = inflightFootprints(tasks, cfg);
   let scoutSlots = Math.max(0, cfg.scheduler.max_parallel_scouts - liveScouts());
   for (const t of tasks) {
@@ -6914,7 +6928,7 @@ function passBody(cfg, dry) {
     }
     act(() => markEligible(t.name));
     if (cfg.dispatcher.paused) {
-      say(`${t.name}: eligible, but ${hold ? `${hold.why} holds new agents` : "dispatcher is paused"}`);
+      heldNames.push(t.name);
       continue;
     }
     if (needsScout(t, cfg)) {
@@ -6966,6 +6980,10 @@ function passBody(cfg, dry) {
       }
     });
   }
+  if (heldNames.length)
+    say(
+      `${heldNames.length} task(s) eligible, but ${hold ? `${hold.why} holds new agents` : "dispatcher is paused"}: ${logNames(heldNames)}`
+    );
   if (waiting.length) say(`${waiting.length} task(s) waiting on dependencies (see status)`);
   act(() => writeMetricsFile(cfg.budget.default_max_tokens, cfg.budget.default_max_usd));
   act(() => writeGraphFile(cfg));
@@ -8464,6 +8482,7 @@ async function main() {
     }
   }
   let failures = 0;
+  let seenWaiting = /* @__PURE__ */ new Set();
   for (; ; ) {
     beat();
     let cfg = loadConfig2();
@@ -8471,7 +8490,9 @@ async function main() {
     const o = guardedPass(() => pass(cfg, false), failures, cfg.dispatcher.max_pass_failures, log);
     failures = o.failures;
     if (o.failures === 0) confirmRestart(RESTART_FILE);
-    for (const l of o.lines) log(l);
+    const once = logOnce(o.lines, seenWaiting);
+    seenWaiting = once.seen;
+    for (const l of once.out) log(l);
     try {
       for (const l of pruneIfDue(cfg)) log(l);
     } catch (e) {

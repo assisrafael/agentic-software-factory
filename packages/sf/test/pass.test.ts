@@ -379,7 +379,7 @@ test('4. dispatcher.paused starts nothing but still marks tasks eligible', () =>
     cfg((c) => (c.dispatcher.paused = true)),
     false,
   );
-  assert.ok(has(out, /P-0001-a: eligible, but dispatcher is paused/), out.join('\n'));
+  assert.ok(has(out, /1 task\(s\) eligible, but dispatcher is paused: P-0001-a/), out.join('\n'));
   assert.equal(status('P-0001-a'), 'todo');
 });
 
@@ -388,7 +388,7 @@ test('4. a usage limit holds every new agent until the reset', () => {
   holdForLimit("You've hit your limit · resets 11:59pm (UTC)");
   const out = dry();
   assert.ok(has(out, /usage limit: no new agents until/), out.join('\n'));
-  assert.ok(has(out, /P-0001-a: eligible, but usage limit holds new agents/));
+  assert.ok(has(out, /1 task\(s\) eligible, but usage limit holds new agents: P-0001-a/));
   assert.ok(!has(out, /would start/));
 });
 
@@ -400,7 +400,7 @@ test('4. an open circuit breaker holds new agents; a good run (success) lifts it
   const out = dry(c);
   assert.ok(has(out, /circuit breaker open after repeated failures: no new agents/), out.join('\n'));
   assert.ok(
-    out.some((l) => l.includes('P-0001-a: eligible, but circuit breaker') && l.endsWith('holds new agents')),
+    out.some((l) => /^1 task\(s\) eligible, but circuit breaker.* holds new agents: P-0001-a$/.test(l)),
     out.join('\n'),
   );
   breakerSuccess();

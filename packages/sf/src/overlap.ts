@@ -19,6 +19,8 @@ export interface Inflight {
   name: string;
   repo: string;
   files: string[];
+  /** Files the branch added (not in the base): a directory `touches` entry of another task does not collide with these. */
+  added?: string[];
 }
 
 const asList = (v: Scalar | undefined): string[] =>
@@ -45,8 +47,8 @@ export const firstOverlap = (as: string[], bs: string[]): string | null => {
   return null;
 };
 
-// Files the task's branch and worktree have changed so far.
-function changedFiles(t: Task, cfg: Config): Set<string> {
+// Files the task's branch and worktree have changed so far; `added` collects those that are new (not in the base).
+function changedFiles(t: Task, cfg: Config, added?: Set<string>): Set<string> {
   const { branch } = t.fm as Record<string, string | undefined>;
   const repo = repoOf(t);
   const worktree = worktreeOf(t, cfg);
@@ -56,9 +58,15 @@ function changedFiles(t: Task, cfg: Config): Set<string> {
   try {
     const mb = git(repo, 'merge-base', baseBranch(repo, cfg), branch);
     for (const f of git(repo, 'diff', '--name-only', mb, branch).split('\n')) if (f) out.add(f);
+    if (added)
+      for (const f of git(repo, 'diff', '--name-only', '--diff-filter=A', mb, branch).split('\n')) if (f) added.add(f);
     if (worktree && fs.existsSync(worktree)) {
       for (const l of git(worktree, 'status', '--porcelain').split('\n'))
-        if (l.length > 3) out.add(l.slice(3).replace(/^.* -> /, ''));
+        if (l.length > 3) {
+          const f = l.slice(3).replace(/^.* -> /, '');
+          out.add(f);
+          if (added && (l.startsWith('??') || l[0] === 'A')) added.add(f);
+        }
     }
   } catch {
     /* unreadable branch: declared touches only */
@@ -102,6 +110,12 @@ function markedGenerated(t: Task, paths: string[]): Set<string> {
   return out;
 }
 
+// Footprint entries that match `scheduler.soft_paths`: cheap to merge, never a reason to hold a task.
+export function dropSoft(cfg: Config, entries: string[]): string[] {
+  const res = (cfg.scheduler.soft_paths ?? []).map(globRe);
+  return entries.filter((e) => !res.some((r) => r.test(e) || r.test(e.endsWith('/') ? e : `${e}/`)));
+}
+
 // Footprint entries that are generated files: matched by `scheduler.ignore` or `linguist-generated`.
 export function dropGenerated(t: Task, cfg: Config, entries: string[]): string[] {
   const res = (cfg.scheduler.ignore ?? []).map(globRe);
@@ -113,8 +127,9 @@ export function dropGenerated(t: Task, cfg: Config, entries: string[]): string[]
   return rest.filter((e) => isGlob(e) || !marked.has(probe(e)));
 }
 
-export function footprint(t: Task, cfg: Config): string[] {
-  return dropGenerated(t, cfg, [...new Set([...asList(t.fm.touches), ...changedFiles(t, cfg)])]);
+export function footprint(t: Task, cfg: Config, added?: Set<string>): string[] {
+  const all = [...new Set([...asList(t.fm.touches), ...changedFiles(t, cfg, added)])];
+  return dropSoft(cfg, dropGenerated(t, cfg, all));
 }
 
 // A task is gated when it is about to start fresh work. Rework after a review
@@ -125,7 +140,23 @@ export const gated = (t: Task): boolean => !t.fm.branch;
 export function inflightFootprints(tasks: Task[], cfg: Config): Inflight[] {
   return tasks
     .filter((t) => (t.fm.status === 'doing' || t.fm.status === 'review') && t.fm.repo && overlapMode(t, cfg) !== 'off')
-    .map((t) => ({ name: t.name, repo: repoOf(t) as string, files: footprint(t, cfg) }));
+    .map((t) => {
+      const added = new Set<string>();
+      const files = footprint(t, cfg, added);
+      return { name: t.name, repo: repoOf(t) as string, files, ...(added.size ? { added: [...added] } : {}) };
+    });
+}
+
+// First overlap of my footprint with an in-flight task's. A directory entry of mine (`src/`) overlaps only a file of
+// theirs that already exists in the base, not one their branch added: a new file cannot conflict with anything.
+function overlapWith(mine: string[], o: Inflight): string | null {
+  const added = new Set(o.added ?? []);
+  for (const a of mine)
+    for (const b of o.files) {
+      if (a.endsWith('/') && added.has(b)) continue;
+      if (entriesOverlap(a, b)) return a === b ? a : `${a} ~ ${b}`;
+    }
+  return null;
 }
 
 // → { by, on } when `t` overlaps an in-flight task in the same repo, else null.
@@ -135,7 +166,7 @@ export function blockedBy(t: Task, inflight: Inflight[], cfg: Config): { by: str
   if (!mine.length) return null;
   for (const o of inflight) {
     if (o.repo !== repoOf(t) || o.name === t.name) continue;
-    const on = firstOverlap(mine, o.files);
+    const on = overlapWith(mine, o);
     if (on) return { by: o.name, on };
   }
   return null;

@@ -59,6 +59,7 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     scout_model: null,
     scout_effort: null,
     ignore: ['**/dist/**'],
+    soft_paths: ['**/README.md', '**/*.md', '**/test/**'],
   },
   ci: { max_rounds: 3 },
   setup: {},

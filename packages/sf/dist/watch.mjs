@@ -75,7 +75,8 @@ var init_defaults = __esm({
         scout_minutes: 5,
         scout_model: null,
         scout_effort: null,
-        ignore: ["**/dist/**"]
+        ignore: ["**/dist/**"],
+        soft_paths: ["**/README.md", "**/*.md", "**/test/**"]
       },
       ci: { max_rounds: 3 },
       setup: {},
@@ -1763,7 +1764,7 @@ function entriesOverlap(a, b) {
   const y = stem(b);
   return x.startsWith(y) || y.startsWith(x);
 }
-function changedFiles(t, cfg) {
+function changedFiles(t, cfg, added) {
   const { branch } = t.fm;
   const repo = repoOf(t);
   const worktree = worktreeOf(t, cfg);
@@ -1773,9 +1774,16 @@ function changedFiles(t, cfg) {
   try {
     const mb = git(repo, "merge-base", baseBranch(repo, cfg), branch);
     for (const f of git(repo, "diff", "--name-only", mb, branch).split("\n")) if (f) out.add(f);
+    if (added) {
+      for (const f of git(repo, "diff", "--name-only", "--diff-filter=A", mb, branch).split("\n")) if (f) added.add(f);
+    }
     if (worktree && fs9.existsSync(worktree)) {
       for (const l of git(worktree, "status", "--porcelain").split("\n"))
-        if (l.length > 3) out.add(l.slice(3).replace(/^.* -> /, ""));
+        if (l.length > 3) {
+          const f = l.slice(3).replace(/^.* -> /, "");
+          out.add(f);
+          if (added && (l.startsWith("??") || l[0] === "A")) added.add(f);
+        }
     }
   } catch {
   }
@@ -1812,6 +1820,10 @@ function markedGenerated(t, paths) {
   }
   return out;
 }
+function dropSoft(cfg, entries) {
+  const res = (cfg.scheduler.soft_paths ?? []).map(globRe);
+  return entries.filter((e) => !res.some((r) => r.test(e) || r.test(e.endsWith("/") ? e : `${e}/`)));
+}
 function dropGenerated(t, cfg, entries) {
   const res = (cfg.scheduler.ignore ?? []).map(globRe);
   const byConfig = (e) => res.some((r) => r.test(e) || r.test(e.endsWith("/") ? e : `${e}/`));
@@ -1820,11 +1832,25 @@ function dropGenerated(t, cfg, entries) {
   const marked = markedGenerated(t, rest.filter((e) => !isGlob(e)).map(probe));
   return rest.filter((e) => isGlob(e) || !marked.has(probe(e)));
 }
-function footprint(t, cfg) {
-  return dropGenerated(t, cfg, [.../* @__PURE__ */ new Set([...asList(t.fm.touches), ...changedFiles(t, cfg)])]);
+function footprint(t, cfg, added) {
+  const all = [.../* @__PURE__ */ new Set([...asList(t.fm.touches), ...changedFiles(t, cfg, added)])];
+  return dropSoft(cfg, dropGenerated(t, cfg, all));
 }
 function inflightFootprints(tasks, cfg) {
-  return tasks.filter((t) => (t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo && overlapMode(t, cfg) !== "off").map((t) => ({ name: t.name, repo: repoOf(t), files: footprint(t, cfg) }));
+  return tasks.filter((t) => (t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo && overlapMode(t, cfg) !== "off").map((t) => {
+    const added = /* @__PURE__ */ new Set();
+    const files = footprint(t, cfg, added);
+    return { name: t.name, repo: repoOf(t), files, ...added.size ? { added: [...added] } : {} };
+  });
+}
+function overlapWith(mine, o) {
+  const added = new Set(o.added ?? []);
+  for (const a of mine)
+    for (const b of o.files) {
+      if (a.endsWith("/") && added.has(b)) continue;
+      if (entriesOverlap(a, b)) return a === b ? a : `${a} ~ ${b}`;
+    }
+  return null;
 }
 function blockedBy(t, inflight, cfg) {
   if (overlapMode(t, cfg) === "off" || !t.fm.repo || !gated(t)) return null;
@@ -1832,12 +1858,12 @@ function blockedBy(t, inflight, cfg) {
   if (!mine.length) return null;
   for (const o of inflight) {
     if (o.repo !== repoOf(t) || o.name === t.name) continue;
-    const on = firstOverlap(mine, o.files);
+    const on = overlapWith(mine, o);
     if (on) return { by: o.name, on };
   }
   return null;
 }
-var overlapMode, asList, stem, isGlob, firstOverlap, gated;
+var overlapMode, asList, stem, isGlob, gated;
 var init_overlap = __esm({
   "packages/sf/src/overlap.ts"() {
     "use strict";
@@ -1846,10 +1872,6 @@ var init_overlap = __esm({
     asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
     stem = (p) => p.split("*")[0] ?? "";
     isGlob = (p) => p.includes("*");
-    firstOverlap = (as, bs) => {
-      for (const a of as) for (const b of bs) if (entriesOverlap(a, b)) return a === b ? a : `${a} ~ ${b}`;
-      return null;
-    };
     gated = (t) => !t.fm.branch;
   }
 });

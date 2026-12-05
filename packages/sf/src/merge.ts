@@ -224,8 +224,9 @@ function syncBranch(t: Task, cfg: Config, target: string, why: string, say: Say,
   const repo = repoOf(t) as string;
   const worktree = worktreeOf(t, cfg);
   const mb = git(repo, 'merge-base', target, branch as string);
-  const onBranch = new Set(names(git(repo, 'diff', '--name-only', mb, branch as string)));
-  const baseChanged = names(git(repo, 'diff', '--name-only', mb, target));
+  // generated files (`scheduler.ignore`, `linguist-generated`) never count, as in the scheduler's overlap
+  const onBranch = new Set(dropGenerated(t, cfg, names(git(repo, 'diff', '--name-only', mb, branch as string))));
+  const baseChanged = dropGenerated(t, cfg, names(git(repo, 'diff', '--name-only', mb, target)));
   const overlap = baseChanged.filter((f) => onBranch.has(f));
   // `merge.rereview_paths`: a base-side change to one of these forces a new review even without an overlap
   const sensitiveRes = (cfg.merge.rereview_paths ?? []).map(globRe);

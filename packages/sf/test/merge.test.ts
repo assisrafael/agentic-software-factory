@@ -130,6 +130,16 @@ test('clean sync with a file changed on both sides (rereview: overlap) goes back
   );
 });
 
+test('a file changed on both sides that is generated (scheduler.ignore) does not force a review', () => {
+  reset();
+  const w = world({ taskEdit: 'f', baseEdit: 'f-other' });
+  const c = cfg();
+  c.scheduler.ignore = ['f.txt'];
+  run(c);
+  assert.equal(task(w.name).fm.status, 'done');
+  assert.match(text(w.name), /approval carries over/);
+});
+
 test('rereview_paths: a base change under a matching path forces a review without an overlap', () => {
   reset();
   const w = world({ baseEdit: 'g' });

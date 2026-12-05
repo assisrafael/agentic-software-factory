@@ -62,7 +62,8 @@ var DEFAULTS = {
     scout_minutes: 5,
     scout_model: null,
     scout_effort: null,
-    ignore: ["**/dist/**"]
+    ignore: ["**/dist/**"],
+    soft_paths: ["**/README.md", "**/*.md", "**/test/**"]
   },
   ci: { max_rounds: 3 },
   setup: {},

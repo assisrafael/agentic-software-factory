@@ -179,3 +179,26 @@ test('ignore: an empty list without attributes restores today behavior', () => {
   assert.deepEqual(footprint(t[0] as Task, none), ['dist/x.mjs']);
   assert.deepEqual(held(t, none)?.on, 'dist/x.mjs');
 });
+
+test('soft paths never hold a task', () => {
+  const c = cfg();
+  const inflight = [{ name: 'T-1', repo: '/r', files: ['packages/sf/README.md', 'a/test/x.ts'] }];
+  assert.deepEqual(footprint(task('T-2', { touches: ['packages/sf/README.md', 'a/test/', 'src/a.ts'] }), c), [
+    'src/a.ts',
+  ]);
+  assert.equal(
+    blockedBy(task('T-2', { repo: '/r', touches: ['packages/sf/README.md', 'a/test/x.ts'] }), inflight, c),
+    null,
+  );
+  c.scheduler.soft_paths = [];
+  assert.ok(blockedBy(task('T-2', { repo: '/r', touches: ['packages/sf/README.md'] }), inflight, c));
+});
+
+test('a directory entry overlaps only existing files of the other side', () => {
+  const c = cfg();
+  const inflight = [{ name: 'T-1', repo: '/r', files: ['src/new.ts'], added: ['src/new.ts'] }];
+  assert.equal(blockedBy(task('T-2', { repo: '/r', touches: ['src/'] }), inflight, c), null);
+  assert.ok(blockedBy(task('T-2', { repo: '/r', touches: ['src/new.ts'] }), inflight, c));
+  const old = [{ name: 'T-1', repo: '/r', files: ['src/old.ts'], added: [] }];
+  assert.ok(blockedBy(task('T-2', { repo: '/r', touches: ['src/'] }), old, c));
+});

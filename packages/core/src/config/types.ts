@@ -58,6 +58,7 @@ export interface Config {
     scout_model: Nullable<string>;
     scout_effort: Nullable<string>;
     ignore: string[];
+    soft_paths: string[];
   };
   reviewer: {
     enabled: boolean;

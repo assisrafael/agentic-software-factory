@@ -66,3 +66,20 @@ test('didYouMean', () => {
   assert.equal(didYouMean('statuss', ['status']), 'status');
   assert.equal(didYouMean('zzzzzz', ['status']), null);
 });
+
+test('a stale touches entry on a todo task is a warning', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-lint-repo-'));
+  const g = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { stdio: 'pipe' });
+  g('init', '-q', '-b', 'main');
+  fs.mkdirSync(path.join(repo, 'src'));
+  fs.writeFileSync(path.join(repo, 'src', 'a.ts'), 'x');
+  g('add', '.');
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'i');
+  project('stale', 'id: STL\nstatus: active');
+  task('stale', 'STL-0001-x', `status: todo\nrepo: ${repo}\ntouches: [src/a.ts, src/, src/gone.mjs, "gone/**"]`);
+  const f = lint({ control });
+  const mine = f.filter((x) => x.where === 'STL-0001-x');
+  assert.equal(mine.length, 1, JSON.stringify(mine));
+  assert.match(mine[0]!.message, /"src\/gone.mjs" matches no file/);
+});

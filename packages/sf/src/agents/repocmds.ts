@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { Config } from '@software-factory/core';
-import { git, repoOf, commandTimeoutMs, withHeartbeat, timed, WORKSPACE } from '../lib.ts';
+import { git, gitAsync, runAsync, repoOf, commandTimeoutMs, withHeartbeat, timed, WORKSPACE } from '../lib.ts';
 import type { Task } from '../lib.ts';
 import { provenanceTrailers } from './rules.ts';
 
@@ -35,9 +35,29 @@ export function runCommand(cmd: string, cwd: string, kind = 'setup'): void {
       ),
     );
   } catch (e) {
-    const x = e as { stderr?: unknown; stdout?: unknown; message?: string };
-    const out = `${String(x.stderr ?? '')}\n${String(x.stdout ?? '')}`.trim().split('\n').filter(Boolean).slice(-3);
-    throw new Error(`\`${cmd}\` failed: ${out.join(' | ') || String(x.message ?? e).split('\n')[0]}`);
+    throw commandFailure(cmd, e);
+  }
+}
+
+function commandFailure(cmd: string, e: unknown, sync = true): Error {
+  const x = e as { stderr?: unknown; stdout?: unknown; message?: string; code?: string };
+  const out = `${String(x.stderr ?? '')}\n${String(x.stdout ?? '')}`.trim().split('\n').filter(Boolean).slice(-3);
+  // a timeout reads as execFileSync's own message, so the failure line is the same as the blocking version's
+  const msg = !sync && x.code === 'ETIMEDOUT' ? 'spawnSync sh ETIMEDOUT' : String(x.message ?? e).split('\n')[0];
+  return new Error(`\`${cmd}\` failed: ${out.join(' | ') || msg}`);
+}
+
+/** Non-blocking twin of `runCommand`: same shell, limit, output cap, timing kind and failure message. */
+export async function runCommandAsync(cmd: string, cwd: string, kind = 'setup'): Promise<void> {
+  try {
+    await runAsync('sh', ['-c', cmd], {
+      cwd,
+      timeoutMs: commandTimeoutMs() * CMD_FACTOR,
+      maxBuffer: 16 * 1024 * 1024,
+      kind,
+    });
+  } catch (e) {
+    throw commandFailure(cmd, e, false);
   }
 }
 
@@ -70,6 +90,54 @@ export function runFixups(t: Task, cfg: Config, dir: string): { failures: string
     const [tr, ag] = provenanceTrailers('builder', t.name, cfg.workers.model, cfg.workers.effort);
     git(dir, 'add', '-A');
     git(
+      dir,
+      '-c',
+      'user.name=software-factory',
+      '-c',
+      'user.email=factory@localhost',
+      'commit',
+      '-q',
+      '-m',
+      'chore: fixups',
+      '--trailer',
+      tr as string,
+      '--trailer',
+      ag as string,
+    );
+    committed = true;
+  }
+  return { failures, committed };
+}
+
+/** Non-blocking twin of `runSetup`. */
+export async function runSetupAsync(t: Task, cfg: Config, wt: string): Promise<void> {
+  const key = repoKey(t);
+  const cmd = key === undefined ? undefined : cfg.setup[key];
+  if (cmd) await runCommandAsync(cmd, wt);
+}
+
+/** Non-blocking twin of `runFixups`: the same commands in the same order, the same results. */
+export async function runFixupsAsync(
+  t: Task,
+  cfg: Config,
+  dir: string,
+): Promise<{ failures: string[]; committed: boolean }> {
+  const key = repoKey(t);
+  const cmds = (key === undefined ? undefined : cfg.fixups[key]) ?? [];
+  const failures: string[] = [];
+  if (!cmds.length || dir === repoOf(t)) return { failures, committed: false };
+  for (const cmd of cmds) {
+    try {
+      await runCommandAsync(cmd, dir, 'fixup');
+    } catch (e) {
+      failures.push((e as Error).message);
+    }
+  }
+  let committed = false;
+  if (await gitAsync(dir, 'status', '--porcelain')) {
+    const [tr, ag] = provenanceTrailers('builder', t.name, cfg.workers.model, cfg.workers.effort);
+    await gitAsync(dir, 'add', '-A');
+    await gitAsync(
       dir,
       '-c',
       'user.name=software-factory',

@@ -23,6 +23,8 @@ const {
   breakerFailure,
   breakerSuccess,
   breakerHold,
+  memoryHold,
+  readMemAvailableMb,
   activeHold,
   readUsage,
   endRun,
@@ -227,4 +229,31 @@ test('endRun: a failed run keeps its output and records the event; a good run re
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(STATE, 'breaker.json'), 'utf8')), { failures: 0 });
   assert.equal(keepFailedOutput(out('', true)), null);
   assert.equal(keepFailedOutput(path.join(dir, 'gone.json')), null);
+});
+
+test('memoryHold: below the threshold holds, above starts, unreadable starts, 0 is off', () => {
+  const c = cfg();
+  c.dispatcher.min_free_mb = 500;
+  assert.match(memoryHold(c, () => 100) ?? '', /low memory: below dispatcher\.min_free_mb/);
+  assert.equal(
+    memoryHold(c, () => 900),
+    null,
+  );
+  assert.equal(
+    memoryHold(c, () => null),
+    null,
+  );
+  c.dispatcher.min_free_mb = 0;
+  assert.equal(
+    memoryHold(c, () => 1),
+    null,
+  );
+});
+
+test('readMemAvailableMb parses MemAvailable and tolerates a missing file', () => {
+  const f = path.join(os.tmpdir(), `meminfo-${process.pid}`);
+  fs.writeFileSync(f, 'MemTotal: 8000000 kB\nMemAvailable:    2097152 kB\n');
+  assert.equal(readMemAvailableMb(f), 2048);
+  fs.rmSync(f);
+  assert.equal(readMemAvailableMb(f), null);
 });

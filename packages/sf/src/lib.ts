@@ -836,6 +836,7 @@ const WAITING_PARTS = [
   ': approved, no free agent slot',
   ' task(s) waiting on dependencies',
   ' task(s) eligible, but',
+  'low memory: below dispatcher.min_free_mb',
 ];
 export const WAITING_LINE = {
   test(l: string): boolean {

@@ -7,6 +7,7 @@ export interface Config {
     stale_doing_hours: number;
     paused: boolean;
     command_timeout_seconds: number;
+    min_free_mb: number;
     max_pass_failures: number;
     exit_when_idle: boolean;
   };

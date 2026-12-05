@@ -44,7 +44,7 @@ import { inflightFootprints, footprint, blockedBy, overlapMode } from './overlap
 import { writeMetricsFile } from './metrics.ts';
 import { writeGraphFile } from './graph.ts';
 import { enforceTokenBudgets } from './projects.ts';
-import { activeHold, breakerFailure, hhmm } from './agents/run.ts';
+import { activeHold, breakerFailure, hhmm, memoryHold } from './agents/run.ts';
 
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -158,6 +158,11 @@ function passBody(cfg: Config, dry: boolean): string[] {
   const hold = activeHold(cfg);
   if (hold) {
     say(`${hold.why}: no new agents until ${hhmm(hold.until as number)} (${hold.message})`);
+    cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
+  }
+  const lowMem = hold ? null : memoryHold(cfg);
+  if (lowMem) {
+    say(`${lowMem}: no new agents until it recovers`);
     cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
   }
 
@@ -328,7 +333,7 @@ function passBody(cfg: Config, dry: boolean): string[] {
   }
   if (heldNames.length)
     say(
-      `${heldNames.length} task(s) eligible, but ${hold ? `${hold.why} holds new agents` : 'dispatcher is paused'}: ${logNames(heldNames)}`,
+      `${heldNames.length} task(s) eligible, but ${hold ? `${hold.why} holds new agents` : lowMem ? 'low memory holds new agents' : 'dispatcher is paused'}: ${logNames(heldNames)}`,
     );
   if (waiting.length) say(`${waiting.length} task(s) waiting on dependencies (see status)`);
 

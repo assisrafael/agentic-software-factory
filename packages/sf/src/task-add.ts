@@ -10,7 +10,7 @@ export const taskAddUsage = `usage: dispatch.mjs task add (--project <name|ID> |
   (--file <draft.md|-> | --title <t> --goal <text> --details <text> --acceptance <text>)
   [--repo <name|.>] [--depends-on a,b] [--touches a,b] [--assignee human] [--check <cmd>]
   [--overlap serialize|off] [--merge auto|manual]
-  A draft file is "# Title" plus "## Goal", "## Details", "## Acceptance criteria" sections and an optional
+  A draft file is "# Title" plus "## Goal", "## Details", "## Acceptance criteria" sections, an optional "## Implementation notes" section and an optional
   frontmatter (repo, depends_on, touches, assignee, check, overlap, merge, priority (ad hoc); any other key is refused); flags override it.`;
 
 const FLAGS = [
@@ -28,6 +28,7 @@ const FLAGS = [
   'goal',
   'details',
   'acceptance',
+  'notes',
 ];
 const list = (v: string): string[] =>
   v
@@ -36,6 +37,12 @@ const list = (v: string): string[] =>
     .map((x) => x.trim())
     .filter(Boolean);
 
+const SECTION_KEYS: Record<string, string> = {
+  Goal: 'goal',
+  Details: 'details',
+  'Acceptance criteria': 'acceptance',
+  'Implementation notes': 'notes',
+};
 const DRAFT_KEYS = ['status', 'repo', 'depends-on', 'touches', 'assignee', 'check', 'overlap', 'merge', 'priority'];
 
 function parseDraft(text: string): Record<string, string> {
@@ -55,10 +62,10 @@ function parseDraft(text: string): Record<string, string> {
   let key: string | null = null;
   for (const line of body.split('\n')) {
     const t = /^# (.+)$/.exec(line);
-    const s = /^## (Goal|Details|Acceptance criteria)\s*$/.exec(line);
+    const s = /^## (Goal|Details|Acceptance criteria|Implementation notes)\s*$/.exec(line);
     if (t && key === null) out.title = (t[1] as string).trim();
     else if (s) {
-      key = s[1] === 'Acceptance criteria' ? 'acceptance' : (s[1] as string).toLowerCase();
+      key = SECTION_KEYS[s[1] as string] as string;
       out[key] = '';
     } else if (key) out[key] += `${line}\n`;
   }
@@ -95,6 +102,7 @@ export function taskAdd(args: string[], control: string, readStdin: () => string
     goal: v.goal ?? '',
     details: v.details ?? '',
     acceptance: v.acceptance ?? '',
+    ...(v.notes !== undefined ? { notes: v.notes } : {}),
     ...(v.repo !== undefined ? { repo: v.repo } : {}),
     ...(v['depends-on'] !== undefined ? { depends_on: list(v['depends-on']) } : {}),
     ...(v.touches !== undefined ? { touches: list(v.touches) } : {}),

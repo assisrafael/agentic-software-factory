@@ -48,6 +48,7 @@ priority: medium            # ad hoc tasks only
 ## Goal
 ## Details
 ## Acceptance criteria
+## Implementation notes   # optional, last; builder hints (files, functions); none for a human task
 ```
 
 Rules:
@@ -59,4 +60,4 @@ Rules:
 
 ## 4. Write and report
 
-After the user confirms, put the task in a draft file (frontmatter with `repo`, `depends_on`, `touches`, `assignee`, `check`; `# Title`; the three sections) in a temp folder and run `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs task add --project <name|ID> --file <draft>` (ad hoc: `--adhoc [--priority <p>]` instead of `--project`). It numbers (an ad hoc file is `T<5 digits>-<slug>.md`, referred to as `T00001`), validates and writes the `todo` file; if it refuses, fix the draft or ask. Do not write the task file yourself. Reply in two lines: its path, and when it will start (`node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs dry-run` tells you): at once if its project is `active` or it is ad hoc and dependencies are met, otherwise why it waits (project paused or draft, unmet dependencies). Run `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs status`: if it says `dispatcher not running`, add that nothing starts until `/sf:dispatcher:start`. Do not start the dispatcher yourself.
+After the user confirms, put the task in a draft file (frontmatter with `repo`, `depends_on`, `touches`, `assignee`, `check`; `# Title`; the sections, with Implementation notes when it adds something) in a temp folder and run `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs task add --project <name|ID> --file <draft>` (ad hoc: `--adhoc [--priority <p>]` instead of `--project`). It numbers (an ad hoc file is `T<5 digits>-<slug>.md`, referred to as `T00001`), validates and writes the `todo` file; if it refuses, fix the draft or ask. Do not write the task file yourself. Reply in two lines: its path, and when it will start (`node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs dry-run` tells you): at once if its project is `active` or it is ad hoc and dependencies are met, otherwise why it waits (project paused or draft, unmet dependencies). Run `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs status`: if it says `dispatcher not running`, add that nothing starts until `/sf:dispatcher:start`. Do not start the dispatcher yourself.

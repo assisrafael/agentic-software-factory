@@ -79,15 +79,38 @@ test('without git/gh data the PR-based metrics are unavailable but the human fix
   assert.match(md, /Human fix after approval: 25 %/);
 });
 
-test('findings metrics are unavailable with the reason "no structured findings"', () => {
+test('findings are unavailable with a reason when no review section was read', () => {
   const report = buildReport(computeReview({ tasks, events, flags }));
   const f = report.sections.find((x) => x.title === 'Findings')!;
   assert.equal(f.metrics!.length, 3);
   for (const m of f.metrics!) {
     assert.equal(m.value, null);
-    assert.equal(m.unavailable, 'no structured findings');
+    assert.match(m.unavailable!, /not read/);
   }
-  assert.match(renderMarkdown(report), /Findings per round: unavailable \(no structured findings\)/);
+});
+
+test('findings, must-fix share and severity per round from the structured review sections', async () => {
+  const { report } = await readReview(fixture);
+  const f = report.sections.find((x) => x.title === 'Findings')!;
+  assert.deepEqual(f.tables![0]!.rows, [
+    [1, 2, 5, 2.5, 2, 2, 1, 40],
+    [2, 1, 1, 1, 0, 1, 0, 0],
+  ]);
+  assert.match(renderMarkdown(report), /Must-fix share of all findings: 33.3 %/);
+  assert.match(f.notes!.join(' '), /1 entry\(ies\) left out/);
+});
+
+test('a round without findings has an unavailable must-fix share, not 0', () => {
+  const s = computeReview({
+    tasks,
+    events,
+    flags,
+    parsedRounds: [
+      { task: 't', rounds: [{ round: 1, date: '', source: 'reviewer', verdict: 'approved', findings: [] }] },
+    ],
+  });
+  const f = buildReport(s).sections.find((x) => x.title === 'Findings')!;
+  assert.match(String(f.tables![0]!.rows[0]![7]), /unavailable/);
 });
 
 test('no reviews at all: nothing divides by zero', () => {

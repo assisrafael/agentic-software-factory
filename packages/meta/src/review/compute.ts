@@ -1,4 +1,5 @@
 // Review-quality figures from reviewer events, task frontmatter and the per-PR flags of the quality report.
+import type { ReviewRound } from '@software-factory/core';
 import type { FactoryEvent } from '../data/factory/index.ts';
 import type { PrFlags } from '../quality/signals.ts';
 
@@ -11,6 +12,10 @@ export interface ReviewTask {
 
 export interface ReviewInput {
   tasks: ReviewTask[];
+  /** Parsed `## Review` rounds per task (core's `parseReview`), or null when the task files could not be read. */
+  parsedRounds?: { task: string; rounds: ReviewRound[] }[] | null;
+  /** Why `parsedRounds` is null. */
+  parsedReason?: string;
   events: FactoryEvent[];
   /** Per merged PR flags (SFM-0007), or null when git/gh could not be read. */
   flags: PrFlags[] | null;
@@ -19,6 +24,17 @@ export interface ReviewInput {
 
 /** The signals that mean a PR needed a later fix; shared files is left out as it also catches planned follow-ups. */
 export const PROBLEM_SIGNALS = ['revert', 'fix-wording', 'red-ci'] as const;
+
+/** Findings of the reviewer entries of one round number, across tasks. */
+export interface FindingRoundStat {
+  round: number;
+  /** Reviewer entries of this round (with or without findings). */
+  entries: number;
+  findings: number;
+  mustFix: number;
+  nit: number;
+  info: number;
+}
 
 export interface RoundStat {
   round: number;
@@ -45,6 +61,11 @@ export interface ReviewStats {
   problems: string[] | null;
   /** Approved tasks for which no merged PR was found among the flags. */
   noMergedPr: number;
+  /** Findings per round from the structured review sections; null when none could be read. */
+  findingRounds: FindingRoundStat[] | null;
+  findingsReason: string | null;
+  /** Entries left out of `findingRounds`: not from the reviewer, or without a round number. */
+  findingEntriesSkipped: number;
 }
 
 const prNumber = (pr: string | null): number | null => {
@@ -52,6 +73,41 @@ const prNumber = (pr: string | null): number | null => {
   return m ? Number(m[1]) : null;
 };
 const taskId = (name: string) => name.match(/^[A-Z][A-Z0-9]*-\d+/)?.[0] ?? null;
+
+function computeFindings(
+  input: ReviewInput,
+): Pick<ReviewStats, 'findingRounds' | 'findingsReason' | 'findingEntriesSkipped'> {
+  if (!input.parsedRounds)
+    return {
+      findingRounds: null,
+      findingsReason: input.parsedReason ?? "the task files' review sections were not read",
+      findingEntriesSkipped: 0,
+    };
+  const byRound = new Map<number, FindingRoundStat>();
+  let skipped = 0;
+  for (const t of input.parsedRounds)
+    for (const r of t.rounds) {
+      if (r.source !== 'reviewer' || r.round === null) {
+        skipped++;
+        continue;
+      }
+      const f = byRound.get(r.round) ?? { round: r.round, entries: 0, findings: 0, mustFix: 0, nit: 0, info: 0 };
+      f.entries++;
+      for (const x of r.findings) {
+        f.findings++;
+        if (x.severity === 'must-fix') f.mustFix++;
+        else if (x.severity === 'nit') f.nit++;
+        else f.info++;
+      }
+      byRound.set(r.round, f);
+    }
+  const rounds = [...byRound.values()].sort((a, b) => a.round - b.round);
+  return {
+    findingRounds: rounds.length ? rounds : null,
+    findingsReason: rounds.length ? null : 'no task has a parsed reviewer round in its ## Review section',
+    findingEntriesSkipped: skipped,
+  };
+}
 
 export function computeReview(input: ReviewInput): ReviewStats {
   const decisive = new Map<string, string[]>();
@@ -131,5 +187,6 @@ export function computeReview(input: ReviewInput): ReviewStats {
     flagged,
     problems,
     noMergedPr,
+    ...computeFindings(input),
   };
 }

@@ -211,7 +211,7 @@ Each pass, after the conflict and CI checks above (`src/feedback.ts`), a task in
 
 ## Metrics
 
-The dispatcher records every step in `.dispatcher/events.jsonl` (one JSON object per line): when a task becomes eligible, each builder and reviewer start and finish with its wall time, turns and tokens (read from `claude -p --output-format json`), status changes, rework, merge conflicts and base syncs, and on completion the commits, files and lines the task changed. Only tokens and turns are recorded, not cost.
+The dispatcher records every step in `.dispatcher/events.jsonl` (one JSON object per line): when a task becomes eligible, each builder and reviewer start and finish with its wall time, turns and tokens (read from `claude -p --output-format json`), status changes, rework, merge conflicts and base syncs, and on completion the commits, files and lines the task changed. Each agent run's tokens, turns and cost (`usage.cost_usd`, the run's `total_cost_usd`) are recorded; runs from before cost recording have none, and the `meta` cost report shows them as unavailable rather than $0.
 
 ```
 node dist/metrics.mjs             # per-task table and summary

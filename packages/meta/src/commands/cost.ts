@@ -17,7 +17,7 @@ try {
     process.stdout.write(helpText('node packages/meta/dist/cost.mjs', summary, []));
   } else {
     const ev = readEvents(args.factory);
-    const tasks = readTasks(args.factory).map((t) => ({ name: t.name, status: t.status }));
+    const tasks = readTasks(args.factory).map((t) => ({ name: t.name, status: t.status, project: t.project }));
     const report = buildCostReport({ events: ev.events, tasks, eventsReason: ev.reason });
     process.stdout.write(args.json ? renderJson(report) : renderMarkdown(report));
   }

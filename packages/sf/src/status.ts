@@ -57,7 +57,11 @@ export function statusRows(opts: StatusOpts = {}): StatusRow[] {
     if (status === 'blocked') {
       reason = t.fm.blocked_reason ? firstLine(String(t.fm.blocked_reason)) : null;
       const line = blockedLogLine(fs.readFileSync(t.file, 'utf8'));
-      detail = line ? firstLine(line.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*/, '')) || null : null;
+      detail = t.fm.blocked_detail
+        ? firstLine(String(t.fm.blocked_detail)) || null
+        : line
+          ? firstLine(line.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*/, '')) || null
+          : null;
       note = `  ${reason ? `[${reason}] ` : ''}${detail ?? ''}`.replace(/\s+$/, '');
       if (!reason && !detail) note = '';
     }

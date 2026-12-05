@@ -39,6 +39,7 @@ import {
   worktreeOf,
   mergeModeOf,
   run,
+  blockedDetail,
 } from './lib.ts';
 
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -75,11 +76,14 @@ function resolveConflict(t: Task, cfg: Config, files: string[], say: Say, budget
   if (n >= cfg.merge.max_conflict_rounds) {
     git(worktree, 'merge', '--abort');
     say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
-    setFields(t.file, { status: 'blocked', blocked_reason: 'conflict_limit', updated: ts() });
-    appendLog(
-      t.file,
-      `merging the base branch conflicted in ${list}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`,
-    );
+    const why = `merging the base branch conflicted in ${list}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`;
+    setFields(t.file, {
+      status: 'blocked',
+      blocked_reason: 'conflict_limit',
+      blocked_detail: blockedDetail(why),
+      updated: ts(),
+    });
+    appendLog(t.file, why);
     return;
   }
   if (budget.left <= 0) {
@@ -347,16 +351,15 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
   const names = ci.failed.map((f) => f.name).join(', ');
   if (round >= cfg.ci.max_rounds) {
     say(`${t.name}: CI red on PR ${pr} after ${round} CI round(s) -> blocked`);
+    const why = `CI is red on PR ${pr} (${names}), but the limit (ci.max_rounds = ${cfg.ci.max_rounds}) is reached; needs a human`;
     setFields(t.file, {
       status: 'blocked',
       blocked_reason: 'ci_limit',
+      blocked_detail: blockedDetail(why),
       review_verdict: 'changes_requested',
       updated: ts(),
     });
-    appendLog(
-      t.file,
-      `CI is red on PR ${pr} (${names}), but the limit (ci.max_rounds = ${cfg.ci.max_rounds}) is reached; needs a human`,
-    );
+    appendLog(t.file, why);
     return;
   }
   appendReview(t.file, ciEntry(repo, pr, ci, nextReviewRound(t)));
@@ -606,8 +609,14 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
     if (num(t.fm.merge_attempts) >= cfg.merge.max_attempts) {
       say(`${t.name}: merge failed ${t.fm.merge_attempts} times -> blocked`);
       act(() => {
-        setFields(t.file, { status: 'blocked', blocked_reason: 'merge_attempts', updated: ts() });
-        appendLog(t.file, `could not fast-forward ${base} after ${t.fm.merge_attempts} attempts; needs a human`);
+        const why = `could not fast-forward ${base} after ${t.fm.merge_attempts} attempts; needs a human`;
+        setFields(t.file, {
+          status: 'blocked',
+          blocked_reason: 'merge_attempts',
+          blocked_detail: blockedDetail(why),
+          updated: ts(),
+        });
+        appendLog(t.file, why);
       });
       continue;
     }

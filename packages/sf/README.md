@@ -228,6 +228,7 @@ Per task: lead time (eligible to done), queue wait, builder and reviewer time, r
 - the dispatcher state (running, paused or stopped, heartbeat age), the builders and reviewers running, and the agent limit (`max agents`);
 - a progress bar of the pool and the counts;
 - **NEEDS YOU**: blocked tasks with their reason, approvals held for you (`merge: manual`), failed reviews, approved tasks the dispatcher cannot merge yet (for example a dirty base checkout, taken from the latest dispatcher log line for the task), a stopped or paused dispatcher with work waiting, and a self-update restart that left no dispatcher running (with the log tail);
+  Blocked and failing items come first; several complete projects fold into one line (`5 projects ready to close: A, B, ...`). The sidebar shows 3 entries and the `a` key (button) expands or collapses the full list. The sidebar polls every 5 s, locates the factory once per session, and reads in-flight footprints from `.dispatcher/footprints.json`, which each pass writes (no git calls per poll).
 - one row per task with an icon, ordered doing, review, blocked, ready, waiting: the current run time, rework round, review state, the dependencies a task waits for, or a blocked task's reason. Finished tasks are collapsed into one line (`d` expands them) showing how long they took;
 - turns and tokens (in/out) per task and in total, from `.dispatcher/metrics.tsv`. They cover finished runs only, because a run reports its usage when it ends;
 - the last lines of the dispatcher log.

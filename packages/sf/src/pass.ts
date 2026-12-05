@@ -31,6 +31,7 @@ import {
   setSnapshotSay,
   restoreAgentEdits,
   unlockIdleTasks,
+  blockedDetail,
 } from './lib.ts';
 import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
 import { collectReviews, startReviews } from './agents/reviewer.ts';
@@ -40,7 +41,7 @@ import { collectPlanners, planningWaiting, startPlanner } from './agents/planner
 import { isHuman, collectHumanChecks } from './human.ts';
 import { mergeApproved } from './merge.ts';
 import { readView, startViewCache, stopViewCache } from './ci.ts';
-import { inflightFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
+import { inflightFootprints, writeFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
 import { writeGraphFile } from './graph.ts';
 import { enforceTokenBudgets } from './projects.ts';
@@ -105,8 +106,14 @@ function passBody(cfg: Config, dry: boolean): string[] {
       } else if (state === 'CLOSED') {
         say(`${t.name}: PR closed unmerged -> blocked`);
         act(() => {
-          setFields(t.file, { status: 'blocked', blocked_reason: 'pr_closed', updated: ts() });
-          appendLog(t.file, 'PR closed without merging');
+          const why = 'PR closed without merging';
+          setFields(t.file, {
+            status: 'blocked',
+            blocked_reason: 'pr_closed',
+            blocked_detail: blockedDetail(why),
+            updated: ts(),
+          });
+          appendLog(t.file, why);
         });
       }
       continue;
@@ -118,8 +125,14 @@ function passBody(cfg: Config, dry: boolean): string[] {
     if (!gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) {
       say(`${t.name}: branch ${branch} is gone -> blocked`);
       act(() => {
-        setFields(t.file, { status: 'blocked', blocked_reason: 'branch_gone', updated: ts() });
-        appendLog(t.file, `branch ${branch} no longer exists and was not recorded as merged`);
+        const why = `branch ${branch} no longer exists and was not recorded as merged`;
+        setFields(t.file, {
+          status: 'blocked',
+          blocked_reason: 'branch_gone',
+          blocked_detail: blockedDetail(why),
+          updated: ts(),
+        });
+        appendLog(t.file, why);
       });
       continue;
     }
@@ -127,8 +140,14 @@ function passBody(cfg: Config, dry: boolean): string[] {
     if (tip === t.fm.base_sha) {
       say(`${t.name}: branch has no commits -> blocked`);
       act(() => {
-        setFields(t.file, { status: 'blocked', blocked_reason: 'no_commits', updated: ts() });
-        appendLog(t.file, 'builder finished but the branch has no commits');
+        const why = 'builder finished but the branch has no commits';
+        setFields(t.file, {
+          status: 'blocked',
+          blocked_reason: 'no_commits',
+          blocked_detail: blockedDetail(why),
+          updated: ts(),
+        });
+        appendLog(t.file, why);
       });
     } else if (gitOk(repo, 'merge-base', '--is-ancestor', branch, base)) {
       say(`${t.name}: ${branch} merged into ${base} -> done`);
@@ -202,6 +221,7 @@ function passBody(cfg: Config, dry: boolean): string[] {
   const waiting: string[] = [];
   const heldNames: string[] = [];
   const inflight = inflightFootprints(tasks, cfg);
+  if (!dry) writeFootprints(inflight);
   let scoutSlots = Math.max(0, cfg.scheduler.max_parallel_scouts - liveScouts());
 
   // Dependents of a cancelled task need a human re-plan: block them (and name the cancelled task);
@@ -214,16 +234,15 @@ function passBody(cfg: Config, dry: boolean): string[] {
       if (gone) {
         say(`${t.name}: depends on ${gone.name}, which was cancelled -> blocked`);
         act(() => {
+          const why = `blocked: it depends on ${gone.name}, which was cancelled; change depends_on or cancel this task, it resumes by itself once it no longer depends on it`;
           setFields(t.file, {
             status: 'blocked',
             blocked_reason: 'dep_cancelled',
+            blocked_detail: blockedDetail(why),
             blocked_dep: gone.name,
             updated: ts(),
           });
-          appendLog(
-            t.file,
-            `blocked: it depends on ${gone.name}, which was cancelled; change depends_on or cancel this task, it resumes by itself once it no longer depends on it`,
-          );
+          appendLog(t.file, why);
         });
       }
     } else if (t.fm.status === 'blocked' && t.fm.blocked_dep) {
@@ -266,8 +285,14 @@ function passBody(cfg: Config, dry: boolean): string[] {
     if (repoErr) {
       say(`${t.name}: ${repoErr} -> blocked`);
       act(() => {
-        setFields(t.file, { status: 'blocked', blocked_reason: 'repo_unusable', updated: ts() });
-        appendLogOnce(t.file, repoErr);
+        const why = repoErr;
+        setFields(t.file, {
+          status: 'blocked',
+          blocked_reason: 'repo_unusable',
+          blocked_detail: blockedDetail(why),
+          updated: ts(),
+        });
+        appendLogOnce(t.file, why);
       });
       continue;
     }
@@ -325,8 +350,14 @@ function passBody(cfg: Config, dry: boolean): string[] {
         startBuilder(t, cfg);
       } catch (e) {
         breakerFailure(cfg, `could not start ${t.name}: ${errMessage(e)}`);
-        setFields(t.file, { status: 'blocked', blocked_reason: 'start_failed', updated: ts() });
-        appendLogOnce(t.file, `dispatcher could not start the task: ${errMessage(e)}`);
+        const why = `dispatcher could not start the task: ${errMessage(e)}`;
+        setFields(t.file, {
+          status: 'blocked',
+          blocked_reason: 'start_failed',
+          blocked_detail: blockedDetail(why),
+          updated: ts(),
+        });
+        appendLogOnce(t.file, why);
         say(`${t.name}: could not start -> blocked (${errMessage(e)})`);
       }
     });

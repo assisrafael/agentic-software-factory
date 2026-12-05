@@ -322,6 +322,14 @@ var FIELDS = [
     description: "Code explaining `status: blocked` (see docs/TAXONOMY.md); cleared when the task leaves `blocked`."
   },
   {
+    name: "blocked_detail",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "dispatcher, journal",
+    description: "First line of the detail behind `blocked_reason` (redacted, capped), captured when the task is blocked; cleared when it leaves `blocked`."
+  },
+  {
     name: "done_via",
     scope: T,
     type: "string",

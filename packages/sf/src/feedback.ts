@@ -21,6 +21,7 @@ import {
   git,
   repoOf,
   run,
+  blockedDetail,
 } from './lib.ts';
 
 const num = (v: unknown): number => Number(v) || 0;
@@ -412,18 +413,17 @@ export function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): boolean {
     if (err) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
     if (round >= limit) {
       say(`${t.name}: human feedback on PR ${pr} after ${round} rework round(s) -> blocked`);
+      const why = `human feedback on PR ${pr} (${fb.count} item(s), see ## Review), but the rework limit (reviewer.max_rework_rounds = ${limit}) is reached; needs a human`;
       setFields(t.file, {
         status: 'blocked',
         blocked_reason: 'rework_limit',
+        blocked_detail: blockedDetail(why),
         review_verdict: 'changes_requested',
         feedback_at: fb.at,
         feedback_threads: threads,
         updated: ts(),
       });
-      appendLog(
-        t.file,
-        `human feedback on PR ${pr} (${fb.count} item(s), see ## Review), but the rework limit (reviewer.max_rework_rounds = ${limit}) is reached; needs a human`,
-      );
+      appendLog(t.file, why);
       return;
     }
     say(`${t.name}: human feedback on PR ${pr} -> todo (rework round ${round + 1})`);

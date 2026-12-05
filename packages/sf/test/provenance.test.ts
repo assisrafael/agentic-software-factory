@@ -152,7 +152,7 @@ test('checkProvenance: pushed bad commit blocks once with one Log line; unpushed
     fs
       .readFileSync(file, 'utf8')
       .split('\n')
-      .filter((l) => /provenance|already pushed/.test(l));
+      .filter((l) => l.startsWith('- ') && /provenance|already pushed/.test(l));
   sh('commit', '-q', '--allow-empty', '-m', 'pushed bad');
   sh('push', '-q', 'origin', 'task/T-1');
   checkProvenance(readTask(file), cfg);

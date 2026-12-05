@@ -25,6 +25,7 @@ import {
   worktreeOf,
   portablePath,
   mergeModeOf,
+  blockedDetail,
 } from '../lib.ts';
 import { classifyChecks, nextReviewRound, readView } from '../ci.ts';
 import { rulesLines } from './rules.ts';
@@ -212,16 +213,15 @@ export function collectReviews(cfg: Config, say: Say, act: Act): void {
       if (outcome === 'blocked') {
         say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
         act(() => {
+          const why = `review still requests changes after ${round} rework round(s); see ## Review, needs a human`;
           setFields(t.file, {
             status: 'blocked',
             blocked_reason: 'rework_limit',
+            blocked_detail: blockedDetail(why),
             reviewed_sha: rec.sha,
             updated: ts(),
           });
-          appendLog(
-            t.file,
-            `review still requests changes after ${round} rework round(s); see ## Review, needs a human`,
-          );
+          appendLog(t.file, why);
         });
       } else {
         say(`${name}: review requested changes -> todo (rework round ${round + 1})`);
@@ -278,8 +278,14 @@ export function startReviews(cfg: Config, say: Say, act: Act, dry: boolean, budg
       if (t.fm.review_verdict === 'sent_back') {
         say(`${t.name}: rework made no new commits -> blocked`);
         act(() => {
-          setFields(t.file, { status: 'blocked', blocked_reason: 'no_commits', updated: ts() });
-          appendLog(t.file, 'rework finished without new commits; see ## Review');
+          const why = 'rework finished without new commits; see ## Review';
+          setFields(t.file, {
+            status: 'blocked',
+            blocked_reason: 'no_commits',
+            blocked_detail: blockedDetail(why),
+            updated: ts(),
+          });
+          appendLog(t.file, why);
         });
       }
       continue;

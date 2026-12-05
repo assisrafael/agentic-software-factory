@@ -17,6 +17,10 @@ w(
   'projects/alpha/tasks/AL-0001-blk.md',
   '---\nstatus: blocked\nblocked_reason: builder_failed\nrework_round: 2\nci_round: 1\nretries: 3\nci_state: red\n---\n\n# Blk\n\n## Log\n- 2026-01-01 10:00 started\n- 2026-01-01 11:00 blocked: builder ended without a result\n',
 );
+w(
+  'projects/alpha/tasks/AL-0002-det.md',
+  '---\nstatus: blocked\nblocked_reason: builder_failed\nblocked_detail: the real reason\n---\n\n# Det\n\n## Log\n- 2026-01-01 11:00 blocked: the real reason\n- 2026-01-01 12:00 later noise\n',
+);
 const logs = path.join(control, '.dispatcher/logs');
 fs.mkdirSync(logs, { recursive: true });
 const out = (result: string, is_error: boolean) =>
@@ -113,6 +117,10 @@ test('task show', () => {
   assert.match(text, /blocked reason: builder_failed/);
   assert.match(text, /result: ran out/);
   JSON.parse(JSON.stringify(s));
+});
+
+test('task show prefers blocked_detail over the last Log line', () => {
+  assert.equal(showTask('AL-0002').blocked_log, 'the real reason');
 });
 
 test('task logs lists runs and failed copies', () => {

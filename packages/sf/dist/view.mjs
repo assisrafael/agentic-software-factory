@@ -1,6 +1,6 @@
 // packages/sf/src/view.ts
 import fs16 from "node:fs";
-import path13 from "node:path";
+import path14 from "node:path";
 import { spawn as spawn2 } from "node:child_process";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -679,6 +679,14 @@ var FIELDS = [
     owner: "dispatcher",
     writtenBy: "dispatcher, journal",
     description: "Code explaining `status: blocked` (see docs/TAXONOMY.md); cleared when the task leaves `blocked`."
+  },
+  {
+    name: "blocked_detail",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "dispatcher, journal",
+    description: "First line of the detail behind `blocked_reason` (redacted, capped), captured when the task is blocked; cleared when it leaves `blocked`."
   },
   {
     name: "done_via",
@@ -1385,8 +1393,11 @@ function setFields2(file, fields) {
     if (fields.status !== before)
       event("status", path6.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
-  if (fields.status && fields.status !== "blocked" && !("blocked_reason" in fields) && /^blocked_reason:/m.test(fs7.readFileSync(file, "utf8")))
-    fields = { ...fields, blocked_reason: "" };
+  if (fields.status && fields.status !== "blocked" && (!("blocked_reason" in fields) || !("blocked_detail" in fields))) {
+    const text = fs7.readFileSync(file, "utf8");
+    if (!("blocked_reason" in fields) && /^blocked_reason:/m.test(text)) fields = { ...fields, blocked_reason: "" };
+    if (!("blocked_detail" in fields) && /^blocked_detail:/m.test(text)) fields = { ...fields, blocked_detail: "" };
+  }
   setFields(file, fields);
   refreshSnapshot(file);
 }
@@ -1547,6 +1558,7 @@ var AGENT_ROLES = {
 
 // packages/sf/src/overlap.ts
 import fs8 from "node:fs";
+import path7 from "node:path";
 var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
 var asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
 var stem = (p) => p.split("*")[0] ?? "";
@@ -1661,16 +1673,25 @@ function blockedBy(t, inflight, cfg) {
   }
   return null;
 }
+var FOOTPRINTS_FILE = path7.join(STATE, "footprints.json");
+function readFootprints() {
+  try {
+    const j = JSON.parse(fs8.readFileSync(FOOTPRINTS_FILE, "utf8"));
+    return Array.isArray(j.inflight) ? j.inflight : [];
+  } catch {
+    return [];
+  }
+}
 
 // packages/sf/src/phase.ts
 import fs9 from "node:fs";
-import path8 from "node:path";
+import path9 from "node:path";
 
 // packages/sf/src/human.ts
-import path7 from "node:path";
+import path8 from "node:path";
 var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
-var CHECKS = path7.join(STATE, "human-checks.json");
-var CHECK_RESULTS = path7.join(STATE, "human-check-results.json");
+var CHECKS = path8.join(STATE, "human-checks.json");
+var CHECK_RESULTS = path8.join(STATE, "human-check-results.json");
 var NOT_ALLOWED = "check not allowed: close it with /sf:task:done";
 var META = new Set(";&|<>(){}$`*?~\\!#");
 function doneHumanTask(ref) {
@@ -1687,7 +1708,7 @@ function doneHumanTask(ref) {
 // packages/sf/src/phase.ts
 function readPrStates() {
   try {
-    return JSON.parse(fs9.readFileSync(path8.join(STATE, "pr-state.json"), "utf8"));
+    return JSON.parse(fs9.readFileSync(path9.join(STATE, "pr-state.json"), "utf8"));
   } catch {
     return {};
   }
@@ -1748,7 +1769,7 @@ function phaseLabel(p) {
 
 // packages/sf/src/prune.ts
 import fs10 from "node:fs";
-import path9 from "node:path";
+import path10 from "node:path";
 import zlib from "node:zlib";
 var ARCHIVE = /^events-\d{4}-\d{2}-\d{2}(-\d+)?\.jsonl\.gz$/;
 var archives = () => {
@@ -1764,7 +1785,7 @@ function readEventLines() {
   for (const f of archives()) {
     try {
       lines.push(
-        ...zlib.gunzipSync(fs10.readFileSync(path9.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
+        ...zlib.gunzipSync(fs10.readFileSync(path10.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
       );
     } catch {
       skipped.push(f);
@@ -1838,7 +1859,7 @@ var usd = (n) => `$${n.toFixed(2)}`;
 
 // packages/sf/src/agents/run.ts
 import fs12 from "node:fs";
-import path10 from "node:path";
+import path11 from "node:path";
 
 // packages/sf/src/selfupdate.ts
 import fs11 from "node:fs";
@@ -1877,7 +1898,7 @@ import { EventEmitter } from "node:events";
 var agentExits = new EventEmitter();
 
 // packages/sf/src/agents/run.ts
-var LIMIT_FILE = path10.join(STATE, "limit");
+var LIMIT_FILE = path11.join(STATE, "limit");
 function limitHold() {
   try {
     const h = JSON.parse(fs12.readFileSync(LIMIT_FILE, "utf8"));
@@ -1887,7 +1908,7 @@ function limitHold() {
   return null;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path10.join(STATE, "breaker.json");
+var BREAKER_FILE = path11.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
     return JSON.parse(fs12.readFileSync(BREAKER_FILE, "utf8"));
@@ -1908,8 +1929,8 @@ function activeHold(cfg) {
 
 // packages/sf/src/passerror.ts
 import fs13 from "node:fs";
-import path11 from "node:path";
-var ERROR_FILE = path11.join(STATE, "error.json");
+import path12 from "node:path";
+var ERROR_FILE = path12.join(STATE, "error.json");
 function readPassError(file = ERROR_FILE) {
   try {
     const e = JSON.parse(fs13.readFileSync(file, "utf8"));
@@ -1922,8 +1943,8 @@ var passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 
 
 // packages/sf/src/graph.ts
 import fs14 from "node:fs";
-import path12 from "node:path";
-var GRAPH_FILE = path12.join(STATE, "graph.json");
+import path13 from "node:path";
+var GRAPH_FILE = path13.join(STATE, "graph.json");
 function currentGraph(cfg) {
   const tasks = listTasks2();
   const prStates = readPrStates();
@@ -2145,8 +2166,8 @@ function traceOf(ref, deps = realDeps()) {
 }
 
 // packages/sf/src/view.ts
-var STOP = path13.join(STATE, "stop");
-var LOG = path13.join(STATE, "dispatcher.log");
+var STOP = path14.join(STATE, "stop");
+var LOG = path14.join(STATE, "dispatcher.log");
 var clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
 var short = (n) => (/^\d+/.exec(n) || [n])[0];
 var KIND = {
@@ -2190,7 +2211,7 @@ var readTail = (f, bytes = 64 * 1024) => {
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
   const total = { work: 0, turns: 0, in: 0, out: 0, usd: 0 };
-  for (const l of readText(path13.join(STATE, "metrics.tsv")).split("\n")) {
+  for (const l of readText(path14.join(STATE, "metrics.tsv")).split("\n")) {
     const f = l.split("	");
     if (f.length < 7) continue;
     const m = {
@@ -2275,7 +2296,7 @@ function buildView(now = Date.now()) {
   const agentCounts = liveAgentCounts();
   const tasks = listTasks2();
   const prStates = readPrStates();
-  const inflight = inflightFootprints(tasks, cfg);
+  const inflight = readFootprints();
   const logOf = (t) => {
     let sec = "";
     let last = "";
@@ -2305,7 +2326,7 @@ function buildView(now = Date.now()) {
     const ph = phaseOf(t, { tasks, cfg, prStates, inflight, now });
     let info = describe(t, ph, now, mtime, cfg);
     if (ph.phase === "blocked")
-      info = `! ${t.fm.blocked_reason ? `[${clean(String(t.fm.blocked_reason))}] ` : ""}${last}`;
+      info = `! ${t.fm.blocked_reason ? `[${clean(String(t.fm.blocked_reason))}] ` : ""}${t.fm.blocked_detail ? clean(String(t.fm.blocked_detail)) : last}`;
     else if (st === "todo" && t.project && t.project.status === "paused") info = "project paused";
     else if (ph.phase === "done") info = m && m.work > 0 ? `took ${age(m.work / 1e3)}` : "";
     else if (info == null) info = st;
@@ -2338,7 +2359,7 @@ function buildView(now = Date.now()) {
       merge: clean(mergeMode(t, cfg)),
       overlap,
       unmet,
-      last,
+      last: st === "blocked" && t.fm.blocked_detail ? clean(String(t.fm.blocked_detail)) : last,
       blockedReason: st === "blocked" ? clean(String(t.fm.blocked_reason ?? "")) : "",
       info: clean(info),
       stats: m && m.turns > 0 ? `${m.turns}t ${usd(m.usd)}` : "",
@@ -2379,7 +2400,7 @@ function buildView(now = Date.now()) {
   if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
   const passError = readPassError();
   if (passError) attention.unshift(passErrorLine(passError));
-  const restartFailed = restartFailure(path13.join(STATE, "restart.json"), LOG, running, now);
+  const restartFailed = restartFailure(path14.join(STATE, "restart.json"), LOG, running, now);
   if (restartFailed) attention.unshift(clean(restartFailed.join(" | ")));
   if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
   else if (!running && active > 0) attention.push("dispatcher is not running, work is waiting");
@@ -2406,10 +2427,7 @@ function buildView(now = Date.now()) {
   })).sort(
     (a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name)
   );
-  for (const p of projects) {
-    if (p.status === "active" && p.counts.total > 0 && p.counts.done === p.counts.total)
-      attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
-  }
+  const ready = projects.filter((p) => p.status === "active" && p.counts.total > 0 && p.counts.done === p.counts.total);
   const spent = projectSpend();
   for (const p of listProjects2()) {
     const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
@@ -2425,6 +2443,11 @@ function buildView(now = Date.now()) {
         `${clean(p.name)} paused: token budget reached (${n2} of ${limit}); raise max_tokens in its project.md, then /sf:project:resume ${clean(p.id)}`
       );
   }
+  if (ready.length === 1) {
+    const p = ready[0];
+    attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
+  } else if (ready.length > 1)
+    attention.push(`${ready.length} projects ready to close: ${ready.map((p) => p.id).join(", ")}`);
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length)
     projects.push({
@@ -2574,14 +2597,14 @@ function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs16.statSync(path13.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs16.statSync(path14.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
   fs16.mkdirSync(STATE, { recursive: true });
   const out = fs16.openSync(LOG, "a");
-  const here = path13.dirname(fileURLToPath2(import.meta.url));
-  const dispatcher = [path13.join(here, "dispatch.mjs"), path13.join(here, "dispatch.ts")].find((f) => fs16.existsSync(f)) ?? path13.join(here, "dispatch.mjs");
+  const here = path14.dirname(fileURLToPath2(import.meta.url));
+  const dispatcher = [path14.join(here, "dispatch.mjs"), path14.join(here, "dispatch.ts")].find((f) => fs16.existsSync(f)) ?? path14.join(here, "dispatch.mjs");
   const child = spawn2(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,

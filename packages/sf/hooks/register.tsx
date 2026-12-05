@@ -29,7 +29,10 @@ async function envVar($: EngineInterface, name: string) {
     return '';
   }
 }
+let located = false;
+// Once per session: the environment does not change while the pane is open (a miss is retried on the next poll).
 async function locate($: EngineInterface) {
+  if (located) return found;
   const root = (await envVar($, 'CLAUDE_PLUGIN_ROOT')) || own();
   VIEW = root ? `${root}/dist/view.mjs` : 'dist/view.mjs';
   FACTORY = await envVar($, 'FACTORY_CONTROL');
@@ -43,12 +46,13 @@ async function locate($: EngineInterface) {
     if (cwd && (await $.fs.exists(`${cwd}/config.yml`)) && (await $.fs.exists(`${cwd}/projects`))) FACTORY = cwd;
   }
   found = !(await $.fs.exists(VIEW)) ? 'no-view' : FACTORY ? 'ok' : 'no-factory';
+  located = found === 'ok';
   return found;
 }
 // Run a view.mjs command with the factory folder passed in its environment.
 const runView = ($: EngineInterface, args: string[], timeoutMs = 10000) =>
   $.process.run(['env', `FACTORY_CONTROL=${FACTORY}`, 'node', VIEW, ...args], { timeoutMs });
-const EVERY_MS = 3000;
+const EVERY_MS = 5000;
 const WIDTH = 46;
 const NEXT = 5; // tasks listed after the ones in progress
 
@@ -76,6 +80,7 @@ const empty: DispatcherView = {
   stale: '',
   confirm: '',
   showDone: false,
+  showAllAttention: false,
 };
 
 // Change the tag when DispatcherView's fields change.
@@ -200,6 +205,7 @@ async function poll($: EngineInterface) {
     notice: keep.notice,
     confirm: keep.confirm,
     showDone: keep.showDone,
+    showAllAttention: keep.showAllAttention,
   };
   try {
     if ((await locate($)) !== 'ok') {
@@ -446,7 +452,10 @@ export const register: Register = (on) => {
     );
     const room = Math.max(
       3,
-      (e.viewport?.rows ?? 30) - 24 - Math.min(3, v.attention.length) - (projs.length ? projs.length + 5 : 0),
+      (e.viewport?.rows ?? 30) -
+        24 -
+        (v.showAllAttention ? v.attention.length : Math.min(3, v.attention.length)) -
+        (projs.length ? projs.length + 5 : 0),
     );
     const inProgress = visible.filter((r) => r.status === 'doing' || r.status === 'review');
     const upcoming = visible.filter((r) => r.status === 'blocked' || r.status === 'todo').slice(0, NEXT);
@@ -509,12 +518,20 @@ export const register: Register = (on) => {
               </Text>
               <Text dimColor> ({v.attention.length})</Text>
             </Text>
-            {v.attention.slice(0, 3).map((a) => (
+            {(v.showAllAttention ? v.attention : v.attention.slice(0, 3)).map((a) => (
               <Text>
                 <Text color="yellow">!</Text> {fit(a, cols - 2)}
               </Text>
             ))}
-            {v.attention.length > 3 && <Text dimColor> +{v.attention.length - 3} more</Text>}
+            {v.attention.length > 3 && (
+              <Button
+                key="attention"
+                hotkey="a"
+                onPress={() => update($, view, (s) => ({ ...s, showAllAttention: !s.showAllAttention }))}
+              >
+                {v.showAllAttention ? 'a show less' : `a +${v.attention.length - 3} more`}
+              </Button>
+            )}
           </Box>
         ) : (
           <Text dimColor>✓ nothing needs you</Text>

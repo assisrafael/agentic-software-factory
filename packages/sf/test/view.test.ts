@@ -139,3 +139,15 @@ test('a CI send-back reads "CI · rework queued", never "rework undefined queued
   assert.ok(row.info.startsWith('CI · rework queued'), row.info);
   assert.ok(!row.info.includes('undefined'));
 });
+
+test('a blocked task shows blocked_detail in info and last, even after later Log lines', () => {
+  write(
+    'projects/demo/tasks/DEMO-0020-det.md',
+    '---\nstatus: blocked\nblocked_reason: builder_failed\nblocked_detail: the real reason\n---\n\n# Det\n\n## Log\n- 2026-01-01 10:00 blocked: the real reason\n- 2026-01-01 11:00 later noise\n',
+  );
+  const by = Object.fromEntries(buildView(Date.now()).rows.map((r) => [r.name, r]));
+  assert.equal(by['DEMO-0020-det']?.info, '! [builder_failed] the real reason');
+  assert.equal(by['DEMO-0020-det']?.last, 'the real reason');
+  // an older task without blocked_detail falls back to the last Log line
+  assert.equal(by['DEMO-0004-fourth']?.info, '! bad[31m thing');
+});

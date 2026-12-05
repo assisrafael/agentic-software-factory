@@ -694,6 +694,14 @@ var FIELDS = [
     description: "Code explaining `status: blocked` (see docs/TAXONOMY.md); cleared when the task leaves `blocked`."
   },
   {
+    name: "blocked_detail",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "dispatcher, journal",
+    description: "First line of the detail behind `blocked_reason` (redacted, capped), captured when the task is blocked; cleared when it leaves `blocked`."
+  },
+  {
     name: "done_via",
     scope: T,
     type: "string",
@@ -986,6 +994,10 @@ var MAX_TEXT = 2e3;
 var MAX_REF = 300;
 var SEVERITIES = ["must-fix", "nit", "info"];
 var VERDICTS = ["approved", "changes_requested"];
+function blockedDetail(msg) {
+  const line = redact(String(msg)).split("\n")[0].replace(/[\x00-\x1f\x7f]/g, "").trim();
+  return line.length > 200 ? `${line.slice(0, 199)}\u2026` : line;
+}
 var ENTRY_TYPES = {
   log: { required: ["text"], optional: [] },
   assumption: { required: ["text"], optional: [] },
@@ -1110,7 +1122,14 @@ function toOps(e, run2, hasRepo) {
       ];
     default:
       return run2.role === "builder" ? [
-        { set: { status: "blocked", blocked_reason: "needs_human", updated: ts() } },
+        {
+          set: {
+            status: "blocked",
+            blocked_reason: "needs_human",
+            blocked_detail: blockedDetail(`blocked: ${oneLine(s("reason"))}`),
+            updated: ts()
+          }
+        },
         { log: `blocked: ${oneLine(s("reason"))}` }
       ] : [{ log: `${run2.role} blocked: ${oneLine(s("reason"))}` }];
   }
@@ -1261,8 +1280,11 @@ function setFields2(file, fields) {
     if (fields.status !== before)
       event("status", path6.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
-  if (fields.status && fields.status !== "blocked" && !("blocked_reason" in fields) && /^blocked_reason:/m.test(fs7.readFileSync(file, "utf8")))
-    fields = { ...fields, blocked_reason: "" };
+  if (fields.status && fields.status !== "blocked" && (!("blocked_reason" in fields) || !("blocked_detail" in fields))) {
+    const text = fs7.readFileSync(file, "utf8");
+    if (!("blocked_reason" in fields) && /^blocked_reason:/m.test(text)) fields = { ...fields, blocked_reason: "" };
+    if (!("blocked_detail" in fields) && /^blocked_detail:/m.test(text)) fields = { ...fields, blocked_detail: "" };
+  }
   setFields(file, fields);
   refreshSnapshot(file);
 }
@@ -2286,8 +2308,14 @@ function startBuilder(task, cfg) {
     addDirs: repo ? [ROOT, CONTROL, repo] : [ROOT, CONTROL],
     logName: `${name}.log`,
     onError: (e) => {
-      setFields2(task.file, { status: "blocked", blocked_reason: "start_failed", updated: ts() });
-      appendLog2(task.file, `builder failed to start: ${e.message}`);
+      const why = `builder failed to start: ${e.message}`;
+      setFields2(task.file, {
+        status: "blocked",
+        blocked_reason: "start_failed",
+        blocked_detail: blockedDetail(why),
+        updated: ts()
+      });
+      appendLog2(task.file, why);
     }
   });
 }
@@ -2300,12 +2328,15 @@ function checkProvenance(t, cfg) {
     if (r.rewritten.length)
       appendLog2(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(", ")} (message only)`);
     if (r.pushedBad.length) {
-      appendLogOnce2(
-        t.file,
-        `commits ${r.pushedBad.join(", ")} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`
-      );
+      const why = `commits ${r.pushedBad.join(", ")} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`;
+      appendLogOnce2(t.file, why);
       if (t.fm.status !== "done" && t.fm.status !== "blocked")
-        setFields2(t.file, { status: "blocked", blocked_reason: "needs_human", updated: ts() });
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "needs_human",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
       return false;
     }
   } catch (e) {
@@ -2336,8 +2367,14 @@ function collectBuilders(tasks, cfg, say, act) {
               process.kill(-w.pid, "SIGTERM");
             } catch {
             }
-            setFields2(t.file, { status: "blocked", blocked_reason: "builder_timeout", updated: ts() });
-            appendLog2(t.file, `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`);
+            const why = `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`;
+            setFields2(t.file, {
+              status: "blocked",
+              blocked_reason: "builder_timeout",
+              blocked_detail: blockedDetail(why),
+              updated: ts()
+            });
+            appendLog2(t.file, why);
             endRun("builders", t.name, w, { outcome: "timeout" });
           });
         }
@@ -2391,8 +2428,14 @@ function collectBuilders(tasks, cfg, say, act) {
             logName: `${t.name}.log`,
             resumeSession: session,
             onError: (e) => {
-              setFields2(t.file, { status: "blocked", blocked_reason: "start_failed", updated: ts() });
-              appendLog2(t.file, `builder failed to resume: ${e.message}`);
+              const why = `builder failed to resume: ${e.message}`;
+              setFields2(t.file, {
+                status: "blocked",
+                blocked_reason: "start_failed",
+                blocked_detail: blockedDetail(why),
+                updated: ts()
+              });
+              appendLog2(t.file, why);
             }
           });
         });
@@ -2403,11 +2446,14 @@ function collectBuilders(tasks, cfg, say, act) {
       );
       act(() => {
         breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || "no message"}`);
-        setFields2(t.file, { status: "blocked", blocked_reason: "builder_failed", updated: ts() });
-        appendLog2(
-          t.file,
-          `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${portablePath(w.log)})`
-        );
+        const why = `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${portablePath(w.log)})`;
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "builder_failed",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+        appendLog2(t.file, why);
         endRun("builders", t.name, w, { outcome: "no_result" });
       });
     } else {

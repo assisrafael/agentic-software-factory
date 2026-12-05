@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { planMigration, readFormatVersion, FORMAT_VERSION } from '@software-factory/core';
+import { missingConfigKeys } from './add-missing-keys.ts';
 
 export type Level = 'ok' | 'warn' | 'fail';
 export interface Check {
@@ -29,6 +30,9 @@ export interface DoctorInput {
   control: string;
   workspace: string;
   dispatcher: DispatcherState;
+  maxParallelWorkers?: number;
+  memTotalMb?: number | null; // box memory, MB; null = unknown
+  cpus?: number | null;
 }
 
 interface Out {
@@ -80,6 +84,28 @@ export function tokenKind(token: string | null): 'classic' | 'fine-grained' | 'o
 
 const RECOMMEND = 'use a fine-grained token limited to the factory repos with contents and pull requests only';
 
+// Env-based auth (GH_TOKEN / GITHUB_TOKEN) is not passed into a human `check:` (minimal environment).
+export function envGhAuth(env: NodeJS.ProcessEnv = process.env): string | null {
+  return env.GH_TOKEN ? 'GH_TOKEN' : env.GITHUB_TOKEN ? 'GITHUB_TOKEN' : null;
+}
+
+// Box size against the worker count: README recommends 8 GB and 4 CPUs for the default parallelism.
+export function checkBox(workers: number, memMb: number | null, cpus: number | null): Check {
+  const name = 'box size';
+  const problems: string[] = [];
+  if (memMb != null && memMb < 2048 * Math.max(1, Math.min(workers, 4)))
+    problems.push(`${Math.round((memMb / 1024) * 10) / 10} GB memory`);
+  if (cpus != null && cpus < Math.max(1, Math.min(workers, 4))) problems.push(`${cpus} CPU(s)`);
+  const what = `${memMb != null ? `${Math.round((memMb / 1024) * 10) / 10} GB` : '? GB'}, ${cpus ?? '?'} CPUs for max_parallel_workers ${workers}`;
+  if (problems.length)
+    return {
+      name,
+      level: 'warn',
+      message: `${what}: low (${problems.join(', ')}); every agent is a Claude Code process, 8 GB and 4 CPUs are recommended`,
+    };
+  return { name, level: 'ok', message: what };
+}
+
 export function checkGhAuth(out: Out): Check {
   const name = 'gh auth';
   if (out.missing) return { name, level: 'fail', message: 'gh is not installed' };
@@ -103,6 +129,15 @@ export function checkGhAuth(out: Out): Check {
     };
   if (kind === 'classic') return { name, level: 'warn', message: `${who}; ${RECOMMEND}` };
   return { name, level: 'ok', message: who };
+}
+
+export function checkGhEnv(envVar: string | null): Check | null {
+  if (!envVar) return null;
+  return {
+    name: 'gh auth env',
+    level: 'warn',
+    message: `gh auth comes from ${envVar}, which a human task's \`check:\` does not see (minimal environment): a \`check:\` using gh never passes; use file-based auth (\`gh auth login\`) or no gh in checks`,
+  };
 }
 
 export function doctor(i: DoctorInput): Check[] {
@@ -129,7 +164,11 @@ export function doctor(i: DoctorInput): Check[] {
   if (onPath(i.claudeCommand)) add(claudeLabel, 'ok', 'found');
   else add(claudeLabel, 'fail', 'not found on PATH');
   const gh = tool('gh', 'gh', ['--version']);
-  if (!gh.missing && gh.status === 0) checks.push(checkGhAuth(sh('gh', ['auth', 'status'])));
+  if (!gh.missing && gh.status === 0) {
+    checks.push(checkGhAuth(sh('gh', ['auth', 'status'])));
+    const e = checkGhEnv(envGhAuth());
+    if (e) checks.push(e);
+  }
 
   // git identity
   const name = sh('git', ['config', 'user.name']);
@@ -163,6 +202,20 @@ export function doctor(i: DoctorInput): Check[] {
   if (i.configError) add('config.yml', 'fail', i.configError);
   else if (i.configWarnings.length) add('config.yml', 'warn', i.configWarnings.join('; '));
   else add('config.yml', 'ok', 'parses with no warnings');
+  if (!i.configError) {
+    try {
+      const added = missingConfigKeys(fs.readFileSync(path.join(i.control, 'config.yml'), 'utf8'));
+      if (added.length)
+        add(
+          'config keys',
+          'warn',
+          `config.yml lacks ${added.length} key(s) of config.example.yml (defaults apply): ${added.join(', ')}; run \`migrate --add-missing-keys\``,
+        );
+    } catch {
+      /* no config.yml: the config check above covers it */
+    }
+  }
+  if (i.maxParallelWorkers != null) checks.push(checkBox(i.maxParallelWorkers, i.memTotalMb ?? null, i.cpus ?? null));
 
   // dispatcher
   const d = i.dispatcher;

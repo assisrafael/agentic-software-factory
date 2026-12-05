@@ -139,6 +139,9 @@ const GOOD = {
 function run(over: Record<string, unknown> = {}, tools: Record<string, string> = GOOD, ctl = control) {
   const saved = process.env.PATH;
   process.env.PATH = fakeBin(tools);
+  const tok = [process.env.GH_TOKEN, process.env.GITHUB_TOKEN];
+  delete process.env.GH_TOKEN;
+  delete process.env.GITHUB_TOKEN;
   try {
     return runDoctor({
       nodeVersion: '22.18.0',
@@ -157,6 +160,8 @@ function run(over: Record<string, unknown> = {}, tools: Record<string, string> =
       ...over,
     });
   } finally {
+    if (tok[0] != null) process.env.GH_TOKEN = tok[0];
+    if (tok[1] != null) process.env.GITHUB_TOKEN = tok[1];
     process.env.PATH = saved;
   }
 }
@@ -220,4 +225,39 @@ test('config parse error, restart failure and restart marker are reported', () =
   };
   assert.equal(find(run({ dispatcher: d }), /dispatcher restart/)?.level, 'fail');
   assert.equal(find(run({ dispatcher: { ...d, restartFailure: null } }), /dispatcher restart/)?.level, 'warn');
+});
+
+test('env-based gh auth warns; file-based does not', () => {
+  const a = doctor({ GH_OUT: FINE, GH_TOKEN: 'x' });
+  assert.match(a.out, /warn\s+gh auth env: .*GH_TOKEN/);
+  assert.doesNotMatch(doctor({ GH_OUT: FINE }).out, /gh auth env/);
+});
+
+test('config keys missing from config.yml warn; --json stays pure JSON', () => {
+  fs.writeFileSync(path.join(control, 'config.yml'), 'dispatcher:\n  max_parallel_workers: 3\n');
+  const r = doctor({ GH_OUT: FINE });
+  assert.match(r.out, /warn\s+config keys: .*feedback\.authors.*budget\./);
+  const j = JSON.parse(doctor({ GH_OUT: FINE }, '--json').out);
+  assert.ok(j.checks.some((c: { name: string }) => c.name === 'config keys'));
+});
+
+test('box size is reported against max_parallel_workers', () => {
+  assert.match(doctor({ GH_OUT: FINE }).out, /(ok|warn)\s+box size: .*max_parallel_workers 3/);
+});
+
+test('migrate --add-missing-keys adds commented defaults; a second run is a no-op', () => {
+  const run = () =>
+    spawnSync(process.execPath, [dispatch, 'migrate', '--add-missing-keys'], {
+      encoding: 'utf8',
+      env: { PATH: bin, FACTORY_CONTROL: control, FACTORY_WORKSPACE: ws, HOME: root },
+    });
+  const cfg = path.join(control, 'config.yml');
+  fs.writeFileSync(cfg, 'dispatcher:\n  max_parallel_workers: 3\n');
+  assert.match(run().stdout, /added commented defaults/);
+  const after = fs.readFileSync(cfg, 'utf8');
+  assert.match(after, /#\s+authors:/);
+  assert.equal(fs.readFileSync(path.join(control, '.factory-version'), 'utf8'), '1\n');
+  assert.match(run().stdout, /already/);
+  assert.equal(fs.readFileSync(cfg, 'utf8'), after);
+  assert.doesNotMatch(doctor({ GH_OUT: FINE }).out, /config keys/);
 });

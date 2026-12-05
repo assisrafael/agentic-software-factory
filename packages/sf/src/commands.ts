@@ -13,7 +13,11 @@ export const COMMANDS: { name: string; usage: string; doc: string }[] = [
   { name: 'stop', usage: 'stop', doc: 'stop the dispatcher' },
   { name: 'restart', usage: 'restart [--wait <s>]', doc: 'stop, wait, start, confirm by heartbeat' },
   { name: 'init', usage: 'init [folder] [--repo <url>]...', doc: 'scaffold a factory folder' },
-  { name: 'migrate', usage: 'migrate [--dry-run]', doc: 'upgrade the factory folder to the current format' },
+  {
+    name: 'migrate',
+    usage: 'migrate [--dry-run] [--add-missing-keys]',
+    doc: 'upgrade the factory folder to the current format',
+  },
   { name: 'doctor', usage: 'doctor [--json]', doc: 'check tools, credentials, config and dispatcher state' },
   { name: 'lint', usage: 'lint [--json]', doc: 'check projects and tasks against the field registry' },
   { name: 'graph', usage: 'graph [--json|--dot]', doc: 'the projects/tasks/repos/PRs/files graph' },

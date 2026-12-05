@@ -53,6 +53,7 @@ import { lint, hasErrors, formatFindings } from './lint.ts';
 import { gc, prune, pruneIfDue } from './prune.ts';
 import { initFactory } from './init.ts';
 import { currentGraph, graphDot, graphSummary } from './graph.ts';
+import { addMissingKeys, memTotalMb } from './add-missing-keys.ts';
 import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
 import { cloneRepo, HEARTBEAT_FRESH_S } from '@software-factory/core';
 import { createUpdater, realDeps, confirmRestart, restartFailure } from './selfupdate.ts';
@@ -253,9 +254,11 @@ async function main(): Promise<void> {
     try {
       const args = process.argv.slice(3);
       const dryRun = args.includes('--dry-run');
-      const bad = args.filter((a) => a !== '--dry-run');
-      if (bad.length) throw new Error('usage: dispatch.mjs migrate [--dry-run]');
-      console.log(migrateFactory(CONTROL, { dryRun }).join('\n'));
+      const addKeys = args.includes('--add-missing-keys');
+      const bad = args.filter((a) => a !== '--dry-run' && a !== '--add-missing-keys');
+      if (bad.length) throw new Error('usage: dispatch.mjs migrate [--dry-run] [--add-missing-keys]');
+      if (addKeys) console.log(addMissingKeys(CONTROL, dryRun).join('\n'));
+      else console.log(migrateFactory(CONTROL, { dryRun }).join('\n'));
     } catch (e) {
       console.error(errMessage(e));
       process.exit(2);
@@ -282,6 +285,9 @@ async function main(): Promise<void> {
       claudeCommand: cfg?.workers.claude_command || 'claude',
       configWarnings: cfg?.warnings ?? [],
       configError,
+      maxParallelWorkers: cfg?.dispatcher.max_parallel_workers,
+      memTotalMb: memTotalMb(),
+      cpus: os.cpus().length || null,
       control: CONTROL,
       workspace: WORKSPACE,
       dispatcher: {

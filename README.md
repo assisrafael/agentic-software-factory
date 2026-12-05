@@ -6,7 +6,7 @@ Reports on the factory's own delivery, cost, quality and review live in [`packag
 
 ## Install
 
-Requires Node.js 22.18 or newer (`engines.node`): the engine runs `.ts` sources through Node's built-in type stripping, which is on by default from 22.18. CI runs the tests and the smoke test on 22.18 and on the current release.
+Requires Node.js 22.18 or newer (`engines.node`): the plugin runs the committed `dist/*.mjs` bundles (built by `packages/sf/build.mjs`), and the repo's scripts and tests run `.ts` sources through Node's built-in type stripping, which is on by default from 22.18. CI runs the tests and the smoke test on 22.18 and on the current release.
 
 From GitHub, on Claude Code 2.1.275 or later:
 
@@ -74,7 +74,7 @@ From a factory folder such as `examples/factory/`:
 
 ```sh
 node ../../packages/sf/dist/dispatch.mjs dry-run   # what would start
-node ../../packages/sf/dist/dispatch.mjs run       # loop until nothing is todo/doing/review
+node ../../packages/sf/dist/dispatch.mjs run       # poll and start agents until `stop` (stays up when idle)
 node ../../packages/sf/dist/dispatch.mjs status
 node ../../packages/sf/dist/watch.mjs              # live dashboard (p pause, s start, x stop)
 ```

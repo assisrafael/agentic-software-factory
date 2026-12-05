@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
 // packages/sf/src/dispatch.ts
-import fs43 from "node:fs";
+import fs45 from "node:fs";
 import { spawn as spawn4 } from "node:child_process";
 import os2 from "node:os";
-import path33 from "node:path";
+import path34 from "node:path";
 
 // packages/core/src/config/defaults.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -4595,7 +4595,7 @@ function plannerPrompt(p, existing) {
     "- Prefer splitting the work so independent tasks own separate files; a task that does not need a shared file should not edit it.",
     "- Details say what and why, with the constraints and decisions from the plan; leave the how to the builder unless the plan decided it. Acceptance criteria are checkable (a command that passes, a behavior to observe).",
     `- Do not invent scope: every task must trace to the plan's goal or milestones, and nothing in "Non-goals" may be planned.`,
-    '- Human steps: a step only a person can do (repository or organization settings, enabling a service such as GitHub Pages, secrets and tokens or their permissions, DNS, accounts, approvals) becomes its own task with `assignee: human`, placed before the work that needs it. Its Details are a clear numbered instruction list. When it can be tested from a shell, add a `--check` command that exits 0 once the step is done (for example `--check "gh api repos/<owner>/<repo>/pages"`). A check runs without a shell, only if it matches the allow-list `human.check_allow`: it starts with `gh api` (reads only), `gh repo view`, `gh run list`, `git ls-remote`, `test`, `[`, `curl -fsS` (add other flags after it, for example `curl -fsS -L <url>`), `dig` or `nslookup`, or is a committed script `./probe.sh`. Write plain words and simple single or double quotes only: no `;`, `&&`, `||`, `&`, pipes, `$`, backtick, backslash, braces, globs (`*`, `?`), `~`, `!`, `#`, redirection or newline; pipes and `&&` are not available (put such a probe in a committed script). Those commands take only read-only options (`gh api`: `--jq`, `-H`, `--paginate`; `curl`: `-L`, `-I`, `-H`, `--max-time`, http(s) URLs; `git ls-remote`: `--heads`, `--tags`, `--refs`); a header value never starts with `@`. Otherwise leave the check out: the person closes the task by hand. Tasks that need the step list it in `depends_on`. Do not invent human steps the plan does not require, and never give a human task a `repo`.',
+    '- Human steps: a step only a person can do (repository or organization settings, enabling a service such as GitHub Pages, secrets and tokens or their permissions, DNS, accounts, approvals) becomes its own task with `assignee: human`, placed before the work that needs it. Its Details are a clear numbered instruction list. When it can be tested from a shell, add a `--check` command that exits 0 once the step is done (for example `--check "gh api repos/<owner>/<repo>/pages"`). A check runs without a shell, only if it matches the allow-list `human.check_allow`: it starts with `gh api` (reads only), `gh repo view`, `gh run list`, `git ls-remote`, `test`, `[`, `curl -fsS` (add other flags after it, for example `curl -fsS -L <url>`), `dig` or `nslookup`, or is a committed script `./probe.sh`. Write plain words and simple single or double quotes only: no `;`, `&&`, `||`, `&`, pipes, `$`, backtick, backslash, braces, globs (`*`, `?`), `~`, `!`, `#`, redirection or newline; pipes and `&&` are not available (put such a probe in a committed script). Those commands take only read-only options (`gh api`: `--jq`, `-H`, `--paginate`; `curl`: `-L`, `-I`, `-H`, `--max-time`, http(s) URLs; `git ls-remote`: `--heads`, `--tags`, `--refs`); a header value never starts with `@`. Otherwise leave the check out: the person closes the task by hand. A check does not see `GH_TOKEN` or `GITHUB_TOKEN` (minimal environment): when the `gh` auth of this factory is env-based (`doctor` warns about it), do not use `gh` in a `--check`. Tasks that need the step list it in `depends_on`. Do not invent human steps the plan does not require, and never give a human task a `repo`.',
     "",
     "Rules:",
     `- Allowed: read files in the repos, ${ROOT} and ${CONTROL}, and create tasks with \`sf-planner task add\`. Do not write or edit any file yourself (not the tasks folder, not project.md), do not run git commands that change anything, do not create worktrees or branches.`,
@@ -7991,7 +7991,11 @@ var COMMANDS = [
   { name: "stop", usage: "stop", doc: "stop the dispatcher" },
   { name: "restart", usage: "restart [--wait <s>]", doc: "stop, wait, start, confirm by heartbeat" },
   { name: "init", usage: "init [folder] [--repo <url>]...", doc: "scaffold a factory folder" },
-  { name: "migrate", usage: "migrate [--dry-run]", doc: "upgrade the factory folder to the current format" },
+  {
+    name: "migrate",
+    usage: "migrate [--dry-run] [--add-missing-keys]",
+    doc: "upgrade the factory folder to the current format"
+  },
   { name: "doctor", usage: "doctor [--json]", doc: "check tools, credentials, config and dispatcher state" },
   { name: "lint", usage: "lint [--json]", doc: "check projects and tasks against the field registry" },
   { name: "graph", usage: "graph [--json|--dot]", doc: "the projects/tasks/repos/PRs/files graph" },
@@ -8061,9 +8065,64 @@ function initFactory(folder, pluginRoot, env = process.env, repos = []) {
   return done;
 }
 
-// packages/sf/src/doctor.ts
+// packages/sf/src/add-missing-keys.ts
 import fs42 from "node:fs";
 import path32 from "node:path";
+var uncomment = (text) => text.split("\n").map((l) => {
+  const m = l.match(/^(\s*)#(\s{0,3})([A-Za-z0-9_]+:.*)$/);
+  if (!m) return l;
+  const indent = m[1].length ? m[1] : m[2].length > 1 ? "  " : "";
+  return indent + m[3];
+}).join("\n");
+function missingConfigKeys(text) {
+  return addMissingConfigKeys(uncomment(text)).added;
+}
+function withMissingKeys(text) {
+  const added = missingConfigKeys(text);
+  if (!added.length) return { text, added };
+  const want = new Set(added);
+  const block = [];
+  let section4 = "";
+  let header = "";
+  for (const l of addMissingConfigKeys("").text.split("\n")) {
+    const h = l.match(/^# ([A-Za-z0-9_]+):$/);
+    if (h) {
+      section4 = h[1];
+      header = l;
+      continue;
+    }
+    const k4 = l.match(/^#\s+([A-Za-z0-9_]+):/);
+    if (!k4 || !want.has(`${section4}.${k4[1]}`)) continue;
+    if (header) block.push("", header);
+    header = "";
+    block.push(l);
+  }
+  return { text: `${text.replace(/\n*$/, "\n")}${block.join("\n")}
+`, added };
+}
+function addMissingKeys(control, dryRun) {
+  const file = path32.join(control, "config.yml");
+  const before = fs42.readFileSync(file, "utf8");
+  const r = withMissingKeys(before);
+  if (!r.added.length) return ["config.yml has every key already"];
+  if (!dryRun) fs42.writeFileSync(file, r.text);
+  return [`${dryRun ? "would add" : "added"} commented defaults to config.yml: ${r.added.join(", ")}`];
+}
+
+// packages/sf/src/mem.ts
+import fs43 from "node:fs";
+function memTotalMb() {
+  try {
+    const m = fs43.readFileSync("/proc/meminfo", "utf8").match(/^MemTotal:\s+(\d+)\s+kB/m);
+    return m ? Math.round(Number(m[1]) / 1024) : null;
+  } catch {
+    return null;
+  }
+}
+
+// packages/sf/src/doctor.ts
+import fs44 from "node:fs";
+import path33 from "node:path";
 import { spawnSync as spawnSync2 } from "node:child_process";
 function sh(cmd, args, cwd) {
   const r = spawnSync2(cmd, args, { cwd, encoding: "utf8", timeout: 2e4 });
@@ -8076,11 +8135,11 @@ ${r.stderr ?? ""}`.trim(),
   };
 }
 function onPath(cmd) {
-  const dirs = cmd.includes("/") ? [""] : (process.env.PATH ?? "").split(path32.delimiter);
+  const dirs = cmd.includes("/") ? [""] : (process.env.PATH ?? "").split(path33.delimiter);
   return dirs.some((d) => {
     try {
-      const f = d ? path32.join(d, cmd) : cmd;
-      return fs42.statSync(f).isFile() && (fs42.accessSync(f, fs42.constants.X_OK), true);
+      const f = d ? path33.join(d, cmd) : cmd;
+      return fs44.statSync(f).isFile() && (fs44.accessSync(f, fs44.constants.X_OK), true);
     } catch {
       return false;
     }
@@ -8104,6 +8163,24 @@ function tokenKind(token) {
   return "other";
 }
 var RECOMMEND = "use a fine-grained token limited to the factory repos with contents and pull requests only";
+function envGhAuth(env = process.env) {
+  return env.GH_TOKEN ? "GH_TOKEN" : env.GITHUB_TOKEN ? "GITHUB_TOKEN" : null;
+}
+function checkBox(workers, memMb, cpus) {
+  const name = "box size";
+  const problems = [];
+  if (memMb != null && memMb < 2048 * Math.max(1, Math.min(workers, 4)))
+    problems.push(`${Math.round(memMb / 1024 * 10) / 10} GB memory`);
+  if (cpus != null && cpus < Math.max(1, Math.min(workers, 4))) problems.push(`${cpus} CPU(s)`);
+  const what = `${memMb != null ? `${Math.round(memMb / 1024 * 10) / 10} GB` : "? GB"}, ${cpus ?? "?"} CPUs for max_parallel_workers ${workers}`;
+  if (problems.length)
+    return {
+      name,
+      level: "warn",
+      message: `${what}: low (${problems.join(", ")}); every agent is a Claude Code process, 8 GB and 4 CPUs are recommended`
+    };
+  return { name, level: "ok", message: what };
+}
 function checkGhAuth(out) {
   const name = "gh auth";
   if (out.missing) return { name, level: "fail", message: "gh is not installed" };
@@ -8128,6 +8205,14 @@ function checkGhAuth(out) {
   if (kind === "classic") return { name, level: "warn", message: `${who}; ${RECOMMEND}` };
   return { name, level: "ok", message: who };
 }
+function checkGhEnv(envVar) {
+  if (!envVar) return null;
+  return {
+    name: "gh auth env",
+    level: "warn",
+    message: `gh auth comes from ${envVar}, which a human task's \`check:\` does not see (minimal environment): a \`check:\` using gh never passes; use file-based auth (\`gh auth login\`) or no gh in checks`
+  };
+}
 function doctor(i) {
   const checks = [];
   const add = (name2, level, message) => checks.push({ name: name2, level, message });
@@ -8147,7 +8232,11 @@ function doctor(i) {
   if (onPath(i.claudeCommand)) add(claudeLabel, "ok", "found");
   else add(claudeLabel, "fail", "not found on PATH");
   const gh3 = tool("gh", "gh", ["--version"]);
-  if (!gh3.missing && gh3.status === 0) checks.push(checkGhAuth(sh("gh", ["auth", "status"])));
+  if (!gh3.missing && gh3.status === 0) {
+    checks.push(checkGhAuth(sh("gh", ["auth", "status"])));
+    const e2 = checkGhEnv(envGhAuth());
+    if (e2) checks.push(e2);
+  }
   const name = sh("git", ["config", "user.name"]);
   const email = sh("git", ["config", "user.email"]);
   const n = name.status === 0 ? name.out.trim() : "";
@@ -8175,6 +8264,19 @@ function doctor(i) {
   if (i.configError) add("config.yml", "fail", i.configError);
   else if (i.configWarnings.length) add("config.yml", "warn", i.configWarnings.join("; "));
   else add("config.yml", "ok", "parses with no warnings");
+  if (!i.configError) {
+    try {
+      const added = missingConfigKeys(fs44.readFileSync(path33.join(i.control, "config.yml"), "utf8"));
+      if (added.length)
+        add(
+          "config keys",
+          "warn",
+          `config.yml lacks ${added.length} key(s) of config.example.yml (defaults apply): ${added.join(", ")}; run \`migrate --add-missing-keys\``
+        );
+    } catch {
+    }
+  }
+  if (i.maxParallelWorkers != null) checks.push(checkBox(i.maxParallelWorkers, i.memTotalMb ?? null, i.cpus ?? null));
   const d = i.dispatcher;
   add("dispatcher", "ok", d.running ? `running (pid ${d.pid})` : "not running");
   if (!d.running && d.lockFile)
@@ -8183,15 +8285,15 @@ function doctor(i) {
   if (d.restartFailure) add("dispatcher restart", "fail", d.restartFailure[0] ?? "self-update restart failed");
   else if (d.restartFile)
     add("dispatcher restart", "warn", "a restart marker is present (restart in progress or unconfirmed)");
-  const reposDir = path32.join(i.workspace, ".repos");
+  const reposDir = path33.join(i.workspace, ".repos");
   let repos = [];
   try {
-    repos = fs42.readdirSync(reposDir).sort();
+    repos = fs44.readdirSync(reposDir).sort();
   } catch {
   }
   for (const r of repos) {
-    const dir = path32.join(reposDir, r);
-    if (!fs42.existsSync(path32.join(dir, ".githooks"))) continue;
+    const dir = path33.join(reposDir, r);
+    if (!fs44.existsSync(path33.join(dir, ".githooks"))) continue;
     const hp = sh("git", ["-C", dir, "config", "--get", "core.hooksPath"]);
     const val = hp.status === 0 ? hp.out.trim() : "";
     if (val === ".githooks") add(`repo ${r}`, "ok", "core.hooksPath is .githooks");
@@ -8210,7 +8312,7 @@ function formatChecks(checks) {
 var exitCode = (checks) => checks.some((c) => c.level === "fail") ? 1 : 0;
 function engineRange(pluginRoot) {
   try {
-    return JSON.parse(fs42.readFileSync(path32.join(pluginRoot, "package.json"), "utf8")).engines?.node ?? null;
+    return JSON.parse(fs44.readFileSync(path33.join(pluginRoot, "package.json"), "utf8")).engines?.node ?? null;
   } catch {
     return null;
   }
@@ -8220,31 +8322,31 @@ function engineRange(pluginRoot) {
 var exitWhenIdle = (cfg, open) => cfg.dispatcher.exit_when_idle === true && !open();
 
 // packages/sf/src/dispatch.ts
-var STOP = path33.join(STATE, "stop");
-var RESTART_FILE = path33.join(STATE, "restart.json");
+var STOP = path34.join(STATE, "stop");
+var RESTART_FILE = path34.join(STATE, "restart.json");
 var errCode = (e) => e?.code;
 var errMessage6 = (e) => e instanceof Error ? e.message : String(e);
 function lockHolder() {
   let l;
   try {
-    l = JSON.parse(fs43.readFileSync(LOCK, "utf8"));
+    l = JSON.parse(fs45.readFileSync(LOCK, "utf8"));
   } catch {
     return null;
   }
   if (l.host === os2.hostname()) return isAlive(l.pid) ? l : null;
   let hb = NaN;
   try {
-    hb = Number(fs43.readFileSync(BEAT, "utf8"));
+    hb = Number(fs45.readFileSync(BEAT, "utf8"));
   } catch {
   }
   return !Number.isNaN(hb) && Date.now() / 1e3 - hb < HEARTBEAT_FRESH_S ? l : null;
 }
 function acquireLock() {
-  fs43.mkdirSync(STATE, { recursive: true });
+  fs45.mkdirSync(STATE, { recursive: true });
   const mine = JSON.stringify({ pid: process.pid, started: Date.now(), host: os2.hostname() });
   for (let tries = 0; ; tries++) {
     try {
-      fs43.writeFileSync(LOCK, mine, { flag: "wx" });
+      fs45.writeFileSync(LOCK, mine, { flag: "wx" });
       break;
     } catch (e) {
       if (errCode(e) !== "EEXIST" || tries > 2) throw e;
@@ -8253,17 +8355,17 @@ function acquireLock() {
         console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`);
         process.exit(1);
       }
-      fs43.rmSync(LOCK, { force: true });
+      fs45.rmSync(LOCK, { force: true });
     }
   }
-  fs43.rmSync(STOP, { force: true });
+  fs45.rmSync(STOP, { force: true });
   beat();
   const release = () => {
     try {
-      const l = JSON.parse(fs43.readFileSync(LOCK, "utf8"));
+      const l = JSON.parse(fs45.readFileSync(LOCK, "utf8"));
       if (l.pid === process.pid) {
-        fs43.unlinkSync(LOCK);
-        fs43.rmSync(BEAT, { force: true });
+        fs45.unlinkSync(LOCK);
+        fs45.rmSync(BEAT, { force: true });
       }
     } catch {
     }
@@ -8275,15 +8377,15 @@ var beat = writeBeat;
 var log = (s) => console.log(`[${ts()}] ${s}`);
 var cfgStamp = () => {
   try {
-    return fs43.statSync(CONFIG_FILE).mtimeMs;
+    return fs45.statSync(CONFIG_FILE).mtimeMs;
   } catch {
     return 0;
   }
 };
 var stillOpen = () => listProjects2().some(isPlanning) || listTasks2().some((t) => ["todo", "doing", "review"].includes(String(t.fm.status)));
 function requestStop(h) {
-  fs43.mkdirSync(STATE, { recursive: true });
-  fs43.writeFileSync(STOP, String(Date.now()));
+  fs45.mkdirSync(STATE, { recursive: true });
+  fs45.writeFileSync(STOP, String(Date.now()));
   if (h.host === os2.hostname()) {
     try {
       process.kill(h.pid, "SIGTERM");
@@ -8293,8 +8395,8 @@ function requestStop(h) {
   return `stop requested for the dispatcher (pid ${h.pid}${h.host === os2.hostname() ? "" : `, in container ${h.host}`}); running agents keep going unless their container exits`;
 }
 function startDetached() {
-  fs43.mkdirSync(STATE, { recursive: true });
-  const out = fs43.openSync(path33.join(STATE, "dispatcher.log"), "a");
+  fs45.mkdirSync(STATE, { recursive: true });
+  const out = fs45.openSync(path34.join(STATE, "dispatcher.log"), "a");
   const child = spawn4(process.execPath, [...process.execArgv, process.argv[1], "run"], {
     cwd: process.cwd(),
     env: process.env,
@@ -8302,7 +8404,7 @@ function startDetached() {
     stdio: ["ignore", out, out]
   });
   child.unref();
-  fs43.closeSync(out);
+  fs45.closeSync(out);
   return child.pid;
 }
 var sleepMs2 = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -8326,7 +8428,7 @@ async function restartDispatcher(waitMs) {
     const h = lockHolder();
     let beatOk = false;
     try {
-      beatOk = Date.now() / 1e3 - Number(fs43.readFileSync(BEAT, "utf8")) < HEARTBEAT_FRESH_S;
+      beatOk = Date.now() / 1e3 - Number(fs45.readFileSync(BEAT, "utf8")) < HEARTBEAT_FRESH_S;
     } catch {
     }
     if (h && h.pid === pid && beatOk)
@@ -8334,7 +8436,7 @@ async function restartDispatcher(waitMs) {
     if (pid !== void 0 && !isAlive(pid)) break;
     await sleepMs2(200);
   }
-  return { ok: false, message: `dispatcher did not start (pid ${pid}); see ${path33.join(STATE, "dispatcher.log")}` };
+  return { ok: false, message: `dispatcher did not start (pid ${pid}); see ${path34.join(STATE, "dispatcher.log")}` };
 }
 async function main() {
   const cmd = process.argv[2] || "run";
@@ -8345,7 +8447,7 @@ async function main() {
       console.log(h ? `dispatcher running (pid ${h.pid})` : "dispatcher not running");
       const pe = readPassError();
       if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
-      const rf = restartFailure(RESTART_FILE, path33.join(STATE, "dispatcher.log"), h !== null);
+      const rf = restartFailure(RESTART_FILE, path34.join(STATE, "dispatcher.log"), h !== null);
       if (rf) console.log(`ERROR: ${rf.join("\n  ")}`);
     }
     const args = process.argv.slice(3);
@@ -8386,9 +8488,11 @@ async function main() {
     try {
       const args = process.argv.slice(3);
       const dryRun = args.includes("--dry-run");
-      const bad = args.filter((a) => a !== "--dry-run");
-      if (bad.length) throw new Error("usage: dispatch.mjs migrate [--dry-run]");
-      console.log(migrateFactory(CONTROL, { dryRun }).join("\n"));
+      const addKeys = args.includes("--add-missing-keys");
+      const bad = args.filter((a) => a !== "--dry-run" && a !== "--add-missing-keys");
+      if (bad.length) throw new Error("usage: dispatch.mjs migrate [--dry-run] [--add-missing-keys]");
+      if (addKeys) console.log(addMissingKeys(CONTROL, dryRun).join("\n"));
+      else console.log(migrateFactory(CONTROL, { dryRun }).join("\n"));
     } catch (e) {
       console.error(errMessage6(e));
       process.exit(2);
@@ -8415,18 +8519,21 @@ async function main() {
       claudeCommand: cfg?.workers.claude_command || "claude",
       configWarnings: cfg?.warnings ?? [],
       configError,
+      maxParallelWorkers: cfg?.dispatcher.max_parallel_workers,
+      memTotalMb: memTotalMb(),
+      cpus: os2.cpus().length || null,
       control: CONTROL,
       workspace: WORKSPACE,
       dispatcher: {
         running: h !== null,
         pid: h?.pid,
-        lockFile: fs43.existsSync(LOCK),
+        lockFile: fs45.existsSync(LOCK),
         passError: (() => {
           const pe = readPassError();
           return pe ? passErrorLine(pe) : null;
         })(),
-        restartFailure: restartFailure(RESTART_FILE, path33.join(STATE, "dispatcher.log"), h !== null),
-        restartFile: fs43.existsSync(RESTART_FILE)
+        restartFailure: restartFailure(RESTART_FILE, path34.join(STATE, "dispatcher.log"), h !== null),
+        restartFile: fs45.existsSync(RESTART_FILE)
       }
     });
     console.log(
@@ -8545,7 +8652,7 @@ async function main() {
         return;
       }
       if (sub === "add") {
-        console.log(taskAdd(process.argv.slice(4), CONTROL, () => fs43.readFileSync(0, "utf8")));
+        console.log(taskAdd(process.argv.slice(4), CONTROL, () => fs45.readFileSync(0, "utf8")));
         return;
       }
       if (sub === "set") {
@@ -8690,8 +8797,8 @@ async function main() {
         realDeps({
           pluginRoot: ROOT,
           liveAgents,
-          releaseLock: () => fs43.rmSync(LOCK, { force: true }),
-          logFile: path33.join(STATE, "dispatcher.log"),
+          releaseLock: () => fs45.rmSync(LOCK, { force: true }),
+          logFile: path34.join(STATE, "dispatcher.log"),
           restartFile: RESTART_FILE,
           aroundBuild: withHeartbeat,
           log
@@ -8720,8 +8827,8 @@ async function main() {
     }
     if (o.stop) process.exit(1);
     if (cmd === "once") break;
-    if (fs43.existsSync(STOP)) {
-      fs43.rmSync(STOP, { force: true });
+    if (fs45.existsSync(STOP)) {
+      fs45.rmSync(STOP, { force: true });
       log("stop requested; exiting");
       break;
     }
@@ -8731,12 +8838,12 @@ async function main() {
     }
     const stamp = cfgStamp();
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 6e4;
-    fs43.mkdirSync(STATE, { recursive: true });
-    for (const k4 of AGENT_KINDS) fs43.mkdirSync(path33.join(STATE, k4), { recursive: true });
+    fs45.mkdirSync(STATE, { recursive: true });
+    for (const k4 of AGENT_KINDS) fs45.mkdirSync(path34.join(STATE, k4), { recursive: true });
     await sleepUntil(end, {
       beat,
-      shouldWake: () => agentsReady() || fs43.existsSync(STOP) || cfgStamp() !== stamp,
-      watch: [STATE, path33.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k4) => path33.join(STATE, k4))]
+      shouldWake: () => agentsReady() || fs45.existsSync(STOP) || cfgStamp() !== stamp,
+      watch: [STATE, path34.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k4) => path34.join(STATE, k4))]
     });
   }
 }

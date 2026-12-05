@@ -954,6 +954,33 @@ export const register: Register = (on) => {
             </Box>
           );
         })()}
+        {(() => {
+          const weeks = (v.weekly?.weeks ?? []).slice(-4).reverse();
+          if (!weeks.some((w) => w.done > 0 || w.usd > 0)) return null;
+          const spark = (a: number[]): string => {
+            const max = Math.max(...a);
+            return a.map((x) => (max > 0 ? '▁▂▃▄▅▆▇█'[Math.min(7, Math.floor((x / max) * 7.999))] : '▁')).join('');
+          };
+          return (
+            <Box flexDirection="column">
+              <Text> </Text>
+              <Text bold>Looking back</Text>
+              {weeks.map((w) => (
+                <Text key={`week:${w.week}`} dimColor>
+                  {fit(
+                    `${w.week.slice(5)} ${w.done} done · ${w.merged} merged · $${w.usd.toFixed(2)} · ${Math.round(w.firstPassRate * 100)}% first pass`,
+                    cols,
+                  )}
+                </Text>
+              ))}
+              {(v.weekly?.costPerProject ?? []).map((p) => (
+                <Text key={`trend:${p.project}`}>
+                  {fit(`${(p.project || 'ad hoc').padEnd(8)} ${spark(p.usd.slice(-12))}`, cols)}
+                </Text>
+              ))}
+            </Box>
+          );
+        })()}
         {v.heldPrs.length > 0 && (
           <Box flexDirection="column">
             <Text> </Text>

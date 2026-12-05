@@ -180,6 +180,29 @@ export async function prepareResolverAsync(
   return { repo, worktree, base, tip, inc };
 }
 
+/** Non-blocking twin of `startResolver`: the same git steps (via `prepareResolverAsync`), the same spawn. */
+export async function startResolverAsync(task: Task, cfg: Config, files: string[]): Promise<void> {
+  const { worktree, base, tip, inc } = await prepareResolverAsync(task, cfg);
+  const repo = repoOf(task) as string;
+  event('resolver_started', task.name, { files, round: Number(task.fm.conflict_round) || 0 });
+  spawnClaude({
+    kind: KIND,
+    name: task.name,
+    cwd: worktree,
+    cfg,
+    model: cfg.resolver.model ?? cfg.workers.model,
+    effort: cfg.resolver.effort ?? cfg.workers.effort,
+    prompt: resolverPrompt(task, cfg, base, files, tip, inc),
+    addDirs: [ROOT, CONTROL, repo],
+    logName: `${task.name}.resolve.log`,
+    meta: { tip },
+    onError: (e: Error) => {
+      // spawn errors arrive from an event callback: the abort is the one blocking step left here
+      void abortMergeAsync(worktree).then(() => appendLog(task.file, `resolver failed to start: ${e.message}`));
+    },
+  });
+}
+
 /** Non-blocking twin of the abort in `startResolver`/`collectResolvers`: errors are ignored (nothing to abort). */
 export async function abortMergeAsync(worktree: string): Promise<void> {
   try {

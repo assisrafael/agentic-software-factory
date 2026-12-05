@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { startResolver } from './agents/resolver.ts';
+import { startResolver, startResolverAsync, abortMergeAsync } from './agents/resolver.ts';
 import { classifyChecks, readView, rerunFailed, ciEntry, nextReviewRound } from './ci.ts';
 import type { Ci, PrView } from './ci.ts';
 import { feedbackFor, closeThreads, appendReview } from './feedback.ts';
@@ -29,8 +29,15 @@ import {
   appendLogOnce,
   git,
   gitOk,
+  gitAsync,
+  gitOkAsync,
+  runAsync,
   baseBranch,
+  baseBranchAsync,
   syncBaseFromRemote,
+  syncBaseFromRemoteAsync,
+  pushBranchAsync,
+  setApprovedLabelAsync,
   isAlive,
   readRecord,
   finish,
@@ -296,7 +303,7 @@ function pushTip(t: Task, worktree: string, branch: string): string {
 
 // The command that rebuilds generated files after an automatic conflict resolution, run in the task's worktree
 // (the repo's own hooks run the same `pnpm build`). Exported so a test can point it at something cheaper.
-export const rebuild = { command: 'pnpm build' };
+export const rebuild = { command: 'pnpm build', timeoutMs: 600000 };
 
 // A merge whose only conflicted files are generated ones (`scheduler.ignore`, `linguist-generated`): take the base's
 // version of each, rebuild in the worktree and commit the merge. Returns '' when done, or why it could not be: the merge
@@ -339,7 +346,7 @@ type SyncResult = {
   result: 'carried' | 'rereview' | 'conflict';
   pushed: boolean;
 };
-function syncBranch(t: Task, cfg: Config, target: string, why: string, say: Say, budget: Budget): SyncResult {
+export function syncBranch(t: Task, cfg: Config, target: string, why: string, say: Say, budget: Budget): SyncResult {
   const { branch, pr } = t.fm as Record<string, string | undefined>;
   const repo = repoOf(t) as string;
   const worktree = worktreeOf(t, cfg);
@@ -829,5 +836,298 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
       say(`${t.name}: merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
       appendLogOnce(t.file, `merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
     }
+  }
+}
+
+// ---- Non-blocking twins of the landing, syncing and conflict path ----------------------------------------------
+// The same commands in the same order as the blocking functions above, but the event loop keeps serving timers (and the
+// heartbeat) while a command runs. Task-file writes stay synchronous. A unit of work (a merge with its commit, a sync with
+// its push) is never left half-written: whatever stops a step (a failed or timed-out command) goes through the same
+// abort/restore the blocking code uses. The callers are converted in the next task; until then they use the blocking ones.
+
+/** Non-blocking twin of `landPr`. */
+export async function landPrAsync(t: Task, cfg: Config, repo: string, branch: string, base: string): Promise<void> {
+  const gh = async (...a: string[]) => (await runAsync('gh', a, { cwd: repo, long: a[1] === 'merge' })).trim();
+  const label = cfg.merge.pr_label;
+  await pushBranchAsync(repo, branch);
+  const labelErr = await setApprovedLabelAsync(repo, t.fm.pr as string | number, label, true);
+  if (labelErr) throw new Error(`could not label PR ${t.fm.pr} ${label}: ${labelErr}`);
+  await gh('pr', 'merge', String(t.fm.pr), `--${cfg.merge.pr_method}`);
+  const err = await syncBaseFromRemoteAsync(repo, cfg);
+  const before = `PR ${t.fm.pr} (${label || 'no label'}) merged into ${base} on GitHub`;
+  appendLog(t.file, err ? `${before}; the local ${base} could not be updated: ${err}` : before);
+  finish(t, cfg, `PR merged by the dispatcher`, 'merged_by_dispatcher');
+}
+
+/** Non-blocking twin of `resolveConflict`. */
+export async function resolveConflictAsync(
+  t: Task,
+  cfg: Config,
+  files: string[],
+  say: Say,
+  budget: Budget,
+): Promise<void> {
+  const worktree = worktreeOf(t, cfg);
+  const n = num(t.fm.conflict_round);
+  const list = logNames(files) || '(see git)';
+  if (n >= cfg.merge.max_conflict_rounds) {
+    await gitAsync(worktree, 'merge', '--abort');
+    say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
+    const why = `merging the base branch conflicted in ${list}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`;
+    setFields(t.file, {
+      status: 'blocked',
+      blocked_reason: 'conflict_limit',
+      blocked_detail: blockedDetail(why),
+      updated: ts(),
+    });
+    appendLog(t.file, why);
+    return;
+  }
+  if (budget.left <= 0) {
+    await gitAsync(worktree, 'merge', '--abort');
+    say(`${t.name}: merge conflict in ${list}, waiting for a free agent slot`);
+    return;
+  }
+  budget.left--;
+  say(`${t.name}: merge conflict in ${list} -> resolver (round ${n + 1})`);
+  event('conflict', t.name, { round: n + 1, files });
+  setFields(t.file, { conflict_round: n + 1, updated: ts() });
+  appendLog(
+    t.file,
+    `merging the base branch conflicted in ${list}; started a resolver (round ${n + 1} of ${cfg.merge.max_conflict_rounds})`,
+  );
+  try {
+    await startResolverAsync(t, cfg, files);
+  } catch (e) {
+    await gitAsync(worktree, 'merge', '--abort');
+    throw e;
+  }
+}
+
+/** Non-blocking twin of `resolveNow`. */
+export async function resolveNowAsync(ref: string | undefined, cfg: Config): Promise<string> {
+  const tasks = listTasks();
+  const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
+  if (!t) throw new Error(`no task "${ref}"`);
+  const { branch, pr } = t.fm as Record<string, string | undefined>;
+  const repo = repoOf(t);
+  const worktree = repo ? worktreeOf(t, cfg) : '';
+  if (t.fm.status !== 'review') throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
+  if (!repo || !branch || !worktree || !fs.existsSync(worktree))
+    throw new Error(`${t.name} has no worktree to merge in`);
+  if (live('resolvers', t.name)) throw new Error(`${t.name} already has a resolver running`);
+  if (live('reviewers', t.name)) throw new Error(`${t.name} is being reviewed; wait for the review to finish`);
+  if (await gitOkAsync(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'))
+    throw new Error(`${t.name} has a merge in progress in <worktree>; finish or abort it first`);
+  if (await gitAsync(worktree, 'status', '--porcelain', '--untracked-files=no'))
+    throw new Error(`<worktree> has uncommitted changes; commit or discard them first`);
+  const base = await baseBranchAsync(repo, cfg);
+  try {
+    await gitAsync(worktree, 'fetch', 'origin', base);
+  } catch {
+    /* no remote: use the local base */
+  }
+  const target = (await gitOkAsync(worktree, 'rev-parse', '--verify', `refs/remotes/origin/${base}`))
+    ? `origin/${base}`
+    : base;
+  const before = await gitAsync(worktree, 'rev-parse', 'HEAD');
+  try {
+    await gitAsync(worktree, 'merge', '--no-edit', target);
+  } catch {
+    const files = names(await gitAsync(worktree, 'diff', '--name-only', '--diff-filter=U'));
+    if (!files.length) {
+      await abortMergeAsync(worktree);
+      throw new Error(`merging ${target} failed without conflicts; see git in <worktree>`);
+    }
+    const n = num(t.fm.conflict_round) + 1;
+    setFields(t.file, { conflict_round: n, updated: ts() });
+    appendLog(
+      t.file,
+      `resolve requested by hand: merging ${target} conflicted in ${logNames(files)}; started a resolver (round ${n})`,
+    );
+    event('conflict', t.name, { round: n, files, manual: true });
+    try {
+      await startResolverAsync(t, cfg, files);
+    } catch (e) {
+      await abortMergeAsync(worktree);
+      throw e;
+    }
+    return `${t.name}: conflicts in ${logNames(files)}; resolver started (output: .dispatcher/logs/${t.name}.resolve.out.json). The running dispatcher collects it, pushes the branch and queues a new review.`;
+  }
+  const after = await gitAsync(worktree, 'rev-parse', 'HEAD');
+  if (after === before) return `${t.name}: already up to date with ${target}; nothing to resolve`;
+  appendLog(
+    t.file,
+    `resolve requested by hand: merged ${target} cleanly into the branch (${after.slice(0, 7)}); the new tip gets a new review`,
+  );
+  let pushed = 'not pushed (no PR)';
+  if (pr) {
+    await pushBranchAsync(worktree, branch);
+    await setApprovedLabelAsync(repo, pr, cfg.merge.pr_label, false);
+    pushed = `pushed to PR ${pr}`;
+    appendLog(t.file, `pushed ${branch}; the ${cfg.merge.pr_label} label is off until the new tip is approved`);
+  }
+  return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
+}
+
+/** Non-blocking twin of `pushTip`. */
+export async function pushTipAsync(t: Task, worktree: string, branch: string): Promise<string> {
+  try {
+    await pushBranchAsync(worktree, branch);
+    return '';
+  } catch (e) {
+    const err = (errStderr(e) || errMessage(e)).trim().split('\n')[0];
+    appendLogOnce(t.file, `could not push ${branch} to PR ${t.fm.pr}: ${err}; will retry`);
+    return err || 'push failed';
+  }
+}
+
+/** Non-blocking twin of `autoResolveGenerated` (the rebuild runs through the async runner). */
+export async function autoResolveGeneratedAsync(
+  t: Task,
+  cfg: Config,
+  target: string,
+  files: string[],
+): Promise<string> {
+  const worktree = worktreeOf(t, cfg);
+  if (!files.length || dropGenerated(t, cfg, files).length) return 'not only generated files';
+  const restore = async (why: string): Promise<string> => {
+    await abortMergeAsync(worktree);
+    try {
+      await gitAsync(worktree, 'merge', '--no-edit', target);
+    } catch {
+      /* conflicts again, as before */
+    }
+    return why;
+  };
+  try {
+    await gitAsync(worktree, 'checkout', '--theirs', '--', ...files);
+    await gitAsync(worktree, 'add', '--', ...files);
+    await runAsync('sh', ['-c', rebuild.command], { cwd: worktree, timeoutMs: rebuild.timeoutMs, kind: 'rebuild' });
+    await gitAsync(worktree, 'add', '-u');
+    await gitAsync(worktree, 'commit', '--no-edit');
+    if (await gitOkAsync(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'))
+      return await restore('merge still in progress');
+    return '';
+  } catch (e) {
+    const out = `${errStderr(e)}${String((e as { stdout?: unknown } | null)?.stdout ?? '')}`.trim().split('\n');
+    return await restore(`${rebuild.command} failed: ${(out.filter(Boolean).pop() ?? errMessage(e)).slice(0, 200)}`);
+  }
+}
+
+/** Non-blocking twin of `syncBranch`. */
+export async function syncBranchAsync(
+  t: Task,
+  cfg: Config,
+  target: string,
+  why: string,
+  say: Say,
+  budget: Budget,
+): Promise<SyncResult> {
+  const { branch, pr } = t.fm as Record<string, string | undefined>;
+  const repo = repoOf(t) as string;
+  const worktree = worktreeOf(t, cfg);
+  const mb = await gitAsync(repo, 'merge-base', target, branch as string);
+  const onBranch = new Set(
+    dropGenerated(t, cfg, names(await gitAsync(repo, 'diff', '--name-only', mb, branch as string))),
+  );
+  const baseChanged = dropGenerated(t, cfg, names(await gitAsync(repo, 'diff', '--name-only', mb, target)));
+  const overlap = baseChanged.filter((f) => onBranch.has(f));
+  const sensitiveRes = (cfg.merge.rereview_paths ?? []).map(globRe);
+  const sensitive = baseChanged.filter((f) => sensitiveRes.some((re) => re.test(f)));
+  let autoNote = '';
+  try {
+    await gitAsync(worktree, 'merge', '--no-edit', target);
+  } catch {
+    const files = names(await gitAsync(worktree, 'diff', '--name-only', '--diff-filter=U'));
+    if (!files.length) {
+      await abortMergeAsync(worktree);
+      throw new Error(`merging ${target} failed without conflicts`);
+    }
+    const failed = await autoResolveGeneratedAsync(t, cfg, target, files);
+    if (failed) {
+      if (failed !== 'not only generated files')
+        appendLog(
+          t.file,
+          `merge conflict only in generated files (${logNames(files)}) could not be resolved automatically: ${failed}; handing it to a resolver`,
+        );
+      await resolveConflictAsync(t, cfg, files, say, budget);
+      return { result: 'conflict', pushed: false };
+    }
+    event('conflict', t.name, { round: num(t.fm.conflict_round), files, auto: true });
+    autoNote = `the conflict in ${logNames(files)} (generated files only) was resolved by taking the base version and rebuilding; `;
+  }
+  const tip = await gitAsync(repo, 'rev-parse', branch as string);
+  const carry =
+    cfg.merge.rereview === 'never' ||
+    (cfg.merge.rereview === 'overlap' && overlap.length === 0 && sensitive.length === 0);
+  event('synced', t.name, {
+    overlap: overlap.length,
+    carried: carry,
+    ...(pr ? { pr: true } : {}),
+  });
+  let pushed = false;
+  let pushNote = '';
+  if (pr) {
+    pushed = !(await pushTipAsync(t, worktree, branch as string));
+    pushNote = pushed ? ` and pushed ${branch} to PR ${pr}` : ` (the push to PR ${pr} failed; it is retried)`;
+  }
+  if (carry) {
+    setFields(t.file, { reviewed_sha: tip, updated: ts() });
+    carryApproval(t.name, tip);
+    appendLog(
+      t.file,
+      `merged ${target}${autoNote ? '' : ' cleanly'}${pushNote}; ${autoNote}no file changed on both sides, so the approval carries over`,
+    );
+    say(`${t.name}: ${why}, fixed by a clean merge${pushed ? ', pushed' : ''}; approval carried over`);
+    return { result: 'carried', pushed };
+  }
+  const parts: string[] = [];
+  if (overlap.length) parts.push(`${logNames(overlap)} changed on both sides`);
+  if (sensitive.length) parts.push(`${logNames(sensitive)} changed on the base side (merge.rereview_paths)`);
+  const detail = parts.length ? parts.join('; ') : 're-review is required by merge.rereview';
+  let labelNote = '';
+  if (pr) {
+    const err = await setApprovedLabelAsync(repo, pr, cfg.merge.pr_label, false);
+    if (err) labelNote = ` (could not remove the ${cfg.merge.pr_label} label: ${err})`;
+  }
+  setFields(t.file, { updated: ts() });
+  appendLog(
+    t.file,
+    `merged ${target}${autoNote ? '' : ' cleanly'}${pushNote}; ${autoNote}${detail}, so the new tip gets a new review${labelNote}`,
+  );
+  say(`${t.name}: ${why}, fixed by a clean merge${pushed ? ', pushed' : ''} -> needs a new review (${detail})`);
+  return { result: 'rereview', pushed };
+}
+
+/** Non-blocking twin of `syncPr`. */
+export async function syncPrAsync(t: Task, cfg: Config, why: string, say: Say, budget: Budget): Promise<void> {
+  const { pr } = t.fm as Record<string, string | undefined>;
+  const repo = repoOf(t) as string;
+  const worktree = worktreeOf(t, cfg);
+  if (
+    !worktree ||
+    !fs.existsSync(worktree) ||
+    (await gitOkAsync(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')) ||
+    (await gitAsync(worktree, 'status', '--porcelain', '--untracked-files=no'))
+  ) {
+    say(`${t.name}: PR ${pr} is ${why}, but its worktree is missing, has a merge in progress or uncommitted changes`);
+    return;
+  }
+  try {
+    const base = await baseBranchAsync(repo, cfg);
+    try {
+      await gitAsync(worktree, 'fetch', 'origin', base);
+    } catch {
+      /* no remote: use the local base */
+    }
+    const target = (await gitOkAsync(worktree, 'rev-parse', '--verify', `refs/remotes/origin/${base}`))
+      ? `origin/${base}`
+      : base;
+    appendLog(t.file, `PR ${pr} is ${why} (GitHub says so); merging ${target} into the branch`);
+    await syncBranchAsync(t, cfg, target, `PR ${pr} ${why}`, say, budget);
+  } catch (e) {
+    say(`${t.name}: PR pass failed: ${String(errMessage(e)).split('\n')[0]}`);
+    appendLogOnce(t.file, `PR pass failed: ${String(errMessage(e)).split('\n')[0]}`);
   }
 }

@@ -81,6 +81,12 @@ export type HeldPr = {
   queued: boolean
 }
 
+/** buildView's weekly: the latest weeks and cost per project per week (aligned with weeks) */
+export type WeeklyView = {
+  weeks: { week: string; done: number; merged: number; usd: number; firstPass: number; firstPassRate: number }[]
+  costPerProject: { project: string; usd: number[] }[]
+}
+
 export type DispatcherView = {
   // 'ok': the view was read. 'none': not the monorepo root. 'error': it failed.
   state: 'ok' | 'none' | 'error'
@@ -98,6 +104,7 @@ export type DispatcherView = {
   projects: ViewProject[]
   rows: ViewRow[]
   heldPrs: HeldPr[]
+  weekly?: WeeklyView
   attention: string[]
   notes: string[]
   logTail: string[]

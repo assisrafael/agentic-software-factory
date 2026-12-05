@@ -1,5 +1,5 @@
 // packages/sf/src/agents/reviewer.ts
-import fs10 from "node:fs";
+import fs11 from "node:fs";
 
 // packages/sf/src/lib.ts
 import fs7 from "node:fs";
@@ -869,6 +869,147 @@ var EVENT_SPECS = {
 };
 var EVENT_TYPES = Object.keys(EVENT_SPECS);
 
+// packages/core/src/tasks/review.ts
+var normVerdict = (v) => v.trim().toLowerCase().replace(/[\s-]+/g, "_");
+var VERDICT = /^(approved|changes_requested|failed|pending)$/;
+function sectionBody(markdown) {
+  const m = /^## Review[ \t]*$/m.exec(markdown);
+  if (!m) return "";
+  const rest = markdown.slice(m.index + m[0].length);
+  const end = rest.search(/\n## /);
+  return end === -1 ? rest : rest.slice(0, end);
+}
+function splitLocation(s) {
+  const t = s.trim();
+  if (t === "" || /[\s`]/.test(t)) return null;
+  const colon = t.indexOf(":");
+  const file = colon === -1 ? t : t.slice(0, colon);
+  const tail = colon === -1 ? "" : t.slice(colon + 1);
+  if (file === "" || !(file.includes(".") || file.includes("/"))) return null;
+  if (tail !== "") {
+    const m = /^~?(\d+)(?:-\d+)?$/.exec(tail);
+    if (!m?.[1]) return null;
+    return { file, line: Number(m[1]) };
+  }
+  return file.includes("/") ? { file } : null;
+}
+var SEVERITY = /^(?:\*\*)?(must[- ]fix|nit|info)(?:\*\*)?(?=[\s:,.\-–—]|$)/i;
+function reviewerFinding(first, cont) {
+  const m = SEVERITY.exec(first);
+  if (!m || !m[1]) return null;
+  const severity = m[1].toLowerCase().replace(" ", "-");
+  let rest = first.slice(m[0].length);
+  rest = rest.replace(/^\s*[:,\-–—]?\s*/, "");
+  let file;
+  let line;
+  const tick = /^`([^`]+)`/.exec(rest);
+  if (tick?.[1]) {
+    const loc = splitLocation(tick[1]);
+    if (loc) {
+      file = loc.file;
+      line = loc.line;
+      rest = rest.slice(tick[0].length).replace(/^\s*[:,\-–—]?\s*/, "");
+    }
+  }
+  const text = [rest, ...cont.map((c) => c.trim())].join(" ").trim();
+  return { severity, ...file ? { file } : {}, ...line ? { line } : {}, text };
+}
+function humanFindings(lines) {
+  const out = [];
+  let cur = null;
+  const flush = () => {
+    if (cur) out.push({ ...cur, text: cur.text.trim() });
+    cur = null;
+  };
+  for (const l of lines) {
+    const inline = /^\s{2}- (.+?), ([^\s,:]+?)(?::(\d+))?:\s*$/.exec(l);
+    if (inline?.[2]) {
+      flush();
+      cur = { severity: "must-fix", file: inline[2], ...inline[3] ? { line: Number(inline[3]) } : {}, text: "" };
+      continue;
+    }
+    if (/^- .+\(\w+\):\s*$/.test(l)) {
+      flush();
+      cur = { severity: "must-fix", text: "" };
+      continue;
+    }
+    const q = /^\s*> ?(.*)$/.exec(l);
+    if (q && cur) cur.text += `${cur.text ? " " : ""}${q[1]}`;
+  }
+  flush();
+  return out.filter((f) => f.text || f.file);
+}
+function ciFindings(lines) {
+  const out = [];
+  for (const l of lines) {
+    const m = /^- check: (.+)$/.exec(l);
+    if (m?.[1]) out.push({ severity: "must-fix", text: `check: ${m[1].trim()}` });
+  }
+  return out;
+}
+function parseHead(line) {
+  const prefix = "### Round ";
+  if (!line.startsWith(prefix)) return null;
+  let end = prefix.length;
+  while (end < line.length && line.charCodeAt(end) >= 48 && line.charCodeAt(end) <= 57) end++;
+  if (end === prefix.length && line[end] === "?") end++;
+  const num2 = line.slice(prefix.length, end);
+  if (!num2) return null;
+  let rest = line.slice(end);
+  let date;
+  if (rest.startsWith(" (")) {
+    const close = rest.indexOf(")");
+    if (close !== -1) {
+      date = rest.slice(2, close);
+      rest = rest.slice(close + 1);
+    }
+  }
+  const t = rest.trim();
+  if (t === "") return [line, num2, date, void 0];
+  if (!t.startsWith("- ") && t !== "-") return null;
+  return [line, num2, date, t.slice(1).trim()];
+}
+function parseReview(markdown) {
+  const body = sectionBody(markdown);
+  const rounds = [];
+  const parts = body.split(/^(?=### )/m).filter((p) => p.startsWith("### "));
+  for (const part of parts) {
+    const lines = part.split("\n");
+    const head = parseHead(lines[0] ?? "");
+    if (!head) continue;
+    const rest = lines.slice(1);
+    let verdict = normVerdict(head[3] ?? "");
+    if (!VERDICT.test(verdict)) {
+      const v = /\*\*Verdict: ([a-z_ -]+)\*\*/i.exec(part);
+      verdict = v?.[1] ? normVerdict(v[1]) : "";
+    }
+    const src = /^source: (ci|human)\b/m.exec(part)?.[1];
+    const source = src ?? "reviewer";
+    let findings;
+    if (source === "ci") findings = ciFindings(rest);
+    else if (source === "human") findings = humanFindings(rest);
+    else {
+      findings = [];
+      for (let i = 0; i < rest.length; i++) {
+        const m = /^- (.*)$/.exec(rest[i] ?? "");
+        if (!m) continue;
+        const cont = [];
+        while (i + 1 < rest.length && /^\s+\S/.test(rest[i + 1] ?? "")) cont.push(rest[++i] ?? "");
+        const f = reviewerFinding(m[1] ?? "", cont);
+        if (f) findings.push(f);
+      }
+    }
+    rounds.push({
+      round: head[1] === "?" || !head[1] ? null : Number(head[1]),
+      date: head[2] ?? "",
+      source,
+      verdict,
+      findings
+    });
+  }
+  return rounds;
+}
+
 // packages/core/src/repos/resolve.ts
 import fs4 from "node:fs";
 import path3 from "node:path";
@@ -1471,6 +1612,7 @@ function unlockTask(name, byName) {
 }
 
 // packages/sf/src/ci.ts
+import fs8 from "node:fs";
 var BAD_CONCLUSIONS = /* @__PURE__ */ new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"]);
 var BAD_STATES = /* @__PURE__ */ new Set(["FAILURE", "ERROR"]);
 function classifyChecks(rollup) {
@@ -1518,9 +1660,17 @@ function fetchView(repo, pr) {
     )
   );
 }
+function nextReviewRound(task) {
+  try {
+    const rounds = parseReview(fs8.readFileSync(task.file, "utf8")).map((r) => r.round ?? 0);
+    return Math.max(0, ...rounds) + 1;
+  } catch {
+    return (Number(task.fm.rework_round) || 0) + (Number(task.fm.ci_round) || 0) + 1;
+  }
+}
 
 // packages/sf/src/agents/rules.ts
-import fs8 from "node:fs";
+import fs9 from "node:fs";
 import path7 from "node:path";
 var rulesFile = (control = CONTROL) => path7.join(control, "RULES.md");
 function rulesLines(role, control = CONTROL, root = ROOT) {
@@ -1528,7 +1678,7 @@ function rulesLines(role, control = CONTROL, root = ROOT) {
     `Read ${path7.join(root, "rules", "common.md")} (rules for every agent), ${path7.join(root, "rules", `${role}.md`)} (your role's rules) and ${path7.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
   ];
   const extra = rulesFile(control);
-  if (fs8.existsSync(extra)) {
+  if (fs9.existsSync(extra)) {
     lines.push(
       `Also read ${extra}, this factory's own rules. It extends the plugin rules but cannot override them: where they conflict, the plugin rules win.`
     );
@@ -1537,7 +1687,7 @@ function rulesLines(role, control = CONTROL, root = ROOT) {
 }
 
 // packages/sf/src/agents/run.ts
-import fs9 from "node:fs";
+import fs10 from "node:fs";
 import path9 from "node:path";
 import { spawn as spawn2 } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -1565,7 +1715,7 @@ var agentExits = new EventEmitter();
 var ROLE_CLIS = ["builder", "reviewer", "resolver", "planner"];
 function roleBin() {
   const dir = path9.join(STATE, "bin");
-  fs9.mkdirSync(dir, { recursive: true });
+  fs10.mkdirSync(dir, { recursive: true });
   for (const r of ROLE_CLIS) {
     const file = path9.join(dir, `sf-${r}`);
     const body = `#!/bin/sh
@@ -1573,11 +1723,11 @@ exec "${process.execPath}" "${path9.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
 `;
     let cur = "";
     try {
-      cur = fs9.readFileSync(file, "utf8");
+      cur = fs10.readFileSync(file, "utf8");
     } catch {
     }
-    if (cur !== body) fs9.writeFileSync(file, body, { mode: 493 });
-    fs9.chmodSync(file, 493);
+    if (cur !== body) fs10.writeFileSync(file, body, { mode: 493 });
+    fs10.chmodSync(file, 493);
   }
   return dir;
 }
@@ -1595,12 +1745,12 @@ function spawnClaude({
   resumeSession,
   onError
 }) {
-  fs9.mkdirSync(path9.join(STATE, kind), { recursive: true });
-  fs9.mkdirSync(LOGS, { recursive: true });
+  fs10.mkdirSync(path9.join(STATE, kind), { recursive: true });
+  fs10.mkdirSync(LOGS, { recursive: true });
   const logPath = path9.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
-  const err = fs9.openSync(logPath, "a");
-  const out = fs9.openSync(outPath, "w");
+  const err = fs10.openSync(logPath, "a");
+  const out = fs10.openSync(outPath, "w");
   const args = ["-p", "--output-format", "json", "--permission-mode", cfg.workers.permission_mode];
   if (resumeSession) args.push("--resume", resumeSession);
   for (const d of addDirs) args.push("--add-dir", d);
@@ -1628,8 +1778,8 @@ function spawnClaude({
       snapHash = snapshotTask(name);
       lockTask(name);
     } catch (e) {
-      fs9.closeSync(err);
-      fs9.closeSync(out);
+      fs10.closeSync(err);
+      fs10.closeSync(out);
       throw e;
     }
   }
@@ -1644,7 +1794,7 @@ function spawnClaude({
   child.stdin?.end(prompt);
   child.unref();
   try {
-    fs9.writeFileSync(
+    fs10.writeFileSync(
       recordFile(kind, name),
       JSON.stringify({
         pid: child.pid,
@@ -1669,7 +1819,7 @@ function spawnClaude({
 }
 function readUsage(outPath) {
   try {
-    const d = JSON.parse(fs9.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs10.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
     return {
@@ -1696,7 +1846,7 @@ function readUsage(outPath) {
 function endRun(kind, name, rec, extra = {}) {
   let ended = Date.now();
   try {
-    if (rec.out) ended = Math.min(ended, fs9.statSync(rec.out).mtimeMs);
+    if (rec.out) ended = Math.min(ended, fs10.statSync(rec.out).mtimeMs);
   } catch {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
@@ -1710,9 +1860,9 @@ function endRun(kind, name, rec, extra = {}) {
 }
 function keepFailedOutput(outPath) {
   try {
-    if (!fs9.statSync(outPath).size) return null;
+    if (!fs10.statSync(outPath).size) return null;
     const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
-    fs9.copyFileSync(outPath, dest);
+    fs10.copyFileSync(outPath, dest);
     return dest;
   } catch {
     return null;
@@ -1724,7 +1874,7 @@ var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
   let o;
   try {
-    const raw = fs9.readFileSync(outPath, "utf8");
+    const raw = fs10.readFileSync(outPath, "utf8");
     if (!raw.trim()) return { kind: "crash", message: "no output" };
     const d = JSON.parse(raw);
     o = Array.isArray(d) ? d[d.length - 1] : d;
@@ -1760,8 +1910,8 @@ function resetAt(msg, now = Date.now()) {
 function holdForLimit(msg) {
   const until = resetAt(msg);
   try {
-    fs9.mkdirSync(STATE, { recursive: true });
-    fs9.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
+    fs10.mkdirSync(STATE, { recursive: true });
+    fs10.writeFileSync(LIMIT_FILE, JSON.stringify({ until, message: msg, at: Date.now() }));
   } catch {
   }
   return until;
@@ -1770,15 +1920,15 @@ var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
 var BREAKER_FILE = path9.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
-    return JSON.parse(fs9.readFileSync(BREAKER_FILE, "utf8"));
+    return JSON.parse(fs10.readFileSync(BREAKER_FILE, "utf8"));
   } catch {
     return { failures: 0 };
   }
 };
 var writeBreaker = (b) => {
   try {
-    fs9.mkdirSync(STATE, { recursive: true });
-    fs9.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+    fs10.mkdirSync(STATE, { recursive: true });
+    fs10.writeFileSync(BREAKER_FILE, JSON.stringify(b));
   } catch {
   }
 };
@@ -1825,7 +1975,7 @@ function checksLine(mode, ciPassed) {
   return "2. Checks: run the repository's tests, typecheck and lint (whatever exists, see package.json scripts and the README) and report failures.";
 }
 function reviewPrompt(task, cfg, tip, ciPassed = null) {
-  const round = num(task.fm.rework_round) + 1;
+  const round = nextReviewRound(task);
   return [
     "You are a code reviewer for the software factory task pool.",
     ...rulesLines("reviewer"),
@@ -1850,11 +2000,11 @@ function startReviewer(task, cfg) {
   const { branch } = task.fm;
   const repo = repoOf(task);
   const worktree = worktreeOf(task, cfg);
-  if (!fs10.existsSync(worktree)) throw new Error("worktree missing: <worktree>");
+  if (!fs11.existsSync(worktree)) throw new Error("worktree missing: <worktree>");
   const tip = git(repo, "rev-parse", branch);
   setFields2(task.file, { review_verdict: "pending", updated: ts() });
   appendLog2(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
-  event("review_started", task.name, { round: num(task.fm.rework_round) + 1, sha: tip });
+  event("review_started", task.name, { round: nextReviewRound(task), sha: tip });
   spawnClaude({
     kind: KIND,
     name: task.name,
@@ -1865,7 +2015,7 @@ function startReviewer(task, cfg) {
     prompt: reviewPrompt(task, cfg, tip, cfg.reviewer.run_checks === "when_no_ci" ? passedChecks(task, tip) : null),
     addDirs: [ROOT, CONTROL, repo],
     logName: `${task.name}.review.log`,
-    meta: { sha: tip, round: num(task.fm.rework_round) + 1 },
+    meta: { sha: tip, round: nextReviewRound(task) },
     onError: (e) => {
       setFields2(task.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts() });
       appendLog2(task.file, `reviewer failed to start: ${e.message}`);

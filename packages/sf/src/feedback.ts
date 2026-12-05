@@ -3,6 +3,7 @@
 // it counts, write it into `## Review` (source: human), withdraw the approval and send the task back.
 
 import fs from 'node:fs';
+import { nextReviewRound } from './ci.ts';
 import type { Config } from '@software-factory/core';
 import type { Act, Say, Task } from './lib.ts';
 import {
@@ -396,7 +397,7 @@ export function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): boolean {
     return true;
   }
   act(() => {
-    appendReview(t.file, feedbackEntry(fb, round + 1, String(pr)));
+    appendReview(t.file, feedbackEntry(fb, nextReviewRound(t), String(pr)));
     const taken = replyTaken(
       t,
       repo,

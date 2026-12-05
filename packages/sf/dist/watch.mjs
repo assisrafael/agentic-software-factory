@@ -976,7 +976,7 @@ function taskPhase(task, ctx2) {
     default: {
       if (ctx2.unmetDeps.length) return { phase: "waiting_deps", deps: ctx2.unmetDeps };
       if (ctx2.human) return { phase: "human_step" };
-      if (Number(fm.rework_round) > 0)
+      if (Number(fm.rework_round) > 0 || Number(fm.ci_round) > 0 || fm.rework_reason)
         return { phase: "rework_queued", reason: fm.rework_reason ? String(fm.rework_reason) : "review" };
       if (ctx2.heldBy) return { phase: "held", by: ctx2.heldBy };
       return { phase: "eligible" };

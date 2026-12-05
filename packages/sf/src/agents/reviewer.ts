@@ -26,7 +26,7 @@ import {
   portablePath,
   mergeModeOf,
 } from '../lib.ts';
-import { classifyChecks, readView } from '../ci.ts';
+import { classifyChecks, nextReviewRound, readView } from '../ci.ts';
 import { rulesLines } from './rules.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
@@ -81,7 +81,7 @@ export function checksLine(mode: Config['reviewer']['run_checks'], ciPassed: str
 }
 
 export function reviewPrompt(task: Task, cfg: Config, tip: string, ciPassed: string[] | null = null): string {
-  const round = num(task.fm.rework_round) + 1;
+  const round = nextReviewRound(task);
   return [
     'You are a code reviewer for the software factory task pool.',
     ...rulesLines('reviewer'),
@@ -111,7 +111,7 @@ function startReviewer(task: Task, cfg: Config): void {
   const tip = git(repo, 'rev-parse', branch);
   setFields(task.file, { review_verdict: 'pending', updated: ts() });
   appendLog(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
-  event('review_started', task.name, { round: num(task.fm.rework_round) + 1, sha: tip });
+  event('review_started', task.name, { round: nextReviewRound(task), sha: tip });
   spawnClaude({
     kind: KIND,
     name: task.name,
@@ -122,7 +122,7 @@ function startReviewer(task: Task, cfg: Config): void {
     prompt: reviewPrompt(task, cfg, tip, cfg.reviewer.run_checks === 'when_no_ci' ? passedChecks(task, tip) : null),
     addDirs: [ROOT, CONTROL, repo],
     logName: `${task.name}.review.log`,
-    meta: { sha: tip, round: num(task.fm.rework_round) + 1 },
+    meta: { sha: tip, round: nextReviewRound(task) },
     onError: (e: Error) => {
       setFields(task.file, { review_verdict: 'failed', reviewed_sha: tip, updated: ts() });
       appendLog(task.file, `reviewer failed to start: ${e.message}`);

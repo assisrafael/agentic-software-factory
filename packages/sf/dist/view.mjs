@@ -3228,6 +3228,7 @@ function resolveNow(ref, cfg) {
   return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
 }
 var PR_STATE_FILE = `${STATE}/pr-state.json`;
+var RELEASE_FILE = `${STATE}/merge-release.json`;
 var RERUN_WAIT_MS = 2 * 60 * 1e3;
 
 // packages/sf/src/taskshow.ts

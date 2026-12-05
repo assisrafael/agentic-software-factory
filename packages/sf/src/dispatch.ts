@@ -41,7 +41,7 @@ import { isPlanning } from './agents/planner.ts';
 import { sleepUntil } from './wake.ts';
 import { readBuilder } from './agents/builder.ts';
 import * as proj from './projects.ts';
-import { resolveNow } from './merge.ts';
+import { resolveNow, releaseTask } from './merge.ts';
 import { doneHumanTask } from './human.ts';
 import { taskAdd } from './task-add.ts';
 import { history } from './history.ts';
@@ -433,6 +433,11 @@ async function main(): Promise<void> {
         const rest = args.filter((a) => a !== '--lease');
         if (rest.length !== 1) throw new Error('usage: dispatch.mjs task push <task> [--lease]');
         console.log(proj.pushTask(rest[0], { lease: args.includes('--lease') }));
+        return;
+      }
+      if (sub === 'merge') {
+        if (process.argv.length !== 5) throw new Error('usage: dispatch.mjs task merge <task>');
+        console.log(releaseTask(process.argv[4], loadConfig()));
         return;
       }
       if (sub === 'review') {

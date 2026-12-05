@@ -3606,7 +3606,7 @@ function resolveNow(ref, cfg) {
   }
   return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
 }
-var num, names, live2, PR_STATE_FILE, RERUN_WAIT_MS;
+var num, names, live2, PR_STATE_FILE, RELEASE_FILE, RERUN_WAIT_MS;
 var init_merge = __esm({
   "packages/sf/src/merge.ts"() {
     "use strict";
@@ -3624,6 +3624,7 @@ var init_merge = __esm({
       return !!r && isAlive(r);
     };
     PR_STATE_FILE = `${STATE}/pr-state.json`;
+    RELEASE_FILE = `${STATE}/merge-release.json`;
     RERUN_WAIT_MS = 2 * 60 * 1e3;
   }
 });
@@ -4223,10 +4224,12 @@ __export(view_exports, {
   agentsLine: () => agentsLine,
   buildView: () => buildView,
   clean: () => clean,
+  createNotifier: () => createNotifier,
   factsOf: () => factsOf,
   fit: () => fit,
   kf: () => kf,
   markDone: () => markDone,
+  parseEvents: () => parseEvents,
   projectAction: () => projectAction,
   projectActionsOf: () => projectActionsOf,
   projectDetail: () => projectDetail,
@@ -4522,6 +4525,54 @@ function buildView(now = Date.now()) {
     notes,
     logTail: logTail2,
     totals: total.turns > 0 ? `total ${total.turns}t \xB7 ${usd(total.usd)} \xB7 ${Math.floor(total.work / 6e4)}m work` : ""
+  };
+}
+function parseEvents(text) {
+  const out = [];
+  for (const l of text.split("\n")) {
+    if (!l) continue;
+    try {
+      const e = JSON.parse(l);
+      if (e && typeof e === "object" && typeof e.task === "string" && typeof e.t === "number") out.push(e);
+    } catch {
+    }
+  }
+  return out;
+}
+function createNotifier() {
+  const seen = /* @__PURE__ */ new Set();
+  let primed = false;
+  let prevYours = /* @__PURE__ */ new Set();
+  const turns = /* @__PURE__ */ new Map();
+  return {
+    next(rows, events) {
+      const found = [];
+      for (const e of events) {
+        const task = String(e.task);
+        if (e.type === "status" && e.to === "blocked")
+          found.push({ key: `blocked:${task}:${e.t}`, kind: "blocked", task, message: `${task} is blocked` });
+        else if (e.type === "reviewer_finished")
+          found.push({ key: `review:${task}:${e.t}`, kind: "review", task, message: `review finished: ${task}` });
+      }
+      const yours = new Set(rows.filter((r) => r.assignee === "human" && r.stage === "you").map((r) => r.name));
+      for (const name of yours)
+        if (!prevYours.has(name)) {
+          const n = (turns.get(name) ?? 0) + 1;
+          turns.set(name, n);
+          found.push({ key: `human:${name}:${n}`, kind: "human", task: name, message: `${name} needs you` });
+        }
+      prevYours = yours;
+      const out = [];
+      for (const n of found) {
+        if (!seen.has(n.key)) {
+          seen.add(n.key);
+          out.push(n);
+        }
+      }
+      const first = !primed;
+      primed = true;
+      return first ? [] : out;
+    }
   };
 }
 function actionsOf(t) {

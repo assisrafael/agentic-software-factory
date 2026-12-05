@@ -45,6 +45,7 @@ export type DetailView =
         lastRun: string
       } // tasks: the facts row
       actions?: string[] // tasks: overlay buttons that apply (retry, review, resolve, cancel, pr, lastrun)
+      projectActions?: string[] // projects: actions that apply to its status (approve, resume, pause, close)
     }
   | { error: string }
 
@@ -109,6 +110,8 @@ export type TaskViewState = {
   confirmDone: boolean
   /** the CANCEL button waits for a second press */
   confirmCancel: boolean
+  /** the project action (approve, pause, resume, close) waiting for a second press, or '' */
+  confirmProject: string
   /** what the last overlay action answered */
   actionNotice: string
   /** the Trace section: '' = not asked for, else the text (or the error) of \`view trace\` */

@@ -80,6 +80,7 @@ function engine(
   detail: () => unknown,
   opened: string[],
   closed: string[] = [],
+  view: unknown = VIEW,
 ) {
   const o = on as (name: string, fn: (...a: any[]) => unknown) => void;
   o('process.run', (_: unknown, e: { argv: string[] }) => {
@@ -91,7 +92,7 @@ function engine(
       actions.push(cmd[0] as string);
       return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'ok' }), stderr: '' } };
     }
-    const out = cmd[0] === 'json' ? VIEW : detail();
+    const out = cmd[0] === 'json' ? view : detail();
     return { value: { exitCode: 0, stdout: JSON.stringify(out), stderr: '' } };
   });
   o('fs.exists', () => ({ value: true }));
@@ -174,6 +175,45 @@ test('plan-usage reset countdowns switch to days from 24 hours', async ($, on) =
   expect(await side.find({ type: 'Text', text: /↻4h52m/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /↻1d0h/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /↻4d19h/ })).toBeDefined();
+  await side.unmount();
+});
+
+test('log lines show [time-or-date task-id] with short PR links and a task button', async ($, on) => {
+  const d = new Date();
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  const today = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  const y = new Date(d.getTime() - 86_400_000);
+  const yday = `${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`;
+  const yfull = `${y.getFullYear()}-${yday}`;
+  const opened: string[] = [];
+  const closed: string[] = [];
+  const view = {
+    ...VIEW,
+    rows: [
+      ...VIEW.rows,
+      { ...VIEW.rows[0], name: 'FHD-0041-quality-report-count-only-gating-workflows-and-m', project: 'FHD' },
+      { ...VIEW.rows[0], name: 'T00003-adhoc', project: '' },
+      { ...VIEW.rows[0], name: 'old-adhoc-name', project: '' },
+    ],
+    logTail: [
+      `[${today} 10:45] FHD-0041-quality-report-count-only-gating-workflows-and-m: CI on PR https://github.com/o/r/pull/159 waits`,
+      `[${yfull} 09:00] T00003-adhoc: yesterday`,
+      `[${today} 10:46] old-adhoc-name: old`,
+      `[${today} 10:47] dispatcher started`,
+    ],
+  };
+  engine(on, () => DETAIL, opened, closed, view);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const texts = async (re: RegExp) => (await side.find({ type: 'Text', text: re }))?.text;
+  expect(await texts(/PR #159 waits/)).toContain('PR #159');
+  expect(await texts(/^\[10:45 $/)).toBe('[10:45 ');
+  expect(await texts(/^\[(\d{2}-\d{2}|\d{4}-\d{2}-\d{2}) $/)).toBeDefined();
+  expect(await texts(/^\] yesterday$/)).toBeDefined();
+  expect(await texts(/^\[10:47$/)).toBeDefined();
+  expect(await texts(/^\] dispatcher started$/)).toBeDefined();
+  await side.press({ key: `log:0:${view.rows[1].name}` });
+  expect(opened).toContain('task-view');
   await side.unmount();
 });
 

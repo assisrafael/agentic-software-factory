@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code';
 import type { EngineInterface, Register } from 'claude-code';
 
-import type { AddFormState, DetailView, DispatcherView, TaskViewState, ViewRow } from '../types';
+import type { AddFormState, DetailView, DispatcherView, TaskViewState, ViewProject, ViewRow } from '../types';
 
 // A right sidebar that mirrors dist/watch.mjs. All data and actions come from
 // packages/sf/dist/view.mjs (run with node), the same module the terminal dashboard uses; this
@@ -923,6 +923,37 @@ export const register: Register = (on) => {
           );
         })}
         {visible.length > shown.length && <Text dimColor> +{visible.length - shown.length} more waiting</Text>}
+        {(() => {
+          const costs = v.projects.filter((p) => p.cost && (p.cost.usd > 0 || p.cost.maxUsd != null));
+          if (costs.length === 0) return null;
+          const days = new Map<string, number>();
+          for (const p of costs) for (const d of p.cost?.perDay ?? []) days.set(d.day, (days.get(d.day) ?? 0) + d.usd);
+          const recent = [...days].sort(([a], [b]) => a.localeCompare(b)).slice(-5);
+          const barw = Math.max(4, Math.min(12, cols - 24));
+          return (
+            <Box flexDirection="column">
+              <Text> </Text>
+              <Text bold>Cost</Text>
+              {costs.map((p) => {
+                const c = p.cost as NonNullable<ViewProject['cost']>;
+                const share = c.share ?? 0;
+                const warn = c.maxUsd != null && share >= 0.8;
+                const filled = Math.min(barw, Math.round(share * barw));
+                return (
+                  <Text key={`cost:${p.id}`} color={warn ? 'red' : undefined}>
+                    {fit(`${(p.id || p.name).padEnd(8)} $${c.usd.toFixed(2)}`, cols - barw - 12)}
+                    {c.maxUsd != null
+                      ? ` ${'█'.repeat(filled)}${'░'.repeat(barw - filled)} ${Math.round(share * 100)}% of $${c.maxUsd}${warn ? ' ⚠' : ''}`
+                      : ''}
+                  </Text>
+                );
+              })}
+              {recent.length > 0 && (
+                <Text dimColor>{fit(recent.map(([d, u]) => `${d.slice(5)} $${u.toFixed(2)}`).join(' · '), cols)}</Text>
+              )}
+            </Box>
+          );
+        })()}
         {v.heldPrs.length > 0 && (
           <Box flexDirection="column">
             <Text> </Text>

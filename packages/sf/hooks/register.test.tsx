@@ -427,3 +427,34 @@ test('toasts: a new blocked task, finished review and human task each show one t
   expect(opened).toContain('task-view');
   await side.unmount();
 });
+
+test('the cost section shows dollars per project, recent days and a bar against max_usd, warning near the limit', async ($, on) => {
+  const proj = (id: string, usd: number, maxUsd: number | null) => ({
+    ...(VIEW.projects as any[])[0],
+    id,
+    name: id,
+    cost: {
+      usd,
+      maxUsd,
+      share: maxUsd == null ? null : usd / maxUsd,
+      perDay: [
+        { day: '2026-12-04', usd: usd / 2 },
+        { day: '2026-12-05', usd: usd / 2 },
+      ],
+    },
+  });
+  const view = { ...VIEW, projects: [proj('CALM', 2, 10), proj('HOT', 9, 10)] };
+  engine(on, () => DETAIL, [], [], view);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(await side.find({ type: 'Text', text: /^Cost$/ })).toBeDefined();
+  const calm = await side.find({ type: 'Text', text: /^CALM +\$/ });
+  expect(calm?.text).toContain('$2.00');
+  expect(calm?.text).toContain('20% of $10');
+  expect(calm?.text).not.toContain('⚠');
+  const hot = await side.find({ type: 'Text', text: /^HOT +\$/ });
+  expect(hot?.text).toContain('90% of $10');
+  expect(hot?.text).toContain('⚠');
+  expect(await side.find({ type: 'Text', text: /12-04 \$5\.50 · 12-05 \$5\.50/ })).toBeDefined();
+  await side.unmount();
+});

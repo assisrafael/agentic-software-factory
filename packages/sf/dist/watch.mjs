@@ -1767,6 +1767,7 @@ var init_lib = __esm({
 
 // packages/sf/src/overlap.ts
 import fs9 from "node:fs";
+import path8 from "node:path";
 function entriesOverlap(a, b) {
   if (!isGlob(a) && !isGlob(b)) {
     const x2 = a.replace(/\/$/, "");
@@ -1876,7 +1877,15 @@ function blockedBy(t, inflight, cfg) {
   }
   return null;
 }
-var overlapMode, asList, stem, isGlob, gated;
+function readFootprints() {
+  try {
+    const j = JSON.parse(fs9.readFileSync(FOOTPRINTS_FILE, "utf8"));
+    return Array.isArray(j.inflight) ? j.inflight : [];
+  } catch {
+    return [];
+  }
+}
+var overlapMode, asList, stem, isGlob, gated, FOOTPRINTS_FILE;
 var init_overlap = __esm({
   "packages/sf/src/overlap.ts"() {
     "use strict";
@@ -1886,11 +1895,12 @@ var init_overlap = __esm({
     stem = (p) => p.split("*")[0] ?? "";
     isGlob = (p) => p.includes("*");
     gated = (t) => !t.fm.branch;
+    FOOTPRINTS_FILE = path8.join(STATE, "footprints.json");
   }
 });
 
 // packages/sf/src/human.ts
-import path8 from "node:path";
+import path9 from "node:path";
 function doneHumanTask(ref) {
   const t = findTask2(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
@@ -1907,8 +1917,8 @@ var init_human = __esm({
     "use strict";
     init_lib();
     isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
-    CHECKS = path8.join(STATE, "human-checks.json");
-    CHECK_RESULTS = path8.join(STATE, "human-check-results.json");
+    CHECKS = path9.join(STATE, "human-checks.json");
+    CHECK_RESULTS = path9.join(STATE, "human-check-results.json");
     NOT_ALLOWED = "check not allowed: close it with /sf:task:done";
     META = new Set(";&|<>(){}$`*?~\\!#");
   }
@@ -1916,10 +1926,10 @@ var init_human = __esm({
 
 // packages/sf/src/phase.ts
 import fs10 from "node:fs";
-import path9 from "node:path";
+import path10 from "node:path";
 function readPrStates() {
   try {
-    return JSON.parse(fs10.readFileSync(path9.join(STATE, "pr-state.json"), "utf8"));
+    return JSON.parse(fs10.readFileSync(path10.join(STATE, "pr-state.json"), "utf8"));
   } catch {
     return {};
   }
@@ -1990,7 +2000,7 @@ var init_phase2 = __esm({
 
 // packages/sf/src/prune.ts
 import fs11 from "node:fs";
-import path10 from "node:path";
+import path11 from "node:path";
 import zlib from "node:zlib";
 function readEventLines() {
   const lines = [];
@@ -1998,7 +2008,7 @@ function readEventLines() {
   for (const f of archives()) {
     try {
       lines.push(
-        ...zlib.gunzipSync(fs11.readFileSync(path10.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
+        ...zlib.gunzipSync(fs11.readFileSync(path11.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
       );
     } catch {
       skipped.push(f);
@@ -2152,7 +2162,7 @@ var init_wake = __esm({
 
 // packages/sf/src/agents/run.ts
 import fs13 from "node:fs";
-import path11 from "node:path";
+import path12 from "node:path";
 function limitHold() {
   try {
     const h = JSON.parse(fs13.readFileSync(LIMIT_FILE, "utf8"));
@@ -2180,9 +2190,9 @@ var init_run = __esm({
     init_guard();
     init_wake();
     init_src();
-    LIMIT_FILE = path11.join(STATE, "limit");
+    LIMIT_FILE = path12.join(STATE, "limit");
     hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-    BREAKER_FILE = path11.join(STATE, "breaker.json");
+    BREAKER_FILE = path12.join(STATE, "breaker.json");
     readBreaker = () => {
       try {
         return JSON.parse(fs13.readFileSync(BREAKER_FILE, "utf8"));
@@ -2195,7 +2205,7 @@ var init_run = __esm({
 
 // packages/sf/src/passerror.ts
 import fs14 from "node:fs";
-import path12 from "node:path";
+import path13 from "node:path";
 function readPassError(file = ERROR_FILE) {
   try {
     const e = JSON.parse(fs14.readFileSync(file, "utf8"));
@@ -2209,14 +2219,14 @@ var init_passerror = __esm({
   "packages/sf/src/passerror.ts"() {
     "use strict";
     init_lib();
-    ERROR_FILE = path12.join(STATE, "error.json");
+    ERROR_FILE = path13.join(STATE, "error.json");
     passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 1 ? "" : "s"} in a row (last ${e.at}): ${e.message}`;
   }
 });
 
 // packages/sf/src/graph.ts
 import fs15 from "node:fs";
-import path13 from "node:path";
+import path14 from "node:path";
 function currentGraph(cfg) {
   const tasks = listTasks2();
   const prStates = readPrStates();
@@ -2238,7 +2248,7 @@ var init_graph2 = __esm({
     init_lib();
     init_overlap();
     init_phase2();
-    GRAPH_FILE = path13.join(STATE, "graph.json");
+    GRAPH_FILE = path14.join(STATE, "graph.json");
   }
 });
 
@@ -2475,13 +2485,13 @@ __export(view_exports, {
   traceText: () => traceText
 });
 import fs17 from "node:fs";
-import path14 from "node:path";
+import path15 from "node:path";
 import { spawn as spawn2 } from "node:child_process";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
   const total = { work: 0, turns: 0, in: 0, out: 0, usd: 0 };
-  for (const l of readText(path14.join(STATE, "metrics.tsv")).split("\n")) {
+  for (const l of readText(path15.join(STATE, "metrics.tsv")).split("\n")) {
     const f = l.split("	");
     if (f.length < 7) continue;
     const m = {
@@ -2565,7 +2575,7 @@ function buildView(now = Date.now()) {
   const agentCounts = liveAgentCounts();
   const tasks = listTasks2();
   const prStates = readPrStates();
-  const inflight = inflightFootprints(tasks, cfg);
+  const inflight = readFootprints();
   const logOf = (t) => {
     let sec = "";
     let last = "";
@@ -2669,7 +2679,7 @@ function buildView(now = Date.now()) {
   if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
   const passError = readPassError();
   if (passError) attention.unshift(passErrorLine(passError));
-  const restartFailed = restartFailure(path14.join(STATE, "restart.json"), LOG, running, now);
+  const restartFailed = restartFailure(path15.join(STATE, "restart.json"), LOG, running, now);
   if (restartFailed) attention.unshift(clean(restartFailed.join(" | ")));
   if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
   else if (!running && active > 0) attention.push("dispatcher is not running, work is waiting");
@@ -2696,10 +2706,7 @@ function buildView(now = Date.now()) {
   })).sort(
     (a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name)
   );
-  for (const p of projects) {
-    if (p.status === "active" && p.counts.total > 0 && p.counts.done === p.counts.total)
-      attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
-  }
+  const ready = projects.filter((p) => p.status === "active" && p.counts.total > 0 && p.counts.done === p.counts.total);
   const spent = projectSpend();
   for (const p of listProjects2()) {
     const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
@@ -2715,6 +2722,11 @@ function buildView(now = Date.now()) {
         `${clean(p.name)} paused: token budget reached (${n2} of ${limit}); raise max_tokens in its project.md, then /sf:project:resume ${clean(p.id)}`
       );
   }
+  if (ready.length === 1) {
+    const p = ready[0];
+    attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
+  } else if (ready.length > 1)
+    attention.push(`${ready.length} projects ready to close: ${ready.map((p) => p.id).join(", ")}`);
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length)
     projects.push({
@@ -2861,14 +2873,14 @@ function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs17.statSync(path14.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs17.statSync(path15.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
   fs17.mkdirSync(STATE, { recursive: true });
   const out = fs17.openSync(LOG, "a");
-  const here = path14.dirname(fileURLToPath3(import.meta.url));
-  const dispatcher = [path14.join(here, "dispatch.mjs"), path14.join(here, "dispatch.ts")].find((f) => fs17.existsSync(f)) ?? path14.join(here, "dispatch.mjs");
+  const here = path15.dirname(fileURLToPath3(import.meta.url));
+  const dispatcher = [path15.join(here, "dispatch.mjs"), path15.join(here, "dispatch.ts")].find((f) => fs17.existsSync(f)) ?? path15.join(here, "dispatch.mjs");
   const child = spawn2(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,
@@ -2892,8 +2904,8 @@ var init_view = __esm({
     init_graph2();
     init_trace();
     init_human();
-    STOP = path14.join(STATE, "stop");
-    LOG = path14.join(STATE, "dispatcher.log");
+    STOP = path15.join(STATE, "stop");
+    LOG = path15.join(STATE, "dispatcher.log");
     clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
     short = (n) => (/^\d+/.exec(n) || [n])[0];
     KIND = {

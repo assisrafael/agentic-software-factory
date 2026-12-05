@@ -81,6 +81,7 @@ export type DispatcherView = {
   stale: string // why the last poll failed while the previous view is still shown; '' when fresh
   confirm: '' | 'x'
   showDone: boolean
+  showAllAttention: boolean
 }
 
 /** The details overlay (pane `task-view`): the task or project the person opened from the sidebar. */

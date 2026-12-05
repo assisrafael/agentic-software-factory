@@ -22,7 +22,7 @@ Flags:
 
 - `--json`: print the report as JSON (same data, stable key order) instead of markdown.
 - `--factory <folder>`: the factory folder. Default: `$FACTORY_CONTROL`, else the folder found from the bundle location.
-- `--window-days <n>` (`quality`, `overview`; default 14): days after a merge in which a later PR touching the same files counts for the shared-files signal.
+- `--window-days <n>` (`quality`, `overview`; default 14): days after a merge in which a later PR touching the same files counts for the shared-files signal. A PR merged less than `n` days ago is evaluated against the PRs that followed so far and marked partial.
 - `--help`: usage.
 
 An unusable flag exits with code 2. Every metric that cannot be computed is printed as `unavailable` with its reason, and repeated in an "Unavailable" section; it is never shown as 0.
@@ -38,9 +38,9 @@ An unusable flag exits with code 2. Every metric that cannot be computed is prin
 The four signals are reported separately and never combined into a score. All are heuristics:
 
 1. **Revert**: a later commit says it reverts the PR's commit. Caveat: a revert can be a product decision.
-2. **Shared files**: another PR touching the same files merged within `--window-days`. Caveat: also catches normal follow-up work, hot files (lockfiles, indexes) and planned multi-step changes.
+2. **Shared files**: another PR touching the same files merged within `--window-days`. A PR merged less than the window ago is not skipped: it is evaluated against the PRs that followed so far and marked partial ("followed for 3 of 14 days"); the share is over the evaluated PRs. Caveat: also catches normal follow-up work, hot files (lockfiles, indexes) and planned multi-step changes.
 3. **Fix wording**: a later commit or PR with fix wording names this PR's number or task id. Caveat: matches words, not intent.
-4. **Red CI on main**: the first CI run of a workflow on the merge commit failed. Caveat: flaky tests, outages and earlier breaks count too.
+4. **Red CI on main**: the first CI run of a gating workflow on the merge commit failed. Gating workflows are listed in `config.yml` as `quality: gating_workflows: [CI]` (default `[CI]`) and stated in the report header; a red run of any other workflow (docs, dependabot) is shown on a separate informational line and never flags the PR. Caveat: flaky tests, outages and earlier breaks count too.
 
 ## Read-only
 

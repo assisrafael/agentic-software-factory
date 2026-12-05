@@ -5,7 +5,7 @@ import { buildCostReport } from '../cost/compute.ts';
 import { computeDelivery } from '../delivery/compute.ts';
 import { readDeliveryInput } from '../delivery/load.ts';
 import { buildReport as buildDelivery } from '../delivery/report.ts';
-import { buildReport as buildQuality, readQuality } from '../quality/report.ts';
+import { buildReport as buildQuality, gatingWorkflows, readQuality } from '../quality/report.ts';
 import type { Metric, Report, Section } from '../report/types.ts';
 import { unavailable } from '../report/types.ts';
 import { readReview } from '../review/report.ts';
@@ -30,7 +30,7 @@ export function defaultAreas(factory: string, windowDays: number): Area[] {
     {
       name: 'Quality',
       run: async () => {
-        const opts = { windowDays, now: new Date() };
+        const opts = { windowDays, now: new Date(), gatingWorkflows: gatingWorkflows(factory) };
         const r = await readQuality(opts);
         if (!r.ok) throw new Error(r.unavailable);
         return buildQuality(r.flags, opts, r.notes);

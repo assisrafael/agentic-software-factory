@@ -1,6 +1,97 @@
 // packages/meta/src/commands/overview.ts
-import path4 from "node:path";
+import path5 from "node:path";
 import { fileURLToPath } from "node:url";
+
+// packages/core/src/config/defaults.ts
+var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+var DEFAULTS = {
+  dispatcher: {
+    poll_interval_minutes: 1,
+    max_parallel_workers: 3,
+    stale_doing_hours: 2,
+    paused: false,
+    command_timeout_seconds: 120,
+    min_free_mb: 256,
+    max_pass_failures: 10,
+    exit_when_idle: false
+  },
+  git: { branch_prefix: "task/", worktree_dir: ".worktrees", open_pr: true, draft_pr: false, base_branch: null },
+  recovery: { enabled: true, max_retries: 3, backoff_minutes: 10, breaker_failures: 3, breaker_minutes: 30 },
+  merge: {
+    mode: "auto",
+    rereview: "overlap",
+    rereview_paths: ["packages/*/src/**"],
+    max_attempts: 3,
+    max_conflict_rounds: 5,
+    pr_label: "approved",
+    pr_label_hold: "do-not-merge",
+    pr_label_human: "needs-human-merge",
+    protected_paths: [
+      ".github/**",
+      ".githooks/**",
+      "package.json",
+      "pnpm-lock.yaml",
+      "**/CODEOWNERS",
+      ".oxlintrc.json"
+    ],
+    pr_method: "squash"
+  },
+  feedback: { authors: "collaborators" },
+  human: {
+    check_timeout_seconds: 20,
+    check_allow: [
+      "gh api",
+      "gh repo view",
+      "gh run list",
+      "git ls-remote",
+      "test ",
+      "[ ",
+      "curl -fsS",
+      "dig",
+      "nslookup"
+    ]
+  },
+  planner: { model: null, effort: null, max_minutes: 20 },
+  resolver: { model: null, effort: null, max_minutes: 20 },
+  scheduler: {
+    overlap: "serialize",
+    scout: true,
+    max_parallel_scouts: 2,
+    scout_minutes: 5,
+    scout_model: null,
+    scout_effort: null,
+    ignore: ["**/dist/**"],
+    soft_paths: ["**/README.md", "**/*.md", "**/test/**"]
+  },
+  ci: { max_rounds: 3 },
+  quality: { gating_workflows: ["CI"] },
+  setup: {},
+  fixups: {},
+  budget: { default_max_tokens: null, default_max_usd: null },
+  retention: { logs_days: 30, events_max_mb: 20 },
+  reviewer: {
+    enabled: true,
+    max_parallel_reviewers: 2,
+    max_rework_rounds: 2,
+    max_review_minutes: 30,
+    run_checks: "when_no_ci",
+    model: null,
+    effort: null
+  },
+  workers: {
+    run_tests: true,
+    on_ambiguity: "assume",
+    max_task_hours: 4,
+    claude_command: "claude",
+    model: null,
+    effort: null,
+    permission_mode: "auto",
+    allowed_tools: null
+  }
+};
+
+// packages/core/src/config/load.ts
+import fs from "node:fs";
 
 // packages/core/src/config/parse.ts
 function stripComment(line) {
@@ -46,6 +137,79 @@ function parseScalar(v) {
   return v;
 }
 
+// packages/core/src/config/load.ts
+function loadConfig(configFile) {
+  const cfg = structuredClone(DEFAULTS);
+  let text = "";
+  try {
+    text = fs.readFileSync(configFile, "utf8");
+  } catch {
+    return cfg;
+  }
+  const sections = cfg;
+  let section2 = null;
+  for (const raw of text.split("\n")) {
+    const line = stripComment(raw).replace(/\s+$/, "");
+    if (!line.trim()) continue;
+    const m = line.match(/^(\s*)([A-Za-z0-9_]+|"[^"]+"|'[^']+'|[A-Za-z0-9_.-]+):\s*(.*)$/);
+    if (!m) continue;
+    const indent = m[1];
+    const rawKey = m[2];
+    const key = /^(["']).*\1$/.test(rawKey) ? rawKey.slice(1, -1) : rawKey;
+    const value = m[3];
+    if (indent.length === 0 && value === "") {
+      section2 = key;
+      sections[section2] ??= {};
+      continue;
+    }
+    if (section2 && indent.length > 0) sections[section2][key] = parseScalar(value);
+  }
+  cfg.warnings = [];
+  for (const [sec, key] of [
+    ["workers", "effort"],
+    ["reviewer", "effort"],
+    ["planner", "effort"]
+  ]) {
+    const target = cfg[sec];
+    const v = target[key];
+    if (v != null && !EFFORTS.includes(String(v))) {
+      cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
+      target[key] = null;
+    }
+  }
+  const rc = cfg.reviewer.run_checks;
+  if (rc === true) cfg.reviewer.run_checks = "when_no_ci";
+  else if (rc === false) cfg.reviewer.run_checks = "never";
+  else if (!["always", "when_no_ci", "never"].includes(String(rc))) {
+    cfg.warnings.push(`config: reviewer.run_checks is "${rc}", expected always, when_no_ci or never; using when_no_ci`);
+    cfg.reviewer.run_checks = "when_no_ci";
+  }
+  const gw = cfg.quality.gating_workflows;
+  if (!Array.isArray(gw) || !gw.every((x) => typeof x === "string")) {
+    cfg.warnings.push("config: quality.gating_workflows must be a flow list like [CI]; using the default");
+    cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
+  }
+  const allow = cfg.human.check_allow;
+  if (!Array.isArray(allow) || !allow.every((x) => typeof x === "string")) {
+    cfg.warnings.push('config: human.check_allow must be a flow list like [gh api, "test "]; using the defaults');
+    cfg.human.check_allow = [...DEFAULTS.human.check_allow];
+  }
+  for (const [sec, want] of [
+    ["setup", "a command string"],
+    ["fixups", "a list like [pnpm format, pnpm build]"]
+  ]) {
+    const map = cfg[sec];
+    for (const [repo, v] of Object.entries(map)) {
+      const ok = sec === "setup" ? typeof v === "string" && v.trim() !== "" : Array.isArray(v) && v.every((x) => typeof x === "string");
+      if (!ok) {
+        if (v !== null) cfg.warnings.push(`config: ${sec}.${repo} must be ${want}; ignoring it`);
+        delete map[repo];
+      }
+    }
+  }
+  return cfg;
+}
+
 // packages/core/src/tasks/frontmatter.ts
 var FM = /^---\n([\s\S]*?)\n---/;
 function parseFrontmatter(text) {
@@ -61,7 +225,7 @@ function parseFrontmatter(text) {
 }
 
 // packages/core/src/tasks/files.ts
-import fs from "node:fs";
+import fs2 from "node:fs";
 import path from "node:path";
 
 // packages/core/src/tasks/types.ts
@@ -71,16 +235,16 @@ var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancel
 // packages/core/src/tasks/files.ts
 var projectsDir = (ctx) => path.join(ctx.control, "projects");
 var tasksDir = (ctx) => path.join(ctx.control, "tasks");
-var mdFiles = (dir) => fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
+var mdFiles = (dir) => fs2.existsSync(dir) ? fs2.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
 function listProjects(ctx) {
   const root = projectsDir(ctx);
-  if (!fs.existsSync(root)) return [];
+  if (!fs2.existsSync(root)) return [];
   const out = [];
-  for (const d of fs.readdirSync(root).sort()) {
+  for (const d of fs2.readdirSync(root).sort()) {
     const dir = path.join(root, d);
     const file = path.join(dir, "project.md");
-    if (!fs.existsSync(file)) continue;
-    const text = fs.readFileSync(file, "utf8");
+    if (!fs2.existsSync(file)) continue;
+    const text = fs2.readFileSync(file, "utf8");
     const fm = parseFrontmatter(text);
     const priority = String(fm.priority);
     out.push({
@@ -97,7 +261,7 @@ function listProjects(ctx) {
   return out;
 }
 function readTask(full, project = null) {
-  const text = fs.readFileSync(full, "utf8");
+  const text = fs2.readFileSync(full, "utf8");
   const file = path.basename(full);
   return {
     name: file.replace(/\.md$/, ""),
@@ -522,9 +686,9 @@ var EVENT_SPECS = {
 var EVENT_TYPES = Object.keys(EVENT_SPECS);
 
 // packages/core/src/locations/index.ts
-import fs2 from "node:fs";
+import fs3 from "node:fs";
 import path2 from "node:path";
-var isFactoryFolder = (d) => fs2.existsSync(path2.join(d, "config.yml")) && fs2.existsSync(path2.join(d, "projects"));
+var isFactoryFolder = (d) => fs3.existsSync(path2.join(d, "config.yml")) && fs3.existsSync(path2.join(d, "projects"));
 function locatePluginRoot(o) {
   const env = o.env ?? process.env;
   return env.CLAUDE_PLUGIN_ROOT ? path2.resolve(env.CLAUDE_PLUGIN_ROOT) : path2.resolve(o.bundleDir, "..");
@@ -536,9 +700,9 @@ function locateFactory(o) {
   if (env.FACTORY_CONTROL) return path2.resolve(env.FACTORY_CONTROL);
   if (isFactoryFolder(cwd)) return cwd;
   const sibling = path2.join(root, "..", "factory-control");
-  if (fs2.existsSync(sibling)) return path2.resolve(sibling);
+  if (fs3.existsSync(sibling)) return path2.resolve(sibling);
   const sample = path2.join(root, "..", "..", "examples", "factory");
-  if (fs2.existsSync(sample)) return path2.resolve(sample);
+  if (fs3.existsSync(sample)) return path2.resolve(sample);
   return root;
 }
 
@@ -690,7 +854,7 @@ function renderMarkdown(r) {
 }
 
 // packages/meta/src/data/factory/events.ts
-import fs3 from "node:fs";
+import fs4 from "node:fs";
 import path3 from "node:path";
 var eventsFile = (factory) => path3.join(factory, ".dispatcher", "events.jsonl");
 var isEvent = (v) => {
@@ -717,7 +881,7 @@ function readEvents(factory) {
   const file = eventsFile(factory);
   let text;
   try {
-    text = fs3.readFileSync(file, "utf8");
+    text = fs4.readFileSync(file, "utf8");
   } catch (e) {
     const code = e.code;
     const why = code === "ENOENT" ? "file not found" : `cannot read: ${e.message}`;
@@ -738,7 +902,7 @@ function groupByTask(events) {
 }
 
 // packages/meta/src/data/factory/tasks.ts
-import fs4 from "node:fs";
+import fs5 from "node:fs";
 var str = (v) => v === void 0 || v === null || v === "" ? null : String(v);
 var num = (v) => {
   const n = Number(v);
@@ -772,7 +936,7 @@ function toTaskInfo(t2) {
     reworkRound: num(fm.rework_round),
     conflictRound: num(fm.conflict_round),
     ciRound: num(fm.ci_round),
-    review: section(fs4.readFileSync(t2.file, "utf8"), "Review")
+    review: section(fs5.readFileSync(t2.file, "utf8"), "Review")
   };
 }
 var readTasks = (factory) => listTasks({ control: factory }).map(toTaskInfo);
@@ -1080,9 +1244,9 @@ function computeDelivery(input) {
   const weekFigs = figs.filter((f) => f.doneWeek !== null);
   const keys = weekFigs.map((f) => f.doneWeek).sort();
   const weeks = keys.length ? weeksBetween(keys[0], keys.at(-1)).map((week) => {
-    const fs5 = weekFigs.filter((f) => f.doneWeek === week);
-    const gw = group(fs5);
-    return { week, done: fs5.length || null, lead: gw.lead, queue: gw.queue };
+    const fs6 = weekFigs.filter((f) => f.doneWeek === week);
+    const gw = group(fs6);
+    return { week, done: fs6.length || null, lead: gw.lead, queue: gw.queue };
   }) : [];
   const names = [...new Set(figs.map((f) => f.task.project))].sort(
     (a, b) => a === null ? 1 : b === null ? -1 : a.localeCompare(b)
@@ -1243,6 +1407,9 @@ function buildReport(d) {
     ]
   };
 }
+
+// packages/meta/src/quality/report.ts
+import path4 from "node:path";
 
 // packages/meta/src/data/git/runner.ts
 import { execFile } from "node:child_process";
@@ -1406,6 +1573,7 @@ async function readCiRuns(opts = {}) {
 
 // packages/meta/src/quality/signals.ts
 var SIGNALS = ["revert", "shared-files", "fix-wording", "red-ci"];
+var DEFAULT_GATING_WORKFLOWS = ["CI"];
 var DAY_MS = 864e5;
 var FIX_WORDING = /\b(fix(es|ed|ing)?|hotfix|regress(ion|ions|ed)?|bug ?fix)\b/i;
 var RED = /* @__PURE__ */ new Set(["failure", "timed_out", "startup_failure"]);
@@ -1473,19 +1641,23 @@ ${c.body}`;
   }
   return ev;
 }
-function ciState(pr, runs, why) {
-  if (!runs) return { state: "skipped", reason: why ?? "CI runs unavailable" };
+function ciState(pr, runs, why, gating) {
+  if (!runs) return { signal: { state: "skipped", reason: why ?? "CI runs unavailable" }, other: [] };
   const mine = runs.filter((r) => sameSha(r.headSha, pr.sha) && t(r.createdAt) >= t(pr.date));
-  if (!mine.length) return { state: "skipped", reason: "no CI run found for the merge commit" };
+  if (!mine.length) return { signal: { state: "skipped", reason: "no CI run found for the merge commit" }, other: [] };
   const first = /* @__PURE__ */ new Map();
   for (const r of [...mine].sort((a, b) => t(a.createdAt) - t(b.createdAt))) {
     if (!first.has(r.workflow)) first.set(r.workflow, r);
   }
   const red = [...first.values()].filter((r) => r.conclusion !== null && RED.has(r.conclusion));
-  return red.length ? {
-    state: "flagged",
-    evidence: red.map((r) => ({ by: r.workflow, detail: `${r.conclusion} on ${shortSha(r.headSha)}` }))
-  } : { state: "clear" };
+  const ev = (r) => ({ by: r.workflow, detail: `${r.conclusion} on ${shortSha(r.headSha)}` });
+  const gate = red.filter((r) => gating.includes(r.workflow));
+  const other = red.filter((r) => !gating.includes(r.workflow)).map(ev);
+  if (gate.length) return { signal: { state: "flagged", evidence: gate.map(ev) }, other };
+  if (![...first.keys()].some((w) => gating.includes(w)) && !other.length) {
+    return { signal: { state: "skipped", reason: "no gating workflow run found for the merge commit" }, other };
+  }
+  return { signal: { state: "clear" }, other };
 }
 function computeFlags(input, opts) {
   const records = buildRecords(input);
@@ -1498,9 +1670,9 @@ function computeFlags(input, opts) {
     const revert = revertEvidence(pr, later);
     const fix = fixEvidence(pr, later, bySha);
     let shared;
-    if (opts.now.getTime() - when2 < windowMs) {
-      shared = { state: "skipped", reason: `merged less than ${opts.windowDays} days ago` };
-    } else {
+    {
+      const age = Math.max(0, opts.now.getTime() - when2);
+      const partial = age < windowMs ? { observedDays: Math.floor(age / DAY_MS), windowDays: opts.windowDays } : void 0;
       const mine = new Set(pr.files);
       const ev = [];
       for (const other of records) {
@@ -1508,8 +1680,9 @@ function computeFlags(input, opts) {
         const common2 = other.files.filter((f) => mine.has(f));
         if (common2.length) ev.push({ by: `#${other.number}`, detail: common2.join(", ") });
       }
-      shared = ev.length ? { state: "flagged", evidence: ev } : { state: "clear" };
+      shared = ev.length ? { state: "flagged", evidence: ev, partial } : { state: "clear", partial };
     }
+    const ci = ciState(pr, input.ciRuns, input.ciUnavailable, opts.gatingWorkflows ?? DEFAULT_GATING_WORKFLOWS);
     return {
       number: pr.number,
       title: pr.title,
@@ -1519,8 +1692,9 @@ function computeFlags(input, opts) {
         revert: revert.length ? { state: "flagged", evidence: revert } : { state: "clear" },
         "shared-files": shared,
         "fix-wording": fix.length ? { state: "flagged", evidence: fix } : { state: "clear" },
-        "red-ci": ciState(pr, input.ciRuns, input.ciUnavailable)
-      }
+        "red-ci": ci.signal
+      },
+      otherRedCi: ci.other
     };
   });
 }
@@ -1565,13 +1739,34 @@ function buildReport2(flags, opts, sourceNotes = []) {
         `${skipped} PR(s) not evaluated and left out of the share: ${[...new Set(reasons)].join("; ")}.`
       );
     }
+    const partial = flags.filter((f) => {
+      const s = f.signals[id];
+      return s.state !== "skipped" && s.partial;
+    }).length;
+    if (partial) {
+      section2.notes.push(
+        `${partial} PR(s) evaluated partially: merged less than ${opts.windowDays} days ago, checked against the PRs that followed so far.`
+      );
+    }
+    if (id === "red-ci") {
+      const other = flags.filter((f) => f.otherRedCi.length);
+      const byWf = /* @__PURE__ */ new Map();
+      for (const f of other)
+        for (const e of new Set(f.otherRedCi.map((x) => x.by))) byWf.set(e, (byWf.get(e) ?? 0) + 1);
+      section2.notes.push(
+        other.length ? `Informational, not flagged (non-gating workflows red): ${other.length} PR(s): ${[...byWf].map(([w, n]) => `${w} ${n}`).join(", ")}.` : "Informational, not flagged (non-gating workflows red): none."
+      );
+    }
     section2.tables = [
       {
         title: "Flagged PRs",
         columns: ["PR", "Task", "Title", "Linked by"],
         rows: flagged.map((f) => {
           const s = f.signals[id];
-          const ev = s.state === "flagged" ? s.evidence.map((e) => `${e.by} (${e.detail})`).join("; ") : "";
+          let ev = s.state === "flagged" ? s.evidence.map((e) => `${e.by} (${e.detail})`).join("; ") : "";
+          if (s.state === "flagged" && s.partial) {
+            ev += ` [followed for ${s.partial.observedDays} of ${s.partial.windowDays} days]`;
+          }
           return [`#${f.number}`, f.taskId, f.title, ev];
         })
       }
@@ -1581,12 +1776,16 @@ function buildReport2(flags, opts, sourceNotes = []) {
   return {
     title: "Quality after merge",
     notes: [
-      `Window: ${opts.windowDays} days (used by the shared-files signal; PRs merged less than ${opts.windowDays} days ago are left out of that signal's rate).`,
+      `Window: ${opts.windowDays} days (used by the shared-files signal; a PR merged less than ${opts.windowDays} days ago is evaluated against the PRs that followed so far and marked partial).`,
+      `Gating workflows: ${(opts.gatingWorkflows ?? DEFAULT_GATING_WORKFLOWS).join(", ")} (only a red run of these flags the red-CI signal; other red workflows are informational).`,
       `Merged PRs examined: ${flags.length}. The four signals are reported separately and never combined into one score.`,
       ...sourceNotes
     ],
     sections
   };
+}
+function gatingWorkflows(factory) {
+  return loadConfig(path4.join(factory, "config.yml")).quality.gating_workflows;
 }
 async function readQuality(opts) {
   const commits = await readCommits(opts);
@@ -1759,7 +1958,7 @@ async function readReview(factory) {
     reworkReason: t2.fm.rework_reason ? String(t2.fm.rework_reason) : null
   }));
   const ev = readEvents(factory);
-  const q = await readQuality({ windowDays: 14, now: /* @__PURE__ */ new Date() });
+  const q = await readQuality({ windowDays: 14, now: /* @__PURE__ */ new Date(), gatingWorkflows: gatingWorkflows(factory) });
   const input = {
     tasks,
     events: ev.events,
@@ -1785,7 +1984,7 @@ function defaultAreas(factory, windowDays) {
     {
       name: "Quality",
       run: async () => {
-        const opts = { windowDays, now: /* @__PURE__ */ new Date() };
+        const opts = { windowDays, now: /* @__PURE__ */ new Date(), gatingWorkflows: gatingWorkflows(factory) };
         const r = await readQuality(opts);
         if (!r.ok) throw new Error(r.unavailable);
         return buildReport2(r.flags, opts, r.notes);
@@ -1828,7 +2027,7 @@ var specs = [
 ];
 var summary = "Summarizes the delivery, cost, quality and review reports with their main figures.";
 try {
-  const args = parseArgs(process.argv.slice(2), specs, { bundleDir: path4.dirname(fileURLToPath(import.meta.url)) });
+  const args = parseArgs(process.argv.slice(2), specs, { bundleDir: path5.dirname(fileURLToPath(import.meta.url)) });
   const windowDays = args.flags["window-days"];
   if (args.help) process.stdout.write(helpText("node packages/meta/dist/overview.mjs", summary, specs));
   else if (windowDays < 0) throw new ArgError("--window-days must not be negative");

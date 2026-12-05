@@ -53,6 +53,11 @@ export function loadConfig(configFile: string): Config {
     cfg.warnings.push(`config: reviewer.run_checks is "${rc}", expected always, when_no_ci or never; using when_no_ci`);
     cfg.reviewer.run_checks = 'when_no_ci';
   }
+  const gw = cfg.quality.gating_workflows as unknown;
+  if (!Array.isArray(gw) || !gw.every((x) => typeof x === 'string')) {
+    cfg.warnings.push('config: quality.gating_workflows must be a flow list like [CI]; using the default');
+    cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
+  }
   const allow = cfg.human.check_allow as unknown;
   if (!Array.isArray(allow) || !allow.every((x) => typeof x === 'string')) {
     cfg.warnings.push('config: human.check_allow must be a flow list like [gh api, "test "]; using the defaults');

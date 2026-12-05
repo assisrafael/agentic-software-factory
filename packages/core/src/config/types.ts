@@ -40,6 +40,8 @@ export interface Config {
   /** Whose PR comments may steer a builder: `collaborators` (write access or more), `any`, or a list of logins. */
   feedback: { authors: string | string[] };
   ci: { max_rounds: number };
+  /** The quality report: `gating_workflows` are the CI workflows whose red run flags a merged PR; others are informational. */
+  quality: { gating_workflows: string[] };
   /** Per repo (key: folder name under `.repos/`, or `.` for the workspace): a shell command run in a new worktree. */
   setup: Record<string, string>;
   /** Per repo: shell commands run in the worktree after the builder's result and before the push. */

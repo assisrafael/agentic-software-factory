@@ -67,6 +67,7 @@ var DEFAULTS = {
     soft_paths: ["**/README.md", "**/*.md", "**/test/**"]
   },
   ci: { max_rounds: 3 },
+  quality: { gating_workflows: ["CI"] },
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null },
@@ -185,6 +186,11 @@ function loadConfig(configFile) {
   else if (!["always", "when_no_ci", "never"].includes(String(rc))) {
     cfg.warnings.push(`config: reviewer.run_checks is "${rc}", expected always, when_no_ci or never; using when_no_ci`);
     cfg.reviewer.run_checks = "when_no_ci";
+  }
+  const gw = cfg.quality.gating_workflows;
+  if (!Array.isArray(gw) || !gw.every((x) => typeof x === "string")) {
+    cfg.warnings.push("config: quality.gating_workflows must be a flow list like [CI]; using the default");
+    cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
   }
   const allow = cfg.human.check_allow;
   if (!Array.isArray(allow) || !allow.every((x) => typeof x === "string")) {

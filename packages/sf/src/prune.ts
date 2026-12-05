@@ -77,6 +77,30 @@ export function prune(cfg: Config, { dryRun = false, now = Date.now() } = {}): s
       }
     }
   }
+  // size cap on the transcripts of finished tasks: the oldest go first until the total fits
+  const capMb = Number((cfg.retention as { logs_max_mb?: number }).logs_max_mb ?? 500);
+  if (Number.isFinite(capMb) && capMb > 0) {
+    const gone = new Set(out.map((l) => l.split(' log ')[1]));
+    const ts = files
+      .filter((f) => f.endsWith('.jsonl') && finished.some((n) => f.startsWith(`${n}.`)) && !gone.has(f))
+      .map((f) => {
+        try {
+          const st = fs.statSync(path.join(LOGS, f));
+          return { f, size: st.size, mtime: st.mtimeMs };
+        } catch {
+          return null;
+        }
+      })
+      .filter((x): x is { f: string; size: number; mtime: number } => !!x)
+      .sort((a, b) => a.mtime - b.mtime);
+    let total = ts.reduce((a, x) => a + x.size, 0);
+    for (const x of ts) {
+      if (total <= capMb * 1048576) break;
+      if (!dryRun) fs.rmSync(path.join(LOGS, x.f), { force: true });
+      total -= x.size;
+      out.push(`${dryRun ? 'would remove' : 'removed'} log ${x.f} (transcripts over ${capMb} MB)`);
+    }
+  }
   if (Number.isFinite(maxMb) && maxMb > 0) {
     let size = 0;
     try {

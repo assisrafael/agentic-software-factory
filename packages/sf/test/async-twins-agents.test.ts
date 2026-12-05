@@ -12,6 +12,15 @@ fs.writeFileSync(path.join(control, 'config.yml'), 'dispatcher:\n  command_timeo
 process.env.FACTORY_CONTROL = control;
 const rc = await import('../src/agents/repocmds.ts');
 const prov = await import('../src/agents/provenance.ts');
+// Pin identity and dates so commits are byte-identical whenever they are built (SHAs include the timestamp).
+Object.assign(process.env, {
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@t',
+  GIT_AUTHOR_DATE: '2020-01-01T00:00:00Z',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@t',
+  GIT_COMMITTER_DATE: '2020-01-01T00:00:00Z',
+});
 const hook = await import('../src/agents/trailerhook.ts');
 const lib = await import('../src/lib.ts');
 

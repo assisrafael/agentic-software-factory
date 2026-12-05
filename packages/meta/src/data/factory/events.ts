@@ -9,6 +9,8 @@ export interface EventUsage {
   out: number;
   turns: number;
   models?: string[];
+  /** `total_cost_usd` of the run (FHD-0021); absent or null for runs before cost recording. */
+  cost_usd?: number | null;
 }
 
 /** One line of events.jsonl (the shape of `FactoryEvent` in `packages/sf/src/metrics.ts`). */

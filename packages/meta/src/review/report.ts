@@ -1,18 +1,70 @@
 // Turns `ReviewStats` into the shared report format, and reads the inputs.
-import { listTasks } from '@software-factory/core';
+import fs from 'node:fs';
+import { listTasks, parseReview } from '@software-factory/core';
+import type { ReviewRound } from '@software-factory/core';
 import { readEvents } from '../data/factory/index.ts';
 import { readQuality } from '../quality/report.ts';
 import { unavailable } from '../report/types.ts';
-import type { Metric, Report } from '../report/types.ts';
+import type { Metric, Report, Section } from '../report/types.ts';
 import { computeReview } from './compute.ts';
 import type { ReviewInput, ReviewStats, ReviewTask } from './compute.ts';
-
-/** Shown for every metric that needs the structured review findings of task KGR-0007. */
-export const NO_FINDINGS = 'no structured findings';
 
 const pct = (n: number, d: number) => Math.round((n / d) * 1000) / 10;
 const share = (name: string, n: number, d: number, why: string): Metric =>
   d === 0 ? unavailable(name, why, '%') : { name, value: pct(n, d), unit: '%' };
+
+function findingsSection(s: ReviewStats): Section {
+  if (!s.findingRounds)
+    return {
+      title: 'Findings',
+      metrics: [
+        unavailable('Findings per round', s.findingsReason ?? 'no findings read'),
+        unavailable('Must-fix share per round', s.findingsReason ?? 'no findings read', '%'),
+        unavailable('Severity per round', s.findingsReason ?? 'no findings read'),
+      ],
+    };
+  const rows = s.findingRounds;
+  const total = rows.reduce((a, r) => a + r.findings, 0);
+  const must = rows.reduce((a, r) => a + r.mustFix, 0);
+  return {
+    title: 'Findings',
+    metrics: [
+      { name: 'Findings', value: total },
+      share('Must-fix share of all findings', must, total, 'no findings in any round'),
+    ],
+    tables: [
+      {
+        title: 'Findings, must-fix share and severity per round',
+        columns: [
+          'round',
+          'reviews',
+          'findings',
+          'findings per review',
+          'must-fix',
+          'nit',
+          'info',
+          'must-fix share (%)',
+        ],
+        rows: rows.map((r) => [
+          r.round,
+          r.entries,
+          r.findings,
+          Math.round((r.findings / r.entries) * 100) / 100,
+          r.mustFix,
+          r.nit,
+          r.info,
+          r.findings === 0 ? 'unavailable (no findings)' : pct(r.mustFix, r.findings),
+        ]),
+      },
+    ],
+    notes: [
+      'Read from the ## Review section of each task file (the structured findings parser of @software-factory/core); only reviewer entries count, and an entry without findings (an approval) counts as a review with none.',
+      ...(s.findingEntriesSkipped
+        ? [`${s.findingEntriesSkipped} entry(ies) left out: human or CI feedback, or no round number.`]
+        : []),
+    ],
+  };
+}
 
 export function buildReport(s: ReviewStats, flagsReason?: string, eventsReason?: string | null): Report {
   const noApproval = 'no approved review yet';
@@ -51,15 +103,7 @@ export function buildReport(s: ReviewStats, flagsReason?: string, eventsReason?:
         ],
         tables: [{ title: 'Distribution', columns: ['rounds', 'tasks'], rows: dist.map(([r, n]) => [r, n]) }],
       },
-      {
-        title: 'Findings',
-        metrics: [
-          unavailable('Findings per round', NO_FINDINGS),
-          unavailable('Must-fix share per round', NO_FINDINGS, '%'),
-          unavailable('Severity per round', NO_FINDINGS),
-        ],
-        notes: ['Needs the structured review findings parser of task KGR-0007; not parsed here.'],
-      },
+      findingsSection(s),
       {
         title: 'Approved, then a problem',
         metrics: [
@@ -92,8 +136,18 @@ export async function readReview(factory: string): Promise<{ report: Report; sta
   }));
   const ev = readEvents(factory);
   const q = await readQuality({ windowDays: 14, now: new Date() });
+  const parsed: { task: string; rounds: ReviewRound[] }[] = [];
+  let parsedReason: string | undefined;
+  try {
+    for (const t of listTasks({ control: factory }))
+      parsed.push({ task: t.name, rounds: parseReview(fs.readFileSync(t.file, 'utf8')) });
+  } catch (e) {
+    parsedReason = `task files unreadable: ${(e as Error).message}`;
+  }
   const input: ReviewInput = {
     tasks,
+    parsedRounds: parsedReason ? null : parsed,
+    parsedReason,
     events: ev.events,
     flags: q.ok ? q.flags : null,
     flagsReason: q.ok ? undefined : q.unavailable,

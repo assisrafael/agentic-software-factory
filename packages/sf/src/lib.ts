@@ -24,6 +24,7 @@ import {
 } from '@software-factory/core';
 import type { Config, EventType, Project, Scalar, Task } from '@software-factory/core';
 import { consolidateJournal } from './journal.ts';
+export { blockedDetail } from './journal.ts';
 import type { Role, RunInfo } from './journal.ts';
 
 export type { Frontmatter, Project, Task } from '@software-factory/core';
@@ -234,10 +235,12 @@ export function setFields(file: string, fields: Record<string, Scalar | undefine
   if (
     fields.status &&
     fields.status !== 'blocked' &&
-    !('blocked_reason' in fields) &&
-    /^blocked_reason:/m.test(fs.readFileSync(file, 'utf8'))
-  )
-    fields = { ...fields, blocked_reason: '' };
+    (!('blocked_reason' in fields) || !('blocked_detail' in fields))
+  ) {
+    const text = fs.readFileSync(file, 'utf8');
+    if (!('blocked_reason' in fields) && /^blocked_reason:/m.test(text)) fields = { ...fields, blocked_reason: '' };
+    if (!('blocked_detail' in fields) && /^blocked_detail:/m.test(text)) fields = { ...fields, blocked_detail: '' };
+  }
   coreSetFields(file, fields);
   refreshSnapshot(file);
 }

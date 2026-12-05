@@ -755,6 +755,14 @@ var init_fields = __esm({
         description: "Code explaining `status: blocked` (see docs/TAXONOMY.md); cleared when the task leaves `blocked`."
       },
       {
+        name: "blocked_detail",
+        scope: T,
+        type: "string",
+        owner: "dispatcher",
+        writtenBy: "dispatcher, journal",
+        description: "First line of the detail behind `blocked_reason` (redacted, capped), captured when the task is blocked; cleared when it leaves `blocked`."
+      },
+      {
         name: "done_via",
         scope: T,
         type: "string",
@@ -1530,8 +1538,11 @@ function setFields2(file, fields) {
     if (fields.status !== before)
       event("status", path7.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
-  if (fields.status && fields.status !== "blocked" && !("blocked_reason" in fields) && /^blocked_reason:/m.test(fs8.readFileSync(file, "utf8")))
-    fields = { ...fields, blocked_reason: "" };
+  if (fields.status && fields.status !== "blocked" && (!("blocked_reason" in fields) || !("blocked_detail" in fields))) {
+    const text = fs8.readFileSync(file, "utf8");
+    if (!("blocked_reason" in fields) && /^blocked_reason:/m.test(text)) fields = { ...fields, blocked_reason: "" };
+    if (!("blocked_detail" in fields) && /^blocked_detail:/m.test(text)) fields = { ...fields, blocked_detail: "" };
+  }
   setFields(file, fields);
   refreshSnapshot(file);
 }
@@ -1618,6 +1629,7 @@ var init_lib = __esm({
   "packages/sf/src/lib.ts"() {
     "use strict";
     init_src();
+    init_journal();
     init_journal();
     init_src();
     init_src();
@@ -2583,7 +2595,7 @@ function buildView(now = Date.now()) {
     const ph = phaseOf(t, { tasks, cfg, prStates, inflight, now });
     let info = describe(t, ph, now, mtime, cfg);
     if (ph.phase === "blocked")
-      info = `! ${t.fm.blocked_reason ? `[${clean(String(t.fm.blocked_reason))}] ` : ""}${last}`;
+      info = `! ${t.fm.blocked_reason ? `[${clean(String(t.fm.blocked_reason))}] ` : ""}${t.fm.blocked_detail ? clean(String(t.fm.blocked_detail)) : last}`;
     else if (st === "todo" && t.project && t.project.status === "paused") info = "project paused";
     else if (ph.phase === "done") info = m && m.work > 0 ? `took ${age(m.work / 1e3)}` : "";
     else if (info == null) info = st;
@@ -2616,7 +2628,7 @@ function buildView(now = Date.now()) {
       merge: clean(mergeMode(t, cfg)),
       overlap,
       unmet,
-      last,
+      last: st === "blocked" && t.fm.blocked_detail ? clean(String(t.fm.blocked_detail)) : last,
       blockedReason: st === "blocked" ? clean(String(t.fm.blocked_reason ?? "")) : "",
       info: clean(info),
       stats: m && m.turns > 0 ? `${m.turns}t ${usd(m.usd)}` : "",

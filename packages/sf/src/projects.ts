@@ -142,7 +142,7 @@ export function cancelTask(ref: string | undefined): string {
 }
 
 const RETRY_COUNTERS = ['rework_round', 'ci_round', 'conflict_round', 'merge_attempts', 'retries'];
-const RETRY_CLEARED = ['blocked_reason', 'blocked_dep', 'retry_after'];
+const RETRY_CLEARED = ['blocked_reason', 'blocked_detail', 'blocked_dep', 'retry_after'];
 
 /** Puts one blocked task back to `todo` (cleared block fields; `reset` also zeroes the round counters). */
 export function retryTask(ref: string | undefined, opts: { resetRounds?: boolean } = {}): string {

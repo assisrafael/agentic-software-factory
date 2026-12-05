@@ -131,7 +131,10 @@ export function showTask(ref: string | undefined): TaskShow {
     status,
     phase: phaseLabel(phaseOf(t, { tasks: listTasks(), cfg, prStates })),
     blocked_reason: status === 'blocked' && fm.blocked_reason ? redact(String(fm.blocked_reason)) : null,
-    blocked_log: status === 'blocked' ? redact(blockedLogLine(text) ?? '') || null : null,
+    blocked_log:
+      status === 'blocked'
+        ? redact(fm.blocked_detail ? String(fm.blocked_detail) : (blockedLogLine(text) ?? '')) || null
+        : null,
     rounds: {
       rework: n('rework_round'),
       ci: n('ci_round'),

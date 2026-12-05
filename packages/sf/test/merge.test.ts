@@ -348,3 +348,111 @@ test('a hand-written conflict as well still goes to the resolver', async () => {
   assert.equal(task(w.name).fm.conflict_round, 1);
   removeRecord('resolvers', w.name);
 });
+
+// task merge: release of a held, approved task. A fake gh records its calls; `pr merge` merges the branch in the origin.
+{
+  const { releaseTask, isReleased } = await import('../src/merge.ts');
+  const ghBin = path.join(root, 'ghbin');
+  fs.mkdirSync(ghBin);
+  const ghLog = path.join(root, 'gh.log');
+  const headFile = path.join(root, 'gh.head');
+  fs.writeFileSync(
+    path.join(ghBin, 'gh'),
+    `#!/bin/sh
+echo "$@" >> ${ghLog}
+if [ "$1 $2" = "pr view" ]; then
+  echo "{\\"mergeable\\":\\"MERGEABLE\\",\\"mergeStateStatus\\":\\"CLEAN\\",\\"headRefOid\\":\\"$(cat ${headFile})\\",\\"reviews\\":[],\\"comments\\":[],\\"statusCheckRollup\\":[],\\"isDraft\\":false,\\"labels\\":[],\\"state\\":\\"OPEN\\"}"
+fi
+exit 0
+`,
+    { mode: 0o755 },
+  );
+  process.env.PATH = `${ghBin}${path.delimiter}${process.env.PATH}`;
+  const ghCalls = () => (fs.existsSync(ghLog) ? fs.readFileSync(ghLog, 'utf8') : '');
+  const withPr = (o: Parameters<typeof world>[0]) => {
+    const w = world({ ...o, fm: `pr: 7\n${o.fm ?? ''}` });
+    const origin = `${w.repo}-origin.git`;
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+    sh(w.repo, 'remote', 'add', 'origin', origin);
+    sh(w.repo, 'push', '-q', 'origin', 'main');
+    fs.writeFileSync(headFile, w.tip);
+    return w;
+  };
+
+  test('task merge: a manual-mode approved task is released and consumed by the next merge pass', () => {
+    reset();
+    fs.rmSync(ghLog, { force: true });
+    const w = withPr({ fm: 'merge: manual' });
+    const c = cfg();
+    run(c);
+    assert.equal(task(w.name).fm.status, 'review', 'held before the release');
+    assert.match(releaseTask(w.name, c), /released/);
+    assert.ok(isReleased(w.name));
+    assert.match(text(w.name), /merge released by a person/);
+    assert.equal(ghCalls().includes('pr merge'), false, 'the command itself never merges');
+    run(c);
+    assert.match(ghCalls(), /pr merge 7/, 'the dispatcher merge stage lands it');
+    assert.equal(task(w.name).fm.status, 'done');
+    assert.equal(isReleased(w.name), false, 'consumed');
+  });
+
+  test('task merge: a protected-path task is released', () => {
+    reset();
+    const w = withPr({ taskEdit: 'f' });
+    const c = cfg({ protected_paths: ['f.txt'] });
+    run(c);
+    assert.equal(task(w.name).fm.status, 'review', 'held');
+    releaseTask(w.name, c);
+    run(c);
+    assert.equal(task(w.name).fm.status, 'done');
+  });
+
+  test('task merge: a release is dropped when the verdict is reset, and the task is not merged', () => {
+    reset();
+    fs.rmSync(ghLog, { force: true });
+    const w = withPr({ fm: 'merge: manual' });
+    const c = cfg();
+    releaseTask(w.name, c);
+    const f = task(w.name).file;
+    fs.writeFileSync(
+      f,
+      fs.readFileSync(f, 'utf8').replace('review_verdict: approved', 'review_verdict: changes_requested'),
+    );
+    run(c);
+    assert.equal(isReleased(w.name), false, 'pruned');
+    fs.writeFileSync(
+      f,
+      fs.readFileSync(f, 'utf8').replace('review_verdict: changes_requested', 'review_verdict: approved'),
+    );
+    run(c);
+    assert.equal(ghCalls().includes('pr merge'), false, 'the new approval is not a release');
+    assert.equal(task(w.name).fm.status, 'review');
+  });
+
+  test('task merge: refused for each ineligible state, and no gh pr merge is made', () => {
+    fs.rmSync(ghLog, { force: true });
+    const c = cfg();
+    const refused = (fm: string, re: RegExp, o: Parameters<typeof world>[0] = {}) => {
+      reset();
+      const w = world({ ...o, fm });
+      assert.throws(() => releaseTask(w.name, c), re);
+      assert.equal(isReleased(w.name), false);
+    };
+    refused('merge: manual', /no PR/);
+    refused('merge: manual\npr: 7\nreview_verdict: failed', /not approved/);
+    refused('pr: 7', /not held/);
+    refused('merge: manual\npr: 7\nreviewed_sha: deadbeef', /current tip/);
+    refused('merge: manual\npr: 7\nstatus: todo', /not review/);
+    assert.throws(() => releaseTask('P-9999-none', c), /no task/);
+    // a live agent
+    reset();
+    const w = world({ fm: 'merge: manual\npr: 7' });
+    fs.mkdirSync(path.join(control, '.dispatcher/reviewers'), { recursive: true });
+    fs.writeFileSync(
+      path.join(control, '.dispatcher/reviewers', `${w.name}.json`),
+      JSON.stringify({ pid: process.pid, task: w.name }),
+    );
+    assert.throws(() => releaseTask(w.name, c), /live agent/);
+    assert.equal(ghCalls().includes('pr merge'), false);
+  });
+}

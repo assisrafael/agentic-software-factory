@@ -2080,101 +2080,19 @@ var init_budget = __esm({
   }
 });
 
-// packages/sf/src/agents/guard.ts
-var init_guard = __esm({
-  "packages/sf/src/agents/guard.ts"() {
-    "use strict";
-    init_journal();
-    init_lib();
-  }
-});
-
-// packages/sf/src/wake.ts
-import { EventEmitter } from "node:events";
-var agentExits;
-var init_wake = __esm({
-  "packages/sf/src/wake.ts"() {
-    "use strict";
-    agentExits = new EventEmitter();
-  }
-});
-
-// packages/sf/src/agents/run.ts
-import fs12 from "node:fs";
-import path11 from "node:path";
-function limitHold() {
-  try {
-    const h = JSON.parse(fs12.readFileSync(LIMIT_FILE, "utf8"));
-    if (Date.now() < h.until) return h;
-  } catch {
-  }
-  return null;
-}
-function breakerHold(_cfg) {
-  const b = readBreaker();
-  return b.until && Date.now() < b.until ? b : null;
-}
-function activeHold(cfg) {
-  const l = limitHold();
-  if (l) return { ...l, why: "usage limit" };
-  const b = breakerHold(cfg);
-  return b ? { ...b, why: "circuit breaker open after repeated failures" } : null;
-}
-var LIMIT_FILE, hhmm, BREAKER_FILE, readBreaker;
-var init_run = __esm({
-  "packages/sf/src/agents/run.ts"() {
-    "use strict";
-    init_lib();
-    init_guard();
-    init_wake();
-    init_src();
-    LIMIT_FILE = path11.join(STATE, "limit");
-    hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-    BREAKER_FILE = path11.join(STATE, "breaker.json");
-    readBreaker = () => {
-      try {
-        return JSON.parse(fs12.readFileSync(BREAKER_FILE, "utf8"));
-      } catch {
-        return { failures: 0 };
-      }
-    };
-  }
-});
-
-// packages/sf/src/passerror.ts
-import fs13 from "node:fs";
-import path12 from "node:path";
-function readPassError(file = ERROR_FILE) {
-  try {
-    const e = JSON.parse(fs13.readFileSync(file, "utf8"));
-    return typeof e?.count === "number" ? e : null;
-  } catch {
-    return null;
-  }
-}
-var ERROR_FILE, passErrorLine;
-var init_passerror = __esm({
-  "packages/sf/src/passerror.ts"() {
-    "use strict";
-    init_lib();
-    ERROR_FILE = path12.join(STATE, "error.json");
-    passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 1 ? "" : "s"} in a row (last ${e.at}): ${e.message}`;
-  }
-});
-
 // packages/sf/src/selfupdate.ts
-import fs14 from "node:fs";
+import fs12 from "node:fs";
 function readRestartMark(file) {
   try {
-    const m = JSON.parse(fs14.readFileSync(file, "utf8"));
+    const m = JSON.parse(fs12.readFileSync(file, "utf8"));
     return m && typeof m.at === "string" ? m : null;
   } catch {
-    return fs14.existsSync(file) ? { from: { version: "?", hash: "" }, to: { version: "?", hash: "" }, at: "" } : null;
+    return fs12.existsSync(file) ? { from: { version: "?", hash: "", recordFormat: 1 }, to: { version: "?", hash: "", recordFormat: 1 }, at: "" } : null;
   }
 }
 function logTail(logFile, n = 5) {
   try {
-    return fs14.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
+    return fs12.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
   } catch {
     return [];
   }
@@ -2197,6 +2115,89 @@ var init_selfupdate = __esm({
   "packages/sf/src/selfupdate.ts"() {
     "use strict";
     RESTART_STALE_MS = 2 * 6e4;
+  }
+});
+
+// packages/sf/src/agents/guard.ts
+var init_guard = __esm({
+  "packages/sf/src/agents/guard.ts"() {
+    "use strict";
+    init_journal();
+    init_lib();
+  }
+});
+
+// packages/sf/src/wake.ts
+import { EventEmitter } from "node:events";
+var agentExits;
+var init_wake = __esm({
+  "packages/sf/src/wake.ts"() {
+    "use strict";
+    agentExits = new EventEmitter();
+  }
+});
+
+// packages/sf/src/agents/run.ts
+import fs13 from "node:fs";
+import path11 from "node:path";
+function limitHold() {
+  try {
+    const h = JSON.parse(fs13.readFileSync(LIMIT_FILE, "utf8"));
+    if (Date.now() < h.until) return h;
+  } catch {
+  }
+  return null;
+}
+function breakerHold(_cfg) {
+  const b = readBreaker();
+  return b.until && Date.now() < b.until ? b : null;
+}
+function activeHold(cfg) {
+  const l = limitHold();
+  if (l) return { ...l, why: "usage limit" };
+  const b = breakerHold(cfg);
+  return b ? { ...b, why: "circuit breaker open after repeated failures" } : null;
+}
+var LIMIT_FILE, hhmm, BREAKER_FILE, readBreaker;
+var init_run = __esm({
+  "packages/sf/src/agents/run.ts"() {
+    "use strict";
+    init_lib();
+    init_selfupdate();
+    init_guard();
+    init_wake();
+    init_src();
+    LIMIT_FILE = path11.join(STATE, "limit");
+    hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
+    BREAKER_FILE = path11.join(STATE, "breaker.json");
+    readBreaker = () => {
+      try {
+        return JSON.parse(fs13.readFileSync(BREAKER_FILE, "utf8"));
+      } catch {
+        return { failures: 0 };
+      }
+    };
+  }
+});
+
+// packages/sf/src/passerror.ts
+import fs14 from "node:fs";
+import path12 from "node:path";
+function readPassError(file = ERROR_FILE) {
+  try {
+    const e = JSON.parse(fs14.readFileSync(file, "utf8"));
+    return typeof e?.count === "number" ? e : null;
+  } catch {
+    return null;
+  }
+}
+var ERROR_FILE, passErrorLine;
+var init_passerror = __esm({
+  "packages/sf/src/passerror.ts"() {
+    "use strict";
+    init_lib();
+    ERROR_FILE = path12.join(STATE, "error.json");
+    passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 1 ? "" : "s"} in a row (last ${e.at}): ${e.message}`;
   }
 });
 

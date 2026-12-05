@@ -1836,71 +1836,23 @@ function projectUsdLimit(p, defaultMax) {
 var usd = (n) => `$${n.toFixed(2)}`;
 
 // packages/sf/src/agents/run.ts
-import fs11 from "node:fs";
+import fs12 from "node:fs";
 import path10 from "node:path";
 
-// packages/sf/src/wake.ts
-import { EventEmitter } from "node:events";
-var agentExits = new EventEmitter();
-
-// packages/sf/src/agents/run.ts
-var LIMIT_FILE = path10.join(STATE, "limit");
-function limitHold() {
-  try {
-    const h = JSON.parse(fs11.readFileSync(LIMIT_FILE, "utf8"));
-    if (Date.now() < h.until) return h;
-  } catch {
-  }
-  return null;
-}
-var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path10.join(STATE, "breaker.json");
-var readBreaker = () => {
-  try {
-    return JSON.parse(fs11.readFileSync(BREAKER_FILE, "utf8"));
-  } catch {
-    return { failures: 0 };
-  }
-};
-function breakerHold(_cfg) {
-  const b = readBreaker();
-  return b.until && Date.now() < b.until ? b : null;
-}
-function activeHold(cfg) {
-  const l = limitHold();
-  if (l) return { ...l, why: "usage limit" };
-  const b = breakerHold(cfg);
-  return b ? { ...b, why: "circuit breaker open after repeated failures" } : null;
-}
-
-// packages/sf/src/passerror.ts
-import fs12 from "node:fs";
-import path11 from "node:path";
-var ERROR_FILE = path11.join(STATE, "error.json");
-function readPassError(file = ERROR_FILE) {
-  try {
-    const e = JSON.parse(fs12.readFileSync(file, "utf8"));
-    return typeof e?.count === "number" ? e : null;
-  } catch {
-    return null;
-  }
-}
-var passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 1 ? "" : "s"} in a row (last ${e.at}): ${e.message}`;
-
 // packages/sf/src/selfupdate.ts
-import fs13 from "node:fs";
+import fs11 from "node:fs";
 var RESTART_STALE_MS = 2 * 6e4;
 function readRestartMark(file) {
   try {
-    const m = JSON.parse(fs13.readFileSync(file, "utf8"));
+    const m = JSON.parse(fs11.readFileSync(file, "utf8"));
     return m && typeof m.at === "string" ? m : null;
   } catch {
-    return fs13.existsSync(file) ? { from: { version: "?", hash: "" }, to: { version: "?", hash: "" }, at: "" } : null;
+    return fs11.existsSync(file) ? { from: { version: "?", hash: "", recordFormat: 1 }, to: { version: "?", hash: "", recordFormat: 1 }, at: "" } : null;
   }
 }
 function logTail(logFile, n = 5) {
   try {
-    return fs13.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
+    return fs11.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
   } catch {
     return [];
   }
@@ -1918,6 +1870,54 @@ function restartFailure(file, logFile, live2, now = Date.now()) {
     ...tail
   ];
 }
+
+// packages/sf/src/wake.ts
+import { EventEmitter } from "node:events";
+var agentExits = new EventEmitter();
+
+// packages/sf/src/agents/run.ts
+var LIMIT_FILE = path10.join(STATE, "limit");
+function limitHold() {
+  try {
+    const h = JSON.parse(fs12.readFileSync(LIMIT_FILE, "utf8"));
+    if (Date.now() < h.until) return h;
+  } catch {
+  }
+  return null;
+}
+var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
+var BREAKER_FILE = path10.join(STATE, "breaker.json");
+var readBreaker = () => {
+  try {
+    return JSON.parse(fs12.readFileSync(BREAKER_FILE, "utf8"));
+  } catch {
+    return { failures: 0 };
+  }
+};
+function breakerHold(_cfg) {
+  const b = readBreaker();
+  return b.until && Date.now() < b.until ? b : null;
+}
+function activeHold(cfg) {
+  const l = limitHold();
+  if (l) return { ...l, why: "usage limit" };
+  const b = breakerHold(cfg);
+  return b ? { ...b, why: "circuit breaker open after repeated failures" } : null;
+}
+
+// packages/sf/src/passerror.ts
+import fs13 from "node:fs";
+import path11 from "node:path";
+var ERROR_FILE = path11.join(STATE, "error.json");
+function readPassError(file = ERROR_FILE) {
+  try {
+    const e = JSON.parse(fs13.readFileSync(file, "utf8"));
+    return typeof e?.count === "number" ? e : null;
+  } catch {
+    return null;
+  }
+}
+var passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 1 ? "" : "s"} in a row (last ${e.at}): ${e.message}`;
 
 // packages/sf/src/graph.ts
 import fs14 from "node:fs";

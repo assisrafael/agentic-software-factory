@@ -11,7 +11,13 @@ import { execFileSync, spawn } from 'node:child_process';
 export interface Snapshot {
   version: string;
   hash: string; // content hash of dist/*.mjs
+  recordFormat: number; // agent record format the plugin declares (plugin.json `recordFormat`, default 1)
 }
+
+// The format of the agent records in .dispatcher/<kind>/<task>.json, stamped on every record (`format`).
+// Bump it, and `recordFormat` in .claude-plugin/plugin.json with it, only for a change a running dispatcher
+// cannot read: a self-update across a bump drains running agents first; any other update restarts at once.
+export const RECORD_FORMAT = 1;
 
 export interface Deps {
   read(): Snapshot;
@@ -57,10 +63,10 @@ export function createUpdater(deps: Deps): Updater {
         return { hold: false };
       }
       const live = deps.liveAgents();
-      if (live > 0) {
+      if (live > 0 && now.recordFormat !== start.recordFormat) {
         if (!waitLogged)
           deps.log(
-            `self-update: plugin ${start.version} -> ${now.version}${now.hash === start.hash ? '' : ' (dist/ changed)'}; no new agents, waiting for ${live} running agent(s)`,
+            `self-update: plugin ${start.version} -> ${now.version}${now.hash === start.hash ? '' : ' (dist/ changed)'}; agent record format ${start.recordFormat} -> ${now.recordFormat}; no new agents, waiting for ${live} running agent(s)`,
           );
         waitLogged = true;
         return { hold: true };
@@ -76,7 +82,7 @@ export function createUpdater(deps: Deps): Updater {
           failedStamp = stamp;
           return { hold: false };
         }
-        deps.log('self-update: no agent running; sources are newer than dist/, running pnpm build');
+        deps.log('self-update: sources are newer than dist/, running pnpm build');
         try {
           deps.build();
         } catch (e) {
@@ -88,7 +94,7 @@ export function createUpdater(deps: Deps): Updater {
           return { hold: false };
         }
       }
-      deps.log('self-update: no agent running; restarting onto the new code');
+      deps.log(`self-update: restarting onto the new code${live > 0 ? ` (${live} running agent(s) keep going)` : ''}`);
       try {
         deps.markRestart({ from: start, to: now });
       } catch (e) {
@@ -119,7 +125,12 @@ export function readSnapshot(pluginRoot: string): Snapshot {
     h.update(path.basename(f));
     h.update(fs.readFileSync(f));
   }
-  return { version: String(meta.version ?? ''), hash: h.digest('hex') };
+  const rf = Number(meta.recordFormat);
+  return {
+    version: String(meta.version ?? ''),
+    hash: h.digest('hex'),
+    recordFormat: Number.isInteger(rf) && rf > 0 ? rf : 1,
+  };
 }
 
 const newest = (files: string[]): number => files.reduce((m, f) => Math.max(m, fs.statSync(f).mtimeMs), 0);
@@ -129,10 +140,32 @@ const srcFiles = (pluginRoot: string): string[] =>
 
 export const sourcesStamp = (pluginRoot: string): number => newest(srcFiles(pluginRoot));
 
+// Content hash of the build inputs; `pnpm build` writes it to dist/.src-hash (see build.mjs).
+export function sourcesHash(pluginRoot: string): string {
+  const h = crypto.createHash('sha1');
+  const files = [...srcFiles(pluginRoot), path.join(pluginRoot, 'build.mjs')].filter((f) => fs.existsSync(f)).sort();
+  for (const f of files) {
+    h.update(path.relative(pluginRoot, f));
+    h.update('\0');
+    h.update(fs.readFileSync(f));
+    h.update('\0');
+  }
+  return h.digest('hex');
+}
+
+// dist/ is stale when its recorded source hash differs from the sources' (content, not mtime: a git checkout
+// touches every file). Without a stamp (a dist built by an older build.mjs) it falls back to mtimes.
 export function sourcesNewer(pluginRoot: string): boolean {
   const src = srcFiles(pluginRoot);
   const dist = walk(path.join(pluginRoot, 'dist'), '.mjs');
   if (!src.length || !dist.length) return false;
+  let stamp: string | null = null;
+  try {
+    stamp = fs.readFileSync(path.join(pluginRoot, 'dist', '.src-hash'), 'utf8').trim();
+  } catch {
+    /* no stamp */
+  }
+  if (stamp !== null) return stamp !== sourcesHash(pluginRoot);
   return newest(src) > newest(dist);
 }
 
@@ -160,7 +193,9 @@ export function readRestartMark(file: string): RestartMark | null {
     const m = JSON.parse(fs.readFileSync(file, 'utf8'));
     return m && typeof m.at === 'string' ? (m as RestartMark) : null;
   } catch {
-    return fs.existsSync(file) ? { from: { version: '?', hash: '' }, to: { version: '?', hash: '' }, at: '' } : null;
+    return fs.existsSync(file)
+      ? { from: { version: '?', hash: '', recordFormat: 1 }, to: { version: '?', hash: '', recordFormat: 1 }, at: '' }
+      : null;
   }
 }
 

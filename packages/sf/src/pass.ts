@@ -32,6 +32,10 @@ import {
   restoreAgentEdits,
   unlockIdleTasks,
   blockedDetail,
+  beginPass,
+  endPass,
+  notePassSlots,
+  setCmdTask,
 } from './lib.ts';
 import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
 import { collectReviews, startReviews } from './agents/reviewer.ts';
@@ -51,10 +55,12 @@ const errMessage = (e: unknown): string => (e instanceof Error ? e.message : Str
 
 export function pass(cfg: Config, dry: boolean): string[] {
   startViewCache();
+  if (!dry) beginPass();
   try {
     return passBody(cfg, dry);
   } finally {
     stopViewCache();
+    if (!dry) endPass();
   }
 }
 
@@ -81,9 +87,12 @@ function passBody(cfg: Config, dry: boolean): string[] {
   recoverFailures(tasks, cfg, say, act);
   tasks = listTasks();
 
+  setCmdTask(null);
+
   // 2. tasks in review: detect merges
   for (const t of tasks) {
     if (t.fm.status !== 'review') continue;
+    setCmdTask(t.name);
     if (t.fm.pr) {
       let state: string | null = null;
       const prRepo = repoOf(t);
@@ -155,6 +164,8 @@ function passBody(cfg: Config, dry: boolean): string[] {
     }
   }
 
+  setCmdTask(null);
+
   // 2b. reviewers that finished: approve, or send the task back for rework
   collectReviews(cfg, say, act);
 
@@ -166,6 +177,8 @@ function passBody(cfg: Config, dry: boolean): string[] {
 
   // 2d. scouts that finished: record the files they expect each task to touch
   collectScouts(cfg, say, act);
+
+  setCmdTask(null);
 
   // 2d'. planners that finished: check the tasks they wrote, pause the project for review
   collectPlanners(cfg, say, act);
@@ -188,6 +201,9 @@ function passBody(cfg: Config, dry: boolean): string[] {
   // Agent slots left under dispatcher.max_parallel_workers, shared by every kind of agent.
   // Spent in priority order: resolvers, reviewers, scouts, builders.
   const budget = agentBudget(cfg);
+  notePassSlots(budget.left, cfg.dispatcher.max_parallel_workers);
+
+  setCmdTask(null);
 
   // 2e. approved reviews: sync with the base branch and merge (README, "Merging")
   mergeApproved(cfg, say, act, budget);
@@ -213,8 +229,12 @@ function passBody(cfg: Config, dry: boolean): string[] {
     });
   }
 
+  setCmdTask(null);
+
   // 3. reviewers for tasks in review whose branch has not been reviewed yet
   startReviews(cfg, say, act, dry, budget);
+
+  setCmdTask(null);
 
   // 4. scouts and builders for eligible tasks
   tasks = listTasks();
@@ -267,6 +287,7 @@ function passBody(cfg: Config, dry: boolean): string[] {
     .map((x) => x.t);
   for (const t of order) {
     if (t.fm.status !== 'todo') continue;
+    setCmdTask(t.name);
     const missing = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== 'done');
     if (isHuman(t)) {
       // a person's step: no agent, no slot, no footprint; it stays todo until closed (wait time starts here)

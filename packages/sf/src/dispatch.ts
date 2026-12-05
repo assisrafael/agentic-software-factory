@@ -21,6 +21,7 @@ import {
   BEAT,
   writeBeat,
   withHeartbeat,
+  timed,
   enableHeartbeat,
   listProjects,
   loadConfig,
@@ -570,7 +571,7 @@ async function main(): Promise<void> {
           releaseLock: () => fs.rmSync(LOCK, { force: true }),
           logFile: path.join(STATE, 'dispatcher.log'),
           restartFile: RESTART_FILE,
-          aroundBuild: withHeartbeat,
+          aroundBuild: (fn) => timed('build', () => withHeartbeat(fn)),
           log,
         }),
       );

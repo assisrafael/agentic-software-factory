@@ -64,7 +64,7 @@ export interface Config {
     max_parallel_reviewers: number;
     max_rework_rounds: number;
     max_review_minutes: number;
-    run_checks: boolean;
+    run_checks: 'always' | 'when_no_ci' | 'never';
     model: Nullable<string>;
     effort: Nullable<string>;
   };

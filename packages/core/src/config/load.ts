@@ -46,6 +46,13 @@ export function loadConfig(configFile: string): Config {
       target[key] = null;
     }
   }
+  const rc = cfg.reviewer.run_checks as unknown;
+  if (rc === true) cfg.reviewer.run_checks = 'when_no_ci';
+  else if (rc === false) cfg.reviewer.run_checks = 'never';
+  else if (!['always', 'when_no_ci', 'never'].includes(String(rc))) {
+    cfg.warnings.push(`config: reviewer.run_checks is "${rc}", expected always, when_no_ci or never; using when_no_ci`);
+    cfg.reviewer.run_checks = 'when_no_ci';
+  }
   const allow = cfg.human.check_allow as unknown;
   if (!Array.isArray(allow) || !allow.every((x) => typeof x === 'string')) {
     cfg.warnings.push('config: human.check_allow must be a flow list like [gh api, "test "]; using the defaults');

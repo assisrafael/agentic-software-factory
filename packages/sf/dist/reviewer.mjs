@@ -77,7 +77,7 @@ var DEFAULTS = {
     max_parallel_reviewers: 2,
     max_rework_rounds: 2,
     max_review_minutes: 30,
-    run_checks: true,
+    run_checks: "when_no_ci",
     model: null,
     effort: null
   },
@@ -179,6 +179,13 @@ function loadConfig(configFile) {
       cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
       target[key] = null;
     }
+  }
+  const rc = cfg.reviewer.run_checks;
+  if (rc === true) cfg.reviewer.run_checks = "when_no_ci";
+  else if (rc === false) cfg.reviewer.run_checks = "never";
+  else if (!["always", "when_no_ci", "never"].includes(String(rc))) {
+    cfg.warnings.push(`config: reviewer.run_checks is "${rc}", expected always, when_no_ci or never; using when_no_ci`);
+    cfg.reviewer.run_checks = "when_no_ci";
   }
   const allow = cfg.human.check_allow;
   if (!Array.isArray(allow) || !allow.every((x) => typeof x === "string")) {
@@ -869,9 +876,9 @@ var GITHUB_URL = /^(?:https?:\/\/(?:www\.)?github\.com\/|git@github\.com:|ssh:\/
 function repoPathFor(ref, workspaceRoot) {
   const value = ref.trim();
   if (!value) return null;
-  const gh = GITHUB_URL.exec(value);
-  if (gh) {
-    const name = gh[2];
+  const gh2 = GITHUB_URL.exec(value);
+  if (gh2) {
+    const name = gh2[2];
     if (!name || name === "." || name === "..") return null;
     return { path: path3.join(workspaceRoot, ".repos", name), kind: "url", name, url: value };
   }
@@ -1325,15 +1332,15 @@ function git(repo, ...args) {
 }
 function setApprovedLabel(repo, pr, label, on = true) {
   if (!label || !pr) return "";
-  const gh = (...a) => run("gh", a, { cwd: repo }).trim();
+  const gh2 = (...a) => run("gh", a, { cwd: repo }).trim();
   try {
     if (on) {
       try {
-        gh("label", "create", label, "--color", "0E8A16", "--description", "Approved by the factory reviewer");
+        gh2("label", "create", label, "--color", "0E8A16", "--description", "Approved by the factory reviewer");
       } catch {
       }
-      gh("pr", "edit", String(pr), "--add-label", label);
-    } else gh("pr", "edit", String(pr), "--remove-label", label);
+      gh2("pr", "edit", String(pr), "--add-label", label);
+    } else gh2("pr", "edit", String(pr), "--remove-label", label);
     return "";
   } catch (e) {
     return String(errStderr(e) || errMessage(e)).split("\n")[0];
@@ -1461,6 +1468,55 @@ function lockTask(name, byName) {
 function unlockTask(name, byName) {
   const f = taskFile(name, byName);
   if (f && !(fs7.statSync(f).mode & 128)) fs7.chmodSync(f, 420);
+}
+
+// packages/sf/src/ci.ts
+var BAD_CONCLUSIONS = /* @__PURE__ */ new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"]);
+var BAD_STATES = /* @__PURE__ */ new Set(["FAILURE", "ERROR"]);
+function classifyChecks(rollup) {
+  const failed = [];
+  let pending = false;
+  for (const c of rollup ?? []) {
+    const url = String(c.detailsUrl ?? c.targetUrl ?? "");
+    const run2 = url.match(/\/actions\/runs\/(\d+)/)?.[1] ?? "";
+    const fail = () => failed.push({
+      name: String(c.name ?? c.context ?? "check"),
+      workflow: String(c.workflowName ?? ""),
+      url,
+      runId: run2
+    });
+    if (c.__typename === "StatusContext" || c.state !== void 0 && c.status === void 0) {
+      const s = String(c.state ?? "").toUpperCase();
+      if (BAD_STATES.has(s)) fail();
+      else if (s === "PENDING" || s === "EXPECTED") pending = true;
+    } else {
+      if (String(c.status ?? "").toUpperCase() !== "COMPLETED") pending = true;
+      else if (BAD_CONCLUSIONS.has(String(c.conclusion ?? "").toUpperCase())) fail();
+    }
+  }
+  return { state: pending ? "pending" : failed.length ? "red" : "green", failed };
+}
+var gh = (repo, ...a) => run("gh", a, { cwd: repo, maxBuffer: 64 * 1024 * 1024, long: a[0] === "run" });
+var viewCache = null;
+function readView(repo, pr, fresh = false) {
+  const key = `${repo}#${pr}`;
+  const hit = fresh ? void 0 : viewCache?.get(key);
+  if (hit) return hit;
+  const v = fetchView(repo, pr);
+  viewCache?.set(key, v);
+  return v;
+}
+function fetchView(repo, pr) {
+  return JSON.parse(
+    gh(
+      repo,
+      "pr",
+      "view",
+      String(pr),
+      "--json",
+      "mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state"
+    )
+  );
 }
 
 // packages/sf/src/agents/rules.ts
@@ -1751,7 +1807,24 @@ function reviewOutcome(verdict, timedOut, round, maxRounds) {
   if (verdict === "changes_requested") return round >= maxRounds ? "blocked" : "rework";
   return "failed";
 }
-function reviewPrompt(task, cfg, tip) {
+function passedChecks(task, tip) {
+  if (!task.fm.pr) return null;
+  try {
+    const v = readView(repoOf(task), String(task.fm.pr));
+    if (v.headRefOid !== tip || !v.statusCheckRollup?.length || classifyChecks(v.statusCheckRollup).state !== "green")
+      return null;
+    return [...new Set(v.statusCheckRollup.map((c) => String(c.name ?? c.context ?? "check")))];
+  } catch {
+    return null;
+  }
+}
+function checksLine(mode, ciPassed) {
+  if (mode === "never") return "2. Checks: do not run the repository's tests; judge from reading.";
+  if (mode === "when_no_ci" && ciPassed)
+    return `2. Checks: CI already passed on this exact tip (${ciPassed.join(", ")}). Do not re-run those checks or the full suite; run a check only to reproduce something specific the diff makes doubtful, and report failures.`;
+  return "2. Checks: run the repository's tests, typecheck and lint (whatever exists, see package.json scripts and the README) and report failures.";
+}
+function reviewPrompt(task, cfg, tip, ciPassed = null) {
   const round = num(task.fm.rework_round) + 1;
   return [
     "You are a code reviewer for the software factory task pool.",
@@ -1762,7 +1835,7 @@ function reviewPrompt(task, cfg, tip) {
     "",
     "Review against all of these:",
     "1. Acceptance criteria: does the change meet the Goal, Details and acceptance criteria written in the task file?",
-    cfg.reviewer.run_checks ? "2. Checks: run the repository's tests, typecheck and lint (whatever exists, see package.json scripts and the README) and report failures." : "2. Checks: do not run the repository's tests; judge from reading.",
+    checksLine(cfg.reviewer.run_checks, ciPassed),
     "3. Code quality: bugs, error handling at real boundaries, simplicity, consistency with the surrounding code, leftover debug code or dead code.",
     "4. Scope: changes unrelated to the task, or edits to areas that belong to other tasks.",
     "",
@@ -1789,7 +1862,7 @@ function startReviewer(task, cfg) {
     cfg,
     model: cfg.reviewer.model ?? cfg.workers.model,
     effort: cfg.reviewer.effort ?? cfg.workers.effort,
-    prompt: reviewPrompt(task, cfg, tip),
+    prompt: reviewPrompt(task, cfg, tip, cfg.reviewer.run_checks === "when_no_ci" ? passedChecks(task, tip) : null),
     addDirs: [ROOT, CONTROL, repo],
     logName: `${task.name}.review.log`,
     meta: { sha: tip, round: num(task.fm.rework_round) + 1 },
@@ -1963,7 +2036,9 @@ function startReviews(cfg, say, act, dry, budget) {
   }
 }
 export {
+  checksLine,
   collectReviews,
+  passedChecks,
   reviewOutcome,
   reviewPrompt,
   startReviews

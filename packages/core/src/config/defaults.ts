@@ -70,7 +70,7 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     max_parallel_reviewers: 2,
     max_rework_rounds: 2,
     max_review_minutes: 30,
-    run_checks: true,
+    run_checks: 'when_no_ci',
     model: null,
     effort: null,
   },

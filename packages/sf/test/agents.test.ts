@@ -10,7 +10,7 @@ import type { Task } from '../src/lib.ts';
 const control = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-agents-'));
 process.env.FACTORY_CONTROL = control;
 const { worktreePlan, builderExitDecision, workerPrompt } = await import('../src/agents/builder.ts');
-const { reviewOutcome, reviewPrompt } = await import('../src/agents/reviewer.ts');
+const { reviewOutcome, reviewPrompt, checksLine } = await import('../src/agents/reviewer.ts');
 const { incoming, resolverPrompt } = await import('../src/agents/resolver.ts');
 
 const cfg = () => structuredClone(DEFAULTS);
@@ -69,8 +69,26 @@ test('reviewPrompt: round number and check mode', () => {
   const t = task({ branch: 'b', base_sha: 'abc', rework_round: 1 });
   assert.match(reviewPrompt(t, c, 'deadbeef'), /review round 2\./);
   assert.match(reviewPrompt(t, c, 'deadbeef'), /tip deadbeef/);
-  c.reviewer.run_checks = false;
+  c.reviewer.run_checks = 'never';
   assert.match(reviewPrompt(t, c, 'x'), /do not run the repository's tests/);
+});
+
+test('reviewPrompt: run_checks modes with and without green CI', () => {
+  const t = task({ branch: 'b', base_sha: 'abc' });
+  const ci = ['typecheck', 'test'];
+  const p = (mode: any, passed: string[] | null) => {
+    const c = cfg();
+    c.reviewer.run_checks = mode;
+    return reviewPrompt(t, c, 'x', passed);
+  };
+  assert.match(p('when_no_ci', ci), /CI already passed on this exact tip \(typecheck, test\)/);
+  assert.match(p('when_no_ci', ci), /Do not re-run/);
+  assert.match(p('when_no_ci', null), /run the repository's tests, typecheck and lint/);
+  assert.match(p('always', ci), /run the repository's tests, typecheck and lint/);
+  assert.doesNotMatch(p('always', ci), /CI already passed/);
+  assert.match(p('never', ci), /do not run the repository's tests/);
+  assert.match(p('never', null), /do not run the repository's tests/);
+  assert.match(checksLine('when_no_ci', null), /^2\. Checks: run/);
 });
 
 test('incoming + resolverPrompt against a temp git repo', () => {

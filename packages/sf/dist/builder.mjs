@@ -78,7 +78,7 @@ var DEFAULTS = {
     max_parallel_reviewers: 2,
     max_rework_rounds: 2,
     max_review_minutes: 30,
-    run_checks: true,
+    run_checks: "when_no_ci",
     model: null,
     effort: null
   },
@@ -180,6 +180,13 @@ function loadConfig(configFile) {
       cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
       target[key] = null;
     }
+  }
+  const rc = cfg.reviewer.run_checks;
+  if (rc === true) cfg.reviewer.run_checks = "when_no_ci";
+  else if (rc === false) cfg.reviewer.run_checks = "never";
+  else if (!["always", "when_no_ci", "never"].includes(String(rc))) {
+    cfg.warnings.push(`config: reviewer.run_checks is "${rc}", expected always, when_no_ci or never; using when_no_ci`);
+    cfg.reviewer.run_checks = "when_no_ci";
   }
   const allow = cfg.human.check_allow;
   if (!Array.isArray(allow) || !allow.every((x) => typeof x === "string")) {

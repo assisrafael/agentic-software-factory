@@ -100,3 +100,15 @@ test('config.example.yml: merge.protected_paths loads as the default list', () =
   const f = path.resolve(import.meta.dirname, '../../sf/config.example.yml');
   assert.deepEqual(loadConfig(f).merge.protected_paths, DEFAULTS.merge.protected_paths);
 });
+
+test('reviewer.run_checks: modes, legacy booleans, invalid value', () => {
+  const rc = (v: string) => loadConfig(write(`reviewer:\n  run_checks: ${v}\n`));
+  assert.equal(loadConfig(write('')).reviewer.run_checks, 'when_no_ci');
+  assert.equal(rc('always').reviewer.run_checks, 'always');
+  assert.equal(rc('never').reviewer.run_checks, 'never');
+  assert.equal(rc('true').reviewer.run_checks, 'when_no_ci');
+  assert.equal(rc('false').reviewer.run_checks, 'never');
+  const bad = rc('sometimes');
+  assert.equal(bad.reviewer.run_checks, 'when_no_ci');
+  assert.ok(bad.warnings?.some((w) => w.includes('reviewer.run_checks')));
+});

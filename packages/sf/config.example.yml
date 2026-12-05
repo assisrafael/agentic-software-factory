@@ -33,7 +33,7 @@ reviewer:
   max_parallel_reviewers: 2     # reviewers running at once (also limited by max_parallel_workers)
   max_rework_rounds: 2          # reviews that may send a task back before it is `blocked`
   max_review_minutes: 30        # a reviewer that runs longer is stopped, the task stays in review
-  run_checks: true              # reviewers run the repo's tests, typecheck and lint
+  run_checks: when_no_ci        # always | when_no_ci | never: when_no_ci = with green CI on the tip the reviewer is told which checks CI passed and only reproduces what the diff needs; without a PR or CI it runs the checks (true/false still read as when_no_ci/never)
   model: sonnet                 # reviewer model (same forms as workers.model); null = same as workers.model
   effort: low                   # reviewer effort; null = same as workers.effort
 

@@ -63,7 +63,8 @@ var DEFAULTS = {
     scout_minutes: 5,
     scout_model: null,
     scout_effort: null,
-    ignore: ["**/dist/**"]
+    ignore: ["**/dist/**"],
+    soft_paths: ["**/README.md", "**/*.md", "**/test/**"]
   },
   ci: { max_rounds: 3 },
   setup: {},
@@ -3989,11 +3990,7 @@ function entriesOverlap(a, b) {
   const y = stem(b);
   return x.startsWith(y) || y.startsWith(x);
 }
-var firstOverlap = (as, bs) => {
-  for (const a of as) for (const b of bs) if (entriesOverlap(a, b)) return a === b ? a : `${a} ~ ${b}`;
-  return null;
-};
-function changedFiles(t, cfg) {
+function changedFiles(t, cfg, added) {
   const { branch } = t.fm;
   const repo = repoOf(t);
   const worktree = worktreeOf(t, cfg);
@@ -4003,9 +4000,16 @@ function changedFiles(t, cfg) {
   try {
     const mb = git(repo, "merge-base", baseBranch(repo, cfg), branch);
     for (const f of git(repo, "diff", "--name-only", mb, branch).split("\n")) if (f) out.add(f);
+    if (added) {
+      for (const f of git(repo, "diff", "--name-only", "--diff-filter=A", mb, branch).split("\n")) if (f) added.add(f);
+    }
     if (worktree && fs21.existsSync(worktree)) {
       for (const l of git(worktree, "status", "--porcelain").split("\n"))
-        if (l.length > 3) out.add(l.slice(3).replace(/^.* -> /, ""));
+        if (l.length > 3) {
+          const f = l.slice(3).replace(/^.* -> /, "");
+          out.add(f);
+          if (added && (l.startsWith("??") || l[0] === "A")) added.add(f);
+        }
     }
   } catch {
   }
@@ -4042,6 +4046,10 @@ function markedGenerated(t, paths) {
   }
   return out;
 }
+function dropSoft(cfg, entries) {
+  const res = (cfg.scheduler.soft_paths ?? []).map(globRe);
+  return entries.filter((e) => !res.some((r) => r.test(e) || r.test(e.endsWith("/") ? e : `${e}/`)));
+}
 function dropGenerated(t, cfg, entries) {
   const res = (cfg.scheduler.ignore ?? []).map(globRe);
   const byConfig = (e) => res.some((r) => r.test(e) || r.test(e.endsWith("/") ? e : `${e}/`));
@@ -4050,12 +4058,26 @@ function dropGenerated(t, cfg, entries) {
   const marked2 = markedGenerated(t, rest.filter((e) => !isGlob(e)).map(probe));
   return rest.filter((e) => isGlob(e) || !marked2.has(probe(e)));
 }
-function footprint(t, cfg) {
-  return dropGenerated(t, cfg, [.../* @__PURE__ */ new Set([...asList(t.fm.touches), ...changedFiles(t, cfg)])]);
+function footprint(t, cfg, added) {
+  const all = [.../* @__PURE__ */ new Set([...asList(t.fm.touches), ...changedFiles(t, cfg, added)])];
+  return dropSoft(cfg, dropGenerated(t, cfg, all));
 }
 var gated = (t) => !t.fm.branch;
 function inflightFootprints(tasks, cfg) {
-  return tasks.filter((t) => (t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo && overlapMode(t, cfg) !== "off").map((t) => ({ name: t.name, repo: repoOf(t), files: footprint(t, cfg) }));
+  return tasks.filter((t) => (t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo && overlapMode(t, cfg) !== "off").map((t) => {
+    const added = /* @__PURE__ */ new Set();
+    const files = footprint(t, cfg, added);
+    return { name: t.name, repo: repoOf(t), files, ...added.size ? { added: [...added] } : {} };
+  });
+}
+function overlapWith(mine, o) {
+  const added = new Set(o.added ?? []);
+  for (const a of mine)
+    for (const b of o.files) {
+      if (a.endsWith("/") && added.has(b)) continue;
+      if (entriesOverlap(a, b)) return a === b ? a : `${a} ~ ${b}`;
+    }
+  return null;
 }
 function blockedBy(t, inflight, cfg) {
   if (overlapMode(t, cfg) === "off" || !t.fm.repo || !gated(t)) return null;
@@ -4063,7 +4085,7 @@ function blockedBy(t, inflight, cfg) {
   if (!mine.length) return null;
   for (const o of inflight) {
     if (o.repo !== repoOf(t) || o.name === t.name) continue;
-    const on = firstOverlap(mine, o.files);
+    const on = overlapWith(mine, o);
     if (on) return { by: o.name, on };
   }
   return null;
@@ -4998,8 +5020,8 @@ function syncBranch(t, cfg, target, why, say, budget) {
   const repo = repoOf(t);
   const worktree = worktreeOf(t, cfg);
   const mb = git(repo, "merge-base", target, branch);
-  const onBranch = new Set(names(git(repo, "diff", "--name-only", mb, branch)));
-  const baseChanged = names(git(repo, "diff", "--name-only", mb, target));
+  const onBranch = new Set(dropGenerated(t, cfg, names(git(repo, "diff", "--name-only", mb, branch))));
+  const baseChanged = dropGenerated(t, cfg, names(git(repo, "diff", "--name-only", mb, target)));
   const overlap = baseChanged.filter((f) => onBranch.has(f));
   const sensitiveRes = (cfg.merge.rereview_paths ?? []).map(globRe);
   const sensitive = baseChanged.filter((f) => sensitiveRes.some((re) => re.test(f)));
@@ -6080,6 +6102,41 @@ function lint(ctx2) {
     for (const ref of depRefs(t)) {
       if (ref === t.name) add("error", where, "depends_on names the task itself");
       else if (!resolveDep(tasks, ref)) add("error", where, `depends_on "${ref}" names no task`);
+    }
+  }
+  const cfg = loadConfig2();
+  const lsCache = /* @__PURE__ */ new Map();
+  const baseFiles = (t) => {
+    let repo;
+    try {
+      repo = repoOf(t);
+    } catch {
+    }
+    if (!repo || !fs31.existsSync(repo)) return null;
+    if (!lsCache.has(repo))
+      try {
+        lsCache.set(repo, git(repo, "ls-tree", "-r", "--name-only", baseBranch(repo, cfg)).split("\n"));
+      } catch {
+        lsCache.set(repo, null);
+      }
+    return lsCache.get(repo) ?? null;
+  };
+  for (const t of tasks) {
+    if (t.fm.status !== "todo" || !t.fm.repo) continue;
+    const raw = t.fm.touches;
+    const entries = (isList(raw) ? raw : raw ? [raw] : []).map((e) => String(e).trim().replace(/^\.\//, ""));
+    const plain = entries.filter((e) => e && !e.includes("*"));
+    if (!plain.length) continue;
+    const files = baseFiles(t);
+    if (!files) continue;
+    for (const e of plain) {
+      const dir = e.replace(/\/$/, "");
+      if (!files.some((f) => f === dir || f.startsWith(`${dir}/`)))
+        add(
+          "warning",
+          t.name,
+          `touches "${e}" matches no file in the base branch (stale entry; it can hold other tasks for nothing)`
+        );
     }
   }
   const state = /* @__PURE__ */ new Map();

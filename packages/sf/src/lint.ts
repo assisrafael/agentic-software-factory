@@ -2,6 +2,7 @@
 // (@software-factory/core) and the graph rules. Pure: reads files, writes nothing. `project list` reuses it.
 
 import fs from 'node:fs';
+import { baseBranch, git, loadConfig, repoOf } from './lib.ts';
 import {
   FIELDS,
   PROJECT_STATUSES,
@@ -135,6 +136,44 @@ export function lint(ctx: FactoryContext): Finding[] {
     for (const ref of depRefs(t)) {
       if (ref === t.name) add('error', where, 'depends_on names the task itself');
       else if (!resolveDep(tasks, ref)) add('error', where, `depends_on "${ref}" names no task`);
+    }
+  }
+
+  // stale `touches`: a non-glob entry that matches no file in the repo's base holds open tasks for nothing
+  const cfg = loadConfig();
+  const lsCache = new Map<string, string[] | null>();
+  const baseFiles = (t: Task): string[] | null => {
+    let repo: string | undefined;
+    try {
+      repo = repoOf(t as never);
+    } catch {
+      /* unresolved */
+    }
+    if (!repo || !fs.existsSync(repo)) return null;
+    if (!lsCache.has(repo))
+      try {
+        lsCache.set(repo, git(repo, 'ls-tree', '-r', '--name-only', baseBranch(repo, cfg)).split('\n'));
+      } catch {
+        lsCache.set(repo, null);
+      }
+    return lsCache.get(repo) ?? null;
+  };
+  for (const t of tasks) {
+    if (t.fm.status !== 'todo' || !t.fm.repo) continue;
+    const raw = t.fm.touches;
+    const entries = (isList(raw) ? raw : raw ? [raw] : []).map((e) => String(e).trim().replace(/^\.\//, ''));
+    const plain = entries.filter((e) => e && !e.includes('*'));
+    if (!plain.length) continue;
+    const files = baseFiles(t);
+    if (!files) continue;
+    for (const e of plain) {
+      const dir = e.replace(/\/$/, '');
+      if (!files.some((f) => f === dir || f.startsWith(`${dir}/`)))
+        add(
+          'warning',
+          t.name,
+          `touches "${e}" matches no file in the base branch (stale entry; it can hold other tasks for nothing)`,
+        );
     }
   }
 

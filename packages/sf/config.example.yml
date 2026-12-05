@@ -45,6 +45,7 @@ scheduler:
   scout_model: null             # null = reviewer.model; scout_effort: null = low
   scout_effort: null
   ignore: ['**/dist/**']        # globs of generated files that never count toward a task's footprint (declared `touches` and changed files alike), so tasks that only rebuild the same output do not hold each other; files with `linguist-generated` set in the repo's .gitattributes are always ignored too. [] = rely on .gitattributes only. A conflict in an ignored file is not merged by hand: the resolver takes either side and regenerates it with the repo's documented command
+  soft_paths: ['**/README.md', '**/*.md', '**/test/**']  # globs of files that are cheap to merge: they never hold a task (dropped from every footprint, like `ignore`), a conflict in them is left to the resolver. [] = off. A directory `touches` entry only overlaps an existing file of another task's branch, not one it added
 
 budget:
   default_max_tokens: null      # a project whose agent runs used this many input+output tokens (cache reads and writes excluded) is paused by the dispatcher; a `max_tokens:` in its project.md wins; null = unlimited. Raise the limit, then `project resume`

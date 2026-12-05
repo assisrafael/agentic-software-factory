@@ -9,8 +9,9 @@ import type { NewTaskInput } from '@software-factory/core';
 export const taskAddUsage = `usage: dispatch.mjs task add (--project <name|ID> | --adhoc) [--priority low|medium|high|critical (ad hoc)]
   (--file <draft.md|-> | --title <t> --goal <text> --details <text> --acceptance <text>)
   [--repo <name|.>] [--depends-on a,b] [--touches a,b] [--assignee human] [--check <cmd>]
+  [--overlap serialize|off] [--merge auto|manual]
   A draft file is "# Title" plus "## Goal", "## Details", "## Acceptance criteria" sections and an optional
-  frontmatter (repo, depends_on, touches, assignee, check, priority); flags override it.`;
+  frontmatter (repo, depends_on, touches, assignee, check, overlap, merge, priority (ad hoc); any other key is refused); flags override it.`;
 
 const FLAGS = [
   'project',
@@ -22,6 +23,8 @@ const FLAGS = [
   'touches',
   'assignee',
   'check',
+  'overlap',
+  'merge',
   'goal',
   'details',
   'acceptance',
@@ -33,6 +36,8 @@ const list = (v: string): string[] =>
     .map((x) => x.trim())
     .filter(Boolean);
 
+const DRAFT_KEYS = ['status', 'repo', 'depends-on', 'touches', 'assignee', 'check', 'overlap', 'merge', 'priority'];
+
 function parseDraft(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   let body = text;
@@ -41,7 +46,10 @@ function parseDraft(text: string): Record<string, string> {
     body = text.slice(fm[0].length);
     for (const line of (fm[1] as string).split('\n')) {
       const m = /^([a-z_]+):\s*(.*)$/.exec(line.trim());
-      if (m) out[(m[1] as string).replace(/_/g, '-')] = (m[2] as string).replace(/\s+#.*$/, '');
+      if (!m) continue;
+      const key = (m[1] as string).replace(/_/g, '-');
+      if (!DRAFT_KEYS.includes(key)) throw new Error(`the draft has an unknown frontmatter key "${m[1]}"`);
+      out[key] = (m[2] as string).replace(/\s+#.*$/, '');
     }
   }
   let key: string | null = null;
@@ -80,6 +88,7 @@ export function taskAdd(args: string[], control: string, readStdin: () => string
   if (v.file !== undefined) {
     const text = v.file === '-' ? readStdin() : fs.readFileSync(v.file, 'utf8');
     for (const [k, t] of Object.entries(parseDraft(text))) if (v[k] === undefined) v[k] = t;
+    if (v.priority !== undefined && !adhoc) throw new Error('the draft key "priority" is only for an ad hoc task');
   }
   const input: NewTaskInput = {
     title: v.title ?? '',
@@ -91,6 +100,8 @@ export function taskAdd(args: string[], control: string, readStdin: () => string
     ...(v.touches !== undefined ? { touches: list(v.touches) } : {}),
     ...(v.assignee !== undefined ? { assignee: v.assignee } : {}),
     ...(v.check !== undefined ? { check: v.check } : {}),
+    ...(v.overlap !== undefined ? { overlap: v.overlap } : {}),
+    ...(v.merge !== undefined ? { merge: v.merge } : {}),
   };
   const ctx = { control };
 

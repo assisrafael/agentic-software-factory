@@ -68,6 +68,7 @@ var DEFAULTS = {
     soft_paths: ["**/README.md", "**/*.md", "**/test/**"]
   },
   ci: { max_rounds: 3 },
+  quality: { gating_workflows: ["CI"] },
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null },
@@ -186,6 +187,11 @@ function loadConfig(configFile) {
   else if (!["always", "when_no_ci", "never"].includes(String(rc))) {
     cfg.warnings.push(`config: reviewer.run_checks is "${rc}", expected always, when_no_ci or never; using when_no_ci`);
     cfg.reviewer.run_checks = "when_no_ci";
+  }
+  const gw = cfg.quality.gating_workflows;
+  if (!Array.isArray(gw) || !gw.every((x) => typeof x === "string")) {
+    cfg.warnings.push("config: quality.gating_workflows must be a flow list like [CI]; using the default");
+    cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
   }
   const allow = cfg.human.check_allow;
   if (!Array.isArray(allow) || !allow.every((x) => typeof x === "string")) {
@@ -1228,6 +1234,10 @@ function validateNewTask(ctx2, project, input, number) {
       return fail(`repo must be a folder name under .repos/ or "." (got "${input.repo}")`);
     if (input.repo.includes("..")) return fail(`repo must be a folder name under .repos/ or "." (got "${input.repo}")`);
   }
+  if (input.overlap !== void 0 && !["serialize", "off"].includes(input.overlap))
+    return fail(`overlap is "serialize" or "off" (got "${input.overlap}")`);
+  if (input.merge !== void 0 && !["auto", "manual"].includes(input.merge))
+    return fail(`merge is "auto" or "manual" (got "${input.merge}")`);
   for (const t of input.touches ?? [])
     if (!oneLine(t) || /[,[\]]/.test(t))
       return fail(`touches entry "${t}" is empty or has a comma, bracket or newline`);
@@ -1267,6 +1277,8 @@ function validateNewTask(ctx2, project, input, number) {
     ...input.repo !== void 0 ? [`repo: ${input.repo}`] : [],
     `depends_on: [${deps.join(", ")}]`,
     ...input.touches?.length ? [`touches: [${input.touches.map((t) => t.trim()).join(", ")}]`] : [],
+    ...input.overlap !== void 0 ? [`overlap: ${input.overlap}`] : [],
+    ...input.merge !== void 0 ? [`merge: ${input.merge}`] : [],
     ...input.check !== void 0 ? [`check: ${input.check.trim()}`] : []
   ];
   const text = `---
@@ -7245,8 +7257,9 @@ import path29 from "node:path";
 var taskAddUsage = `usage: dispatch.mjs task add (--project <name|ID> | --adhoc) [--priority low|medium|high|critical (ad hoc)]
   (--file <draft.md|-> | --title <t> --goal <text> --details <text> --acceptance <text>)
   [--repo <name|.>] [--depends-on a,b] [--touches a,b] [--assignee human] [--check <cmd>]
+  [--overlap serialize|off] [--merge auto|manual]
   A draft file is "# Title" plus "## Goal", "## Details", "## Acceptance criteria" sections and an optional
-  frontmatter (repo, depends_on, touches, assignee, check, priority); flags override it.`;
+  frontmatter (repo, depends_on, touches, assignee, check, overlap, merge, priority (ad hoc); any other key is refused); flags override it.`;
 var FLAGS = [
   "project",
   "file",
@@ -7257,11 +7270,14 @@ var FLAGS = [
   "touches",
   "assignee",
   "check",
+  "overlap",
+  "merge",
   "goal",
   "details",
   "acceptance"
 ];
 var list2 = (v) => v.replace(/^\[|\]$/g, "").split(",").map((x) => x.trim()).filter(Boolean);
+var DRAFT_KEYS = ["status", "repo", "depends-on", "touches", "assignee", "check", "overlap", "merge", "priority"];
 function parseDraft(text) {
   const out = {};
   let body = text;
@@ -7270,7 +7286,10 @@ function parseDraft(text) {
     body = text.slice(fm[0].length);
     for (const line2 of fm[1].split("\n")) {
       const m = /^([a-z_]+):\s*(.*)$/.exec(line2.trim());
-      if (m) out[m[1].replace(/_/g, "-")] = m[2].replace(/\s+#.*$/, "");
+      if (!m) continue;
+      const key2 = m[1].replace(/_/g, "-");
+      if (!DRAFT_KEYS.includes(key2)) throw new Error(`the draft has an unknown frontmatter key "${m[1]}"`);
+      out[key2] = m[2].replace(/\s+#.*$/, "");
     }
   }
   let key = null;
@@ -7311,6 +7330,7 @@ ${taskAddUsage}`);
   if (v.file !== void 0) {
     const text2 = v.file === "-" ? readStdin() : fs36.readFileSync(v.file, "utf8");
     for (const [k4, t] of Object.entries(parseDraft(text2))) if (v[k4] === void 0) v[k4] = t;
+    if (v.priority !== void 0 && !adhoc) throw new Error('the draft key "priority" is only for an ad hoc task');
   }
   const input = {
     title: v.title ?? "",
@@ -7321,7 +7341,9 @@ ${taskAddUsage}`);
     ...v["depends-on"] !== void 0 ? { depends_on: list2(v["depends-on"]) } : {},
     ...v.touches !== void 0 ? { touches: list2(v.touches) } : {},
     ...v.assignee !== void 0 ? { assignee: v.assignee } : {},
-    ...v.check !== void 0 ? { check: v.check } : {}
+    ...v.check !== void 0 ? { check: v.check } : {},
+    ...v.overlap !== void 0 ? { overlap: v.overlap } : {},
+    ...v.merge !== void 0 ? { merge: v.merge } : {}
   };
   const ctx2 = { control };
   if (!adhoc) {

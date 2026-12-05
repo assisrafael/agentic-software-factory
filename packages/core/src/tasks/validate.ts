@@ -21,6 +21,10 @@ export interface NewTaskInput {
   /** `human` for a step only a person can do (no repo; optional `check`). */
   assignee?: string;
   check?: string;
+  /** `serialize` or `off`; only the human `task add` sets it, the planner CLI never does. */
+  overlap?: string;
+  /** `auto` or `manual`; same as `overlap`. */
+  merge?: string;
 }
 
 export type NewTask = { ok: true; name: string; file: string; text: string } | { ok: false; error: string };
@@ -102,6 +106,10 @@ export function validateNewTask(ctx: FactoryContext, project: Project, input: Ne
       return fail(`repo must be a folder name under .repos/ or "." (got "${input.repo}")`);
     if (input.repo.includes('..')) return fail(`repo must be a folder name under .repos/ or "." (got "${input.repo}")`);
   }
+  if (input.overlap !== undefined && !['serialize', 'off'].includes(input.overlap))
+    return fail(`overlap is "serialize" or "off" (got "${input.overlap}")`);
+  if (input.merge !== undefined && !['auto', 'manual'].includes(input.merge))
+    return fail(`merge is "auto" or "manual" (got "${input.merge}")`);
   for (const t of input.touches ?? [])
     if (!oneLine(t) || /[,[\]]/.test(t))
       return fail(`touches entry "${t}" is empty or has a comma, bracket or newline`);
@@ -149,6 +157,8 @@ export function validateNewTask(ctx: FactoryContext, project: Project, input: Ne
     ...(input.repo !== undefined ? [`repo: ${input.repo}`] : []),
     `depends_on: [${deps.join(', ')}]`,
     ...(input.touches?.length ? [`touches: [${input.touches.map((t) => t.trim()).join(', ')}]`] : []),
+    ...(input.overlap !== undefined ? [`overlap: ${input.overlap}`] : []),
+    ...(input.merge !== undefined ? [`merge: ${input.merge}`] : []),
     ...(input.check !== undefined ? [`check: ${input.check.trim()}`] : []),
   ];
   const text = `---\n${fm.join('\n')}\n---\n\n# ${input.title.trim()}\n\n## Goal\n${input.goal.trim()}\n\n## Details\n${input.details.trim()}\n\n## Acceptance criteria\n${input.acceptance.trim()}\n`;

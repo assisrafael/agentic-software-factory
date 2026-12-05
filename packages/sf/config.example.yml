@@ -80,6 +80,9 @@ recovery:
 ci:
   max_rounds: 3                 # red-CI rework rounds (a red PR goes back to the builder) before the task is `blocked`; a failure that passes on one rerun does not count
 
+quality:
+  gating_workflows: [CI]       # the quality report flags a merged PR for red CI only when one of these workflows is red; other red workflows are shown as information
+
 # Commands the engine runs per repo, declared here and never guessed. The key is the repo's folder name under
 # `.repos/`, or "." for the workspace itself (the repo of a task's `repo:`). Default: none, nothing is run.
 # Run through `sh -c`, killed after 10x dispatcher.command_timeout_seconds. Example:

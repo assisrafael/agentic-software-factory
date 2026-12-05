@@ -65,6 +65,19 @@ export type ViewProject = {
   counts: { total: number; doing: number; review: number; blocked: number; todo: number; done: number; cancelled: number }
 }
 
+/** A PR a reviewer approved that waits for a person to merge it (buildView's heldPrs). */
+export type HeldPr = {
+  task: string
+  project: string
+  pr: string
+  ci: string
+  verdict: string
+  why: string
+  paths?: unknown
+  /** the merge was released to the dispatcher */
+  queued: boolean
+}
+
 export type DispatcherView = {
   // 'ok': the view was read. 'none': not the monorepo root. 'error': it failed.
   state: 'ok' | 'none' | 'error'
@@ -81,6 +94,7 @@ export type DispatcherView = {
   counts: { total: number; doing: number; review: number; blocked: number; todo: number; done: number; cancelled: number }
   projects: ViewProject[]
   rows: ViewRow[]
+  heldPrs: HeldPr[]
   attention: string[]
   notes: string[]
   logTail: string[]
@@ -91,8 +105,26 @@ export type DispatcherView = {
   notice: string
   stale: string // why the last poll failed while the previous view is still shown; '' when fresh
   confirm: '' | 'x'
+  /** the held PR whose MERGE waits for its second press, and the last answer per task */
+  mergeConfirm: string
+  mergeNotice: Record<string, string>
   showClosed: boolean
   showAllAttention: boolean
+}
+
+/** The add-a-task form in the sidebar. */
+export type AddFormState = {
+  open: boolean
+  title: string
+  description: string
+  /** a project id, or '' for an ad hoc task */
+  project: string
+  /** '' = the command's default (ad hoc tasks only) */
+  priority: string
+  busy: boolean
+  /** the last answer: the new task id or the refusal */
+  notice: string
+  failed: boolean
 }
 
 /** The details overlay (pane `task-view`): the task or project the person opened from the sidebar. */
@@ -121,6 +153,6 @@ export type TaskViewState = {
 
 declare module 'claude-code' {
   interface PluginState {
-    sf: { view: Shaped<DispatcherView>; taskView: Shaped<TaskViewState> }
+    sf: { view: Shaped<DispatcherView>; taskView: Shaped<TaskViewState>; addForm: Shaped<AddFormState> }
   }
 }

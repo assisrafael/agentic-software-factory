@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code';
 import type { EngineInterface, Register } from 'claude-code';
 
-import type { DetailView, DispatcherView, TaskViewState } from '../types';
+import type { AddFormState, DetailView, DispatcherView, TaskViewState } from '../types';
 
 // A right sidebar that mirrors dist/watch.mjs. All data and actions come from
 // packages/sf/dist/view.mjs (run with node), the same module the terminal dashboard uses; this
@@ -71,6 +71,7 @@ const empty: DispatcherView = {
   counts: { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 },
   projects: [],
   rows: [],
+  heldPrs: [],
   attention: [],
   notes: [],
   logTail: [],
@@ -79,12 +80,14 @@ const empty: DispatcherView = {
   notice: '',
   stale: '',
   confirm: '',
+  mergeConfirm: '',
+  mergeNotice: {},
   showClosed: false,
   showAllAttention: false,
 };
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-10' });
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-11' });
 
 const noItem: TaskViewState = {
   open: false,
@@ -102,6 +105,54 @@ const noItem: TaskViewState = {
 };
 // Change the tag when TaskViewState's fields change.
 const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-5' });
+
+const noForm: AddFormState = {
+  open: false,
+  title: '',
+  description: '',
+  project: '',
+  priority: '',
+  busy: false,
+  notice: '',
+  failed: false,
+};
+// Change the tag when AddFormState's fields change.
+const addForm = atom({ plugin: 'sf', key: 'addForm' } as const, noForm, { shape: 'add-form-1' });
+const PRIORITIES = ['', 'low', 'medium', 'high', 'critical'];
+const cycle = <T,>(list: T[], cur: T) => list[(list.indexOf(cur) + 1) % list.length] as T;
+
+// Submit the form through view.mjs add-task; the answer is the new task id or the refusal (shown, the fields kept).
+async function submitForm($: EngineInterface) {
+  const f = await read($, addForm);
+  if (f.busy) return;
+  await update($, addForm, (s) => ({ ...s, busy: true, notice: '', failed: false }));
+  const input: Record<string, string> = { title: f.title.trim(), description: f.description.trim() };
+  if (f.project) input.project = f.project;
+  else if (f.priority) input.priority = f.priority;
+  let message = '';
+  try {
+    const ran = await runView($, ['add-task', JSON.stringify(input)], 30000);
+    message = ran.stderr.trim().slice(0, 300);
+    try {
+      message = JSON.parse(ran.stdout).message;
+    } catch {
+      /* keep stderr */
+    }
+  } catch (error) {
+    message = String(error).slice(0, 200);
+  }
+  const m = /^added (\S+?):/.exec(message);
+  if (m) {
+    await update($, addForm, () => ({ ...noForm, open: true, notice: `Added ${m[1]}` }));
+    await poll($);
+  } else
+    await update($, addForm, (s) => ({
+      ...s,
+      busy: false,
+      failed: true,
+      notice: String(message || 'no answer').slice(0, 300),
+    }));
+}
 
 const COLOR: Record<string, string> = {
   doing: 'cyan',
@@ -237,6 +288,8 @@ async function poll($: EngineInterface) {
     limits: keep.limits,
     notice: keep.notice,
     confirm: keep.confirm,
+    mergeConfirm: keep.mergeConfirm,
+    mergeNotice: keep.mergeNotice,
     showClosed: keep.showClosed,
     showAllAttention: keep.showAllAttention,
   };
@@ -373,6 +426,21 @@ async function act($: EngineInterface, action: string, confirm: DispatcherView['
     /* keep stderr */
   }
   await update($, view, (v) => ({ ...v, notice, confirm }));
+  await poll($);
+}
+
+// MERGE on a held PR: the first press asks, the second runs view.mjs merge (it queues the release for the
+// dispatcher; the mod never runs gh). The answer, queued or a refusal, stays under the entry.
+async function mergeHeld($: EngineInterface, task: string) {
+  await update($, view, (v) => ({ ...v, mergeConfirm: '' }));
+  const ran = await runView($, ['merge', task], 60000);
+  let message = ran.stderr.trim().slice(0, 300);
+  try {
+    message = JSON.parse(ran.stdout).message;
+  } catch {
+    /* keep stderr */
+  }
+  await update($, view, (v) => ({ ...v, mergeNotice: { ...v.mergeNotice, [task]: String(message).slice(0, 300) } }));
   await poll($);
 }
 
@@ -549,8 +617,9 @@ export const register: Register = (on) => {
   });
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e);
+    const { Box, Text, Button, TextInput } = $.ui.resolve(e) as ReturnType<typeof $.ui.resolve> & { TextInput: any };
     const v = await read($, view);
+    const form = await read($, addForm);
     if (v.state === 'none') return <Text dimColor>{noneText()}</Text>;
     if (v.state === 'error') return <Text color="red">Status failed: {v.message}</Text>;
 
@@ -792,6 +861,97 @@ export const register: Register = (on) => {
           );
         })}
         {visible.length > shown.length && <Text dimColor> +{visible.length - shown.length} more waiting</Text>}
+        {v.heldPrs.length > 0 && (
+          <Box flexDirection="column">
+            <Text> </Text>
+            <Text bold>Held PRs ({v.heldPrs.length})</Text>
+            {v.heldPrs.map((hp) => (
+              <Box key={`held:${hp.task}`} flexDirection="column">
+                <Button key={`held-open:${hp.task}`} plain onPress={() => openItem($, 'task', hp.task)}>
+                  {fit(hp.task, cols)}
+                </Button>
+                <Text dimColor>
+                  {fit(`  CI ${hp.ci || '?'} · ${hp.verdict} · ${hp.why}${hp.pr ? ` · ${hp.pr}` : ''}`, cols)}
+                </Text>
+                {hp.queued ? (
+                  <Text color="green"> merge queued</Text>
+                ) : v.mergeConfirm === hp.task ? (
+                  <Button
+                    key={`merge-confirm:${hp.task}`}
+                    label={`Merge ${hp.task}? Click to confirm`}
+                    onPress={() => mergeHeld($, hp.task)}
+                  />
+                ) : (
+                  <Button
+                    key={`merge:${hp.task}`}
+                    label="MERGE"
+                    onPress={() => {
+                      void update($, view, (s) => ({ ...s, mergeConfirm: hp.task }));
+                      void $.clock.after(CONFIRM_MS, () =>
+                        update($, view, (s) => (s.mergeConfirm === hp.task ? { ...s, mergeConfirm: '' } : s)),
+                      );
+                    }}
+                  />
+                )}
+                {v.mergeNotice[hp.task] ? (
+                  <Text color={hp.queued ? 'green' : 'yellow'}>{fit(v.mergeNotice[hp.task] as string, cols)}</Text>
+                ) : null}
+              </Box>
+            ))}
+          </Box>
+        )}
+        <Text> </Text>
+        <Box flexDirection="column">
+          <Button
+            key="add-toggle"
+            label={form.open ? '▾ Add a task' : '▸ Add a task'}
+            plain
+            onPress={() => update($, addForm, (s) => ({ ...s, open: !s.open }))}
+          />
+          {form.open && (
+            <Box flexDirection="column">
+              <Text dimColor>
+                {fit('Title, description, project (or ad hoc), priority. Overlap and merge: /sf:task:add.', cols)}
+              </Text>
+              <TextInput
+                key="add-title"
+                placeholder="title"
+                value={form.title}
+                onChange={(t: string) => update($, addForm, (s) => ({ ...s, title: t }))}
+                onSubmit={() => submitForm($)}
+              />
+              <TextInput
+                key="add-description"
+                placeholder="description"
+                value={form.description}
+                onChange={(t: string) => update($, addForm, (s) => ({ ...s, description: t }))}
+                onSubmit={() => submitForm($)}
+              />
+              <Button
+                key="add-project"
+                label={`project: ${form.project || 'ad hoc'}`}
+                onPress={() =>
+                  update($, addForm, (s) => ({
+                    ...s,
+                    project: cycle(
+                      ['', ...v.projects.filter((p) => p.id && !isClosed(p.status)).map((p) => p.id)],
+                      s.project,
+                    ),
+                  }))
+                }
+              />
+              {form.project === '' && (
+                <Button
+                  key="add-priority"
+                  label={`priority: ${form.priority || 'default'}`}
+                  onPress={() => update($, addForm, (s) => ({ ...s, priority: cycle(PRIORITIES, s.priority) }))}
+                />
+              )}
+              <Button key="add-submit" label={form.busy ? 'Adding…' : 'Add task'} onPress={() => submitForm($)} />
+              {form.notice !== '' && <Text color={form.failed ? 'red' : 'green'}>{fit(form.notice, cols)}</Text>}
+            </Box>
+          )}
+        </Box>
         <Text> </Text>
 
         {v.totals !== '' && <Text dimColor>{fit(v.totals, cols)}</Text>}

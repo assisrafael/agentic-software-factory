@@ -184,3 +184,40 @@ test('notifications: a human task that stops being yours and returns fires again
   assert.equal(n.next(yours, []).length, 1);
   assert.equal(parseEvents('{"task":"A","t":1,"type":"x"}\n{torn\n{"t":2}\n').length, 1);
 });
+
+test('cost per project and per day against max_usd', async () => {
+  const day = (d: string) => Date.parse(`${d}T12:00:00Z`);
+  const ev = (d: string, task: string, c: number) =>
+    JSON.stringify({ t: day(d), type: 'builder_finished', task, usage: { in: 1, out: 1, cost_usd: c } });
+  write(
+    '.dispatcher/events.jsonl',
+    [
+      ev('2026-02-01', 'DEMO-0001-first', 1.5),
+      ev('2026-02-01', 'DEMO-0002-second', 0.5),
+      ev('2026-02-02', 'DEMO-0001-first', 2),
+      ev('2026-02-02', 'ADHOC-1', 0.25),
+    ].join('\n') + '\n',
+  );
+  write('projects/demo/project.md', '---\nid: DEMO\nstatus: active\npriority: high\nmax_usd: 8\n---\n\n# Demo\n');
+  const v = buildView(Date.now());
+  const demo = v.projects.find((p) => p.id === 'DEMO')!;
+  assert.equal(demo.cost.usd, 4);
+  assert.equal(demo.cost.maxUsd, 8);
+  assert.equal(demo.cost.remaining, 4);
+  assert.equal(demo.cost.share, 0.5);
+  assert.deepEqual(demo.cost.perDay, [
+    { day: '2026-02-01', usd: 2 },
+    { day: '2026-02-02', usd: 2 },
+  ]);
+  const adhoc = v.projects.find((p) => p.name === 'ad hoc')!;
+  assert.equal(adhoc.cost.usd, 0.25);
+  assert.equal(adhoc.cost.maxUsd, null);
+  assert.deepEqual(adhoc.cost.perDay, [{ day: '2026-02-02', usd: 0.25 }]);
+});
+
+test('missing cost file yields zeros', () => {
+  fs.rmSync(path.join(control, '.dispatcher/events.jsonl'));
+  write('projects/demo/project.md', '---\nid: DEMO\nstatus: active\npriority: high\nmax_usd: 8\n---\n\n# Demo\n');
+  const demo = buildView(Date.now()).projects.find((p) => p.id === 'DEMO')!;
+  assert.deepEqual(demo.cost, { usd: 0, maxUsd: 8, remaining: 8, share: 0, perDay: [] });
+});

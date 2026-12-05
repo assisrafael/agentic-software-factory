@@ -2656,6 +2656,28 @@ function projectSpend() {
   }
   return used;
 }
+function spendByDay() {
+  const owner = /* @__PURE__ */ new Map();
+  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const p of listProjects2()) owner.set(p.name, p.id);
+  const out = /* @__PURE__ */ new Map();
+  for (const l of readEventLines().lines) {
+    let e;
+    try {
+      e = JSON.parse(l);
+    } catch {
+      continue;
+    }
+    const d = e.usage?.cost_usd;
+    if (!e.task || typeof d !== "number" || typeof e.t !== "number" || !Number.isFinite(e.t)) continue;
+    const day = new Date(e.t).toISOString().slice(0, 10);
+    const id = owner.get(e.task) ?? "";
+    let m = out.get(id);
+    if (!m) out.set(id, m = /* @__PURE__ */ new Map());
+    m.set(day, (m.get(day) ?? 0) + d);
+  }
+  return out;
+}
 function projectLimit(p, defaultMax) {
   return limitOf(p.fm.max_tokens ?? defaultMax);
 }
@@ -4456,7 +4478,21 @@ function buildView(now = Date.now()) {
       cancelled: c("cancelled")
     };
   };
+  const byDay = spendByDay();
+  const days = (id) => [...byDay.get(id) ?? []].sort(([a], [b]) => a.localeCompare(b)).map(([day, dollars]) => ({ day, usd: dollars }));
+  const costOf = (id, maxUsd) => {
+    const perDay = days(id);
+    const spend = perDay.reduce((a, d) => a + d.usd, 0);
+    return {
+      usd: spend,
+      maxUsd,
+      remaining: maxUsd == null ? null : Math.max(0, maxUsd - spend),
+      share: maxUsd == null ? null : spend / maxUsd,
+      perDay
+    };
+  };
   const projects = listProjects2().map((p) => ({
+    cost: costOf(p.id, projectUsdLimit(p, cfg.budget.default_max_usd)),
     id: clean(p.id),
     name: clean(p.name),
     status: clean(p.status),
@@ -4491,6 +4527,7 @@ function buildView(now = Date.now()) {
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length)
     projects.push({
+      cost: costOf("", null),
       id: "",
       name: "ad hoc",
       status: "active",

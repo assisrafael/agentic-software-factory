@@ -23,9 +23,15 @@ export interface Evidence {
   detail: string;
 }
 
+/** A window that was not yet fully observed when the report ran. */
+export interface PartialWindow {
+  observedDays: number;
+  windowDays: number;
+}
+
 export type SignalState =
-  | { state: 'flagged'; evidence: Evidence[] }
-  | { state: 'clear' }
+  | { state: 'flagged'; evidence: Evidence[]; partial?: PartialWindow }
+  | { state: 'clear'; partial?: PartialWindow }
   /** Not evaluated for this PR (too young for the window, or the data is unavailable). */
   | { state: 'skipped'; reason: string };
 
@@ -35,6 +41,8 @@ export interface PrFlags {
   taskId: string | null;
   mergedAt: string;
   signals: Record<SignalId, SignalState>;
+  /** Red runs of workflows that do not gate a merge: informational, never a flag. */
+  otherRedCi: Evidence[];
 }
 
 export interface QualityInput {
@@ -51,7 +59,11 @@ export interface QualityInput {
 export interface QualityOptions {
   windowDays: number;
   now: Date;
+  /** Workflows whose red run flags a PR. Default `['CI']`. */
+  gatingWorkflows?: string[];
 }
+
+export const DEFAULT_GATING_WORKFLOWS = ['CI'];
 
 const DAY_MS = 86_400_000;
 const FIX_WORDING = /\b(fix(es|ed|ing)?|hotfix|regress(ion|ions|ed)?|bug ?fix)\b/i;
@@ -129,22 +141,29 @@ function fixEvidence(pr: PrRecord, later: Commit[], laterPrs: Map<string, PrReco
   return ev;
 }
 
-function ciState(pr: PrRecord, runs: CiRun[] | null, why: string | undefined): SignalState {
-  if (!runs) return { state: 'skipped', reason: why ?? 'CI runs unavailable' };
+function ciState(
+  pr: PrRecord,
+  runs: CiRun[] | null,
+  why: string | undefined,
+  gating: string[],
+): { signal: SignalState; other: Evidence[] } {
+  if (!runs) return { signal: { state: 'skipped', reason: why ?? 'CI runs unavailable' }, other: [] };
   const mine = runs.filter((r) => sameSha(r.headSha, pr.sha) && t(r.createdAt) >= t(pr.date));
-  if (!mine.length) return { state: 'skipped', reason: 'no CI run found for the merge commit' };
+  if (!mine.length) return { signal: { state: 'skipped', reason: 'no CI run found for the merge commit' }, other: [] };
   // the first run of each workflow after the merge
   const first = new Map<string, CiRun>();
   for (const r of [...mine].sort((a, b) => t(a.createdAt) - t(b.createdAt))) {
     if (!first.has(r.workflow)) first.set(r.workflow, r);
   }
   const red = [...first.values()].filter((r) => r.conclusion !== null && RED.has(r.conclusion));
-  return red.length
-    ? {
-        state: 'flagged',
-        evidence: red.map((r) => ({ by: r.workflow, detail: `${r.conclusion} on ${shortSha(r.headSha)}` })),
-      }
-    : { state: 'clear' };
+  const ev = (r: CiRun) => ({ by: r.workflow, detail: `${r.conclusion} on ${shortSha(r.headSha)}` });
+  const gate = red.filter((r) => gating.includes(r.workflow));
+  const other = red.filter((r) => !gating.includes(r.workflow)).map(ev);
+  if (gate.length) return { signal: { state: 'flagged', evidence: gate.map(ev) }, other };
+  if (![...first.keys()].some((w) => gating.includes(w)) && !other.length) {
+    return { signal: { state: 'skipped', reason: 'no gating workflow run found for the merge commit' }, other };
+  }
+  return { signal: { state: 'clear' }, other };
 }
 
 export function computeFlags(input: QualityInput, opts: QualityOptions): PrFlags[] {
@@ -161,9 +180,10 @@ export function computeFlags(input: QualityInput, opts: QualityOptions): PrFlags
     const fix = fixEvidence(pr, later, bySha);
 
     let shared: SignalState;
-    if (opts.now.getTime() - when < windowMs) {
-      shared = { state: 'skipped', reason: `merged less than ${opts.windowDays} days ago` };
-    } else {
+    {
+      const age = Math.max(0, opts.now.getTime() - when);
+      const partial: PartialWindow | undefined =
+        age < windowMs ? { observedDays: Math.floor(age / DAY_MS), windowDays: opts.windowDays } : undefined;
       const mine = new Set(pr.files);
       const ev: Evidence[] = [];
       for (const other of records) {
@@ -171,8 +191,9 @@ export function computeFlags(input: QualityInput, opts: QualityOptions): PrFlags
         const common = other.files.filter((f) => mine.has(f));
         if (common.length) ev.push({ by: `#${other.number}`, detail: common.join(', ') });
       }
-      shared = ev.length ? { state: 'flagged', evidence: ev } : { state: 'clear' };
+      shared = ev.length ? { state: 'flagged', evidence: ev, partial } : { state: 'clear', partial };
     }
+    const ci = ciState(pr, input.ciRuns, input.ciUnavailable, opts.gatingWorkflows ?? DEFAULT_GATING_WORKFLOWS);
 
     return {
       number: pr.number,
@@ -183,8 +204,9 @@ export function computeFlags(input: QualityInput, opts: QualityOptions): PrFlags
         revert: revert.length ? { state: 'flagged', evidence: revert } : { state: 'clear' },
         'shared-files': shared,
         'fix-wording': fix.length ? { state: 'flagged', evidence: fix } : { state: 'clear' },
-        'red-ci': ciState(pr, input.ciRuns, input.ciUnavailable),
+        'red-ci': ci.signal,
       },
+      otherRedCi: ci.other,
     };
   });
 }

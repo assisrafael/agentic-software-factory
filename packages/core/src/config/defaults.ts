@@ -63,6 +63,7 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     soft_paths: ['**/README.md', '**/*.md', '**/test/**'],
   },
   ci: { max_rounds: 3 },
+  quality: { gating_workflows: ['CI'] },
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null },

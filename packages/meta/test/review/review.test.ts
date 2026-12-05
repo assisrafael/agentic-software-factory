@@ -27,6 +27,7 @@ const flag = (number: number, taskId: string, bad?: 'fix-wording' | 'revert' | '
     'red-ci': clear,
     ...(bad ? { [bad]: { state: 'flagged', evidence: [] } } : {}),
   },
+  otherRedCi: [],
 });
 
 const tasks = ['ALP-0001-first', 'ALP-0002-second', 'ALP-0003-third', 'ALP-0004-first-too'].map((name, i) => ({

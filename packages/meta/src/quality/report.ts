@@ -1,9 +1,11 @@
 // Builds the quality-after-merge report and the per-PR flags other reports reuse.
+import path from 'node:path';
+import { loadConfig } from '@software-factory/core';
 import { readCiRuns, readCommits, readMergedPrs } from '../data/git/index.ts';
 import type { ReadOptions } from '../data/git/index.ts';
 import type { Report, Section } from '../report/types.ts';
 import { unavailable } from '../report/types.ts';
-import { computeFlags, SIGNALS } from './signals.ts';
+import { computeFlags, DEFAULT_GATING_WORKFLOWS, SIGNALS } from './signals.ts';
 import type { PrFlags, QualityInput, QualityOptions, SignalId } from './signals.ts';
 
 export * from './signals.ts';
@@ -52,13 +54,36 @@ export function buildReport(flags: PrFlags[], opts: QualityOptions, sourceNotes:
         `${skipped} PR(s) not evaluated and left out of the share: ${[...new Set(reasons)].join('; ')}.`,
       );
     }
+    const partial = flags.filter((f) => {
+      const s = f.signals[id];
+      return s.state !== 'skipped' && s.partial;
+    }).length;
+    if (partial) {
+      section.notes!.push(
+        `${partial} PR(s) evaluated partially: merged less than ${opts.windowDays} days ago, checked against the PRs that followed so far.`,
+      );
+    }
+    if (id === 'red-ci') {
+      const other = flags.filter((f) => f.otherRedCi.length);
+      const byWf = new Map<string, number>();
+      for (const f of other)
+        for (const e of new Set(f.otherRedCi.map((x) => x.by))) byWf.set(e, (byWf.get(e) ?? 0) + 1);
+      section.notes!.push(
+        other.length
+          ? `Informational, not flagged (non-gating workflows red): ${other.length} PR(s): ${[...byWf].map(([w, n]) => `${w} ${n}`).join(', ')}.`
+          : 'Informational, not flagged (non-gating workflows red): none.',
+      );
+    }
     section.tables = [
       {
         title: 'Flagged PRs',
         columns: ['PR', 'Task', 'Title', 'Linked by'],
         rows: flagged.map((f) => {
           const s = f.signals[id];
-          const ev = s.state === 'flagged' ? s.evidence.map((e) => `${e.by} (${e.detail})`).join('; ') : '';
+          let ev = s.state === 'flagged' ? s.evidence.map((e) => `${e.by} (${e.detail})`).join('; ') : '';
+          if (s.state === 'flagged' && s.partial) {
+            ev += ` [followed for ${s.partial.observedDays} of ${s.partial.windowDays} days]`;
+          }
           return [`#${f.number}`, f.taskId, f.title, ev];
         }),
       },
@@ -68,12 +93,18 @@ export function buildReport(flags: PrFlags[], opts: QualityOptions, sourceNotes:
   return {
     title: 'Quality after merge',
     notes: [
-      `Window: ${opts.windowDays} days (used by the shared-files signal; PRs merged less than ${opts.windowDays} days ago are left out of that signal's rate).`,
+      `Window: ${opts.windowDays} days (used by the shared-files signal; a PR merged less than ${opts.windowDays} days ago is evaluated against the PRs that followed so far and marked partial).`,
+      `Gating workflows: ${(opts.gatingWorkflows ?? DEFAULT_GATING_WORKFLOWS).join(', ')} (only a red run of these flags the red-CI signal; other red workflows are informational).`,
       `Merged PRs examined: ${flags.length}. The four signals are reported separately and never combined into one score.`,
       ...sourceNotes,
     ],
     sections,
   };
+}
+
+/** `quality.gating_workflows` from the factory's config.yml (default `[CI]`). */
+export function gatingWorkflows(factory: string): string[] {
+  return loadConfig(path.join(factory, 'config.yml')).quality.gating_workflows;
 }
 
 /** Reads git and gh, and returns the per-PR flags plus notes about unavailable sources. */

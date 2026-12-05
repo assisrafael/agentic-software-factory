@@ -5,7 +5,7 @@ import { ArgError, helpText, parseArgs } from '../report/args.ts';
 import type { FlagSpec } from '../report/args.ts';
 import { renderJson } from '../report/json.ts';
 import { renderMarkdown } from '../report/markdown.ts';
-import { buildReport, readQuality } from '../quality/report.ts';
+import { buildReport, gatingWorkflows, readQuality } from '../quality/report.ts';
 
 const specs: FlagSpec[] = [
   {
@@ -41,7 +41,7 @@ async function main() {
     console.error('--window-days must not be negative');
     process.exit(2);
   }
-  const opts = { windowDays, now: new Date() };
+  const opts = { windowDays, now: new Date(), gatingWorkflows: gatingWorkflows(args.factory) };
   const r = await readQuality(opts);
   if (!r.ok) {
     console.error(`quality: ${r.unavailable}`);

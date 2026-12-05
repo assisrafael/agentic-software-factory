@@ -81,7 +81,7 @@ const barChar = (s: string): string =>
         ? '░'
         : '█';
 
-let showDone = false;
+let showClosed = false;
 let msg = '';
 let confirm = '';
 
@@ -154,7 +154,7 @@ function draw() {
     lines - 1 - out.length - (footLines ? footLines + 1 : 0) - (tailLines ? tailLines + 1 : 0) - 1,
   );
 
-  const visible = v.rows.filter((r) => showDone || r.status !== 'done');
+  const visible = v.rows.filter((r) => r.status !== 'done');
   for (const r of visible.slice(0, room)) {
     const info =
       infow >= 32 && r.stats && r.status !== 'blocked' && r.status !== 'todo'
@@ -167,14 +167,26 @@ function draw() {
     out.push(l);
   }
   if (visible.length > room) out.push(D(`  +${visible.length - room} more`));
-  if (!showDone && c.done > 0)
-    out.push(`${GRN(icon('done'))} ${D(fit(`done ${c.done} · took ${age(v.doneSeconds)} · d to show`, cols - 2))}`);
+  const closed = v.projects.filter((p) => p.status === 'done' || p.status === 'cancelled');
+  if (closed.length > 0) {
+    out.push(D(fit(`${showClosed ? 'c hide' : 'c show'} closed projects (${closed.length})`, cols)));
+    if (showClosed)
+      for (const p of closed)
+        out.push(
+          D(
+            fit(
+              `  ${p.id || p.name} ${p.status} ${p.counts.done}/${p.counts.total} · ${p.status === 'done' ? 'took' : 'worked'} ${age(p.workSeconds)}`,
+              cols,
+            ),
+          ),
+        );
+  }
 
   if (footLines) {
     out.push('');
     if (v.totals) out.push(D(fit(v.totals, cols)));
     out.push(D(fit('t = turns, tokens in/out, finished runs only', cols)));
-    out.push(D(fit('keys: p pause/resume · s start · x stop · d done · q quit', cols)));
+    out.push(D(fit('keys: p pause/resume · s start · x stop · c closed projects · q quit', cols)));
   }
   if (tailLines && v.logTail.length) {
     out.push('');
@@ -190,8 +202,8 @@ function key(k: string): void {
     case '\x03':
       process.exit(0);
       break;
-    case 'd':
-      showDone = !showDone;
+    case 'c':
+      showClosed = !showClosed;
       break;
     case 'a':
       ascii = !ascii;

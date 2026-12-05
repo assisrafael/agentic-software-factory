@@ -27,7 +27,8 @@ check: ./probe.sh       # optional, human tasks only: exit 0 completes the task
 
 ## Goal
 ## Details
-(acceptance criteria are part of the Details or their own section)
+## Acceptance criteria
+## Implementation notes   (optional, always last of the human-written sections)
 
 <!-- Everything below is written by agents -->
 ## Log
@@ -36,3 +37,19 @@ check: ./probe.sh       # optional, human tasks only: exit 0 completes the task
 ```
 
 Human-written text above the marker is never rewritten. Log lines are timestamped, one per line, for example `- 2026-11-30 14:20 assumption: ...`.
+
+## Task sections (the template)
+
+This is the single definition of a new task's sections; other documents link here and do not repeat it. Existing tasks keep their form: only new tasks follow it.
+
+**Goal, Details and Acceptance criteria are the contract.** They are written for PMs, QAs and stakeholders: they say what a person will see change, with no code terms (no file, function or flag names).
+
+- **Goal:** the outcome and why it matters, in one to three sentences.
+- **Details:** what changes for a person, what is out of scope, the limits, and the decisions already made.
+- **Acceptance criteria:** observable checks, each something a person can see or a command can show. "Repo checks pass" is implied and not repeated.
+- **Implementation notes:** optional, always last. For builders and engineers: files, functions, approach, pitfalls and a link to the finding behind the task. Prefer names to line numbers, which go stale. The notes are hints, not the contract; where they disagree with the contract, the contract wins.
+
+Other rules:
+
+- A human task has no Implementation notes: its Details are the steps for the person.
+- The frontmatter field `touches` stays the list of files the scheduler uses; it is not prose and is not repeated in the sections.

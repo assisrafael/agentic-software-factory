@@ -2391,6 +2391,26 @@ async function prepareResolverAsync(task, cfg) {
   );
   return { repo, worktree, base, tip, inc };
 }
+async function startResolverAsync(task, cfg, files) {
+  const { worktree, base, tip, inc } = await prepareResolverAsync(task, cfg);
+  const repo = repoOf(task);
+  event("resolver_started", task.name, { files, round: Number(task.fm.conflict_round) || 0 });
+  spawnClaude({
+    kind: KIND,
+    name: task.name,
+    cwd: worktree,
+    cfg,
+    model: cfg.resolver.model ?? cfg.workers.model,
+    effort: cfg.resolver.effort ?? cfg.workers.effort,
+    prompt: resolverPrompt(task, cfg, base, files, tip, inc),
+    addDirs: [ROOT, CONTROL, repo],
+    logName: `${task.name}.resolve.log`,
+    meta: { tip },
+    onError: (e) => {
+      void abortMergeAsync(worktree).then(() => appendLog2(task.file, `resolver failed to start: ${e.message}`));
+    }
+  });
+}
 async function abortMergeAsync(worktree) {
   try {
     await gitAsync(worktree, "merge", "--abort");
@@ -2492,5 +2512,6 @@ export {
   resolverOutcomeAsync,
   resolverPrompt,
   resolving,
-  startResolver
+  startResolver,
+  startResolverAsync
 };

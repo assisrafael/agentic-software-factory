@@ -3628,7 +3628,7 @@ function resolveNow(ref, cfg) {
   }
   return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
 }
-var num, names, live2, PR_STATE_FILE, RERUN_WAIT_MS;
+var num, names, live2, PR_STATE_FILE, RELEASE_FILE, RERUN_WAIT_MS;
 var init_merge = __esm({
   "packages/sf/src/merge.ts"() {
     "use strict";
@@ -3646,6 +3646,7 @@ var init_merge = __esm({
       return !!r && isAlive(r);
     };
     PR_STATE_FILE = `${STATE}/pr-state.json`;
+    RELEASE_FILE = `${STATE}/merge-release.json`;
     RERUN_WAIT_MS = 2 * 60 * 1e3;
   }
 });

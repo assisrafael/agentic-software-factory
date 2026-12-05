@@ -62,10 +62,10 @@ test('runCommandAsync keeps the timer firing during a slow command', async () =>
   let ticks = 0;
   const iv = setInterval(() => ticks++, 50);
   const t0 = Date.now();
-  await rc.runCommandAsync('sleep 0.6', root);
+  await rc.runCommandAsync('sleep 2', root);
   clearInterval(iv);
-  assert.ok(Date.now() - t0 >= 500);
-  assert.ok(ticks >= 5, `timer fired ${ticks} times`);
+  assert.ok(Date.now() - t0 >= 1900);
+  assert.ok(ticks >= 15, `timer fired ${ticks} times`);
 });
 
 test('runCommandAsync failure and timeout messages match runCommand', async () => {

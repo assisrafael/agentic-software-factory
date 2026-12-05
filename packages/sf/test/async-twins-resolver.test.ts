@@ -18,6 +18,15 @@ fs.mkdirSync(ws);
 fs.mkdirSync(bin);
 process.env.FACTORY_CONTROL = control;
 process.env.FACTORY_WORKSPACE = ws;
+// Pin identity and dates so commits are byte-identical whenever they are built (SHAs include the timestamp).
+Object.assign(process.env, {
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@t',
+  GIT_AUTHOR_DATE: '2020-01-01T00:00:00Z',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@t',
+  GIT_COMMITTER_DATE: '2020-01-01T00:00:00Z',
+});
 const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
 fs.writeFileSync(
   path.join(bin, 'git'),

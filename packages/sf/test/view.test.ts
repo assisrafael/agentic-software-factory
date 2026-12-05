@@ -127,3 +127,15 @@ test('a ready human task is yours: stage, attention line first, check result; wa
   write('projects/demo/tasks/DEMO-0010-pages.md', '---\nstatus: done\nassignee: human\n---\n\n# Enable GitHub Pages\n');
   assert.equal(buildView(Date.now()).attention.filter((a) => a.includes('needs you')).length, 0);
 });
+
+test('a CI send-back reads "CI · rework queued", never "rework undefined queued"', () => {
+  write(
+    'projects/demo/tasks/DEMO-0020-ci.md',
+    '---\nstatus: todo\nci_round: 1\nrework_reason: ci\n---\n\n# CI send-back\n',
+  );
+  const v = buildView(Date.now());
+  const row = v.rows.find((r) => r.name === 'DEMO-0020-ci');
+  assert.ok(row);
+  assert.ok(row.info.startsWith('CI · rework queued'), row.info);
+  assert.ok(!row.info.includes('undefined'));
+});

@@ -196,7 +196,9 @@ function describe(t: Task, p: TaskPhase, now: number, mtime: number, cfg: Config
     case 'rework_queued':
       return fm.status === 'review'
         ? `rework queued · ${a}`
-        : `${p.reason === 'human' ? '✎ feedback · ' : ''}rework ${fm.rework_round} queued`;
+        : p.reason === 'ci'
+          ? phaseLabel(p)
+          : `${p.reason === 'human' ? '✎ feedback · ' : ''}rework ${fm.rework_round} queued`;
     case 'awaiting_ci':
       return `awaiting CI · ${a}`;
     case 'awaiting_review':

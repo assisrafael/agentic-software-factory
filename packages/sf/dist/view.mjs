@@ -2213,7 +2213,7 @@ function describe(t, p, now, mtime, cfg) {
     case "approved_waiting_merge":
       return mergeMode(t, cfg) !== "auto" ? `approved \xB7 held for you \xB7 ${a}` : `approved \xB7 merging \xB7 ${a}`;
     case "rework_queued":
-      return fm.status === "review" ? `rework queued \xB7 ${a}` : `${p.reason === "human" ? "\u270E feedback \xB7 " : ""}rework ${fm.rework_round} queued`;
+      return fm.status === "review" ? `rework queued \xB7 ${a}` : p.reason === "ci" ? phaseLabel(p) : `${p.reason === "human" ? "\u270E feedback \xB7 " : ""}rework ${fm.rework_round} queued`;
     case "awaiting_ci":
       return `awaiting CI \xB7 ${a}`;
     case "awaiting_review":

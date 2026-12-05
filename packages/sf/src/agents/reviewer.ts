@@ -26,6 +26,7 @@ import {
   portablePath,
   mergeModeOf,
   blockedDetail,
+  setCmdTask,
 } from '../lib.ts';
 import { classifyChecks, nextReviewRound, readView } from '../ci.ts';
 import { rulesLines } from './rules.ts';
@@ -263,6 +264,7 @@ export function startReviews(cfg: Config, say: Say, act: Act, dry: boolean, budg
   }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
   for (const t of listTasks()) {
+    setCmdTask(t.name);
     if (t.fm.status !== 'review' || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
     const repo = repoOf(t) as string;
     const branch = String(t.fm.branch);

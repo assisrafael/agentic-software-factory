@@ -40,6 +40,7 @@ import {
   mergeModeOf,
   run,
   blockedDetail,
+  setCmdTask,
 } from './lib.ts';
 
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -425,6 +426,7 @@ function pushUnseenTip(t: Task, repo: string, branch: string, tip: string, v: Pr
 export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget): Set<string> {
   const handled = new Set<string>();
   for (const t of listTasks()) {
+    setCmdTask(t.name);
     const { branch, pr } = t.fm as Record<string, string | undefined>;
     const repo = repoOf(t);
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch || !pr) continue;
@@ -513,6 +515,7 @@ function guardPr(t: Task, cfg: Config, repo: string, tip: string, v: PrView, act
 // The guard for tasks the signals loop does not read: `todo` (rework) and `blocked` tasks with a PR.
 function guardIdle(cfg: Config, say: Say, act: Act): void {
   for (const t of listTasks()) {
+    setCmdTask(t.name);
     const { branch, pr } = t.fm as Record<string, string | undefined>;
     const repo = repoOf(t);
     if ((t.fm.status !== 'todo' && t.fm.status !== 'blocked') || !repo || !branch || !pr) continue;
@@ -576,6 +579,7 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
   const handled = prSignals(cfg, say, act, budget);
   if (cfg.dispatcher.paused) return;
   for (const t of listTasks()) {
+    setCmdTask(t.name);
     if (handled.has(t.name)) continue; // the PR pass dealt with it (or CI is not green) this cycle
     const { branch } = t.fm as Record<string, string | undefined>;
     const repo = repoOf(t);

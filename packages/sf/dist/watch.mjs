@@ -968,6 +968,8 @@ var init_fields = __esm({
       scout_finished: "A scout run ended, with usage.",
       resolver_finished: "A resolver run ended, with usage.",
       planner_finished: "A planner run ended, with usage.",
+      cmd: "A command the dispatcher ran and waited for (`kind`, `ms`, `ok`, `start`, `pass`; `task` is the task it was for, null when shared). Timing for the wait report.",
+      pass: "One scheduling pass ended (`pass`, `start`, `end`, `ms`, `slots_free`, `slots_max`, `max_beat_gap_ms`).",
       worker_finished: "Legacy name of `builder_finished`; still read by metrics."
     };
     EVENT_TYPES = Object.keys(EVENT_SPECS);
@@ -1789,8 +1791,10 @@ function commandTimeoutMs(long = false) {
   const s = timeoutCache.s;
   return Math.round(s * 1e3 * (long ? LONG_FACTOR : 1));
 }
-function writeBeat() {
-  lastBeat = Date.now();
+function writeBeat(covered = false) {
+  const now = Date.now();
+  if (!covered && lastBeat) maxBeatGap = Math.max(maxBeatGap, now - lastBeat);
+  lastBeat = now;
   try {
     fs9.mkdirSync(STATE, { recursive: true });
     fs9.writeFileSync(BEAT, String(Math.floor(lastBeat / 1e3)));
@@ -1812,7 +1816,24 @@ function withHeartbeat(fn) {
     return fn();
   } finally {
     helper?.kill("SIGKILL");
-    writeBeat();
+    writeBeat(!!helper);
+  }
+}
+function cmdKind(cmd, args2) {
+  if (cmd !== "git" && cmd !== "gh") return cmd;
+  const a = args2[0] === "-C" ? args2.slice(2) : args2;
+  return cmd === "gh" ? `gh ${a[0] ?? ""} ${a[1] && !a[1].startsWith("-") ? a[1] : ""}`.trim() : `git ${a[0] ?? ""}`.trim();
+}
+function timed(kind, fn) {
+  const start = Date.now();
+  let ok = true;
+  try {
+    return fn();
+  } catch (e) {
+    ok = false;
+    throw e;
+  } finally {
+    if (beatEnabled) event("cmd", cmdTask, { kind, start, ms: Date.now() - start, ok, pass: passId });
   }
 }
 function run(cmd, args2, opts2 = {}) {
@@ -1826,11 +1847,12 @@ function run(cmd, args2, opts2 = {}) {
     killSignal: "SIGKILL",
     ...opts2.maxBuffer ? { maxBuffer: opts2.maxBuffer } : {}
   });
+  const kind = cmdKind(cmd, args2);
   if (commandTimeoutMs(opts2.long) < 3e4) {
     beatIfDue();
-    return exec();
+    return timed(kind, exec);
   }
-  return withHeartbeat(exec);
+  return timed(kind, () => withHeartbeat(exec));
 }
 function git(repo, ...args2) {
   return run("git", ["-C", repo, ...args2], { long: args2[0] === "push" }).trim();
@@ -1921,7 +1943,7 @@ function unlockTask(name, byName) {
   const f = taskFile(name, byName);
   if (f && !(fs9.statSync(f).mode & 128)) fs9.chmodSync(f, 420);
 }
-var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, updateTask2, errMessage, errStderr, LONG_FACTOR, timeoutCache, beatEnabled, lastBeat, beatIfDue, HELPER, gitOk, procStart, isAlive, recordFile, readRecord, removeRecord, listRecords, AGENT_KINDS, liveAgentCounts, taskMap, AGENT_ROLES, journalFile, taskAgentAlive, taskFile;
+var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, updateTask2, errMessage, errStderr, LONG_FACTOR, timeoutCache, beatEnabled, lastBeat, maxBeatGap, beatIfDue, HELPER, cmdTask, passId, gitOk, procStart, isAlive, recordFile, readRecord, removeRecord, listRecords, AGENT_KINDS, liveAgentCounts, taskMap, AGENT_ROLES, journalFile, taskAgentAlive, taskFile;
 var init_lib = __esm({
   "packages/sf/src/lib.ts"() {
     "use strict";
@@ -1993,10 +2015,13 @@ var init_lib = __esm({
     timeoutCache = null;
     beatEnabled = false;
     lastBeat = 0;
+    maxBeatGap = 0;
     beatIfDue = () => {
       if (beatEnabled && Date.now() - lastBeat >= HEARTBEAT_INTERVAL_S * 1e3) writeBeat();
     };
     HELPER = `const fs=require('node:fs');const [f,ms,pp]=process.argv.slice(1);const t=()=>{try{process.kill(+pp,0)}catch{process.exit(0)};try{fs.writeFileSync(f,String(Math.floor(Date.now()/1000)))}catch{}};setInterval(t,+ms);`;
+    cmdTask = null;
+    passId = null;
     gitOk = (repo, ...args2) => {
       try {
         git(repo, ...args2);

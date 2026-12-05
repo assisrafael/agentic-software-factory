@@ -928,6 +928,8 @@ var EVENT_SPECS = {
   scout_finished: "A scout run ended, with usage.",
   resolver_finished: "A resolver run ended, with usage.",
   planner_finished: "A planner run ended, with usage.",
+  cmd: "A command the dispatcher ran and waited for (`kind`, `ms`, `ok`, `start`, `pass`; `task` is the task it was for, null when shared). Timing for the wait report.",
+  pass: "One scheduling pass ended (`pass`, `start`, `end`, `ms`, `slots_free`, `slots_max`, `max_beat_gap_ms`).",
   worker_finished: "Legacy name of `builder_finished`; still read by metrics."
 };
 var EVENT_TYPES = Object.keys(EVENT_SPECS);
@@ -2069,8 +2071,11 @@ function commandTimeoutMs(long = false) {
 }
 var beatEnabled = false;
 var lastBeat = 0;
-function writeBeat() {
-  lastBeat = Date.now();
+var maxBeatGap = 0;
+function writeBeat(covered = false) {
+  const now = Date.now();
+  if (!covered && lastBeat) maxBeatGap = Math.max(maxBeatGap, now - lastBeat);
+  lastBeat = now;
   try {
     fs11.mkdirSync(STATE, { recursive: true });
     fs11.writeFileSync(BEAT, String(Math.floor(lastBeat / 1e3)));
@@ -2099,7 +2104,55 @@ function withHeartbeat(fn) {
     return fn();
   } finally {
     helper?.kill("SIGKILL");
-    writeBeat();
+    writeBeat(!!helper);
+  }
+}
+var cmdTask = null;
+var passId = null;
+var passStart = 0;
+var passSlots = null;
+function setCmdTask(name) {
+  cmdTask = name;
+}
+function beginPass() {
+  passId = passStart = Date.now();
+  passSlots = null;
+  maxBeatGap = 0;
+  cmdTask = null;
+}
+function notePassSlots(free, max) {
+  passSlots = { free, max };
+}
+function endPass() {
+  if (passId === null) return;
+  const end = Date.now();
+  event("pass", null, {
+    pass: passId,
+    start: passStart,
+    end,
+    ms: end - passStart,
+    slots_free: passSlots?.free ?? null,
+    slots_max: passSlots?.max ?? null,
+    max_beat_gap_ms: maxBeatGap
+  });
+  passId = null;
+  cmdTask = null;
+}
+function cmdKind(cmd, args) {
+  if (cmd !== "git" && cmd !== "gh") return cmd;
+  const a = args[0] === "-C" ? args.slice(2) : args;
+  return cmd === "gh" ? `gh ${a[0] ?? ""} ${a[1] && !a[1].startsWith("-") ? a[1] : ""}`.trim() : `git ${a[0] ?? ""}`.trim();
+}
+function timed(kind, fn) {
+  const start = Date.now();
+  let ok = true;
+  try {
+    return fn();
+  } catch (e) {
+    ok = false;
+    throw e;
+  } finally {
+    if (beatEnabled) event("cmd", cmdTask, { kind, start, ms: Date.now() - start, ok, pass: passId });
   }
 }
 function run(cmd, args, opts2 = {}) {
@@ -2113,11 +2166,12 @@ function run(cmd, args, opts2 = {}) {
     killSignal: "SIGKILL",
     ...opts2.maxBuffer ? { maxBuffer: opts2.maxBuffer } : {}
   });
+  const kind = cmdKind(cmd, args);
   if (commandTimeoutMs(opts2.long) < 3e4) {
     beatIfDue();
-    return exec();
+    return timed(kind, exec);
   }
-  return withHeartbeat(exec);
+  return timed(kind, () => withHeartbeat(exec));
 }
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
@@ -2631,17 +2685,20 @@ function repoKey(t) {
   return abs2 === path12.resolve(WORKSPACE) ? "." : path12.basename(abs2);
 }
 var CMD_FACTOR = 10;
-function runCommand(cmd, cwd) {
+function runCommand(cmd, cwd, kind = "setup") {
   try {
-    withHeartbeat(
-      () => execFileSync3("sh", ["-c", cmd], {
-        cwd,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: commandTimeoutMs() * CMD_FACTOR,
-        killSignal: "SIGKILL",
-        maxBuffer: 16 * 1024 * 1024
-      })
+    timed(
+      kind,
+      () => withHeartbeat(
+        () => execFileSync3("sh", ["-c", cmd], {
+          cwd,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: commandTimeoutMs() * CMD_FACTOR,
+          killSignal: "SIGKILL",
+          maxBuffer: 16 * 1024 * 1024
+        })
+      )
     );
   } catch (e) {
     const x = e;
@@ -2662,7 +2719,7 @@ function runFixups(t, cfg, dir) {
   if (!cmds.length || dir === repoOf(t)) return { failures, committed: false };
   for (const cmd of cmds) {
     try {
-      runCommand(cmd, dir);
+      runCommand(cmd, dir, "fixup");
     } catch (e) {
       failures.push(e.message);
     }
@@ -3595,6 +3652,7 @@ function checkProvenance(t, cfg) {
 }
 function collectBuilders(tasks, cfg, say, act) {
   for (const t of tasks) {
+    setCmdTask(t.name);
     if (t.fm.status !== "doing") {
       const w0 = readBuilder(t.name);
       if (w0 && !isAlive(w0))
@@ -3734,6 +3792,7 @@ function recoverFailures(tasks, cfg, say, act) {
     return l[l.length - 1] ?? "";
   };
   for (const t of tasks) {
+    setCmdTask(t.name);
     const n = (Number(t.fm.retries) || 0) + 1;
     if (t.fm.status === "blocked") {
       if (readBuilder(t.name)) continue;
@@ -4136,6 +4195,7 @@ function startReviews(cfg, say, act, dry, budget) {
   }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live4);
   for (const t of listTasks2()) {
+    setCmdTask(t.name);
     if (t.fm.status !== "review" || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
     const repo = repoOf(t);
     const branch = String(t.fm.branch);
@@ -4818,15 +4878,18 @@ var checkRefusal = (command, allow) => {
 function runCheck(command, timeoutSeconds, allow) {
   const p = parseCheck(command, allow);
   if ("refusal" in p) return { ok: false, line: `check not allowed: ${p.refusal}` };
-  const r = spawnSync(p.argv[0], p.argv.slice(1), {
-    shell: false,
-    cwd: CONTROL,
-    env: checkEnv(),
-    encoding: "utf8",
-    timeout: Math.max(1, timeoutSeconds) * 1e3,
-    killSignal: "SIGKILL",
-    stdio: ["ignore", "pipe", "pipe"]
-  });
+  const r = timed(
+    "check",
+    () => spawnSync(p.argv[0], p.argv.slice(1), {
+      shell: false,
+      cwd: CONTROL,
+      env: checkEnv(),
+      encoding: "utf8",
+      timeout: Math.max(1, timeoutSeconds) * 1e3,
+      killSignal: "SIGKILL",
+      stdio: ["ignore", "pipe", "pipe"]
+    })
+  );
   const first = (s) => String(s ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
   const line2 = first(r.stdout) || first(r.stderr);
   if (r.error)
@@ -4851,6 +4914,7 @@ function collectHumanChecks(cfg, say, act) {
   const failed = [];
   const waiting = [];
   for (const t of tasks) {
+    setCmdTask(t.name);
     if (t.fm.status !== "todo" || !isHuman(t) || !t.fm.check) continue;
     if (depRefs(t).some((d) => resolveDep(tasks, d)?.fm.status !== "done")) continue;
     if (!runnable(t)) {
@@ -5560,6 +5624,7 @@ function pushUnseenTip(t, repo, branch, tip, v) {
 function prSignals(cfg, say, act, budget) {
   const handled = /* @__PURE__ */ new Set();
   for (const t of listTasks2()) {
+    setCmdTask(t.name);
     const { branch, pr } = t.fm;
     const repo = repoOf(t);
     if (t.fm.status !== "review" || !runnable(t) || !repo || !branch || !pr) continue;
@@ -5630,6 +5695,7 @@ function guardPr(t, cfg, repo, tip, v, act) {
 }
 function guardIdle(cfg, say, act) {
   for (const t of listTasks2()) {
+    setCmdTask(t.name);
     const { branch, pr } = t.fm;
     const repo = repoOf(t);
     if (t.fm.status !== "todo" && t.fm.status !== "blocked" || !repo || !branch || !pr) continue;
@@ -5685,6 +5751,7 @@ function mergeApproved(cfg, say, act, budget) {
   const handled = prSignals(cfg, say, act, budget);
   if (cfg.dispatcher.paused) return;
   for (const t of listTasks2()) {
+    setCmdTask(t.name);
     if (handled.has(t.name)) continue;
     const { branch } = t.fm;
     const repo = repoOf(t);
@@ -6951,10 +7018,12 @@ function listProjectsText() {
 var errMessage5 = (e) => e instanceof Error ? e.message : String(e);
 function pass(cfg, dry) {
   startViewCache();
+  if (!dry) beginPass();
   try {
     return passBody(cfg, dry);
   } finally {
     stopViewCache();
+    if (!dry) endPass();
   }
 }
 function passBody(cfg, dry) {
@@ -6975,8 +7044,10 @@ function passBody(cfg, dry) {
   collectBuilders(tasks, cfg, say, act);
   recoverFailures(tasks, cfg, say, act);
   tasks = listTasks2();
+  setCmdTask(null);
   for (const t of tasks) {
     if (t.fm.status !== "review") continue;
+    setCmdTask(t.name);
     if (t.fm.pr) {
       let state = null;
       const prRepo = repoOf(t);
@@ -7046,10 +7117,12 @@ function passBody(cfg, dry) {
       act(() => finish(t, cfg, `${branch} merged into ${base}`, "merged_by_person"));
     }
   }
+  setCmdTask(null);
   collectReviews(cfg, say, act);
   collectResolvers(cfg, say, act);
   collectHumanChecks(cfg, say, act);
   collectScouts(cfg, say, act);
+  setCmdTask(null);
   collectPlanners(cfg, say, act);
   enforceTokenBudgets(cfg, say, act);
   const hold = activeHold(cfg);
@@ -7063,6 +7136,8 @@ function passBody(cfg, dry) {
     cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
   }
   const budget = agentBudget(cfg);
+  notePassSlots(budget.left, cfg.dispatcher.max_parallel_workers);
+  setCmdTask(null);
   mergeApproved(cfg, say, act, budget);
   for (const p of planningWaiting()) {
     if (cfg.dispatcher.paused) {
@@ -7083,7 +7158,9 @@ function passBody(cfg, dry) {
       }
     });
   }
+  setCmdTask(null);
   startReviews(cfg, say, act, dry, budget);
+  setCmdTask(null);
   tasks = listTasks2();
   const waiting = [];
   const heldNames = [];
@@ -7122,6 +7199,7 @@ function passBody(cfg, dry) {
   const order = tasks.map((t, i) => ({ t, i })).sort((a, b) => priorityOf(b.t) - priorityOf(a.t) || a.i - b.i).map((x) => x.t);
   for (const t of order) {
     if (t.fm.status !== "todo") continue;
+    setCmdTask(t.name);
     const missing = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done");
     if (isHuman(t)) {
       if (!missing.length) act(() => markEligible(t.name));
@@ -8851,7 +8929,7 @@ async function main() {
           releaseLock: () => fs45.rmSync(LOCK, { force: true }),
           logFile: path34.join(STATE, "dispatcher.log"),
           restartFile: RESTART_FILE,
-          aroundBuild: withHeartbeat,
+          aroundBuild: (fn) => timed("build", () => withHeartbeat(fn)),
           log
         })
       );

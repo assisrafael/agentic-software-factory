@@ -1,8 +1,8 @@
 # async-dispatcher: design
 
-Milestone 2, part 1: options (a) and (b). Option (c) and the recommendation come in ASY-0004, the decision in ASY-0005. Document only: no file under `packages/` changes.
+Milestone 2: options (a), (b) and (c), the comparison and the recommendation. The decision is ASY-0005. Document only: no file under `packages/` changes.
 
-Sources: the **Map** and **Pass-time assumptions** in `measurements.md` (cited as "Map", "A1".."A11") and its **Numbers** section ("Numbers"). Rule when options conflict: responsiveness wins over throughput (approved Decision in `project.md`): heartbeat, stop requests and agent completions served within seconds during a slow command, and lowest risk to task state. Non-goals hold for both options: no change to the task file format, the journal protocol or the agents' CLIs.
+Sources: the **Map** and **Pass-time assumptions** in `measurements.md` (cited as "Map", "A1".."A11") and its **Numbers** section ("Numbers"). Rule when options conflict: responsiveness wins over throughput (approved Decision in `project.md`): heartbeat, stop requests and agent completions served within seconds during a slow command, and lowest risk to task state. Non-goals hold for all options: no change to the task file format, the journal protocol or the agents' CLIs.
 
 ## What the numbers allow us to claim
 
@@ -103,7 +103,7 @@ Medium, and concentrated in what `await` lets through. Within one pass, with no 
 
 ### Effort
 
-Large. One conversion touching essentially every file that runs `git` or `gh`, and the test suite, in a number of small steps that each leave the code working: about 8 to 12 tasks (seam and timing; `lib.ts` leaves; `ci.ts`; `agents/*`; `merge.ts` in two or three parts; `pass.ts`; watcher and stop; lint rules; docs). Rollback is harder than (a) because async spreads through the signatures; the conversion is not behind a flag. It is a stepping stone for (c), which is outside this document.
+Large. One conversion touching essentially every file that runs `git` or `gh`, and the test suite, in a number of small steps that each leave the code working: about 8 to 12 tasks (seam and timing; `lib.ts` leaves; `ci.ts`; `agents/*`; `merge.ts` in two or three parts; `pass.ts`; watcher and stop; lint rules; docs). Rollback is harder than (a) because async spreads through the signatures; the conversion is not behind a flag. It is a stepping stone for (c).
 
 ## Side by side (a) and (b)
 
@@ -118,4 +118,94 @@ Large. One conversion touching essentially every file that runs `git` or `gh`, a
 | Effort | medium, 4 to 6 tasks, behind a flag | large, 8 to 12 tasks, no flag |
 | Unlocks (c) | no | yes |
 
-Both give the same heartbeat and stop behaviour first; the difference is whether the loop also serves other work during a pass (b only, later), at a higher price. The comparison with (c) and the recommendation are in ASY-0004.
+Both give the same heartbeat and stop behaviour first; the difference is whether the loop also serves other work during a pass (b only, later), at a higher price.
+
+## Option (c): async pass, concurrent per-task work, per-task lock
+
+Same async conversion as (b), then the pass starts the work of several tasks at once (`Promise.all` over independent units) so a slow call for one task no longer delays the others. A **per-task lock** keeps two flows from touching the same task.
+
+### Changes
+
+- Everything in (b), steps (1) to (4), is a prerequisite: (c) cannot be built without the async conversion, so it contains (b)'s whole cost.
+- A `TaskLocks` helper (new, in `lib.ts` or its own file): `withTask(name, fn)` runs `fn` once it holds the in-memory lock for `name`; a second caller for the same task awaits or, for pass steps, skips the task until the next pass (skip is the default: it keeps the old "one unit per task per pass" behaviour).
+- `pass.ts`: each step maps its task list to `withTask(task, unit)` and runs the units with a concurrency cap (`max_parallel_git`, default small, for example 3) instead of one after another. The slot `budget` (A9) is **not** shared by the units: it is spent in the same priority order **before** the fan-out, in a synchronous pre-pass that decides who gets a slot, and each unit gets its decision as a value.
+- `merge.ts`: `mergeApproved`, `landPr`, `syncBranch`, `syncPr`, `resolveNow`, `prSignals`, `guardIdle` run per task under its lock; the cross-task parts do not (see ordering).
+- `dispatch.ts`: the watcher of (b), plus: a stop sets the flag, no new unit starts, every in-flight unit finishes at its next safe point (or is killed under the same rule), and the pass returns when all locks are free.
+- Test impact: (b)'s awaited suite, plus concurrency tests.
+
+### Lock design
+
+- Scope: one in-memory lock per task name, held for a whole unit (read snapshot, git calls, `setFields` and `appendLog`), so the pair is never split and a unit's calls stay in order. In-memory only: the dispatcher is the only writer (A2) and a crash drops all locks, with no stale lock files to repair.
+- Also locked by the same name: the task's worktree and branch (A3, A8), since they belong to one task. Agent completions that touch a task (the journal read) take the same lock, so a completion is applied between units, never inside one; this fixes the A5 problem of (b) step (5).
+- Not covered by a per-task lock and so needing **resources locks**: the main checkout (A7: `status --porcelain` then `merge --ff-only`, and the dispatcher's own task-file writes dirty it), the base ref and `origin` fetches, `viewCache`/`timeoutCache` (A6). Design: one `main checkout` mutex (a `withBase(fn)` taken inside the unit, always **after** the task lock) and one mutex for `fetch`/`push` of the shared remote if the measurements show contention. Fixed lock order (task, then base) prevents deadlock. `viewCache` becomes keyed per task or is rebuilt per unit (A6).
+- Snapshot (A2): `listTasks()` per step is taken before the fan-out; units re-read their own task under its lock before acting, because a sibling unit may have changed a dependency (`depends_on` readiness, A1).
+- Deadlock and starvation: one task lock per unit (no unit holds two task locks); a unit that cannot take its lock is skipped, not queued; no lock is held across an `await` of an agent or a human wait.
+
+### What it means for `merge.ts` ordering
+
+- Today the order of `merge.ts` is the policy: the review tasks are walked in priority order, and the first landing changes the base, so the next task's `rev-parse`, `merge-base` and `status` already see it (A3, A7). In parallel that order is lost.
+- Landing (`mergeApproved`, `landPr`, `merge --ff-only`) therefore stays **serial and in priority order**, under the `withBase` mutex. Only the parts that do not move the base run in parallel: `prSignals`, `guardIdle`, `protectedHits`, `syncPr` fetches, `syncBranch` merges of the task's own branch, CI reads.
+- After each landing the remaining approved tasks need their sync decision recomputed (the base moved): a landing releases the base mutex, then the next task re-reads the base tip under its lock. Any plan that computed `syncBranch` from a base tip older than the last landing is a bug (A3). This is the main correctness risk of (c).
+- `rereview_paths` and `protected_paths` checks stay per task and read-only, so they parallelise without change.
+- Result: the parallel gain is limited to the read and sync work; the landing chain, the longest one in the pass (up to 9 calls in series, Map), stays serial. Only the other tasks' waits shrink.
+
+### Risk to task state
+
+Highest. All the interleaving risks of (b) (missed `await`, reentrancy, A6 module state) plus real concurrency: A1 (dependency readiness changes mid-step), A3 (check-then-act across tasks), A7 (clean main checkout), A8 (`MERGE_HEAD` of a task while another unit fetches), A9 (budget), A10 (repair assumes one pass at a time) all lose the guarantee that "nothing else runs". Each needs a lock or a rule above, and a missed one gives bugs that only show under timing (double merge, a push of a stale tip, a task file written by two units). Rollback is hard: the locks sit in every function. Mitigation: ship (b) first, run (c) behind a concurrency cap of 1 (which equals (b)), raise it task by task.
+
+### What it does for the Map's can-hang calls
+
+- Heartbeat and stop: same as (b), served by the watcher, about 0.2 s, same safe-point rule; with several units in flight the stop waits for the slowest unit to reach a safe point, not for the whole pass.
+- Agent completions, config edits, sidebar: served during a pass (via the lock rule above), the most of the three.
+- A slow call for one task (`gh pr merge`, a fetch, a hook-running `merge`) no longer delays the others, except the serial landing chain and the main checkout mutex. This is the only option that makes the pass shorter, not just interruptible; but responsiveness wins over throughput, and (b) already gives heartbeat and stop.
+- Many parallel `git` and `gh` calls raise rate limit and `ENOMEM` risk (the one real failure in Numbers is `ENOMEM`), and many hook-run `pnpm build` runs at once make it worse: hence the cap.
+
+### Test strategy
+
+- Everything in (b)'s strategy, run with the cap at 1 (must equal (b) exactly).
+- Lock unit tests: mutual exclusion per task, no exclusion across tasks, skip instead of queue, lock released on throw and on stop, fixed order (task then base), no deadlock with randomised fake delays.
+- Deterministic concurrency: a fake runner with controllable promises releasing calls in chosen interleavings (a model-checker-like table of orders for two tasks); assert the final task files and git calls for each order.
+- Landing order: three approved tasks with fake delays reversed against priority; assert the landing order still equals the priority order and each sync decision used the tip after the previous landing.
+- Property-style: for random delays the final state equals the serial run's final state.
+- Stop during fan-out: units in flight finish or are killed at safe points, the pass returns, no half-written task, no leftover lock; next start continues.
+
+### Effort
+
+Largest: (b)'s 8 to 12 tasks, plus about 6 to 10 more (locks and resources locks, the pre-pass budget, per-task `viewCache`, the landing serialisation, the concurrency cap and config, the concurrency tests, docs). Most of the extra effort is in tests of orders that are hard to reproduce. Not reversible by flag at the lock level; reversible by the cap of 1.
+
+## Comparison
+
+Responsiveness is first (approved Decision in `project.md`). "Slow command" means any call in the Map's can-hang list.
+
+| | (a) spawn + poll, sync pass | (b) async, one task at a time | (c) async, concurrent, per-task lock |
+|---|---|---|---|
+| **Responsiveness** (first) | | | |
+| Heartbeat during a slow call | yes, every 0.2 s | yes, from the watcher | yes, from the watcher |
+| Stop request | about 0.2 s on network calls; waits for the unit on hook-running calls | same | same, waits for the slowest in-flight unit |
+| Agent completions, config, sidebar during a pass | no | possible, with step (5) and its risks | yes, by the lock rule |
+| Shorter pass | no | no | partly (landing stays serial) |
+| **Risk to task state** | lowest: order and snapshot unchanged | medium: reentrancy, missed `await` | highest: A1, A3, A7, A8, A9, A10 need locks; timing bugs |
+| **Test strategy** | slow fake command and stop file on `run()`; existing suite unchanged | fake runner with promises, golden call order, awaited suite | (b) plus lock tests, interleaving tables, landing order, property tests |
+| **Effort** | medium, 4 to 6 tasks, behind a flag | large, 8 to 12 tasks, no flag | largest, about 14 to 22 tasks; cap of 1 as rollback |
+| Unlocks the next option | no | yes, (c) | not applicable |
+
+## Recommendation
+
+**Recommend option (a).** Under the responsiveness-first rule, the requirement is that heartbeat, stop requests and completions are served within seconds during a slow command, with the lowest risk to task state. (a) delivers heartbeat and stop (the two the Map shows failing: the stop file is read once per pass) at 0.2 s resolution on every call, removes the per-call helper process (A11), keeps all eleven assumptions as they are, and is the cheapest to ship and to revert (flag). (b) and (c) add the same heartbeat and stop behaviour only after a conversion that touches the whole engine, and the extra capability they buy (completions during a pass, a shorter pass) is throughput or secondary responsiveness, which the rule ranks below risk to task state. (c) in particular spends the most and risks the most for a gain the rule does not put first. Numbers shows no command timeout and no heartbeat gap measured in 6 h 34 min, so there is no evidence yet that more than (a) is needed.
+
+Reasoning kept open: if the timing added by the first step shows passes long enough that agent completions waiting for the next pass hurts, take (b) next; (a) does not block it (its `run()` seam and timing carry over), and (c) only if throughput is then the problem. The human decides in ASY-0005.
+
+### Smallest first step of (a)
+
+Step 1 only: timing plus the seam, no behaviour change.
+
+- `run()` in `lib.ts` records command, elapsed ms and outcome to the log, and `pass()` logs its start and end; every bypassing call site (`repocmds`, `human`, `builder`, `selfupdate`) goes through `run()` (or the same wrapper). This yields the Numbers the Map lacks (pass duration, longest command, longest heartbeat gap).
+- Then the first behaviour step: polled `run()` (temp files, status file, 200 ms poll that beats the heartbeat and reads the stop file) behind a config flag, default off.
+
+### How its tests would show it
+
+Input for the later `## Change`:
+
+- **Stop request**: a fake `git` on `PATH` that sleeps 5 s; start `dispatch` on a one-task fixture; write the stop file 1 s into the call. Assert the dispatcher exits in under about 1.5 s of the stop file (not 5 s or the whole pass), the child and its grandchild are gone, the task file parses and its log pairs are complete. With the flag off the same test shows the old behaviour (exit after the sleep), which proves the test measures the change.
+- **Beating the heartbeat**: same fake command, no stop; sample the heartbeat file's mtime every 100 ms during the 5 s call; assert the largest gap between updates is below 1 s (and above the configured interval in the flag-off run, where only the helper beats), and that no helper process was spawned with the flag on.
+- Both run against the fake runner/`PATH` stubs already used in `heartbeat.test.ts` and `pass.test.ts`; no network, about 6 s per test.

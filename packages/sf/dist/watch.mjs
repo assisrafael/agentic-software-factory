@@ -3208,6 +3208,17 @@ var init_feedback = __esm({
   }
 });
 
+// packages/sf/src/queue.ts
+var QUEUE_FILE;
+var init_queue = __esm({
+  "packages/sf/src/queue.ts"() {
+    "use strict";
+    init_lib();
+    init_merge();
+    QUEUE_FILE = `${STATE}/merge-queue.json`;
+  }
+});
+
 // packages/sf/src/merge.ts
 import fs18 from "node:fs";
 function resolveNow(ref, cfg) {
@@ -3286,6 +3297,7 @@ var init_merge = __esm({
     init_feedback();
     init_src();
     init_overlap();
+    init_queue();
     init_lib();
     num = (v) => Number(v) || 0;
     names = (out) => out.split("\n").filter(Boolean);

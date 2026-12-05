@@ -16,6 +16,8 @@ import { feedbackFor, closeThreads, appendReview } from './feedback.ts';
 import { logNames } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
 import { globRe, dropGenerated } from './overlap.ts';
+import { computeQueues, carryApproval } from './queue.ts';
+import type { Queues } from './queue.ts';
 import type { Act, Budget, Say, Task } from './lib.ts';
 import {
   STATE,
@@ -318,6 +320,7 @@ function syncBranch(t: Task, cfg: Config, target: string, why: string, say: Say,
   }
   if (carry) {
     setFields(t.file, { reviewed_sha: tip, updated: ts() });
+    carryApproval(t.name, tip);
     appendLog(
       t.file,
       `merged ${target}${autoNote ? '' : ' cleanly'}${pushNote}; ${autoNote}no file changed on both sides, so the approval carries over`,
@@ -476,7 +479,7 @@ function pushUnseenTip(t: Task, repo: string, branch: string, tip: string, v: Pr
 // In order: conflicts or behind the base (approved tip: merge the base), CI red (back to the builder), CI pending (wait),
 // human feedback (back to the builder). What is left is green and up to date, and may be reviewed and merged.
 // `ci_state` in the task is what startReviews reads. Returns the names of the tasks that must not merge this cycle.
-export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget): Set<string> {
+export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget, queues?: Queues): Set<string> {
   const handled = new Set<string>();
   for (const t of listTasks()) {
     setCmdTask(t.name);
@@ -514,6 +517,10 @@ export function prSignals(cfg: Config, say: Say, act: Act, budget: Budget): Set<
     if (approved && why) {
       handled.add(t.name);
       if (cfg.dispatcher.paused) continue;
+      if (queues?.isWaiting(t)) {
+        say(`${t.name}: PR ${pr} is ${why}, queued behind ${queues.headOf(t)}; left alone`);
+        continue;
+      }
       if (act.dry) say(`${t.name}: PR ${pr} is ${why} -> would merge the base`);
       else syncPr(t, cfg, why, say, budget);
       continue;
@@ -628,12 +635,30 @@ function holdForHuman(t: Task, cfg: Config, repo: string, branch: string, base: 
   return true;
 }
 
+// Tell the log who heads each repo's queue and who waits, once per task (appendLogOnce skips a repeat of the last line).
+function announceQueues(q: Queues, say: Say, act: Act): void {
+  if (act.dry) return;
+  const tasks = new Map(listTasks().map((t) => [t.name, t]));
+  for (const order of q.byRepo.values()) {
+    order.forEach((n, i) => {
+      const t = tasks.get(n);
+      if (!t) return;
+      const msg = i === 0 ? `head of the landing queue (${order.length} approved)` : `queued behind ${order[0]}`;
+      if (order.length === 1) return;
+      appendLogOnce(t.file, msg);
+    });
+  }
+}
+
 export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): void {
-  const handled = prSignals(cfg, say, act, budget);
+  const queues = computeQueues(cfg, !act.dry);
+  announceQueues(queues, say, act);
+  const handled = prSignals(cfg, say, act, budget, queues);
   if (cfg.dispatcher.paused) return;
   for (const t of listTasks()) {
     setCmdTask(t.name);
     if (handled.has(t.name)) continue; // the PR pass dealt with it (or CI is not green) this cycle
+    if (queues.isWaiting(t)) continue; // queued behind the head of its repo: nothing happens until its turn
     const { branch } = t.fm as Record<string, string | undefined>;
     const repo = repoOf(t);
     const worktree = worktreeOf(t, cfg);

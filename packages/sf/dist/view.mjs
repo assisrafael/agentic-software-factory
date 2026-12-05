@@ -2829,6 +2829,9 @@ function startResolver(task, cfg, files) {
   });
 }
 
+// packages/sf/src/queue.ts
+var QUEUE_FILE = `${STATE}/merge-queue.json`;
+
 // packages/sf/src/merge.ts
 var num = (v) => Number(v) || 0;
 var names = (out) => out.split("\n").filter(Boolean);

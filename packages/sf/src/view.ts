@@ -56,6 +56,7 @@ import { showTask, taskLogs, formatLogs } from './taskshow.ts';
 import { activeHold, hhmm } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
 import { restartFailure } from './selfupdate.ts';
+import { taskAdd } from './task-add.ts';
 import { currentGraph, readGraphFile } from './graph.ts';
 import { formatTrace, traceOf } from './trace.ts';
 import { isHuman, CHECK_RESULTS, NOT_ALLOWED, doneHumanTask } from './human.ts';
@@ -788,6 +789,49 @@ export function projectAction(action: string | undefined, ref: string | undefine
   }
 }
 
+export interface AddTaskInput {
+  title?: unknown;
+  description?: unknown; // the Goal (alias of `goal`)
+  goal?: unknown;
+  details?: unknown;
+  acceptance?: unknown;
+  project?: unknown; // a project name or id; omit for an ad hoc task
+  adhoc?: unknown;
+  overlap?: unknown;
+  merge?: unknown;
+  priority?: unknown;
+}
+
+// The `task add` arguments for an addTask call. Every value goes in as `--key=value`, one argument, so a value that
+// starts with `--` is read by the command as a value and never as a flag.
+export function addTaskArgs(input: AddTaskInput): string[] {
+  const args: string[] = [];
+  const put = (k: string, v: unknown) => {
+    if (v !== undefined && v !== null) args.push(`--${k}=${String(v)}`);
+  };
+  if (input.project !== undefined && input.project !== null && input.adhoc)
+    throw new Error('give a project or ad hoc, not both');
+  if (input.project !== undefined && input.project !== null) put('project', input.project);
+  else args.push('--adhoc');
+  put('title', input.title ?? '');
+  put('goal', input.goal ?? input.description ?? '');
+  put('details', input.details ?? '');
+  put('acceptance', input.acceptance ?? '');
+  put('overlap', input.overlap);
+  put('merge', input.merge);
+  put('priority', input.priority);
+  return args;
+}
+
+// Runs the `task add` command (no LLM) and answers with its message; a refusal is a message too.
+export function addTask(input: AddTaskInput): string {
+  try {
+    return clean(taskAdd(addTaskArgs(input ?? {}), CONTROL, () => ''));
+  } catch (e) {
+    return clean((e as Error).message);
+  }
+}
+
 export function requestStop(): string {
   const v = buildView();
   if (!v.running) return 'dispatcher is not running';
@@ -842,12 +886,20 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   else if (cmd === 'done') console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
   else if ((OVERLAY_ACTIONS as readonly string[]).includes(cmd))
     console.log(JSON.stringify({ message: taskAction(cmd, process.argv[3]) }));
-  else if (cmd === 'project-action')
+  else if (cmd === 'add-task') {
+    let input: AddTaskInput = {};
+    try {
+      input = JSON.parse(process.argv[3] ?? '{}');
+    } catch {
+      /* refused below */
+    }
+    console.log(JSON.stringify({ message: addTask(input) }));
+  } else if (cmd === 'project-action')
     console.log(JSON.stringify({ message: projectAction(process.argv[3], process.argv[4]) }));
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
     console.error(
-      'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>]',
+      'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>]',
     );
     process.exit(2);
   }

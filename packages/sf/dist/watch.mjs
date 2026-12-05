@@ -257,6 +257,18 @@ function redact(text, env = process.env) {
   out = out.replace(/([?&;\s](?:access_token|token|auth|key|password)=)[^\s&#"'`]+/gi, `$1${R}`);
   return out;
 }
+function cleanName(name, max) {
+  const s = name.replace(
+    /[\u0000-\u001f\u007f]/g,
+    (c) => c === "\n" ? "\\n" : c === "\r" ? "\\r" : c === "	" ? "\\t" : `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`
+  ).replace(/`/g, "\\'");
+  return s.length > max ? `${s.slice(0, max)}\u2026` : s;
+}
+function logNames(list2, maxNames = 5, maxLen = 120) {
+  const shown = list2.slice(0, maxNames).map((n) => cleanName(n, maxLen));
+  const more = list2.length - shown.length;
+  return shown.join(", ") + (more > 0 ? ` +${more} more` : "");
+}
 var R, PATTERNS;
 var init_redact = __esm({
   "packages/core/src/redact.ts"() {
@@ -1129,8 +1141,8 @@ function parseHead(line2) {
   let end = prefix.length;
   while (end < line2.length && line2.charCodeAt(end) >= 48 && line2.charCodeAt(end) <= 57) end++;
   if (end === prefix.length && line2[end] === "?") end++;
-  const num = line2.slice(prefix.length, end);
-  if (!num) return null;
+  const num2 = line2.slice(prefix.length, end);
+  if (!num2) return null;
   let rest = line2.slice(end);
   let date;
   if (rest.startsWith(" (")) {
@@ -1141,9 +1153,9 @@ function parseHead(line2) {
     }
   }
   const t = rest.trim();
-  if (t === "") return [line2, num, date, void 0];
+  if (t === "") return [line2, num2, date, void 0];
   if (!t.startsWith("- ") && t !== "-") return null;
-  return [line2, num, date, t.slice(1).trim()];
+  return [line2, num2, date, t.slice(1).trim()];
 }
 function parseReview(markdown) {
   const body = sectionBody(markdown);
@@ -1489,11 +1501,212 @@ var init_src = __esm({
 });
 
 // packages/sf/src/journal.ts
-var ROLE_VERBS, ROLE_REGISTRY;
+import fs8 from "node:fs";
+import path7 from "node:path";
+function blockedDetail(msg2) {
+  const line2 = redact(String(msg2)).split("\n")[0].replace(/[\x00-\x1f\x7f]/g, "").trim();
+  return line2.length > 200 ? `${line2.slice(0, 199)}\u2026` : line2;
+}
+function validateEntry(e) {
+  if (!e || typeof e !== "object" || Array.isArray(e)) return "not an object";
+  const o = e;
+  const spec = typeof o.type === "string" ? ENTRY_TYPES[o.type] : void 0;
+  if (!spec) return `unknown entry type ${JSON.stringify(o.type)}`;
+  for (const k2 of ["ts", "run"]) if (typeof o[k2] !== "string" || !o[k2]) return `missing ${k2}`;
+  if (!isRole(o.role)) return "missing or unknown role";
+  for (const k2 of Object.keys(o))
+    if (!ENVELOPE.includes(k2) && !LEGACY[o.type]?.includes(k2) && !spec.required.includes(k2) && !spec.optional.includes(k2))
+      return `unknown field ${k2} for ${o.type}`;
+  for (const k2 of spec.required) if (o[k2] === void 0 || o[k2] === "") return `${o.type} needs ${k2}`;
+  for (const k2 of [...spec.required, ...spec.optional]) {
+    const v = o[k2];
+    if (v === void 0) continue;
+    switch (FIELD_KIND[k2]) {
+      case "text":
+        if (typeof v !== "string" || v.length > MAX_TEXT) return `${k2} is not text of at most ${MAX_TEXT} characters`;
+        break;
+      case "ref":
+        if (typeof v !== "string" || v.length > MAX_REF) return `${k2} is not text of at most ${MAX_REF} characters`;
+        break;
+      case "line":
+        if (!Number.isInteger(v) || v < 1 || v > 1e7) return "line is not a positive integer";
+        break;
+      case "severity":
+        if (!SEVERITIES.includes(v)) return `severity must be ${SEVERITIES.join("|")}`;
+        break;
+      case "verdict":
+        if (!VERDICTS.includes(v)) return `verdict must be ${VERDICTS.join("|")}`;
+        break;
+    }
+  }
+  return null;
+}
+function setSectionText(text, heading, body) {
+  const idx = text.search(new RegExp(`^## ${heading}[ \\t]*$`, "m"));
+  if (idx === -1) return `${text.trimEnd()}
+
+## ${heading}
+
+${body}
+`;
+  const rest = text.slice(idx + 1);
+  const m = rest.search(/\n## /);
+  const end = m === -1 ? text.length : idx + 1 + m;
+  return `${text.slice(0, idx)}## ${heading}
+
+${body}
+${end < text.length ? "\n" : ""}${text.slice(end).replace(/^\n+/, "")}`;
+}
+function reviewOp(e, round, line2) {
+  const marker = `run ${e.run.slice(0, 8)}`;
+  return {
+    edit: (t) => {
+      const heading = `### Round ${round ?? "?"} (${ts()}) - reviewer ${marker}`;
+      return appendReviewText(t.includes(marker) ? t : appendReviewText(t, heading), line2);
+    }
+  };
+}
+function toOps(e, run2, hasRepo) {
+  const s = (k2) => String(e[k2]);
+  switch (e.type) {
+    case "log":
+      return [{ log: oneLine(s("text")) }];
+    case "assumption":
+      return [{ log: `assumption: ${oneLine(s("text"))}` }];
+    case "decision":
+      return [{ log: `decision: ${oneLine(s("text"))}` }];
+    case "finding": {
+      const where = e.file ? ` \`${s("file")}${e.line ? `:${s("line")}` : ""}\`` : "";
+      return [reviewOp(e, run2.round, `- **${s("severity")}**${where} ${oneLine(s("text"))}`)];
+    }
+    case "verdict":
+      return [
+        { set: { review_verdict: s("verdict"), reviewed_sha: s("sha"), updated: ts() } },
+        reviewOp(e, run2.round, `**Verdict: ${s("verdict")}** (${s("sha").slice(0, 7)})`)
+      ];
+    case "result":
+      return [
+        { edit: (t) => setSectionText(t, "Result", redact(s("summary").trim())) },
+        {
+          set: {
+            status: hasRepo ? "review" : "done",
+            ...hasRepo ? {} : { done_via: "delivered" },
+            updated: ts()
+          }
+        }
+      ];
+    default:
+      return run2.role === "builder" ? [
+        {
+          set: {
+            status: "blocked",
+            blocked_reason: "needs_human",
+            blocked_detail: blockedDetail(`blocked: ${oneLine(s("reason"))}`),
+            updated: ts()
+          }
+        },
+        { log: `blocked: ${oneLine(s("reason"))}` }
+      ] : [{ log: `${run2.role} blocked: ${oneLine(s("reason"))}` }];
+  }
+}
+function readOffset(file) {
+  try {
+    const n = Number(fs8.readFileSync(file, "utf8").trim());
+    return Number.isInteger(n) && n >= 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+function consolidateJournal(o) {
+  const out = { applied: 0, dropped: 0, reasons: [] };
+  let buf;
+  try {
+    buf = fs8.readFileSync(o.journal);
+  } catch {
+    return out;
+  }
+  const start = readOffset(o.offsetFile);
+  const end = buf.lastIndexOf(10) + 1;
+  if (end <= start) return out;
+  const ops = [];
+  const drop = (why) => {
+    out.dropped++;
+    if (!out.reasons.includes(why)) out.reasons.push(why);
+  };
+  for (const raw of buf.subarray(start, end).toString("utf8").split("\n")) {
+    if (!raw.trim()) continue;
+    if (Buffer.byteLength(raw) > MAX_LINE_BYTES) {
+      drop("oversize entry");
+      continue;
+    }
+    let e;
+    try {
+      e = JSON.parse(raw);
+    } catch {
+      drop("not valid JSON");
+      continue;
+    }
+    const bad = validateEntry(e);
+    if (bad) {
+      drop(bad);
+      continue;
+    }
+    const entry = e;
+    const run2 = o.runs[entry.run];
+    if (!run2) drop(`${entry.type} from run ${entry.run}, which the dispatcher did not start for this task`);
+    else if (run2.role !== entry.role) drop(`${entry.type} claims role ${entry.role}, the run was a ${run2.role}`);
+    else if (!ROLE_VERBS[run2.role].includes(entry.type)) drop(`${run2.role} may not write ${entry.type}`);
+    else if (entry.type === "verdict" && (!run2.sha || entry.sha !== run2.sha))
+      drop(`verdict for ${String(entry.sha).slice(0, 7)}, the reviewer was started on ${(run2.sha ?? "?").slice(0, 7)}`);
+    else {
+      ops.push(...toOps(entry, run2, !!o.hasRepo));
+      out.applied++;
+    }
+  }
+  if (out.dropped)
+    ops.push({
+      log: `journal: dropped ${out.dropped} entr${out.dropped === 1 ? "y" : "ies"} (${out.reasons.join("; ")})`
+    });
+  if (ops.length) updateTask(o.taskFile, ops);
+  const tmp = `${o.offsetFile}.${process.pid}.tmp`;
+  fs8.mkdirSync(path7.dirname(o.offsetFile), { recursive: true });
+  fs8.writeFileSync(tmp, String(end));
+  fs8.renameSync(tmp, o.offsetFile);
+  return out;
+}
+var ROLES, isRole, MAX_LINE_BYTES, MAX_TEXT, MAX_REF, SEVERITIES, VERDICTS, ENTRY_TYPES, FIELD_KIND, ENVELOPE, LEGACY, ROLE_VERBS, ROLE_REGISTRY, oneLine;
 var init_journal = __esm({
   "packages/sf/src/journal.ts"() {
     "use strict";
     init_src();
+    ROLES = ["builder", "reviewer", "resolver", "planner"];
+    isRole = (s) => ROLES.includes(String(s));
+    MAX_LINE_BYTES = 4096;
+    MAX_TEXT = 2e3;
+    MAX_REF = 300;
+    SEVERITIES = ["must-fix", "nit", "info"];
+    VERDICTS = ["approved", "changes_requested"];
+    ENTRY_TYPES = {
+      log: { required: ["text"], optional: [] },
+      assumption: { required: ["text"], optional: [] },
+      decision: { required: ["text"], optional: [] },
+      finding: { required: ["severity", "text"], optional: ["file", "line"] },
+      verdict: { required: ["verdict", "sha"], optional: [] },
+      result: { required: ["summary"], optional: [] },
+      blocked: { required: ["reason"], optional: [] }
+    };
+    FIELD_KIND = {
+      text: "text",
+      summary: "text",
+      reason: "text",
+      file: "ref",
+      sha: "ref",
+      line: "line",
+      severity: "severity",
+      verdict: "verdict"
+    };
+    ENVELOPE = ["type", "ts", "run", "role"];
+    LEGACY = { result: ["pr"] };
     ROLE_VERBS = {
       builder: ["log", "assumption", "decision", "result", "blocked"],
       reviewer: ["log", "finding", "verdict"],
@@ -1506,12 +1719,13 @@ var init_journal = __esm({
       resolver: { journal: ROLE_VERBS.resolver, direct: [] },
       planner: { journal: ROLE_VERBS.planner, direct: ["task add"] }
     };
+    oneLine = (s) => s.replace(/\s+/g, " ").trim();
   }
 });
 
 // packages/sf/src/lib.ts
-import fs8 from "node:fs";
-import path7 from "node:path";
+import fs9 from "node:fs";
+import path8 from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
@@ -1522,24 +1736,24 @@ function repoOf(t, workspace = WORKSPACE) {
   return r.path || String(ref);
 }
 function worktreeOf(t, cfg = loadConfig2(), workspace = WORKSPACE) {
-  return path7.resolve(workspace, cfg.git.worktree_dir, t.name);
+  return path8.resolve(workspace, cfg.git.worktree_dir, t.name);
 }
 function event(type, task, data = {}) {
   try {
-    fs8.mkdirSync(STATE, { recursive: true });
+    fs9.mkdirSync(STATE, { recursive: true });
     const t = Date.now();
-    fs8.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + "\n");
+    fs9.appendFileSync(EVENTS, JSON.stringify({ t, at: new Date(t).toISOString(), type, task, ...data }) + "\n");
   } catch {
   }
 }
 function setFields2(file, fields) {
-  if (fields.status && path7.basename(file) !== "project.md") {
-    const before = (fs8.readFileSync(file, "utf8").match(/^status:\s*(.*)$/m) || [])[1];
+  if (fields.status && path8.basename(file) !== "project.md") {
+    const before = (fs9.readFileSync(file, "utf8").match(/^status:\s*(.*)$/m) || [])[1];
     if (fields.status !== before)
-      event("status", path7.basename(file, ".md"), { from: before ?? null, to: fields.status });
+      event("status", path8.basename(file, ".md"), { from: before ?? null, to: fields.status });
   }
   if (fields.status && fields.status !== "blocked" && (!("blocked_reason" in fields) || !("blocked_detail" in fields))) {
-    const text = fs8.readFileSync(file, "utf8");
+    const text = fs9.readFileSync(file, "utf8");
     if (!("blocked_reason" in fields) && /^blocked_reason:/m.test(text)) fields = { ...fields, blocked_reason: "" };
     if (!("blocked_detail" in fields) && /^blocked_detail:/m.test(text)) fields = { ...fields, blocked_detail: "" };
   }
@@ -1553,7 +1767,7 @@ function appendLog2(file, msg2) {
 function commandTimeoutMs(long = false) {
   let key2 = "";
   try {
-    const st = fs8.statSync(CONFIG_FILE);
+    const st = fs9.statSync(CONFIG_FILE);
     key2 = `${st.mtimeMs}:${st.size}`;
   } catch {
   }
@@ -1572,8 +1786,8 @@ function commandTimeoutMs(long = false) {
 function writeBeat() {
   lastBeat = Date.now();
   try {
-    fs8.mkdirSync(STATE, { recursive: true });
-    fs8.writeFileSync(BEAT, String(Math.floor(lastBeat / 1e3)));
+    fs9.mkdirSync(STATE, { recursive: true });
+    fs9.writeFileSync(BEAT, String(Math.floor(lastBeat / 1e3)));
   } catch {
   }
 }
@@ -1615,6 +1829,34 @@ function run(cmd, args2, opts2 = {}) {
 function git(repo, ...args2) {
   return run("git", ["-C", repo, ...args2], { long: args2[0] === "push" }).trim();
 }
+function pushBranch(repo, branch, opts2 = {}) {
+  try {
+    return git(repo, "push", "origin", branch);
+  } catch (e) {
+    const msg2 = `${e?.stderr ?? ""}${e instanceof Error ? e.message : ""}`;
+    if (opts2.lease === false || !branch.startsWith("task/") || !/non-fast-forward|fetch first|\[rejected\]/.test(msg2))
+      throw e;
+    const remote = git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split(/\s/)[0];
+    if (!remote) throw e;
+    return git(repo, "push", `--force-with-lease=refs/heads/${branch}:${remote}`, "origin", branch);
+  }
+}
+function setApprovedLabel(repo, pr, label, on = true) {
+  if (!label || !pr) return "";
+  const gh = (...a) => run("gh", a, { cwd: repo }).trim();
+  try {
+    if (on) {
+      try {
+        gh("label", "create", label, "--color", "0E8A16", "--description", "Approved by the factory reviewer");
+      } catch {
+      }
+      gh("pr", "edit", String(pr), "--add-label", label);
+    } else gh("pr", "edit", String(pr), "--remove-label", label);
+    return "";
+  } catch (e) {
+    return String(errStderr(e) || errMessage(e)).split("\n")[0];
+  }
+}
 function baseBranch(repo, cfg) {
   if (cfg.git.base_branch) return cfg.git.base_branch;
   try {
@@ -1624,7 +1866,56 @@ function baseBranch(repo, cfg) {
   for (const b of ["main", "master"]) if (gitOk(repo, "rev-parse", "--verify", `refs/heads/${b}`)) return b;
   return git(repo, "rev-parse", "--abbrev-ref", "HEAD");
 }
-var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, errMessage, LONG_FACTOR, timeoutCache, beatEnabled, lastBeat, beatIfDue, HELPER, gitOk, procStart, isAlive, recordFile, readRecord, listRecords, AGENT_KINDS, liveAgentCounts, AGENT_ROLES;
+function consolidateTaskJournal(name, say, byName) {
+  if (!fs9.existsSync(journalFile(name))) return;
+  const t = (byName ?? taskMap()).get(name);
+  if (!t) return;
+  const runs = {};
+  for (const [kind, role] of Object.entries(AGENT_ROLES)) {
+    const r = readRecord(kind, name);
+    if (r && typeof r.run === "string")
+      runs[r.run] = {
+        role,
+        sha: typeof r.sha === "string" ? r.sha : void 0,
+        round: typeof r.round === "number" ? r.round : void 0
+      };
+  }
+  const statusBefore = /^status:\s*(.*)$/m.exec(fs9.readFileSync(t.file, "utf8"))?.[1];
+  try {
+    const res = consolidateJournal({
+      taskFile: t.file,
+      journal: journalFile(name),
+      offsetFile: path8.join(JOURNAL, `${name}.offset`),
+      runs,
+      hasRepo: !!t.fm.repo
+    });
+    refreshSnapshot(t.file);
+    const statusAfter = /^status:\s*(.*)$/m.exec(fs9.readFileSync(t.file, "utf8"))?.[1];
+    if (statusAfter !== statusBefore) event("status", name, { from: statusBefore ?? null, to: statusAfter ?? null });
+    if (res.applied) event("journal_applied", name, { entries: res.applied });
+    if (res.dropped) {
+      event("journal_dropped", name, { entries: res.dropped, reasons: res.reasons });
+      say(`${name}: dropped ${res.dropped} journal entr${res.dropped === 1 ? "y" : "ies"} (${res.reasons.join("; ")})`);
+    }
+  } catch (e) {
+    say(`${name}: could not apply the journal: ${errMessage(e)}`);
+  }
+}
+function snapshotTask(name, byName) {
+  const t = (byName ?? taskMap()).get(name);
+  if (!t) return null;
+  fs9.mkdirSync(SNAPSHOTS, { recursive: true });
+  return writeSnapshot(t.file, fs9.readFileSync(t.file, "utf8"));
+}
+function lockTask(name, byName) {
+  const f = taskFile(name, byName);
+  if (f) fs9.chmodSync(f, 292);
+}
+function unlockTask(name, byName) {
+  const f = taskFile(name, byName);
+  if (f && !(fs9.statSync(f).mode & 128)) fs9.chmodSync(f, 420);
+}
+var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, updateTask2, errMessage, errStderr, LONG_FACTOR, timeoutCache, beatEnabled, lastBeat, beatIfDue, HELPER, gitOk, procStart, isAlive, recordFile, readRecord, removeRecord, listRecords, AGENT_KINDS, liveAgentCounts, taskMap, AGENT_ROLES, journalFile, taskAgentAlive, taskFile;
 var init_lib = __esm({
   "packages/sf/src/lib.ts"() {
     "use strict";
@@ -1633,44 +1924,44 @@ var init_lib = __esm({
     init_journal();
     init_src();
     init_src();
-    LOC = locate({ bundleDir: path7.dirname(fileURLToPath2(import.meta.url)) });
+    LOC = locate({ bundleDir: path8.dirname(fileURLToPath2(import.meta.url)) });
     ROOT = LOC.pluginRoot;
-    WORKSPACE = LOC.workspaceRoot ?? path7.dirname(LOC.factory);
+    WORKSPACE = LOC.workspaceRoot ?? path8.dirname(LOC.factory);
     CONTROL = LOC.factory;
-    TASKS_DIR = path7.join(CONTROL, "tasks");
-    PROJECTS_DIR = path7.join(CONTROL, "projects");
-    CONFIG_FILE = path7.join(CONTROL, "config.yml");
-    STATE = path7.join(CONTROL, ".dispatcher");
-    configureTaskWriter({ lockFile: path7.join(STATE, "writer.lock") });
-    BUILDERS = path7.join(STATE, "builders");
-    LOGS = path7.join(STATE, "logs");
-    LOCK = path7.join(STATE, "lock");
-    BEAT = path7.join(STATE, "heartbeat");
-    EVENTS = path7.join(STATE, "events.jsonl");
-    ELIGIBLE = path7.join(STATE, "eligible.json");
-    JOURNAL = path7.join(STATE, "journal");
-    METRICS_MD = path7.join(STATE, "metrics.md");
+    TASKS_DIR = path8.join(CONTROL, "tasks");
+    PROJECTS_DIR = path8.join(CONTROL, "projects");
+    CONFIG_FILE = path8.join(CONTROL, "config.yml");
+    STATE = path8.join(CONTROL, ".dispatcher");
+    configureTaskWriter({ lockFile: path8.join(STATE, "writer.lock") });
+    BUILDERS = path8.join(STATE, "builders");
+    LOGS = path8.join(STATE, "logs");
+    LOCK = path8.join(STATE, "lock");
+    BEAT = path8.join(STATE, "heartbeat");
+    EVENTS = path8.join(STATE, "events.jsonl");
+    ELIGIBLE = path8.join(STATE, "eligible.json");
+    JOURNAL = path8.join(STATE, "journal");
+    METRICS_MD = path8.join(STATE, "metrics.md");
     loadConfig2 = () => loadConfig(CONFIG_FILE);
     ctx = { control: CONTROL };
     listProjects2 = () => listProjects(ctx);
     listTasks2 = () => listTasks(ctx);
     findTask2 = (ref) => findTask(ctx, String(ref));
-    SNAPSHOTS = path7.join(STATE, "snapshots");
-    snapshotOf = (file) => path7.join(SNAPSHOTS, path7.basename(file));
+    SNAPSHOTS = path8.join(STATE, "snapshots");
+    snapshotOf = (file) => path8.join(SNAPSHOTS, path8.basename(file));
     hashOf = (text) => createHash("sha256").update(text).digest("hex");
     writeSnapshot = (file, text) => {
       const snap = snapshotOf(file);
-      fs8.rmSync(snap, { force: true });
-      fs8.writeFileSync(snap, text, { mode: 420 });
+      fs9.rmSync(snap, { force: true });
+      fs9.writeFileSync(snap, text, { mode: 420 });
       return hashOf(text);
     };
     snapshotSay = (line2) => console.error(line2);
     refreshSnapshot = (file) => {
-      if (!fs8.existsSync(snapshotOf(file))) return;
-      const name = path7.basename(file, ".md");
+      if (!fs9.existsSync(snapshotOf(file))) return;
+      const name = path8.basename(file, ".md");
       let text;
       try {
-        text = fs8.readFileSync(file, "utf8");
+        text = fs9.readFileSync(file, "utf8");
       } catch {
         return;
       }
@@ -1678,7 +1969,7 @@ var init_lib = __esm({
         const h = hashOf(text);
         for (const kind of Object.keys(AGENT_ROLES)) {
           const r = readRecord(kind, name);
-          if (r) fs8.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
+          if (r) fs9.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
         }
         writeSnapshot(file, text);
       } catch (e) {
@@ -1686,7 +1977,12 @@ var init_lib = __esm({
         snapshotSay(`${name}: could not refresh the task snapshot: ${errMessage(e)}`);
       }
     };
+    updateTask2 = (file, change) => {
+      updateTask(file, change);
+      refreshSnapshot(file);
+    };
     errMessage = (e) => e instanceof Error ? e.message : String(e);
+    errStderr = (e) => String(e?.stderr ?? "");
     LONG_FACTOR = 3;
     timeoutCache = null;
     beatEnabled = false;
@@ -1705,7 +2001,7 @@ var init_lib = __esm({
     };
     procStart = (pid, procRoot = "/proc") => {
       try {
-        const stat = fs8.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+        const stat = fs9.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
         const n = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
         return Number.isFinite(n) ? n : null;
       } catch {
@@ -1720,7 +2016,7 @@ var init_lib = __esm({
         return false;
       }
       try {
-        const stat = fs8.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+        const stat = fs9.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
         if (stat[stat.lastIndexOf(")") + 2] === "Z") return false;
         if (typeof who !== "number" && typeof who.pstart === "number") {
           const now = procStart(pid, procRoot);
@@ -1731,17 +2027,26 @@ var init_lib = __esm({
         return true;
       }
     };
-    recordFile = (kind, name) => path7.join(STATE, kind, `${name}.json`);
+    recordFile = (kind, name) => path8.join(STATE, kind, `${name}.json`);
     readRecord = (kind, name) => {
       try {
-        return JSON.parse(fs8.readFileSync(recordFile(kind, name), "utf8"));
+        return JSON.parse(fs9.readFileSync(recordFile(kind, name), "utf8"));
       } catch {
         return null;
       }
     };
+    removeRecord = (kind, name) => {
+      if (AGENT_ROLES[kind]) consolidateTaskJournal(name, () => {
+      });
+      fs9.rmSync(recordFile(kind, name), { force: true });
+      if (AGENT_ROLES[kind] && !Object.keys(AGENT_ROLES).some((k2) => readRecord(k2, name))) {
+        fs9.rmSync(path8.join(SNAPSHOTS, `${name}.md`), { force: true });
+        unlockTask(name);
+      }
+    };
     listRecords = (kind) => {
       try {
-        return fs8.readdirSync(path7.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+        return fs9.readdirSync(path8.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
       } catch {
         return [];
       }
@@ -1756,18 +2061,25 @@ var init_lib = __esm({
         }).length
       ])
     );
+    taskMap = (tasks = listTasks2()) => new Map(tasks.map((t) => [t.name, t]));
     AGENT_ROLES = {
       builders: "builder",
       reviewers: "reviewer",
       resolvers: "resolver",
       planners: "planner"
     };
+    journalFile = (task) => path8.join(JOURNAL, `${task}.jsonl`);
+    taskAgentAlive = (name) => AGENT_KINDS.some((k2) => {
+      const r = readRecord(k2, name);
+      return !!r && isAlive(r);
+    });
+    taskFile = (name, byName) => (byName ?? taskMap()).get(name)?.file;
   }
 });
 
 // packages/sf/src/overlap.ts
-import fs9 from "node:fs";
-import path8 from "node:path";
+import fs10 from "node:fs";
+import path9 from "node:path";
 function entriesOverlap(a, b) {
   if (!isGlob(a) && !isGlob(b)) {
     const x2 = a.replace(/\/$/, "");
@@ -1783,7 +2095,7 @@ function changedFiles(t, cfg, added) {
   const repo = repoOf(t);
   const worktree = worktreeOf(t, cfg);
   const out = /* @__PURE__ */ new Set();
-  if (!repo || !branch || !fs9.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
+  if (!repo || !branch || !fs10.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
     return out;
   try {
     const mb = git(repo, "merge-base", baseBranch(repo, cfg), branch);
@@ -1791,7 +2103,7 @@ function changedFiles(t, cfg, added) {
     if (added) {
       for (const f of git(repo, "diff", "--name-only", "--diff-filter=A", mb, branch).split("\n")) if (f) added.add(f);
     }
-    if (worktree && fs9.existsSync(worktree)) {
+    if (worktree && fs10.existsSync(worktree)) {
       for (const l of git(worktree, "status", "--porcelain").split("\n"))
         if (l.length > 3) {
           const f = l.slice(3).replace(/^.* -> /, "");
@@ -1824,8 +2136,8 @@ function markedGenerated(t, paths) {
   const out = /* @__PURE__ */ new Set();
   const repo = repoOf(t);
   const wt = repo ? worktreeOf(t) : void 0;
-  const dir = wt && fs9.existsSync(wt) ? wt : repo;
-  if (!paths.length || !dir || !fs9.existsSync(dir)) return out;
+  const dir = wt && fs10.existsSync(wt) ? wt : repo;
+  if (!paths.length || !dir || !fs10.existsSync(dir)) return out;
   try {
     const parts = git(dir, "check-attr", "-z", "linguist-generated", "--", ...paths).split("\0");
     for (let i = 0; i + 2 < parts.length; i += 3)
@@ -1879,7 +2191,7 @@ function blockedBy(t, inflight, cfg) {
 }
 function readFootprints() {
   try {
-    const j = JSON.parse(fs9.readFileSync(FOOTPRINTS_FILE, "utf8"));
+    const j = JSON.parse(fs10.readFileSync(FOOTPRINTS_FILE, "utf8"));
     return Array.isArray(j.inflight) ? j.inflight : [];
   } catch {
     return [];
@@ -1895,12 +2207,12 @@ var init_overlap = __esm({
     stem = (p) => p.split("*")[0] ?? "";
     isGlob = (p) => p.includes("*");
     gated = (t) => !t.fm.branch;
-    FOOTPRINTS_FILE = path8.join(STATE, "footprints.json");
+    FOOTPRINTS_FILE = path9.join(STATE, "footprints.json");
   }
 });
 
 // packages/sf/src/human.ts
-import path9 from "node:path";
+import path10 from "node:path";
 function doneHumanTask(ref) {
   const t = findTask2(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
@@ -1917,19 +2229,19 @@ var init_human = __esm({
     "use strict";
     init_lib();
     isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
-    CHECKS = path9.join(STATE, "human-checks.json");
-    CHECK_RESULTS = path9.join(STATE, "human-check-results.json");
+    CHECKS = path10.join(STATE, "human-checks.json");
+    CHECK_RESULTS = path10.join(STATE, "human-check-results.json");
     NOT_ALLOWED = "check not allowed: close it with /sf:task:done";
     META = new Set(";&|<>(){}$`*?~\\!#");
   }
 });
 
 // packages/sf/src/phase.ts
-import fs10 from "node:fs";
-import path10 from "node:path";
+import fs11 from "node:fs";
+import path11 from "node:path";
 function readPrStates() {
   try {
-    return JSON.parse(fs10.readFileSync(path10.join(STATE, "pr-state.json"), "utf8"));
+    return JSON.parse(fs11.readFileSync(path11.join(STATE, "pr-state.json"), "utf8"));
   } catch {
     return {};
   }
@@ -1999,8 +2311,8 @@ var init_phase2 = __esm({
 });
 
 // packages/sf/src/prune.ts
-import fs11 from "node:fs";
-import path11 from "node:path";
+import fs12 from "node:fs";
+import path12 from "node:path";
 import zlib from "node:zlib";
 function readEventLines() {
   const lines = [];
@@ -2008,14 +2320,14 @@ function readEventLines() {
   for (const f of archives()) {
     try {
       lines.push(
-        ...zlib.gunzipSync(fs11.readFileSync(path11.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
+        ...zlib.gunzipSync(fs12.readFileSync(path12.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
       );
     } catch {
       skipped.push(f);
     }
   }
   try {
-    lines.push(...fs11.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean));
+    lines.push(...fs12.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean));
   } catch {
   }
   return { lines, skipped };
@@ -2028,7 +2340,7 @@ var init_prune = __esm({
     ARCHIVE = /^events-\d{4}-\d{2}-\d{2}(-\d+)?\.jsonl\.gz$/;
     archives = () => {
       try {
-        return fs11.readdirSync(STATE).filter((f) => ARCHIVE.test(f)).sort();
+        return fs12.readdirSync(STATE).filter((f) => ARCHIVE.test(f)).sort();
       } catch {
         return [];
       }
@@ -2103,25 +2415,34 @@ var init_budget = __esm({
   }
 });
 
+// packages/sf/src/lint.ts
+var init_lint = __esm({
+  "packages/sf/src/lint.ts"() {
+    "use strict";
+    init_lib();
+    init_src();
+  }
+});
+
 // packages/sf/src/selfupdate.ts
-import fs12 from "node:fs";
+import fs13 from "node:fs";
 function readRestartMark(file) {
   try {
-    const m = JSON.parse(fs12.readFileSync(file, "utf8"));
+    const m = JSON.parse(fs13.readFileSync(file, "utf8"));
     return m && typeof m.at === "string" ? m : null;
   } catch {
-    return fs12.existsSync(file) ? { from: { version: "?", hash: "", recordFormat: 1 }, to: { version: "?", hash: "", recordFormat: 1 }, at: "" } : null;
+    return fs13.existsSync(file) ? { from: { version: "?", hash: "", recordFormat: 1 }, to: { version: "?", hash: "", recordFormat: 1 }, at: "" } : null;
   }
 }
 function logTail(logFile, n = 5) {
   try {
-    return fs12.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
+    return fs13.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
   } catch {
     return [];
   }
 }
-function restartFailure(file, logFile, live2, now = Date.now()) {
-  if (live2) return null;
+function restartFailure(file, logFile, live3, now = Date.now()) {
+  if (live3) return null;
   const m = readRestartMark(file);
   if (!m) return null;
   const at = Date.parse(m.at);
@@ -2133,20 +2454,35 @@ function restartFailure(file, logFile, live2, now = Date.now()) {
     ...tail
   ];
 }
-var RESTART_STALE_MS;
+var RECORD_FORMAT, RESTART_STALE_MS;
 var init_selfupdate = __esm({
   "packages/sf/src/selfupdate.ts"() {
     "use strict";
+    RECORD_FORMAT = 1;
     RESTART_STALE_MS = 2 * 6e4;
   }
 });
 
 // packages/sf/src/agents/guard.ts
+import path13 from "node:path";
+function denyRules(control, role) {
+  const rules = [];
+  for (const p of CONTROL_PATHS) {
+    const target = abs(path13.join(control, p));
+    rules.push(`Edit(${target})`, `Edit(${target}/**)`);
+  }
+  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path13.resolve(ROOT)}/dist/*)`);
+  for (const r of ROLES) if (r !== role) rules.push(`Bash(sf-${r}:*)`, `Bash(sf-${r} *)`);
+  return rules;
+}
+var CONTROL_PATHS, abs;
 var init_guard = __esm({
   "packages/sf/src/agents/guard.ts"() {
     "use strict";
     init_journal();
     init_lib();
+    CONTROL_PATHS = ["projects", "tasks", "config.yml", ".dispatcher"];
+    abs = (p) => `/${path13.resolve(p)}`;
   }
 });
 
@@ -2161,15 +2497,247 @@ var init_wake = __esm({
 });
 
 // packages/sf/src/agents/run.ts
-import fs13 from "node:fs";
-import path12 from "node:path";
+import fs14 from "node:fs";
+import path14 from "node:path";
+import { spawn as spawn2 } from "node:child_process";
+import { randomUUID } from "node:crypto";
+function roleBin() {
+  const dir = path14.join(STATE, "bin");
+  fs14.mkdirSync(dir, { recursive: true });
+  for (const r of ROLE_CLIS) {
+    const file = path14.join(dir, `sf-${r}`);
+    const body = `#!/bin/sh
+exec "${process.execPath}" "${path14.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
+`;
+    let cur = "";
+    try {
+      cur = fs14.readFileSync(file, "utf8");
+    } catch {
+    }
+    if (cur !== body) fs14.writeFileSync(file, body, { mode: 493 });
+    fs14.chmodSync(file, 493);
+  }
+  return dir;
+}
+function spawnClaude({
+  kind,
+  name,
+  cwd,
+  prompt,
+  cfg,
+  model,
+  effort,
+  addDirs,
+  logName,
+  meta = {},
+  resumeSession,
+  onError
+}) {
+  fs14.mkdirSync(path14.join(STATE, kind), { recursive: true });
+  fs14.mkdirSync(LOGS, { recursive: true });
+  const logPath = path14.join(LOGS, logName);
+  const outPath = logPath.replace(/\.log$/, ".out.json");
+  const run2 = randomUUID();
+  const transcript = outPath.replace(/\.out\.json$/, `.${run2}.jsonl`);
+  fs14.writeFileSync(outPath, "");
+  const err = fs14.openSync(logPath, "a");
+  const out = fs14.openSync(transcript, "w", 384);
+  const args2 = [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--permission-mode",
+    cfg.workers.permission_mode
+  ];
+  if (resumeSession) args2.push("--resume", resumeSession);
+  for (const d of addDirs) args2.push("--add-dir", d);
+  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
+    args2.push("--allowedTools", cfg.workers.allowed_tools.join(","));
+  const role = AGENT_ROLES[kind];
+  args2.push("--disallowedTools", denyRules(CONTROL, role ?? null).join(","));
+  if (model) args2.push("--model", String(model));
+  if (effort) args2.push("--effort", String(effort));
+  const env = role ? {
+    ...process.env,
+    FACTORY_TASK: name,
+    FACTORY_ROLE: role,
+    FACTORY_RUN: run2,
+    FACTORY_JOURNAL: journalFile(name),
+    FACTORY_CONTROL: CONTROL,
+    PATH: `${roleBin()}${path14.delimiter}${process.env.PATH ?? ""}`
+  } : process.env;
+  let snapHash = null;
+  if (role) {
+    try {
+      consolidateTaskJournal(name, () => {
+      });
+      snapHash = snapshotTask(name);
+      lockTask(name);
+    } catch (e) {
+      fs14.closeSync(err);
+      fs14.closeSync(out);
+      throw e;
+    }
+  }
+  const child = spawn2(cfg.workers.claude_command, args2, { cwd, env, detached: true, stdio: ["pipe", out, err] });
+  child.on("error", (e) => {
+    removeRecord(kind, name);
+    onError(e);
+  });
+  child.on("exit", () => agentExits.emit("exit"));
+  child.stdin?.on("error", () => {
+  });
+  child.stdin?.end(prompt);
+  child.unref();
+  try {
+    fs14.writeFileSync(
+      recordFile(kind, name),
+      JSON.stringify({
+        format: RECORD_FORMAT,
+        pid: child.pid,
+        started: Date.now(),
+        pstart: child.pid ? procStart(child.pid) ?? void 0 : void 0,
+        log: logPath,
+        out: outPath,
+        transcript,
+        cwd,
+        ...role ? { run: run2, snapHash } : {},
+        ...meta
+      })
+    );
+  } catch (e) {
+    try {
+      if (child.pid) process.kill(-child.pid, "SIGKILL");
+    } catch {
+    }
+    removeRecord(kind, name);
+    throw e;
+  }
+  return logPath;
+}
+function transcriptsOf(outPath) {
+  const dir = path14.dirname(outPath);
+  const base = path14.basename(outPath).replace(/\.out\.json$/, "");
+  const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.${RUN_ID}\\.jsonl$`);
+  try {
+    return fs14.readdirSync(dir).filter((f) => re.test(f)).map((f) => path14.join(dir, f)).map((f) => [f, fs14.statSync(f).mtimeMs]).sort((a, b) => a[1] - b[1]).map((x) => x[0]);
+  } catch {
+    return [];
+  }
+}
+function ensureOut(outPath, final = false) {
+  try {
+    if (fs14.statSync(outPath).size > 0) return;
+  } catch {
+    if (!transcriptsOf(outPath).length) return;
+  }
+  const t = transcriptsOf(outPath).pop();
+  if (!t) return;
+  const st = fs14.statSync(t);
+  const lines = fs14.readFileSync(t, "utf8").split("\n");
+  let result = null;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = (lines[i] ?? "").trim();
+    if (!l) continue;
+    try {
+      if (JSON.parse(l)?.type === "result") {
+        result = l;
+        break;
+      }
+    } catch {
+    }
+  }
+  if (result !== null) {
+    fs14.writeFileSync(outPath, result + "\n");
+    fs14.utimesSync(outPath, st.atime, st.mtime);
+  } else if (!final) return;
+  const red = lines.map((l) => redact(l)).join("\n");
+  fs14.writeFileSync(t, red);
+  fs14.utimesSync(t, st.atime, st.mtime);
+}
+function readUsage(outPath) {
+  try {
+    ensureOut(outPath);
+    const d = JSON.parse(fs14.readFileSync(outPath, "utf8"));
+    const o = Array.isArray(d) ? d[d.length - 1] : d;
+    const u = o.usage || {};
+    return {
+      turns: o.num_turns ?? null,
+      api_ms: o.duration_api_ms ?? null,
+      is_error: !!o.is_error,
+      subtype: o.subtype ?? null,
+      models: Object.keys(o.modelUsage || {}),
+      in: u.input_tokens ?? 0,
+      out: u.output_tokens ?? 0,
+      cache_read: u.cache_read_input_tokens ?? 0,
+      cache_create: u.cache_creation_input_tokens ?? 0,
+      result: o.result == null ? null : redact(String(o.result)).slice(0, 500),
+      permission_denials: (Array.isArray(o.permission_denials) ? o.permission_denials : []).slice(0, 10).map((x) => {
+        const input = typeof x.tool_input === "string" ? x.tool_input : JSON.stringify(x.tool_input ?? "");
+        return redact(`${x.tool_name ?? "?"}: ${input}`).slice(0, 200);
+      }),
+      cost_usd: typeof o.total_cost_usd === "number" ? o.total_cost_usd : null
+    };
+  } catch {
+    return null;
+  }
+}
+function endRun(kind, name, rec, extra = {}) {
+  let ended = Date.now();
+  if (rec.out) ensureOut(rec.out, true);
+  try {
+    if (rec.out) ended = Math.min(ended, fs14.statSync(rec.out).mtimeMs);
+  } catch {
+  }
+  if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
+  else if (rec.out) keepFailedOutput(rec.out);
+  event(`${kind.replace(/s$/, "")}_finished`, name, {
+    wall_ms: Math.max(0, Math.round(ended - rec.started)),
+    ...rec.out ? { usage: readUsage(rec.out) } : {},
+    ...extra
+  });
+  removeRecord(kind, name);
+}
+function keepFailedOutput(outPath) {
+  try {
+    if (!fs14.statSync(outPath).size) return null;
+    const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
+    fs14.copyFileSync(outPath, dest);
+    return dest;
+  } catch {
+    return null;
+  }
+}
+function classifyRun(outPath) {
+  let o;
+  try {
+    ensureOut(outPath);
+    const raw = fs14.readFileSync(outPath, "utf8");
+    if (!raw.trim()) return { kind: "crash", message: "no output" };
+    const d = JSON.parse(raw);
+    o = Array.isArray(d) ? d[d.length - 1] : d;
+  } catch {
+    return { kind: "crash", message: "no readable output" };
+  }
+  const msg2 = String(o.result ?? "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 200);
+  if (!o.is_error) return { kind: "ok", message: msg2 };
+  if (LIMIT_RE.test(msg2)) return { kind: "limit", message: msg2 };
+  if (o.terminal_reason === "api_error" || TRANSIENT_RE.test(msg2))
+    return { kind: "transient", message: msg2 || String(o.terminal_reason) };
+  return { kind: "error", message: msg2 };
+}
 function limitHold() {
   try {
-    const h = JSON.parse(fs13.readFileSync(LIMIT_FILE, "utf8"));
+    const h = JSON.parse(fs14.readFileSync(LIMIT_FILE, "utf8"));
     if (Date.now() < h.until) return h;
   } catch {
   }
   return null;
+}
+function breakerSuccess() {
+  const b = readBreaker();
+  if (b.failures || b.until) writeBreaker({ failures: 0 });
 }
 function breakerHold(_cfg) {
   const b = readBreaker();
@@ -2181,7 +2749,7 @@ function activeHold(cfg) {
   const b = breakerHold(cfg);
   return b ? { ...b, why: "circuit breaker open after repeated failures" } : null;
 }
-var LIMIT_FILE, hhmm, BREAKER_FILE, readBreaker;
+var ROLE_CLIS, RUN_ID, LIMIT_FILE, TRANSIENT_RE, LIMIT_RE, hhmm, BREAKER_FILE, readBreaker, writeBreaker;
 var init_run = __esm({
   "packages/sf/src/agents/run.ts"() {
     "use strict";
@@ -2190,25 +2758,685 @@ var init_run = __esm({
     init_guard();
     init_wake();
     init_src();
-    LIMIT_FILE = path12.join(STATE, "limit");
+    ROLE_CLIS = ["builder", "reviewer", "resolver", "planner"];
+    RUN_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+    LIMIT_FILE = path14.join(STATE, "limit");
+    TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
+    LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
     hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-    BREAKER_FILE = path12.join(STATE, "breaker.json");
+    BREAKER_FILE = path14.join(STATE, "breaker.json");
     readBreaker = () => {
       try {
-        return JSON.parse(fs13.readFileSync(BREAKER_FILE, "utf8"));
+        return JSON.parse(fs14.readFileSync(BREAKER_FILE, "utf8"));
       } catch {
         return { failures: 0 };
+      }
+    };
+    writeBreaker = (b) => {
+      try {
+        fs14.mkdirSync(STATE, { recursive: true });
+        fs14.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+      } catch {
       }
     };
   }
 });
 
+// packages/sf/src/projects.ts
+import fs15 from "node:fs";
+function stopAgents(t, outcome) {
+  const stopped = [];
+  for (const kind of AGENT_KINDS) {
+    const rec = readRecord(kind, t.name);
+    if (!rec) continue;
+    if (isAlive(rec)) {
+      try {
+        process.kill(-rec.pid, "SIGTERM");
+      } catch {
+        try {
+          process.kill(rec.pid, "SIGTERM");
+        } catch {
+        }
+      }
+      stopped.push(kind.replace(/s$/, ""));
+    }
+    endRun(kind, t.name, rec, { outcome });
+    const wt = t.fm.repo ? worktreeOf(t) : void 0;
+    if (kind === "resolvers" && wt && fs15.existsSync(wt)) {
+      try {
+        git(wt, "merge", "--abort");
+      } catch {
+      }
+    }
+  }
+  return stopped;
+}
+function cancelTask(ref) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  if (FINISHED.includes(String(t.fm.status))) throw new Error(`${t.name} is already ${t.fm.status}`);
+  const notes = [];
+  const stopped = stopAgents(t, "cancelled");
+  if (stopped.length) notes.push(`stopped ${stopped.join(", ")}`);
+  const { branch, pr } = t.fm;
+  const repo = repoOf(t);
+  const worktree = repo ? worktreeOf(t) : void 0;
+  if (pr) {
+    try {
+      run("gh", ["pr", "close", String(pr), "--delete-branch", "--comment", "Task cancelled in the factory."], {
+        cwd: repo
+      });
+      notes.push("closed the PR");
+    } catch (e) {
+      notes.push(`could not close the PR (${String(errStderr2(e) || errMessage2(e)).split("\n")[0]})`);
+    }
+  }
+  if (repo && worktree && fs15.existsSync(worktree)) {
+    try {
+      git(repo, "worktree", "remove", "--force", worktree);
+      notes.push("removed the worktree");
+    } catch (e) {
+      notes.push(`could not remove the worktree (${String(errMessage2(e)).split("\n")[0]})`);
+    }
+  }
+  if (repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
+    try {
+      git(repo, "branch", "-D", branch);
+      notes.push("deleted the branch");
+    } catch (e) {
+      notes.push(`could not delete the branch (${String(errMessage2(e)).split("\n")[0]})`);
+    }
+  }
+  setFields2(t.file, { status: "cancelled", updated: ts() });
+  appendLog2(t.file, `cancelled by a human${notes.length ? `: ${notes.join("; ")}` : ""}`);
+  return `${t.name} cancelled${notes.length ? ` (${notes.join("; ")})` : ""}`;
+}
+function retryTask(ref, opts2 = {}) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  if (String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human")
+    throw new Error(`${t.name} is a human task; close it with task done`);
+  if (FINISHED.includes(String(t.fm.status))) throw new Error(`${t.name} is already ${t.fm.status}`);
+  const live3 = liveAgentsOf(t);
+  if (live3.length) throw new Error(`${t.name} has a live agent (${live3.join(", ")}); stop it first`);
+  if (t.fm.status !== "blocked") throw new Error(`${t.name} is ${t.fm.status}, not blocked`);
+  const keys = [...RETRY_CLEARED, ...opts2.resetRounds ? RETRY_COUNTERS : []];
+  updateTask2(t.file, [
+    {
+      edit: (text) => {
+        const m = text.match(/^---\n([\s\S]*?)\n---/);
+        const fm = m ? m[1] : "";
+        if (!/^status: blocked$/m.test(fm)) throw new Error(`${t.name} changed status meanwhile; retry again`);
+        const present = Object.fromEntries(
+          keys.filter((k2) => new RegExp(`^${k2}:`, "m").test(fm)).map((k2) => [k2, opts2.resetRounds && RETRY_COUNTERS.includes(k2) ? 0 : ""])
+        );
+        return setFieldsText(text, { ...present, status: "todo", updated: ts() });
+      }
+    },
+    { log: `retried by a person${opts2.resetRounds ? " (rounds reset)" : ""}` }
+  ]);
+  return `${t.name} back to todo${opts2.resetRounds ? " (rounds reset)" : ""}`;
+}
+function requeueReview(ref) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}, not review`);
+  if (t.fm.review_verdict !== "failed")
+    throw new Error(`${t.name} has no failed review (verdict: ${t.fm.review_verdict ?? "none"})`);
+  const live3 = liveAgentsOf(t);
+  if (live3.length) throw new Error(`${t.name} has a live agent (${live3.join(", ")}); stop it first`);
+  updateTask2(t.file, [
+    {
+      edit: (text) => {
+        const fm = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
+        if (!/^status: review$/m.test(fm) || !/^review_verdict: failed$/m.test(fm))
+          throw new Error(`${t.name} changed meanwhile; try again`);
+        const present = Object.fromEntries(
+          ["review_verdict", "reviewed_sha"].filter((k2) => new RegExp(`^${k2}:`, "m").test(fm)).map((k2) => [k2, ""])
+        );
+        return setFieldsText(text, { ...present, updated: ts() });
+      }
+    },
+    { log: "review re-queued by a person" }
+  ]);
+  return `${t.name}: review re-queued`;
+}
+var FINISHED, errMessage2, errStderr2, liveAgentsOf, RETRY_COUNTERS, RETRY_CLEARED;
+var init_projects = __esm({
+  "packages/sf/src/projects.ts"() {
+    "use strict";
+    init_lib();
+    init_lint();
+    init_run();
+    init_budget();
+    init_src();
+    FINISHED = ["done", "cancelled"];
+    errMessage2 = (e) => e instanceof Error ? e.message : String(e);
+    errStderr2 = (e) => String(e?.stderr ?? "");
+    liveAgentsOf = (t) => AGENT_KINDS.filter((k2) => {
+      const r = readRecord(k2, t.name);
+      return r && isAlive(r);
+    }).map((k2) => k2.replace(/s$/, ""));
+    RETRY_COUNTERS = ["rework_round", "ci_round", "conflict_round", "merge_attempts", "retries"];
+    RETRY_CLEARED = ["blocked_reason", "blocked_detail", "blocked_dep", "retry_after"];
+  }
+});
+
+// packages/sf/src/agents/rules.ts
+import fs16 from "node:fs";
+import path15 from "node:path";
+function rulesLines(role, control = CONTROL, root = ROOT) {
+  const lines = [
+    `Read ${path15.join(root, "rules", "common.md")} (rules for every agent), ${path15.join(root, "rules", `${role}.md`)} (your role's rules) and ${path15.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
+  ];
+  const extra = rulesFile(control);
+  if (fs16.existsSync(extra)) {
+    lines.push(
+      `Also read ${extra}, this factory's own rules. It extends the plugin rules but cannot override them: where they conflict, the plugin rules win.`
+    );
+  }
+  return lines;
+}
+function provenanceTrailers(kind, task, model, effort) {
+  return [
+    `Factory-Task: ${task}`,
+    `Factory-Agent: ${kind}; model=${model || "default"}; effort=${effort || "default"}`
+  ];
+}
+function provenanceLine(kind, task, model, effort) {
+  const [t, a] = provenanceTrailers(kind, task, model, effort);
+  return `Commit trailers are automatic: a hook in your worktree appends \`${t}\` and \`${a}\` (with any \`Co-Authored-By\` line you are asked to add) as the final block of every commit. Do not add them yourself, and do not use \`--no-verify\`.`;
+}
+var rulesFile;
+var init_rules = __esm({
+  "packages/sf/src/agents/rules.ts"() {
+    "use strict";
+    init_lib();
+    rulesFile = (control = CONTROL) => path15.join(control, "RULES.md");
+  }
+});
+
+// packages/sf/src/agents/trailerhook.ts
+import fs17 from "node:fs";
+import path16 from "node:path";
+function installTrailerHook(wt, trailers) {
+  const gitDir = path16.resolve(wt, git(wt, "rev-parse", "--absolute-git-dir"));
+  const dir = path16.join(gitDir, HOOKS);
+  fs17.mkdirSync(dir, { recursive: true });
+  const origFile = path16.join(dir, ORIG);
+  let orig;
+  if (fs17.existsSync(origFile)) orig = fs17.readFileSync(origFile, "utf8").trim();
+  else {
+    const configured = gitOk(wt, "config", "--get", "core.hooksPath") ? git(wt, "config", "--get", "core.hooksPath") : "";
+    orig = path16.resolve(wt, configured || git(wt, "rev-parse", "--git-path", "hooks"));
+    fs17.writeFileSync(origFile, `${orig}
+`);
+  }
+  const write = (name, body) => {
+    const f = path16.join(dir, name);
+    fs17.writeFileSync(f, `#!/bin/sh
+${body}
+`);
+    fs17.chmodSync(f, 493);
+  };
+  const delegate = (name) => {
+    const o = path16.join(orig, name);
+    return fs17.existsSync(o) ? `[ -x ${sq(o)} ] && exec ${sq(o)} "$@"
+exit 0` : "exit 0";
+  };
+  const args2 = trailers.map((t) => `--trailer ${sq(t)}`).join(" ");
+  write(
+    "prepare-commit-msg",
+    `git interpret-trailers --in-place --if-exists doNothing ${args2} "$1" || exit 1
+${delegate("prepare-commit-msg")}`
+  );
+  if (fs17.existsSync(orig)) {
+    for (const name of fs17.readdirSync(orig)) {
+      if (name === "prepare-commit-msg" || name.endsWith(".sample")) continue;
+      if (!fs17.statSync(path16.join(orig, name)).isFile()) continue;
+      write(name, delegate(name));
+    }
+  }
+  git(wt, "config", "extensions.worktreeConfig", "true");
+  git(wt, "config", "--worktree", "core.hooksPath", dir);
+}
+var HOOKS, ORIG, sq;
+var init_trailerhook = __esm({
+  "packages/sf/src/agents/trailerhook.ts"() {
+    "use strict";
+    init_lib();
+    HOOKS = "sf-hooks";
+    ORIG = "orig-hooks-path";
+    sq = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+  }
+});
+
+// scripts/provenance-trailers.mjs
+var init_provenance_trailers = __esm({
+  "scripts/provenance-trailers.mjs"() {
+  }
+});
+
+// packages/sf/src/agents/provenance.ts
+var init_provenance = __esm({
+  "packages/sf/src/agents/provenance.ts"() {
+    "use strict";
+    init_lib();
+    init_provenance_trailers();
+  }
+});
+
+// packages/sf/src/agents/repocmds.ts
+var init_repocmds = __esm({
+  "packages/sf/src/agents/repocmds.ts"() {
+    "use strict";
+    init_lib();
+    init_rules();
+  }
+});
+
+// packages/sf/src/agents/publish.ts
+var init_publish = __esm({
+  "packages/sf/src/agents/publish.ts"() {
+    "use strict";
+    init_src();
+    init_lib();
+    init_repocmds();
+  }
+});
+
+// packages/sf/src/agents/builder.ts
+var init_builder = __esm({
+  "packages/sf/src/agents/builder.ts"() {
+    "use strict";
+    init_lib();
+    init_rules();
+    init_provenance();
+    init_publish();
+    init_repocmds();
+    init_trailerhook();
+    init_run();
+  }
+});
+
+// packages/sf/src/agents/resolver.ts
+import path17 from "node:path";
+function incoming(repo, base, branch) {
+  try {
+    const mb = git(repo, "merge-base", base, branch);
+    const log = git(repo, "log", "--format=%h %an: %s", "--max-count=40", `${mb}..${base}`);
+    return { mb, log: log || "(none)" };
+  } catch {
+    return { mb: "?", log: "(unavailable)" };
+  }
+}
+function resolverPrompt(task, cfg, base, files, tip, inc) {
+  const { branch } = task.fm;
+  const worktree = worktreeOf(task, cfg);
+  return [
+    "You are a merge conflict resolver for the software factory task pool. You do one thing: finish a merge that has conflicts, so that both sides keep their intent.",
+    ...rulesLines("resolver"),
+    "",
+    "Situation:",
+    `- Your working directory is the git worktree ${worktree} on branch ${branch} (its tip before the merge: ${tip}).`,
+    `- The dispatcher already ran \`git merge ${base}\` there. It stopped with conflicts and the merge is in progress (MERGE_HEAD is set). Do not start the merge again.`,
+    `- Conflicted files: ${files.join(", ") || "(run `git diff --name-only --diff-filter=U`)"}.`,
+    `- "Ours" is this task's work. Read its intent in the task file ${task.file} (Goal, Details, acceptance criteria).`,
+    `- "Theirs" is what landed on \`${base}\` since this branch started (merge base ${inc.mb.slice(0, 7)}). Other people and other tasks wrote it, and it is authoritative: it is already part of the product. Commits:`,
+    ...inc.log.split("\n").map((l) => `    ${l}`),
+    `  To understand a conflicted file's other side use \`git log -p ${inc.mb.slice(0, 7)}..${base} -- <file>\`. Tasks of this pool that landed there have their Goal and Details in ${path17.join(ROOT, "tasks")}/*.md.`,
+    "",
+    "How to resolve:",
+    "1. For each conflicted file, understand what each side was trying to do, then write the version that does both. Never resolve by simply taking one side unless the other side's change is truly obsolete or identical in effect.",
+    "2. Do not remove, revert or rewrite what the other side added, and do not drop this task's behavior. If both sides changed the same lines for different reasons, combine them.",
+    `   Exception, generated files: a conflicted file is generated when ${cfg.scheduler.ignore?.length ? `it matches one of these globs: ${cfg.scheduler.ignore.join(", ")}, or when ` : ""}git reports \`linguist-generated\` for it (\`git check-attr linguist-generated -- <file>\`). Do not merge such a file by hand: take either side (\`git checkout --ours -- <file>\`), then regenerate it with the repository's own documented command (its README or CLAUDE.md says how; the factory knows no build command) and \`git add\` the result. If there is no documented command, or it fails, run \`git merge --abort\` and stop, as for any conflict you cannot resolve.`,
+    "3. Beyond the conflict markers, change only what is needed to make the combined code consistent (for example a call site that the other side renamed). No refactors, no unrelated cleanup, no formatting churn.",
+    cfg.workers.run_tests ? "4. Run the repository's tests, typecheck and lint (see package.json scripts and the README) and fix integration problems the merge caused. If a failure also happens on the base branch without your change, say so and leave it." : "4. Do not run the repository's tests; check by reading that the combined code is consistent.",
+    "5. Finish the merge: `git add` the resolved files and run `git commit --no-edit` (the trailers are added automatically).",
+    provenanceLine(
+      "resolver",
+      task.name,
+      cfg.resolver.model ?? cfg.workers.model,
+      cfg.resolver.effort ?? cfg.workers.effort
+    ),
+    "",
+    "Rules:",
+    `- Allowed: read and edit files in ${worktree}, run read-only git commands, \`git add\`, \`git commit\`, and the repository's own test, typecheck and lint commands.`,
+    `- Not allowed: \`git push\`, \`git rebase\`, \`git reset --hard\`, \`git checkout\` or \`git switch\` to another branch, merging any other branch, editing files outside ${worktree} except the task file, or touching the main checkout of ${repoOf(task)}.`,
+    '- The task file is not yours to edit (a direct edit is reverted). Report with `sf-resolver` (on your PATH, bound to this task): one `sf-resolver log "<how you resolved the conflicts: which files, which choices>"` when done.',
+    `- If you cannot resolve a conflict with confidence (for example the two sides contradict each other), run \`git merge --abort\`, run \`sf-resolver blocked --reason "<the contradiction>"\`, and stop. A human will decide.`,
+    "- Do not use the asf plugin. Do not write memories."
+  ].join("\n");
+}
+function startResolver(task, cfg, files) {
+  if (taskAgentAlive(task.name)) throw new Error("another agent of this task is still running");
+  const { branch } = task.fm;
+  const repo = repoOf(task);
+  const worktree = worktreeOf(task, cfg);
+  const base = baseBranch(repo, cfg);
+  const tip = git(repo, "rev-parse", branch);
+  const inc = incoming(repo, base, branch);
+  installTrailerHook(
+    worktree,
+    provenanceTrailers(
+      "resolver",
+      task.name,
+      cfg.resolver.model ?? cfg.workers.model,
+      cfg.resolver.effort ?? cfg.workers.effort
+    )
+  );
+  event("resolver_started", task.name, { files, round: Number(task.fm.conflict_round) || 0 });
+  spawnClaude({
+    kind: KIND,
+    name: task.name,
+    cwd: worktree,
+    cfg,
+    model: cfg.resolver.model ?? cfg.workers.model,
+    effort: cfg.resolver.effort ?? cfg.workers.effort,
+    prompt: resolverPrompt(task, cfg, base, files, tip, inc),
+    addDirs: [ROOT, CONTROL, repo],
+    logName: `${task.name}.resolve.log`,
+    meta: { tip },
+    onError: (e) => {
+      try {
+        git(worktree, "merge", "--abort");
+      } catch {
+      }
+      appendLog2(task.file, `resolver failed to start: ${e.message}`);
+    }
+  });
+}
+var KIND;
+var init_resolver = __esm({
+  "packages/sf/src/agents/resolver.ts"() {
+    "use strict";
+    init_lib();
+    init_rules();
+    init_trailerhook();
+    init_builder();
+    init_run();
+    KIND = "resolvers";
+  }
+});
+
+// packages/sf/src/ci.ts
+var init_ci = __esm({
+  "packages/sf/src/ci.ts"() {
+    "use strict";
+    init_src();
+    init_lib();
+  }
+});
+
+// packages/sf/src/feedback.ts
+var init_feedback = __esm({
+  "packages/sf/src/feedback.ts"() {
+    "use strict";
+    init_ci();
+    init_lib();
+  }
+});
+
+// packages/sf/src/merge.ts
+import fs18 from "node:fs";
+function resolveNow(ref, cfg) {
+  const tasks = listTasks2();
+  const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
+  if (!t) throw new Error(`no task "${ref}"`);
+  const { branch, pr } = t.fm;
+  const repo = repoOf(t);
+  const worktree = repo ? worktreeOf(t, cfg) : "";
+  if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
+  if (!repo || !branch || !worktree || !fs18.existsSync(worktree))
+    throw new Error(`${t.name} has no worktree to merge in`);
+  if (live2("resolvers", t.name)) throw new Error(`${t.name} already has a resolver running`);
+  if (live2("reviewers", t.name)) throw new Error(`${t.name} is being reviewed; wait for the review to finish`);
+  if (gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD"))
+    throw new Error(`${t.name} has a merge in progress in <worktree>; finish or abort it first`);
+  if (git(worktree, "status", "--porcelain", "--untracked-files=no"))
+    throw new Error(`<worktree> has uncommitted changes; commit or discard them first`);
+  const base = baseBranch(repo, cfg);
+  try {
+    git(worktree, "fetch", "origin", base);
+  } catch {
+  }
+  const target = gitOk(worktree, "rev-parse", "--verify", `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
+  const before = git(worktree, "rev-parse", "HEAD");
+  try {
+    git(worktree, "merge", "--no-edit", target);
+  } catch {
+    const files = names(git(worktree, "diff", "--name-only", "--diff-filter=U"));
+    if (!files.length) {
+      try {
+        git(worktree, "merge", "--abort");
+      } catch {
+      }
+      throw new Error(`merging ${target} failed without conflicts; see git in <worktree>`);
+    }
+    const n = num(t.fm.conflict_round) + 1;
+    setFields2(t.file, { conflict_round: n, updated: ts() });
+    appendLog2(
+      t.file,
+      `resolve requested by hand: merging ${target} conflicted in ${logNames(files)}; started a resolver (round ${n})`
+    );
+    event("conflict", t.name, { round: n, files, manual: true });
+    try {
+      startResolver(t, cfg, files);
+    } catch (e) {
+      try {
+        git(worktree, "merge", "--abort");
+      } catch {
+      }
+      throw e;
+    }
+    return `${t.name}: conflicts in ${logNames(files)}; resolver started (output: .dispatcher/logs/${t.name}.resolve.out.json). The running dispatcher collects it, pushes the branch and queues a new review.`;
+  }
+  const after = git(worktree, "rev-parse", "HEAD");
+  if (after === before) return `${t.name}: already up to date with ${target}; nothing to resolve`;
+  appendLog2(
+    t.file,
+    `resolve requested by hand: merged ${target} cleanly into the branch (${after.slice(0, 7)}); the new tip gets a new review`
+  );
+  let pushed = "not pushed (no PR)";
+  if (pr) {
+    pushBranch(worktree, branch);
+    setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+    pushed = `pushed to PR ${pr}`;
+    appendLog2(t.file, `pushed ${branch}; the ${cfg.merge.pr_label} label is off until the new tip is approved`);
+  }
+  return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
+}
+var num, names, live2, PR_STATE_FILE, RERUN_WAIT_MS;
+var init_merge = __esm({
+  "packages/sf/src/merge.ts"() {
+    "use strict";
+    init_resolver();
+    init_ci();
+    init_feedback();
+    init_src();
+    init_overlap();
+    init_lib();
+    num = (v) => Number(v) || 0;
+    names = (out) => out.split("\n").filter(Boolean);
+    live2 = (kind, name) => {
+      const r = readRecord(kind, name);
+      return !!r && isAlive(r);
+    };
+    PR_STATE_FILE = `${STATE}/pr-state.json`;
+    RERUN_WAIT_MS = 2 * 60 * 1e3;
+  }
+});
+
+// packages/sf/src/taskshow.ts
+import fs19 from "node:fs";
+import path18 from "node:path";
+function eventsOf(name, file) {
+  const out = [];
+  let lines = [];
+  try {
+    lines = fs19.readFileSync(file, "utf8").split("\n").filter(Boolean);
+  } catch {
+    return out;
+  }
+  for (const l of lines) {
+    try {
+      const e = JSON.parse(l);
+      if (e && e.task === name && typeof e.t === "number") out.push(e);
+    } catch {
+    }
+  }
+  return out;
+}
+function lastRunOf(name, eventsFile = EVENTS) {
+  const fin = eventsOf(name, eventsFile).filter((e2) => e2.type.endsWith("_finished"));
+  const e = fin[fin.length - 1];
+  if (!e) return null;
+  const u = e.usage ?? {};
+  return {
+    role: e.type.replace(/_finished$/, "").replace("worker", "builder"),
+    at: e.t,
+    result: u.result ?? null,
+    is_error: typeof u.is_error === "boolean" ? u.is_error : null,
+    subtype: u.subtype ?? null,
+    permission_denials: u.permission_denials ?? [],
+    cost_usd: typeof u.cost_usd === "number" ? u.cost_usd : null
+  };
+}
+function blockedLogLine(text) {
+  const idx = text.indexOf("\n## Log");
+  if (idx === -1) return null;
+  const lines = text.slice(idx).split("\n").filter((l) => /^- \d{4}-\d{2}-\d{2} /.test(l) && /block/i.test(l));
+  return lines.length ? lines[lines.length - 1].slice(2) : null;
+}
+function showTask(ref) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  const cfg = loadConfig2();
+  const fm = t.fm;
+  const n = (k2) => Number(fm[k2]) || 0;
+  const text = fs19.readFileSync(t.file, "utf8");
+  const prUrl = fm.pr ? String(fm.pr) : null;
+  const prStates = readPrStates();
+  const ps = prStates[t.name];
+  const prState = ps == null ? null : typeof ps === "string" ? ps : String(ps.state ?? "") || null;
+  const live3 = [];
+  for (const k2 of AGENT_KINDS) {
+    const r = readRecord(k2, t.name);
+    if (r && isAlive(r)) live3.push({ kind: k2.replace(/s$/, ""), pid: r.pid ?? null });
+  }
+  const wt = worktreeOf(t, cfg);
+  const exists = fs19.existsSync(wt);
+  let dirty = null;
+  if (exists) {
+    try {
+      dirty = run("git", ["-C", wt, "status", "--porcelain"], { stderr: "ignore" }).split("\n").filter(Boolean).length;
+    } catch {
+    }
+  }
+  const status = String(fm.status ?? "");
+  return {
+    task: t.name,
+    status,
+    phase: phaseLabel(phaseOf(t, { tasks: listTasks2(), cfg, prStates })),
+    blocked_reason: status === "blocked" && fm.blocked_reason ? redact(String(fm.blocked_reason)) : null,
+    blocked_log: status === "blocked" ? redact(fm.blocked_detail ? String(fm.blocked_detail) : blockedLogLine(text) ?? "") || null : null,
+    rounds: {
+      rework: n("rework_round"),
+      ci: n("ci_round"),
+      conflict: n("conflict_round"),
+      merge_attempts: n("merge_attempts"),
+      retries: n("retries")
+    },
+    pr: prUrl ? { url: prUrl, state: prState } : null,
+    ci_state: fm.ci_state ? String(fm.ci_state) : null,
+    live_agents: live3,
+    worktree: { path: wt, exists, dirty },
+    last_run: lastRunOf(t.name)
+  };
+}
+function finalMessage(file) {
+  try {
+    ensureOut(file);
+    const d = JSON.parse(fs19.readFileSync(file, "utf8"));
+    const o = Array.isArray(d) ? d[d.length - 1] : d;
+    return {
+      result: o?.result == null ? null : redact(String(o.result)),
+      is_error: typeof o?.is_error === "boolean" ? o.is_error : null
+    };
+  } catch {
+    return { result: null, is_error: null };
+  }
+}
+function logsOf(name, opts2 = {}, dir = LOGS) {
+  if (opts2.kind && !(opts2.kind in KINDS)) throw new Error("--kind must be builder, review or resolve");
+  let files = [];
+  try {
+    files = fs19.readdirSync(dir);
+  } catch {
+  }
+  const out = [];
+  for (const [kind, mid] of Object.entries(KINDS)) {
+    if (opts2.kind && opts2.kind !== kind) continue;
+    const cur = `${name}${mid}.out.json`;
+    const failedRe = new RegExp(`^${(name + mid).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.out\\..+\\.failed\\.json$`);
+    if (files.includes(cur))
+      out.push({
+        kind,
+        file: path18.join(dir, cur),
+        failed: false,
+        transcripts: transcriptsOf(path18.join(dir, cur)).map((f) => path18.basename(f)),
+        ...finalMessage(path18.join(dir, cur))
+      });
+    for (const f of files.filter((x) => failedRe.test(x)).sort())
+      out.push({ kind, file: path18.join(dir, f), failed: true, ...finalMessage(path18.join(dir, f)) });
+  }
+  return opts2.all ? out : out.filter((e) => !e.failed);
+}
+function formatLogs(entries, failedCopies) {
+  const o = [];
+  for (const e of entries) {
+    o.push(
+      `== ${e.kind}: ${path18.basename(e.file)}${e.failed ? " (failed copy)" : ""}${e.is_error ? " (is_error)" : ""}`
+    );
+    o.push(e.result ?? "(no readable result)");
+    if (e.transcripts?.length) o.push(`transcript (redacted JSONL): ${e.transcripts[e.transcripts.length - 1]}`);
+  }
+  if (!entries.length) o.push("no run output");
+  if (failedCopies.length) {
+    o.push("", "failed copies:");
+    for (const f of failedCopies)
+      o.push(
+        `  ${f.kind}: ${path18.basename(f.file)}${f.result ? ` - ${f.result.replace(/\s+/g, " ").slice(0, 120)}` : ""}`
+      );
+  }
+  return o.join("\n");
+}
+function taskLogs(ref, opts2) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  const everything = logsOf(t.name, { kind: opts2.kind, all: true });
+  const failed = everything.filter((e) => e.failed);
+  const current = everything.filter((e) => !e.failed);
+  return { entries: opts2.all ? everything : current, failed: opts2.all ? [] : failed };
+}
+var KINDS;
+var init_taskshow = __esm({
+  "packages/sf/src/taskshow.ts"() {
+    "use strict";
+    init_src();
+    init_lib();
+    init_run();
+    init_phase2();
+    KINDS = { builder: "", review: ".review", resolve: ".resolve" };
+  }
+});
+
 // packages/sf/src/passerror.ts
-import fs14 from "node:fs";
-import path13 from "node:path";
+import fs20 from "node:fs";
+import path19 from "node:path";
 function readPassError(file = ERROR_FILE) {
   try {
-    const e = JSON.parse(fs14.readFileSync(file, "utf8"));
+    const e = JSON.parse(fs20.readFileSync(file, "utf8"));
     return typeof e?.count === "number" ? e : null;
   } catch {
     return null;
@@ -2219,14 +3447,14 @@ var init_passerror = __esm({
   "packages/sf/src/passerror.ts"() {
     "use strict";
     init_lib();
-    ERROR_FILE = path13.join(STATE, "error.json");
+    ERROR_FILE = path19.join(STATE, "error.json");
     passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 1 ? "" : "s"} in a row (last ${e.at}): ${e.message}`;
   }
 });
 
 // packages/sf/src/graph.ts
-import fs15 from "node:fs";
-import path14 from "node:path";
+import fs21 from "node:fs";
+import path20 from "node:path";
 function currentGraph(cfg) {
   const tasks = listTasks2();
   const prStates = readPrStates();
@@ -2235,7 +3463,7 @@ function currentGraph(cfg) {
 }
 function readGraphFile() {
   try {
-    return fs15.readFileSync(GRAPH_FILE, "utf8");
+    return fs21.readFileSync(GRAPH_FILE, "utf8");
   } catch {
     return null;
   }
@@ -2248,16 +3476,16 @@ var init_graph2 = __esm({
     init_lib();
     init_overlap();
     init_phase2();
-    GRAPH_FILE = path14.join(STATE, "graph.json");
+    GRAPH_FILE = path20.join(STATE, "graph.json");
   }
 });
 
 // packages/sf/src/trace.ts
-import fs16 from "node:fs";
-function eventsOf(name, file) {
+import fs22 from "node:fs";
+function eventsOf2(name, file) {
   let lines;
   try {
-    lines = fs16.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs22.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return [];
   }
@@ -2294,13 +3522,13 @@ function commitsOf(deps, repo, base, branch) {
   return null;
 }
 function traceTask(t, deps, repoPath = void 0) {
-  const text = fs16.readFileSync(t.file, "utf8");
+  const text = fs22.readFileSync(t.file, "utf8");
   const fm = t.fm;
   const str2 = (k2) => fm[k2] === void 0 || fm[k2] === "" ? null : String(fm[k2]);
   const missing = [];
   let project = null;
   if (t.project) {
-    const goal = section(fs16.readFileSync(t.project.file, "utf8"), "Goal");
+    const goal = section(fs22.readFileSync(t.project.file, "utf8"), "Goal");
     project = { id: t.project.id, title: t.project.title, goal };
     if (!goal) missing.push("project goal");
   } else missing.push("project (ad hoc task)");
@@ -2342,7 +3570,7 @@ function traceTask(t, deps, repoPath = void 0) {
   const ci = { state: str2("ci_state"), rounds: Number(fm.ci_round) || 0 };
   if (!ci.state) missing.push("CI state");
   const runs = [];
-  const events = eventsOf(t.name, deps.eventsFile);
+  const events = eventsOf2(t.name, deps.eventsFile);
   for (const e of events) {
     if (!e.type.endsWith("_finished")) continue;
     const u = e.usage ?? null;
@@ -2366,7 +3594,7 @@ function traceTask(t, deps, repoPath = void 0) {
     { in: 0, out: 0, usd: 0 }
   );
   if (t.project) {
-    const ptext = fs16.readFileSync(t.project.file, "utf8");
+    const ptext = fs22.readFileSync(t.project.file, "utf8");
     const line2 = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
     if (line2) people.push(`project approved by a person (project approve): ${line2.slice(2).trim()}`);
   }
@@ -2469,10 +3697,13 @@ var init_trace = __esm({
 // packages/sf/src/view.ts
 var view_exports = {};
 __export(view_exports, {
+  OVERLAY_ACTIONS: () => OVERLAY_ACTIONS,
+  actionsOf: () => actionsOf,
   age: () => age,
   agentsLine: () => agentsLine,
   buildView: () => buildView,
   clean: () => clean,
+  factsOf: () => factsOf,
   fit: () => fit,
   kf: () => kf,
   markDone: () => markDone,
@@ -2481,17 +3712,18 @@ __export(view_exports, {
   requestStop: () => requestStop,
   setPaused: () => setPaused,
   startDispatcher: () => startDispatcher,
+  taskAction: () => taskAction,
   taskDetail: () => taskDetail,
   traceText: () => traceText
 });
-import fs17 from "node:fs";
-import path15 from "node:path";
-import { spawn as spawn2 } from "node:child_process";
+import fs23 from "node:fs";
+import path21 from "node:path";
+import { spawn as spawn3 } from "node:child_process";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
   const total = { work: 0, turns: 0, in: 0, out: 0, usd: 0 };
-  for (const l of readText(path15.join(STATE, "metrics.tsv")).split("\n")) {
+  for (const l of readText(path21.join(STATE, "metrics.tsv")).split("\n")) {
     const f = l.split("	");
     if (f.length < 7) continue;
     const m = {
@@ -2512,7 +3744,7 @@ function metricsByTask() {
 }
 function recordsOf(file) {
   try {
-    return logRecords(fs17.readFileSync(file, "utf8")).map((r) => ({ ...r, text: clean(r.text) }));
+    return logRecords(fs23.readFileSync(file, "utf8")).map((r) => ({ ...r, text: clean(r.text) }));
   } catch {
     return [];
   }
@@ -2520,7 +3752,7 @@ function recordsOf(file) {
 function reviewOf(file) {
   const rounds = (() => {
     try {
-      return parseReview(fs17.readFileSync(file, "utf8"));
+      return parseReview(fs23.readFileSync(file, "utf8"));
     } catch {
       return [];
     }
@@ -2597,7 +3829,7 @@ function buildView(now = Date.now()) {
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
     let mtime = 0;
     try {
-      mtime = fs17.statSync(t.file).mtimeMs;
+      mtime = fs23.statSync(t.file).mtimeMs;
     } catch {
     }
     const m = by.get(t.name);
@@ -2679,7 +3911,7 @@ function buildView(now = Date.now()) {
   if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
   const passError = readPassError();
   if (passError) attention.unshift(passErrorLine(passError));
-  const restartFailed = restartFailure(path15.join(STATE, "restart.json"), LOG, running, now);
+  const restartFailed = restartFailure(path21.join(STATE, "restart.json"), LOG, running, now);
   if (restartFailed) attention.unshift(clean(restartFailed.join(" | ")));
   if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
   else if (!running && active > 0) attention.push("dispatcher is not running, work is waiting");
@@ -2765,12 +3997,51 @@ function buildView(now = Date.now()) {
     totals: total.turns > 0 ? `total ${total.turns}t \xB7 ${usd(total.usd)} \xB7 ${Math.floor(total.work / 6e4)}m work` : ""
   };
 }
+function actionsOf(t) {
+  const fm = t.fm;
+  const st = String(fm.status ?? "");
+  const out = [];
+  const agentTask = !isHuman(t);
+  const idle = liveOf(t).length === 0;
+  if (agentTask && st === "blocked" && idle) out.push("retry");
+  if (st === "review" && fm.review_verdict === "failed" && idle) out.push("review");
+  if (st === "review" && fm.branch && fm.repo && idle) out.push("resolve");
+  if (!FINISHED2.includes(st) && idle) out.push("cancel");
+  if (fm.pr) out.push("pr");
+  if (!["todo", ""].includes(st) || fm.rework_round || fm.retries) out.push("lastrun");
+  return out;
+}
+function factsOf(t) {
+  const fm = t.fm;
+  const n = (k2) => Number(fm[k2]) || 0;
+  let lastRun = "";
+  try {
+    const s = showTask(t.name);
+    const r = s.last_run;
+    if (r)
+      lastRun = clean(
+        `${r.role}${r.is_error ? " (error)" : ""}: ${(r.result ?? "").replace(/\s+/g, " ").slice(0, 200)}`
+      );
+  } catch {
+  }
+  const sp = spendBySubject().get(t.name);
+  const blocked = fm.status === "blocked";
+  return {
+    reason: blocked ? clean(fm.blocked_reason ?? "") : "",
+    detail: blocked ? clean(fm.blocked_detail ?? "").slice(0, 300) : "",
+    rounds: { rework: n("rework_round"), ci: n("ci_round"), conflict: n("conflict_round") },
+    retries: n("retries"),
+    tokens: sp?.tokens ?? 0,
+    cost: sp && sp.usd > 0 ? sp.usd : null,
+    lastRun
+  };
+}
 function detail(kind, name, title, project, file) {
   let text;
   let mtime = 0;
   try {
-    text = fs17.readFileSync(file, "utf8");
-    mtime = fs17.statSync(file).mtimeMs;
+    text = fs23.readFileSync(file, "utf8");
+    mtime = fs23.statSync(file).mtimeMs;
   } catch {
     return { error: `cannot read ${kind} "${name}"` };
   }
@@ -2811,6 +4082,8 @@ function taskDetail(query) {
   d.phase = phaseLabel(phaseOf(t, { tasks, cfg: loadConfig2() }));
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : "";
+  d.facts = factsOf(t);
+  d.actions = actionsOf(t);
   return d;
 }
 function traceText(query) {
@@ -2847,7 +4120,7 @@ function setPaused(paused) {
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
   if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
     return `could not find dispatcher.paused in ${CONFIG_FILE}`;
-  fs17.writeFileSync(file, out);
+  fs23.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
 function markDone(ref) {
@@ -2862,26 +4135,54 @@ function markDone(ref) {
     return clean(e.message);
   }
 }
+function taskAction(action, ref) {
+  if (!OVERLAY_ACTIONS.includes(action)) return `unknown task action "${clean(action ?? "")}"`;
+  const t = findTask2(String(ref));
+  if (!t) return `no task "${clean(ref ?? "")}"`;
+  try {
+    const live3 = liveOf(t);
+    if (["retry", "review", "resolve", "cancel"].includes(action) && live3.length)
+      return `${t.name} has a live agent (${live3.join(", ")}); wait for it or stop it first`;
+    switch (action) {
+      case "retry":
+        return retryTask(t.name);
+      case "review":
+        return requeueReview(t.name);
+      case "resolve":
+        return resolveNow(t.name, loadConfig2());
+      case "cancel":
+        return cancelTask(t.name);
+      case "pr":
+        return t.fm.pr ? clean(String(t.fm.pr)) : `${t.name} has no PR`;
+      default: {
+        const l = taskLogs(t.name, {});
+        return clean(formatLogs(l.entries.slice(-1), []).slice(0, 1500));
+      }
+    }
+  } catch (e) {
+    return clean(e.message);
+  }
+}
 function requestStop() {
   const v = buildView();
   if (!v.running) return "dispatcher is not running";
-  fs17.mkdirSync(STATE, { recursive: true });
-  fs17.writeFileSync(STOP, String(Date.now()));
+  fs23.mkdirSync(STATE, { recursive: true });
+  fs23.writeFileSync(STOP, String(Date.now()));
   return "stop requested (within 15 s); running agents keep going";
 }
 function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs17.statSync(path15.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs23.statSync(path21.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
-  fs17.mkdirSync(STATE, { recursive: true });
-  const out = fs17.openSync(LOG, "a");
-  const here = path15.dirname(fileURLToPath3(import.meta.url));
-  const dispatcher = [path15.join(here, "dispatch.mjs"), path15.join(here, "dispatch.ts")].find((f) => fs17.existsSync(f)) ?? path15.join(here, "dispatch.mjs");
-  const child = spawn2(process.execPath, [dispatcher, "run"], {
+  fs23.mkdirSync(STATE, { recursive: true });
+  const out = fs23.openSync(LOG, "a");
+  const here = path21.dirname(fileURLToPath3(import.meta.url));
+  const dispatcher = [path21.join(here, "dispatch.mjs"), path21.join(here, "dispatch.ts")].find((f) => fs23.existsSync(f)) ?? path21.join(here, "dispatch.mjs");
+  const child = spawn3(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,
     stdio: ["ignore", out, out]
@@ -2889,7 +4190,7 @@ function startDispatcher() {
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }
-var STOP, LOG, clean, short, KIND, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, plainName;
+var STOP, LOG, clean, short, KIND2, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, OVERLAY_ACTIONS, FINISHED2, liveOf, plainName;
 var init_view = __esm({
   "packages/sf/src/view.ts"() {
     "use strict";
@@ -2898,17 +4199,20 @@ var init_view = __esm({
     init_overlap();
     init_phase2();
     init_budget();
+    init_projects();
+    init_merge();
+    init_taskshow();
     init_run();
     init_passerror();
     init_selfupdate();
     init_graph2();
     init_trace();
     init_human();
-    STOP = path15.join(STATE, "stop");
-    LOG = path15.join(STATE, "dispatcher.log");
+    STOP = path21.join(STATE, "stop");
+    LOG = path21.join(STATE, "dispatcher.log");
     clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
     short = (n) => (/^\d+/.exec(n) || [n])[0];
-    KIND = {
+    KIND2 = {
       builders: "builder",
       reviewers: "reviewer",
       scouts: "scout",
@@ -2917,7 +4221,7 @@ var init_view = __esm({
     };
     agentsLine = (v) => {
       const a = v.agents ?? { total: 0 };
-      const parts = Object.entries(KIND).filter(([k2]) => (a[k2] ?? 0) > 0).map(([k2, w]) => `${a[k2]} ${w}${(a[k2] ?? 0) > 1 ? "s" : ""}`);
+      const parts = Object.entries(KIND2).filter(([k2]) => (a[k2] ?? 0) > 0).map(([k2, w]) => `${a[k2]} ${w}${(a[k2] ?? 0) > 1 ? "s" : ""}`);
       return [`agents ${a.total}/${v.maxAgents}`, ...parts].join(" \xB7 ");
     };
     age = (s) => s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}m`;
@@ -2925,7 +4229,7 @@ var init_view = __esm({
     fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
     readText = (f) => {
       try {
-        return fs17.readFileSync(f, "utf8");
+        return fs23.readFileSync(f, "utf8");
       } catch {
         return "";
       }
@@ -2933,22 +4237,28 @@ var init_view = __esm({
     readTail = (f, bytes = 64 * 1024) => {
       let fd;
       try {
-        fd = fs17.openSync(f, "r");
-        const size = fs17.fstatSync(fd).size;
+        fd = fs23.openSync(f, "r");
+        const size = fs23.fstatSync(fd).size;
         const start = Math.max(0, size - bytes);
         const buf = Buffer.alloc(size - start);
-        fs17.readSync(fd, buf, 0, buf.length, start);
+        fs23.readSync(fd, buf, 0, buf.length, start);
         const text = buf.toString("utf8");
         return start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
       } catch {
         return "";
       } finally {
-        if (fd !== void 0) fs17.closeSync(fd);
+        if (fd !== void 0) fs23.closeSync(fd);
       }
     };
     mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
     MAX_BODY = 200 * 1024;
     cleanBody = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").replace(/\r\n?/g, "\n");
+    OVERLAY_ACTIONS = ["retry", "review", "resolve", "cancel", "pr", "lastrun"];
+    FINISHED2 = ["done", "cancelled"];
+    liveOf = (t) => AGENT_KINDS.filter((k2) => {
+      const r = readRecord(k2, t.name);
+      return r && isAlive(r);
+    }).map((k2) => k2.replace(/s$/, ""));
     plainName = (q) => typeof q === "string" && q.length > 0 && q.length <= 200 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(q) && !q.includes("..");
     if (process.argv[1] === fileURLToPath3(import.meta.url)) {
       const cmd = process.argv[2] || "json";
@@ -2969,10 +4279,12 @@ var init_view = __esm({
       else if (cmd === "trace") console.log(JSON.stringify(traceText(process.argv[3])));
       else if (cmd === "project") console.log(JSON.stringify(projectDetail(process.argv[3])));
       else if (cmd === "done") console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
+      else if (OVERLAY_ACTIONS.includes(cmd))
+        console.log(JSON.stringify({ message: taskAction(cmd, process.argv[3]) }));
       else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
       else {
         console.error(
-          "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|project <id or name>]"
+          "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|pr|lastrun <task>|project <id or name>]"
         );
         process.exit(2);
       }
@@ -3076,7 +4388,7 @@ var barChar = (s) => ascii ? pick({ done: "#", review: "=", doing: ">", blocked:
 var showDone = false;
 var msg = "";
 var confirm = "";
-function oneLine(v) {
+function oneLine2(v) {
   const c = v.counts;
   let s = `factory ${v.paused ? "paused" : v.running ? "up" : "DOWN"} ${c.done}/${c.total}`;
   if (c.doing) s += ` \xB7 ${c.doing} working`;
@@ -3087,7 +4399,7 @@ function oneLine(v) {
 function draw() {
   const v = buildView2();
   if (line) {
-    console.log(oneLine(v));
+    console.log(oneLine2(v));
     return;
   }
   const cols = process.stdout.columns || 44;

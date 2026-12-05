@@ -414,10 +414,16 @@ exit 0
     const c = cfg();
     releaseTask(w.name, c);
     const f = task(w.name).file;
-    fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('review_verdict: approved', 'review_verdict: changes_requested'));
+    fs.writeFileSync(
+      f,
+      fs.readFileSync(f, 'utf8').replace('review_verdict: approved', 'review_verdict: changes_requested'),
+    );
     run(c);
     assert.equal(isReleased(w.name), false, 'pruned');
-    fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('review_verdict: changes_requested', 'review_verdict: approved'));
+    fs.writeFileSync(
+      f,
+      fs.readFileSync(f, 'utf8').replace('review_verdict: changes_requested', 'review_verdict: approved'),
+    );
     run(c);
     assert.equal(ghCalls().includes('pr merge'), false, 'the new approval is not a release');
     assert.equal(task(w.name).fm.status, 'review');

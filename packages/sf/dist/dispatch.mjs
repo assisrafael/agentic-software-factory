@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // packages/sf/src/dispatch.ts
-import fs44 from "node:fs";
+import fs45 from "node:fs";
 import { spawn as spawn4 } from "node:child_process";
 import os2 from "node:os";
 import path33 from "node:path";
@@ -7982,13 +7982,24 @@ function missingConfigKeys(text) {
 function withMissingKeys(text) {
   const added = missingConfigKeys(text);
   if (!added.length) return { text, added };
-  const probe = uncomment(text);
-  const out = addMissingConfigKeys(probe).text;
-  const had = new Set(probe.split("\n"));
-  const fresh = out.split("\n").filter((l) => !had.has(l) && l.trim() !== "");
-  const body = fresh;
-  return { text: `${text.replace(/\n*$/, "\n")}
-${body.join("\n")}
+  const want = new Set(added);
+  const block = [];
+  let section4 = "";
+  let header = "";
+  for (const l of addMissingConfigKeys("").text.split("\n")) {
+    const h = l.match(/^# ([A-Za-z0-9_]+):$/);
+    if (h) {
+      section4 = h[1];
+      header = l;
+      continue;
+    }
+    const k4 = l.match(/^#\s+([A-Za-z0-9_]+):/);
+    if (!k4 || !want.has(`${section4}.${k4[1]}`)) continue;
+    if (header) block.push("", header);
+    header = "";
+    block.push(l);
+  }
+  return { text: `${text.replace(/\n*$/, "\n")}${block.join("\n")}
 `, added };
 }
 function addMissingKeys(control, dryRun) {
@@ -7999,9 +8010,12 @@ function addMissingKeys(control, dryRun) {
   if (!dryRun) fs42.writeFileSync(file, r.text);
   return [`${dryRun ? "would add" : "added"} commented defaults to config.yml: ${r.added.join(", ")}`];
 }
+
+// packages/sf/src/mem.ts
+import fs43 from "node:fs";
 function memTotalMb() {
   try {
-    const m = fs42.readFileSync("/proc/meminfo", "utf8").match(/^MemTotal:\s+(\d+)\s+kB/m);
+    const m = fs43.readFileSync("/proc/meminfo", "utf8").match(/^MemTotal:\s+(\d+)\s+kB/m);
     return m ? Math.round(Number(m[1]) / 1024) : null;
   } catch {
     return null;
@@ -8009,7 +8023,7 @@ function memTotalMb() {
 }
 
 // packages/sf/src/doctor.ts
-import fs43 from "node:fs";
+import fs44 from "node:fs";
 import path32 from "node:path";
 import { spawnSync as spawnSync2 } from "node:child_process";
 function sh(cmd, args, cwd) {
@@ -8027,7 +8041,7 @@ function onPath(cmd) {
   return dirs.some((d) => {
     try {
       const f = d ? path32.join(d, cmd) : cmd;
-      return fs43.statSync(f).isFile() && (fs43.accessSync(f, fs43.constants.X_OK), true);
+      return fs44.statSync(f).isFile() && (fs44.accessSync(f, fs44.constants.X_OK), true);
     } catch {
       return false;
     }
@@ -8154,7 +8168,7 @@ function doctor(i) {
   else add("config.yml", "ok", "parses with no warnings");
   if (!i.configError) {
     try {
-      const added = missingConfigKeys(fs43.readFileSync(path32.join(i.control, "config.yml"), "utf8"));
+      const added = missingConfigKeys(fs44.readFileSync(path32.join(i.control, "config.yml"), "utf8"));
       if (added.length)
         add(
           "config keys",
@@ -8176,12 +8190,12 @@ function doctor(i) {
   const reposDir = path32.join(i.workspace, ".repos");
   let repos = [];
   try {
-    repos = fs43.readdirSync(reposDir).sort();
+    repos = fs44.readdirSync(reposDir).sort();
   } catch {
   }
   for (const r of repos) {
     const dir = path32.join(reposDir, r);
-    if (!fs43.existsSync(path32.join(dir, ".githooks"))) continue;
+    if (!fs44.existsSync(path32.join(dir, ".githooks"))) continue;
     const hp = sh("git", ["-C", dir, "config", "--get", "core.hooksPath"]);
     const val = hp.status === 0 ? hp.out.trim() : "";
     if (val === ".githooks") add(`repo ${r}`, "ok", "core.hooksPath is .githooks");
@@ -8200,7 +8214,7 @@ function formatChecks(checks) {
 var exitCode = (checks) => checks.some((c) => c.level === "fail") ? 1 : 0;
 function engineRange(pluginRoot) {
   try {
-    return JSON.parse(fs43.readFileSync(path32.join(pluginRoot, "package.json"), "utf8")).engines?.node ?? null;
+    return JSON.parse(fs44.readFileSync(path32.join(pluginRoot, "package.json"), "utf8")).engines?.node ?? null;
   } catch {
     return null;
   }
@@ -8217,24 +8231,24 @@ var errMessage6 = (e) => e instanceof Error ? e.message : String(e);
 function lockHolder() {
   let l;
   try {
-    l = JSON.parse(fs44.readFileSync(LOCK, "utf8"));
+    l = JSON.parse(fs45.readFileSync(LOCK, "utf8"));
   } catch {
     return null;
   }
   if (l.host === os2.hostname()) return isAlive(l.pid) ? l : null;
   let hb = NaN;
   try {
-    hb = Number(fs44.readFileSync(BEAT, "utf8"));
+    hb = Number(fs45.readFileSync(BEAT, "utf8"));
   } catch {
   }
   return !Number.isNaN(hb) && Date.now() / 1e3 - hb < HEARTBEAT_FRESH_S ? l : null;
 }
 function acquireLock() {
-  fs44.mkdirSync(STATE, { recursive: true });
+  fs45.mkdirSync(STATE, { recursive: true });
   const mine = JSON.stringify({ pid: process.pid, started: Date.now(), host: os2.hostname() });
   for (let tries = 0; ; tries++) {
     try {
-      fs44.writeFileSync(LOCK, mine, { flag: "wx" });
+      fs45.writeFileSync(LOCK, mine, { flag: "wx" });
       break;
     } catch (e) {
       if (errCode(e) !== "EEXIST" || tries > 2) throw e;
@@ -8243,17 +8257,17 @@ function acquireLock() {
         console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`);
         process.exit(1);
       }
-      fs44.rmSync(LOCK, { force: true });
+      fs45.rmSync(LOCK, { force: true });
     }
   }
-  fs44.rmSync(STOP, { force: true });
+  fs45.rmSync(STOP, { force: true });
   beat();
   const release = () => {
     try {
-      const l = JSON.parse(fs44.readFileSync(LOCK, "utf8"));
+      const l = JSON.parse(fs45.readFileSync(LOCK, "utf8"));
       if (l.pid === process.pid) {
-        fs44.unlinkSync(LOCK);
-        fs44.rmSync(BEAT, { force: true });
+        fs45.unlinkSync(LOCK);
+        fs45.rmSync(BEAT, { force: true });
       }
     } catch {
     }
@@ -8265,15 +8279,15 @@ var beat = writeBeat;
 var log = (s) => console.log(`[${ts()}] ${s}`);
 var cfgStamp = () => {
   try {
-    return fs44.statSync(CONFIG_FILE).mtimeMs;
+    return fs45.statSync(CONFIG_FILE).mtimeMs;
   } catch {
     return 0;
   }
 };
 var stillOpen = () => listProjects2().some(isPlanning) || listTasks2().some((t) => ["todo", "doing", "review"].includes(String(t.fm.status)));
 function requestStop(h) {
-  fs44.mkdirSync(STATE, { recursive: true });
-  fs44.writeFileSync(STOP, String(Date.now()));
+  fs45.mkdirSync(STATE, { recursive: true });
+  fs45.writeFileSync(STOP, String(Date.now()));
   if (h.host === os2.hostname()) {
     try {
       process.kill(h.pid, "SIGTERM");
@@ -8283,8 +8297,8 @@ function requestStop(h) {
   return `stop requested for the dispatcher (pid ${h.pid}${h.host === os2.hostname() ? "" : `, in container ${h.host}`}); running agents keep going unless their container exits`;
 }
 function startDetached() {
-  fs44.mkdirSync(STATE, { recursive: true });
-  const out = fs44.openSync(path33.join(STATE, "dispatcher.log"), "a");
+  fs45.mkdirSync(STATE, { recursive: true });
+  const out = fs45.openSync(path33.join(STATE, "dispatcher.log"), "a");
   const child = spawn4(process.execPath, [...process.execArgv, process.argv[1], "run"], {
     cwd: process.cwd(),
     env: process.env,
@@ -8292,7 +8306,7 @@ function startDetached() {
     stdio: ["ignore", out, out]
   });
   child.unref();
-  fs44.closeSync(out);
+  fs45.closeSync(out);
   return child.pid;
 }
 var sleepMs2 = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -8316,7 +8330,7 @@ async function restartDispatcher(waitMs) {
     const h = lockHolder();
     let beatOk = false;
     try {
-      beatOk = Date.now() / 1e3 - Number(fs44.readFileSync(BEAT, "utf8")) < HEARTBEAT_FRESH_S;
+      beatOk = Date.now() / 1e3 - Number(fs45.readFileSync(BEAT, "utf8")) < HEARTBEAT_FRESH_S;
     } catch {
     }
     if (h && h.pid === pid && beatOk)
@@ -8415,13 +8429,13 @@ async function main() {
       dispatcher: {
         running: h !== null,
         pid: h?.pid,
-        lockFile: fs44.existsSync(LOCK),
+        lockFile: fs45.existsSync(LOCK),
         passError: (() => {
           const pe = readPassError();
           return pe ? passErrorLine(pe) : null;
         })(),
         restartFailure: restartFailure(RESTART_FILE, path33.join(STATE, "dispatcher.log"), h !== null),
-        restartFile: fs44.existsSync(RESTART_FILE)
+        restartFile: fs45.existsSync(RESTART_FILE)
       }
     });
     console.log(
@@ -8540,7 +8554,7 @@ async function main() {
         return;
       }
       if (sub === "add") {
-        console.log(taskAdd(process.argv.slice(4), CONTROL, () => fs44.readFileSync(0, "utf8")));
+        console.log(taskAdd(process.argv.slice(4), CONTROL, () => fs45.readFileSync(0, "utf8")));
         return;
       }
       if (sub === "set") {
@@ -8685,7 +8699,7 @@ async function main() {
         realDeps({
           pluginRoot: ROOT,
           liveAgents,
-          releaseLock: () => fs44.rmSync(LOCK, { force: true }),
+          releaseLock: () => fs45.rmSync(LOCK, { force: true }),
           logFile: path33.join(STATE, "dispatcher.log"),
           restartFile: RESTART_FILE,
           aroundBuild: withHeartbeat,
@@ -8715,8 +8729,8 @@ async function main() {
     }
     if (o.stop) process.exit(1);
     if (cmd === "once") break;
-    if (fs44.existsSync(STOP)) {
-      fs44.rmSync(STOP, { force: true });
+    if (fs45.existsSync(STOP)) {
+      fs45.rmSync(STOP, { force: true });
       log("stop requested; exiting");
       break;
     }
@@ -8726,11 +8740,11 @@ async function main() {
     }
     const stamp = cfgStamp();
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 6e4;
-    fs44.mkdirSync(STATE, { recursive: true });
-    for (const k4 of AGENT_KINDS) fs44.mkdirSync(path33.join(STATE, k4), { recursive: true });
+    fs45.mkdirSync(STATE, { recursive: true });
+    for (const k4 of AGENT_KINDS) fs45.mkdirSync(path33.join(STATE, k4), { recursive: true });
     await sleepUntil(end, {
       beat,
-      shouldWake: () => agentsReady() || fs44.existsSync(STOP) || cfgStamp() !== stamp,
+      shouldWake: () => agentsReady() || fs45.existsSync(STOP) || cfgStamp() !== stamp,
       watch: [STATE, path33.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k4) => path33.join(STATE, k4))]
     });
   }

@@ -261,3 +261,27 @@ test('migrate --add-missing-keys adds commented defaults; a second run is a no-o
   assert.equal(fs.readFileSync(cfg, 'utf8'), after);
   assert.doesNotMatch(doctor({ GH_OUT: FINE }).out, /config keys/);
 });
+
+test('migrate --add-missing-keys is idempotent on the sample config and clears the doctor warning', () => {
+  const run = () =>
+    spawnSync(process.execPath, [dispatch, 'migrate', '--add-missing-keys'], {
+      encoding: 'utf8',
+      env: { PATH: bin, FACTORY_CONTROL: control, FACTORY_WORKSPACE: ws, HOME: root },
+    });
+  const cfg = path.join(control, 'config.yml');
+  fs.writeFileSync(cfg, 'dispatcher:\n  max_parallel_workers: 3\nscheduler:\n  weights:\n    a: 1\n\nhuman:\n  x: 1\n');
+  assert.match(run().stdout, /added commented defaults/);
+  const after = fs.readFileSync(cfg, 'utf8');
+  assert.match(run().stdout, /already/);
+  assert.equal(fs.readFileSync(cfg, 'utf8'), after);
+  assert.doesNotMatch(doctor({ GH_OUT: FINE }).out, /config keys/);
+});
+
+test('withMissingKeys is idempotent on a copy of the sample config', async () => {
+  const { withMissingKeys } = await import('../src/add-missing-keys.ts');
+  const sample = fs.readFileSync(path.resolve(import.meta.dirname, '../../../examples/factory/config.yml'), 'utf8');
+  const one = withMissingKeys(sample);
+  const two = withMissingKeys(one.text);
+  assert.deepEqual(two.added, []);
+  assert.equal(two.text, one.text);
+});

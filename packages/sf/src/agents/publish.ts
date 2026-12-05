@@ -7,9 +7,13 @@ import { redact } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
 import {
   run,
+  runAsync,
   gitOk,
+  gitOkAsync,
   pushBranch,
+  pushBranchAsync,
   baseBranch,
+  baseBranchAsync,
   repoOf,
   worktreeOf,
   setFields,
@@ -19,7 +23,7 @@ import {
   ts,
 } from '../lib.ts';
 import type { Task } from '../lib.ts';
-import { runFixups } from './repocmds.ts';
+import { runFixups, runFixupsAsync } from './repocmds.ts';
 
 const firstLine = (e: unknown): string =>
   String((e as { stderr?: unknown } | null)?.stderr || (e instanceof Error ? e.message : e)).split('\n')[0] as string;
@@ -125,6 +129,96 @@ export function publishTask(t: Task, cfg: Config): boolean {
         .split('\n')
         .pop() as string;
       const bad = verifyPr(repo, pr, branch, base);
+      if (bad) {
+        appendLogOnce(t.file, `dispatcher created ${pr} but refused to record it: ${bad}`);
+        return true;
+      }
+    }
+    if (String(t.fm.pr ?? '') !== pr) {
+      setFields(t.file, { pr, updated: ts() });
+      appendLog(t.file, `dispatcher pushed ${branch} and recorded the pull request ${pr}`);
+    }
+    return true;
+  } catch (e) {
+    appendLogOnce(t.file, `dispatcher could not ${step} for ${branch} (will retry): ${firstLine(e)}`);
+    return false;
+  }
+}
+
+/** Non-blocking twin of `beforePush`. */
+export async function beforePushAsync(t: Task, cfg: Config, dir: string): Promise<void> {
+  const { failures, committed } = await runFixupsAsync(t, cfg, dir);
+  if (committed) appendLog(t.file, 'dispatcher committed the fixups changes as `chore: fixups`');
+  for (const f of failures) appendLogOnce(t.file, `fixup failed (pushing anyway): ${f}`);
+}
+
+/** Non-blocking twin of `verifyPr`. */
+export async function verifyPrAsync(repo: string, pr: string, branch: string, base: string): Promise<string | null> {
+  let v: { headRefName?: string; baseRefName?: string; isCrossRepository?: boolean };
+  try {
+    v = JSON.parse(
+      await runAsync('gh', ['pr', 'view', pr, '--json', 'headRefName,baseRefName,isCrossRepository'], { cwd: repo }),
+    );
+  } catch (e) {
+    return `could not read PR ${pr}: ${firstLine(e)}`;
+  }
+  if (v.isCrossRepository) return `PR ${pr} comes from another repository`;
+  if (v.headRefName !== branch) return `PR ${pr} is from branch ${String(v.headRefName)}, not ${branch}`;
+  if (v.baseRefName !== base) return `PR ${pr} targets ${String(v.baseRefName)}, not ${base}`;
+  return null;
+}
+
+/** Non-blocking twin of `publishTask`: the same steps, commands and log lines. */
+export async function publishTaskAsync(t: Task, cfg: Config): Promise<boolean> {
+  const repo = repoOf(t);
+  const branch = String(t.fm.branch ?? '');
+  if (!repo || !branch || !cfg.git.open_pr) return true;
+  const wt = worktreeOf(t, cfg);
+  const dir = fs.existsSync(wt) ? wt : repo;
+  let step = 'push';
+  try {
+    if (!(await gitOkAsync(dir, 'rev-parse', '--verify', `refs/heads/${branch}`)))
+      throw new Error(`no local branch ${branch}`);
+    await beforePushAsync(t, cfg, dir);
+    await pushBranchAsync(dir, branch);
+    const base = await baseBranchAsync(repo, cfg);
+    const gh = async (...a: string[]) => (await runAsync('gh', a, { cwd: repo, long: true })).trim();
+    const { title, body } = prText(t, repo);
+    step = 'pull request';
+    let pr = t.fm.pr ? String(t.fm.pr) : '';
+    if (!pr) {
+      try {
+        pr = await gh('pr', 'view', branch, '--json', 'url', '-q', '.url');
+      } catch {
+        /* none yet */
+      }
+    }
+    if (pr) {
+      const bad = await verifyPrAsync(repo, pr, branch, base);
+      if (bad) {
+        appendLogOnce(t.file, `dispatcher refused to use ${bad}`);
+        return true; // not retryable: a person has to look
+      }
+      await gh('pr', 'edit', pr, '--title', title, '--body', body);
+    } else {
+      pr = (
+        await gh(
+          'pr',
+          'create',
+          '--head',
+          branch,
+          '--base',
+          base,
+          '--title',
+          title,
+          '--body',
+          body,
+          ...(cfg.git.draft_pr ? ['--draft'] : []),
+        )
+      )
+        .split('\n')
+        .pop() as string;
+      const bad = await verifyPrAsync(repo, pr, branch, base);
       if (bad) {
         appendLogOnce(t.file, `dispatcher created ${pr} but refused to record it: ${bad}`);
         return true;

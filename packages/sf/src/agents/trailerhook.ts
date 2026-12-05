@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, gitOk } from '../lib.ts';
+import { git, gitOk, gitAsync, gitOkAsync } from '../lib.ts';
 
 const HOOKS = 'sf-hooks';
 const ORIG = 'orig-hooks-path';
@@ -50,4 +50,44 @@ export function installTrailerHook(wt: string, trailers: string[]): void {
   }
   git(wt, 'config', 'extensions.worktreeConfig', 'true');
   git(wt, 'config', '--worktree', 'core.hooksPath', dir);
+}
+
+/** Non-blocking twin of `installTrailerHook`: the same git commands, the same files. */
+export async function installTrailerHookAsync(wt: string, trailers: string[]): Promise<void> {
+  const gitDir = path.resolve(wt, await gitAsync(wt, 'rev-parse', '--absolute-git-dir'));
+  const dir = path.join(gitDir, HOOKS);
+  fs.mkdirSync(dir, { recursive: true });
+  const origFile = path.join(dir, ORIG);
+  let orig: string;
+  if (fs.existsSync(origFile)) orig = fs.readFileSync(origFile, 'utf8').trim();
+  else {
+    const configured = (await gitOkAsync(wt, 'config', '--get', 'core.hooksPath'))
+      ? await gitAsync(wt, 'config', '--get', 'core.hooksPath')
+      : '';
+    orig = path.resolve(wt, configured || (await gitAsync(wt, 'rev-parse', '--git-path', 'hooks')));
+    fs.writeFileSync(origFile, `${orig}\n`);
+  }
+  const write = (name: string, body: string): void => {
+    const f = path.join(dir, name);
+    fs.writeFileSync(f, `#!/bin/sh\n${body}\n`);
+    fs.chmodSync(f, 0o755);
+  };
+  const delegate = (name: string): string => {
+    const o = path.join(orig, name);
+    return fs.existsSync(o) ? `[ -x ${sq(o)} ] && exec ${sq(o)} "$@"\nexit 0` : 'exit 0';
+  };
+  const args = trailers.map((t) => `--trailer ${sq(t)}`).join(' ');
+  write(
+    'prepare-commit-msg',
+    `git interpret-trailers --in-place --if-exists doNothing ${args} "$1" || exit 1\n${delegate('prepare-commit-msg')}`,
+  );
+  if (fs.existsSync(orig)) {
+    for (const name of fs.readdirSync(orig)) {
+      if (name === 'prepare-commit-msg' || name.endsWith('.sample')) continue;
+      if (!fs.statSync(path.join(orig, name)).isFile()) continue;
+      write(name, delegate(name));
+    }
+  }
+  await gitAsync(wt, 'config', 'extensions.worktreeConfig', 'true');
+  await gitAsync(wt, 'config', '--worktree', 'core.hooksPath', dir);
 }

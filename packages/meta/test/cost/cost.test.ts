@@ -103,3 +103,42 @@ test('json and markdown carry the same figures', () => {
     }
   for (const row of json.sections[1]!.tables[0]!.rows) assert.ok(md.includes(`| ${row.join(' | ')} |`));
 });
+
+test('cost: dollars per task, project and model; a run without cost is unavailable, not $0', () => {
+  const ev = readEvents(factory);
+  const tasks = readTasks(factory).map((t) => ({ name: t.name, status: t.status, project: t.project }));
+  const r = buildCostReport({ events: ev.events, tasks, eventsReason: ev.reason });
+  assert.ok(!JSON.stringify(r).includes('no money'));
+  assert.equal(metric(r, 'Totals', 'Cost').value, 3.1);
+  assert.equal(metric(r, 'Cost', 'Total cost').value, 3.1);
+  const tables = section(r, 'Cost').tables!;
+  assert.deepEqual(tables[0]!.rows, [
+    ['GAM-0001-merged-clean', 2, 0, '0.70'],
+    ['GAM-0002-merged-reworked', 4, 0, '1.80'],
+    ['GAM-0003-conflicted', 3, 0, '0.60'],
+    ['GAM-0004-timed-out', 1, 1, 'unavailable'],
+  ]);
+  assert.deepEqual(tables[1]!.rows, [['gam', 10, 1, '3.10']]);
+  assert.deepEqual(tables[2]!.rows, [
+    ['claude-opus-5-5', 3, 0, '0.60'],
+    ['claude-sonnet-5-5', 7, 1, '2.50'],
+  ]);
+  assert.match(section(r, 'Cost').notes!.join(' '), /1 of 10 run\(s\) have no recorded cost/);
+  const t = 'Rework, conflicts and failed runs';
+  assert.equal(metric(r, t, 'Rework: share of cost').value, 16.1); // 0.5 / 3.1
+  assert.equal(metric(r, t, 'Merge conflicts (resolvers): share of cost').value, 12.9); // 0.4 / 3.1
+  const failed = metric(r, t, 'Failed or retried runs: share of cost');
+  assert.equal(failed.value, null);
+  assert.match(failed.unavailable!, /none of the 1 run/);
+});
+
+test('cost: no run with a recorded cost makes the total unavailable', () => {
+  const events = readEvents(factory).events.map((e) => {
+    if (!e.usage) return e;
+    const { cost_usd: _c, ...usage } = e.usage;
+    return { ...e, usage };
+  });
+  const r = buildCostReport({ events, tasks: [] });
+  assert.equal(metric(r, 'Cost', 'Total cost').value, null);
+  assert.match(metric(r, 'Cost', 'Total cost').unavailable!, /no run recorded a cost/);
+});

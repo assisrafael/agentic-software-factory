@@ -125,9 +125,21 @@ export function spawnClaude({
   fs.mkdirSync(LOGS, { recursive: true });
   const logPath = path.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, '.out.json');
+  const run = randomUUID();
+  // stdout is the run's transcript (`--output-format stream-json`, one JSON event per line); `.out.json` is cut
+  // from its last `result` line when the run is read (ensureOut). The stale result of the previous run goes first.
+  const transcript = outPath.replace(/\.out\.json$/, `.${run}.jsonl`);
+  fs.writeFileSync(outPath, '');
   const err = fs.openSync(logPath, 'a');
-  const out = fs.openSync(outPath, 'w'); // `--output-format json`: one result object per run (tokens, turns)
-  const args: string[] = ['-p', '--output-format', 'json', '--permission-mode', cfg.workers.permission_mode];
+  const out = fs.openSync(transcript, 'w', 0o600);
+  const args: string[] = [
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--permission-mode',
+    cfg.workers.permission_mode,
+  ];
   if (resumeSession) args.push('--resume', resumeSession);
   for (const d of addDirs) args.push('--add-dir', d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
@@ -137,7 +149,6 @@ export function spawnClaude({
   if (model) args.push('--model', String(model));
   if (effort) args.push('--effort', String(effort));
   // The journal binding: the agent's role CLI takes its task from here, never from an argument.
-  const run = randomUUID();
   const env = role
     ? {
         ...process.env,
@@ -182,6 +193,7 @@ export function spawnClaude({
         pstart: child.pid ? (procStart(child.pid) ?? undefined) : undefined,
         log: logPath,
         out: outPath,
+        transcript,
         cwd,
         ...(role ? { run, snapHash } : {}),
         ...meta,
@@ -199,9 +211,64 @@ export function spawnClaude({
   return logPath;
 }
 
+// The transcripts of a run kind: `<base>.<run>.jsonl` beside `<base>.out.json`, oldest first.
+const RUN_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+export function transcriptsOf(outPath: string): string[] {
+  const dir = path.dirname(outPath);
+  const base = path.basename(outPath).replace(/\.out\.json$/, '');
+  const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.${RUN_ID}\\.jsonl$`);
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter((f) => re.test(f))
+      .map((f) => path.join(dir, f))
+      .map((f) => [f, fs.statSync(f).mtimeMs] as const)
+      .sort((a, b) => a[1] - b[1])
+      .map((x) => x[0]);
+  } catch {
+    return [];
+  }
+}
+
+// Makes `.out.json` hold the final result object of the newest transcript, once: the transcript is redacted at
+// that point (it is complete) and `.out.json` gets the transcript's mtime, which is when the run ended. A run
+// with no result line (crash) leaves `.out.json` empty. A file that already has content is left alone.
+export function ensureOut(outPath: string, final = false): void {
+  try {
+    if (fs.statSync(outPath).size > 0) return;
+  } catch {
+    if (!transcriptsOf(outPath).length) return;
+  }
+  const t = transcriptsOf(outPath).pop();
+  if (!t) return;
+  const st = fs.statSync(t);
+  const lines = fs.readFileSync(t, 'utf8').split('\n');
+  let result: string | null = null;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = (lines[i] ?? '').trim();
+    if (!l) continue;
+    try {
+      if (JSON.parse(l)?.type === 'result') {
+        result = l;
+        break;
+      }
+    } catch {
+      /* partial line */
+    }
+  }
+  if (result !== null) {
+    fs.writeFileSync(outPath, result + '\n');
+    fs.utimesSync(outPath, st.atime, st.mtime);
+  } else if (!final) return;
+  const red = lines.map((l) => redact(l)).join('\n');
+  fs.writeFileSync(t, red);
+  fs.utimesSync(t, st.atime, st.mtime);
+}
+
 // Usage of a finished run, from its `--output-format json` result; null if unreadable.
 export function readUsage(outPath: string): Usage | null {
   try {
+    ensureOut(outPath);
     const d = JSON.parse(fs.readFileSync(outPath, 'utf8'));
     const o: ClaudeResult = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
@@ -236,6 +303,7 @@ export function endRun(
 ): void {
   // The run ended when its output file was last written, not when the dispatcher noticed (up to one poll later).
   let ended = Date.now();
+  if (rec.out) ensureOut(rec.out, true);
   try {
     if (rec.out) ended = Math.min(ended, fs.statSync(rec.out).mtimeMs);
   } catch {}
@@ -281,6 +349,7 @@ const LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 export function classifyRun(outPath: string): RunClass {
   let o: ClaudeResult;
   try {
+    ensureOut(outPath);
     const raw = fs.readFileSync(outPath, 'utf8');
     if (!raw.trim()) return { kind: 'crash', message: 'no output' };
     const d = JSON.parse(raw);
@@ -301,6 +370,7 @@ export function classifyRun(outPath: string): RunClass {
 // The session id of a finished run, from its `--output-format json` result; null if unreadable.
 export function readSessionId(outPath: string): string | null {
   try {
+    ensureOut(outPath);
     const d = JSON.parse(fs.readFileSync(outPath, 'utf8'));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return typeof o?.session_id === 'string' && /^[\w-]+$/.test(o.session_id) ? o.session_id : null;

@@ -24,7 +24,7 @@ import type { AgentRecord, Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import { overlapMode } from '../overlap.ts';
 import { rulesLines } from './rules.ts';
-import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
+import { spawnClaude, endRun, ensureOut, readLimit, holdForLimit, hhmm } from './run.ts';
 
 type Rec = AgentRecord & { out?: string; started: number; log?: string; before?: string[] };
 const KIND = 'scouts';
@@ -110,6 +110,7 @@ export function parseTouches(text: unknown): string[] {
 
 export function answerOf(outPath: string | undefined): unknown {
   try {
+    ensureOut(outPath as string);
     const d = JSON.parse(fs.readFileSync(outPath as string, 'utf8'));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return o.result;

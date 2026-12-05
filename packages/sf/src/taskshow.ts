@@ -16,6 +16,7 @@ import {
   run,
   worktreeOf,
 } from './lib.ts';
+import { ensureOut, transcriptsOf } from './agents/run.ts';
 import { phaseLabel, phaseOf, readPrStates } from './phase.ts';
 
 type Ev = Record<string, unknown> & { t: number; type: string };
@@ -181,12 +182,15 @@ export interface LogEntry {
   failed: boolean;
   result: string | null;
   is_error: boolean | null;
+  /** File names of the run's transcripts (`<run>.jsonl`), oldest first; current outputs only. */
+  transcripts?: string[];
 }
 
 const KINDS: Record<string, string> = { builder: '', review: '.review', resolve: '.resolve' };
 
 function finalMessage(file: string): { result: string | null; is_error: boolean | null } {
   try {
+    ensureOut(file);
     const d = JSON.parse(fs.readFileSync(file, 'utf8'));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return {
@@ -213,7 +217,13 @@ export function logsOf(name: string, opts: { kind?: string; all?: boolean } = {}
     const cur = `${name}${mid}.out.json`;
     const failedRe = new RegExp(`^${(name + mid).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.out\\..+\\.failed\\.json$`);
     if (files.includes(cur))
-      out.push({ kind, file: path.join(dir, cur), failed: false, ...finalMessage(path.join(dir, cur)) });
+      out.push({
+        kind,
+        file: path.join(dir, cur),
+        failed: false,
+        transcripts: transcriptsOf(path.join(dir, cur)).map((f) => path.basename(f)),
+        ...finalMessage(path.join(dir, cur)),
+      });
     for (const f of files.filter((x) => failedRe.test(x)).sort())
       out.push({ kind, file: path.join(dir, f), failed: true, ...finalMessage(path.join(dir, f)) });
   }
@@ -227,6 +237,7 @@ export function formatLogs(entries: LogEntry[], failedCopies: LogEntry[]): strin
       `== ${e.kind}: ${path.basename(e.file)}${e.failed ? ' (failed copy)' : ''}${e.is_error ? ' (is_error)' : ''}`,
     );
     o.push(e.result ?? '(no readable result)');
+    if (e.transcripts?.length) o.push(`transcript (redacted JSONL): ${e.transcripts[e.transcripts.length - 1]}`);
   }
   if (!entries.length) o.push('no run output');
   if (failedCopies.length) {

@@ -641,6 +641,7 @@ function unavailableMetrics(r) {
 // packages/meta/src/cost/compute.ts
 var num2 = (v) => typeof v === "number" && Number.isFinite(v) ? v : 0;
 var sum = (xs) => xs.reduce((a, b) => a + b, 0);
+var round2 = (n) => Math.round(n * 100) / 100;
 var round1 = (n) => Math.round(n * 10) / 10;
 function runKind(type) {
   const m = /^(.+)_finished$/.exec(type);
@@ -676,6 +677,7 @@ function extractRuns(events) {
       kind,
       tokensIn: u ? num2(u.in) + num2(u.cache_read) + num2(u.cache_create) : null,
       tokensOut: u ? num2(u.out) : null,
+      costUsd: typeof u?.cost_usd === "number" && Number.isFinite(u.cost_usd) ? u.cost_usd : null,
       wallMs: num2(e.wall_ms),
       model: u?.models?.length ? [...u.models].sort().join(" + ") : "unknown",
       category
@@ -685,6 +687,14 @@ function extractRuns(events) {
 }
 var tokens = (rs) => sum(rs.map((r) => (r.tokensIn ?? 0) + (r.tokensOut ?? 0)));
 var wall = (rs) => sum(rs.map((r) => r.wallMs));
+function costOf(rs) {
+  const known = rs.filter((r) => r.costUsd !== null);
+  return {
+    usd: known.length ? Math.round(sum(known.map((r) => r.costUsd)) * 1e6) / 1e6 : null,
+    missing: rs.length - known.length
+  };
+}
+var usdCell = (usd) => usd === null ? "unavailable" : usd.toFixed(2);
 var secs = (ms) => round1(ms / 1e3);
 function groupBy(xs, key) {
   const out = /* @__PURE__ */ new Map();
@@ -703,7 +713,7 @@ function buildCostReport(input) {
   const planning = allRuns.filter((r) => r.kind === "planner" || r.kind === "scout");
   const runs = allRuns.filter((r) => r.kind !== "planner" && r.kind !== "scout");
   const title = "Cost and efficiency report";
-  const notes = ["Tokens and wall time only: the factory records no money, so no cost is computed."];
+  const notes = [];
   if (!allRuns.length) {
     const why = NO_EVENTS(input.eventsReason ?? null);
     const u = (name, unit) => unavailable(name, why, unit);
@@ -713,9 +723,15 @@ function buildCostReport(input) {
       sections: [
         {
           title: "Totals",
-          metrics: [u("Input tokens (incl. cache)", "tokens"), u("Output tokens", "tokens"), u("Wall time", "s")]
+          metrics: [
+            u("Input tokens (incl. cache)", "tokens"),
+            u("Output tokens", "tokens"),
+            u("Wall time", "s"),
+            u("Cost", "USD")
+          ]
         },
         { title: "Per merged line and PR", metrics: [u("Tokens per merged line"), u("Tokens per merged PR")] },
+        { title: "Cost", metrics: [u("Total cost", "USD"), u("Cost share of rework, conflicts and failed runs", "%")] },
         { title: "Rework, conflicts and failed runs", metrics: [u("Share of tokens"), u("Share of wall time")] }
       ]
     };
@@ -766,8 +782,8 @@ function buildCostReport(input) {
       hasLines ? "merged tasks changed no lines" : "no `done` event recorded lines"
     )
   ];
-  const ratio = (name, total, n, unit, ok, why) => {
-    const v = ok && n > 0 ? round1(total / n) : null;
+  const ratio = (name, total2, n, unit, ok, why) => {
+    const v = ok && n > 0 ? round1(total2 / n) : null;
     return v === null ? unavailable(name, ok ? noMerged : why, unit) : { name, value: v, unit };
   };
   const lineOk = hasLines && lines > 0 && merged.length > 0;
@@ -787,7 +803,7 @@ function buildCostReport(input) {
   ]);
   const totalTokens = tokens(allRuns);
   const totalWall = wall(allRuns);
-  const share = (rs, f, total) => total > 0 ? round1(100 * f(rs) / total) : null;
+  const share = (rs, f, total2) => total2 > 0 ? round1(100 * f(rs) / total2) : null;
   const cats = ["rework", "conflict", "failed"];
   const catRuns = (c) => allRuns.filter((r) => r.category === c);
   const shareMetrics = [];
@@ -804,6 +820,44 @@ function buildCostReport(input) {
     const rs = catRuns(c);
     return [c, rs.length, tokens(rs), secs(wall(rs))];
   });
+  const total = costOf(allRuns);
+  const projectOf = (n) => {
+    const t = input.tasks.find((x) => x.name === n);
+    return t?.project === void 0 ? "(unknown project)" : t.project ?? "(ad hoc)";
+  };
+  const costRows = (groups) => [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([k, rs]) => {
+    const c = costOf(rs);
+    return [k, rs.length, c.missing, usdCell(c.usd)];
+  });
+  const costCols = (first) => [first, "Runs", "Runs without recorded cost", "Cost (USD)"];
+  const costShare = (c) => {
+    const label = c === "rework" ? "Rework" : c === "conflict" ? "Merge conflicts (resolvers)" : "Failed or retried runs";
+    const name = `${label}: share of cost`;
+    const rs = catRuns(c);
+    if (total.usd === null || total.usd <= 0) return unavailable(name, "no run recorded a cost", "%");
+    if (!rs.length) return { name, value: 0, unit: "%" };
+    const k = costOf(rs);
+    if (k.usd === null) return unavailable(name, `none of the ${rs.length} run(s) recorded a cost`, "%");
+    return { name, value: round1(100 * k.usd / total.usd), unit: "%" };
+  };
+  const costSection = {
+    title: "Cost",
+    metrics: total.usd === null ? [unavailable("Total cost", "no run recorded a cost (all ran before cost recording)", "USD")] : [{ name: "Total cost", value: round2(total.usd), unit: "USD" }],
+    tables: [
+      { title: "Cost per task", columns: costCols("Task"), rows: costRows(groupBy(runs, (r) => r.task)) },
+      {
+        title: "Cost per project",
+        columns: costCols("Project"),
+        rows: costRows(groupBy(runs, (r) => projectOf(r.task)))
+      },
+      { title: "Cost per model", columns: costCols("Model"), rows: costRows(groupBy(allRuns, (r) => r.model)) }
+    ],
+    notes: [
+      total.missing ? `${total.missing} of ${allRuns.length} run(s) have no recorded cost (runs before cost recording, or a failed run): they are shown as unavailable and left out of every sum, so a total can be lower than the real spend.` : "Every run recorded its cost.",
+      ...planning.length ? ["Planner and scout runs count in the total and per model but belong to no task or project."] : []
+    ]
+  };
+  const costShares = cats.map(costShare);
   const sections = [
     {
       title: "Totals",
@@ -811,11 +865,13 @@ function buildCostReport(input) {
         { name: "Agent runs", value: allRuns.length },
         { name: "Input tokens (incl. cache)", value: sum(allRuns.map((r) => r.tokensIn ?? 0)), unit: "tokens" },
         { name: "Output tokens", value: sum(allRuns.map((r) => r.tokensOut ?? 0)), unit: "tokens" },
-        { name: "Wall time", value: secs(totalWall), unit: "s" }
+        { name: "Wall time", value: secs(totalWall), unit: "s" },
+        total.usd === null ? unavailable("Cost", "no run recorded a cost", "USD") : { name: "Cost", value: round2(total.usd), unit: "USD" }
       ],
       notes: planning.length ? [`${planning.length} planner or scout run(s) count in the totals and by model but belong to no task.`] : []
     },
     { title: "Per task", tables: [taskTable] },
+    costSection,
     {
       title: "Per merged line and PR",
       metrics: eff,
@@ -836,7 +892,7 @@ function buildCostReport(input) {
     },
     {
       title: "Rework, conflicts and failed runs",
-      metrics: shareMetrics,
+      metrics: [...shareMetrics, ...costShares],
       tables: [
         { title: "Runs by category", columns: ["Category", "Runs", "Tokens", "Wall time (s)"], rows: rowsByCat }
       ],
@@ -991,7 +1047,7 @@ try {
     process.stdout.write(helpText("node packages/meta/dist/cost.mjs", summary, []));
   } else {
     const ev = readEvents(args.factory);
-    const tasks = readTasks(args.factory).map((t) => ({ name: t.name, status: t.status }));
+    const tasks = readTasks(args.factory).map((t) => ({ name: t.name, status: t.status, project: t.project }));
     const report = buildCostReport({ events: ev.events, tasks, eventsReason: ev.reason });
     process.stdout.write(args.json ? renderJson(report) : renderMarkdown(report));
   }

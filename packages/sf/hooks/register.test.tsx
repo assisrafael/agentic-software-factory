@@ -187,6 +187,20 @@ test('the overlay renders the task timeline, oldest first', async ($, on) => {
   await side.unmount();
 });
 
+test('the overlay renders what a waiting task waits for', async ($, on) => {
+  const waitsFor = ['dependencies not done: SF-0002', 'project SF is paused'];
+  engine(on, () => ({ ...DETAIL, waitsFor }), [], []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'task:SF-0001-x' });
+  const ui = await $.ui.mount(OVERLAY);
+  expect(await ui.find({ type: 'Text', text: 'Waiting for' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'dependencies not done: SF-0002' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'project SF is paused' })).toBeDefined();
+  await ui.unmount();
+  await side.unmount();
+});
+
 test('an error from the view is shown', async ($, on) => {
   engine(on, () => ({ error: 'no task "SF-0001-x"' }), []);
   await start($);

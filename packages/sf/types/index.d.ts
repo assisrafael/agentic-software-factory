@@ -33,6 +33,7 @@ export type DetailView =
       body: string // markdown after the frontmatter, cut at 200 KB
       updated: number // file mtime, ms
       canDone?: boolean // tasks: show DONE (open human task, dependencies done)
+      waitsFor?: string[] // tasks: why a todo task is not running (dependencies, overlap, paused project)
       checkFailing?: string // tasks: output of a failing `check:`, '' = none
       records?: { kind: 'assumption' | 'decision'; ts: string; text: string }[] // tasks: Log assumptions and decisions
       timeline?: { at: number; source: 'event' | 'log'; text: string }[] // tasks: Log and events, oldest first

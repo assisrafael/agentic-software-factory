@@ -39,7 +39,7 @@ import {
 } from './lib.ts';
 import type { Task, Project } from './lib.ts';
 import type { Config, Priority, TaskPhase } from '@software-factory/core';
-import { overlapMode, readFootprints } from './overlap.ts';
+import { overlapMode, readFootprints, blockedBy } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { projectSpend, projectLimit, projectUsdLimit, usd, spendBySubject, spendByDay } from './budget.ts';
 import { readEventLines } from './prune.ts';
@@ -780,6 +780,31 @@ export function factsOf(t: Task): TaskFacts {
   };
 }
 
+// Why a todo task is not running: unfinished dependencies, an overlap with an in-flight task, a paused project
+// (and the budget that paused it). Read-only; the overlap comes from the footprints the pass wrote, no git calls.
+export function waitsFor(t: Task, tasks: Task[], cfg: Config): string[] {
+  if (t.fm.status !== 'todo') return [];
+  const out: string[] = [];
+  const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== 'done');
+  if (unmet.length) out.push(`dependencies not done: ${unmet.map((d) => clean(String(d))).join(', ')}`);
+  const hold = blockedBy(t, readFootprints(), cfg);
+  if (hold) out.push(`overlaps ${clean(hold.by)} on ${clean(hold.on)}`);
+  const p = t.project;
+  if (p && p.status === 'paused') {
+    const spent = projectSpend().get(p.id);
+    const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
+    const tokLimit = projectLimit(p, cfg.budget.default_max_tokens);
+    const why =
+      usdLimit != null && (spent?.usd ?? 0) >= usdLimit
+        ? ` (dollar budget reached: ${usd(spent?.usd ?? 0)} of ${usd(usdLimit)})`
+        : tokLimit != null && (spent?.tokens ?? 0) >= tokLimit
+          ? ` (token budget reached: ${spent?.tokens ?? 0} of ${tokLimit})`
+          : '';
+    out.push(`project ${clean(p.id)} is paused${why}`);
+  }
+  return out;
+}
+
 type Detail =
   | {
       kind: 'task' | 'project';
@@ -793,6 +818,8 @@ type Detail =
       canDone?: boolean;
       /** tasks only: what the task is waiting for (taskPhase) */
       phase?: string;
+      /** tasks only: what a todo task waits for (unfinished dependencies, overlap, paused project), [] otherwise */
+      waitsFor?: string[];
       /** tasks only: the output line of a failing `check:`, '' when it passes or has none */
       checkFailing?: string;
       /** tasks only: the task's assumptions and decisions (from its Log) */
@@ -860,6 +887,7 @@ export function taskDetail(query: unknown): Detail {
   d.records = recordsOf(t.file);
   d.timeline = timelineOf(t.name, t.file);
   d.phase = phaseLabel(phaseOf(t, { tasks, cfg: loadConfig() }));
+  d.waitsFor = waitsFor(t, tasks, loadConfig());
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : '';
   d.facts = factsOf(t);

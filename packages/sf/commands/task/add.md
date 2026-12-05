@@ -52,7 +52,7 @@ priority: medium            # ad hoc tasks only
 
 Rules:
 - One coherent change a builder can finish and a reviewer can check on its own (roughly 15 to 90 minutes). If it is bigger, propose splitting it into several tasks and add them one by one.
-- Acceptance criteria are checkable: a command that passes, a behavior to observe.
+- What each section is for and may contain is defined in the plugin's `rules/common.md` ("Task sections"); follow it.
 - A human task is written like any other (same naming, numbering and sections); its Details are the steps for the person. The dispatcher never starts an agent for it and its dependents wait until it is `done`.
 - Do not write `## Log`, `## Result` or `## Review`, nor any status other than `todo`.
 - Numbering, `depends_on` resolution, cycle check and the file name are done by the CLI in step 4 (the planner's rules): do not compute or write them yourself. `depends_on` entries are existing task names or ids.

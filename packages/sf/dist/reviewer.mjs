@@ -1739,9 +1739,16 @@ function classifyChecks(rollup) {
       else if (BAD_CONCLUSIONS.has(String(c.conclusion ?? "").toUpperCase())) fail();
     }
   }
-  return { state: pending ? "pending" : failed.length ? "red" : "green", failed };
+  return {
+    state: pending ? "pending" : failed.length ? "red" : "green",
+    failed
+  };
 }
-var gh = (repo, ...a) => run("gh", a, { cwd: repo, maxBuffer: 64 * 1024 * 1024, long: a[0] === "run" });
+var gh = (repo, ...a) => run("gh", a, {
+  cwd: repo,
+  maxBuffer: 64 * 1024 * 1024,
+  long: a[0] === "run"
+});
 var viewCache = null;
 function readView(repo, pr, fresh = false) {
   const key = `${repo}#${pr}`;

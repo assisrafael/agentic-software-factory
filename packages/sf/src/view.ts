@@ -739,6 +739,14 @@ export interface TaskFacts {
   tokens: number;
   cost: number | null;
   lastRun: string;
+  /** the last Review round: its number, verdict and findings; null when the task has no Review section */
+  review: {
+    round: number | null;
+    verdict: string;
+    findings: { severity: string; where: string; text: string }[];
+  } | null;
+  /** one entry per recorded agent run, oldest first (the last 20) */
+  runs: { role: string; tokens: number; cost: number | null }[];
 }
 
 export const OVERLAY_ACTIONS = ['retry', 'review', 'resolve', 'cancel', 'merge', 'pr', 'lastrun'] as const;
@@ -795,6 +803,52 @@ const liveOfProject = (p: Project): string[] => {
   return out;
 };
 
+function lastReviewOf(file: string): TaskFacts['review'] {
+  try {
+    const r = parseReview(fs.readFileSync(file, 'utf8')).at(-1);
+    if (!r) return null;
+    return {
+      round: r.round,
+      verdict: clean(r.verdict),
+      findings: r.findings.slice(0, 30).map((f) => ({
+        severity: f.severity,
+        where: f.file ? clean(f.line ? `${f.file}:${f.line}` : f.file) : '',
+        text: clean(f.text).replace(/\s+/g, ' ').slice(0, 300),
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Tokens and cost of each agent run of a task, from the `*_finished` events (read-only).
+function runsOf(name: string): TaskFacts['runs'] {
+  const out: TaskFacts['runs'] = [];
+  try {
+    for (const l of readEventLines().lines) {
+      let e: { task?: string; type?: string; usage?: { in?: number; out?: number; cost_usd?: number | null } };
+      try {
+        e = JSON.parse(l);
+      } catch {
+        continue;
+      }
+      if (e.task !== name || !e.usage || !String(e.type).endsWith('_finished')) continue;
+      out.push({
+        role: clean(
+          String(e.type)
+            .replace(/_finished$/, '')
+            .replace('worker', 'builder'),
+        ),
+        tokens: (e.usage.in || 0) + (e.usage.out || 0),
+        cost: typeof e.usage.cost_usd === 'number' ? e.usage.cost_usd : null,
+      });
+    }
+  } catch {
+    /* none */
+  }
+  return out.slice(-20);
+}
+
 export function factsOf(t: Task): TaskFacts {
   const fm = t.fm as Record<string, unknown>;
   const n = (k: string): number => Number(fm[k]) || 0;
@@ -819,6 +873,8 @@ export function factsOf(t: Task): TaskFacts {
     tokens: sp?.tokens ?? 0,
     cost: sp && sp.usd > 0 ? sp.usd : null,
     lastRun,
+    review: lastReviewOf(t.file),
+    runs: runsOf(t.name),
   };
 }
 

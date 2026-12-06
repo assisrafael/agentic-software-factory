@@ -580,6 +580,28 @@ export const register: Register = (on) => {
                 .join(' · ')}
             </Text>
             {d.facts.lastRun !== '' && <Text dimColor>last run {d.facts.lastRun}</Text>}
+            {d.facts.review && (d.facts.review.findings.length > 0 || d.facts.review.verdict !== '') && (
+              <Box flexDirection="column">
+                <Text bold>
+                  {`Last review${d.facts.review.round !== null ? ` (round ${d.facts.review.round})` : ''}${d.facts.review.verdict !== '' ? ` - ${d.facts.review.verdict}` : ''}`}
+                </Text>
+                {d.facts.review.findings.map((f, i) => (
+                  <Text key={i} color={f.severity === 'must-fix' ? 'red' : undefined}>
+                    {`${f.severity}${f.where !== '' ? ` ${f.where}` : ''}: ${f.text}`}
+                  </Text>
+                ))}
+              </Box>
+            )}
+            {d.facts.runs && d.facts.runs.length > 0 && (
+              <Box flexDirection="column">
+                <Text bold>Runs</Text>
+                {d.facts.runs.map((r, i) => (
+                  <Text key={i} dimColor>
+                    {`${r.role} · tokens ${r.tokens}${r.cost !== null ? ` · cost $${r.cost.toFixed(2)}` : ''}`}
+                  </Text>
+                ))}
+              </Box>
+            )}
           </Box>
         )}
         {d?.kind === 'task' && d.waitsFor && d.waitsFor.length > 0 && (

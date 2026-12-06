@@ -36,6 +36,7 @@ export const needsScout = (t: Task, cfg: Config): boolean =>
   overlapMode(t, cfg) !== 'off' &&
   t.fm.status === 'todo' &&
   !!t.fm.repo &&
+  !t.fm.audit &&
   !t.fm.branch &&
   !hasTouches(t) &&
   t.fm.scouted !== true;

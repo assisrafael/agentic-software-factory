@@ -68,6 +68,8 @@ export interface Row {
   blocked: number;
   builder: Tokens;
   reviewer: Tokens;
+  auditor: Tokens;
+  audit_runs: number;
   commits: number | null;
   files: number | null;
   added: number | null;
@@ -97,6 +99,9 @@ export interface Summary {
   cost_usd: number;
   builder_cost_usd: number;
   reviewer_cost_usd: number;
+  auditor_cost_usd: number;
+  auditor_tokens_in: number;
+  auditor_tokens_out: number;
   builder_tokens_in: number;
   builder_tokens_out: number;
   reviewer_tokens_in: number;
@@ -164,6 +169,7 @@ export function compute(): Metrics {
     const all = (type: string) => ev.filter((e) => e.type === type);
     const builders = [...all('worker_finished'), ...all('builder_finished')];
     const reviewers = all('reviewer_finished');
+    const auditors = all('auditor_finished');
     const usage = (list: FactoryEvent[]): Usage[] => list.map((e) => e.usage).filter((u): u is Usage => !!u);
     const tok = (list: FactoryEvent[]): Tokens => ({
       usd: sum(usage(list).map((u) => u.cost_usd)),
@@ -198,6 +204,8 @@ export function compute(): Metrics {
       blocked: all('status').filter((e) => e.to === 'blocked').length,
       builder: tok(builders),
       reviewer: tok(reviewers),
+      auditor: tok(auditors),
+      audit_runs: auditors.length,
       commits: done?.commits ?? null,
       files: done?.files ?? null,
       added: done?.added ?? null,
@@ -226,12 +234,15 @@ export function compute(): Metrics {
     nits: total((r) => r.nits),
     review_yield:
       total((r) => r.review_rounds) > 0 ? total((r) => r.rounds_with_must_fix) / total((r) => r.review_rounds) : null,
-    tokens_in: total((r) => r.builder.in + r.reviewer.in),
-    tokens_out: total((r) => r.builder.out + r.reviewer.out),
-    turns: total((r) => r.builder.turns + r.reviewer.turns),
-    cost_usd: total((r) => r.builder.usd + r.reviewer.usd),
+    tokens_in: total((r) => r.builder.in + r.reviewer.in + r.auditor.in),
+    tokens_out: total((r) => r.builder.out + r.reviewer.out + r.auditor.out),
+    turns: total((r) => r.builder.turns + r.reviewer.turns + r.auditor.turns),
+    cost_usd: total((r) => r.builder.usd + r.reviewer.usd + r.auditor.usd),
     builder_cost_usd: total((r) => r.builder.usd),
     reviewer_cost_usd: total((r) => r.reviewer.usd),
+    auditor_cost_usd: total((r) => r.auditor.usd),
+    auditor_tokens_in: total((r) => r.auditor.in),
+    auditor_tokens_out: total((r) => r.auditor.out),
     builder_tokens_in: total((r) => r.builder.in),
     builder_tokens_out: total((r) => r.builder.out),
     reviewer_tokens_in: total((r) => r.reviewer.in),
@@ -264,7 +275,7 @@ export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>, 
   out.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const r of rows) {
     out.push(
-      `| ${r.task} | ${r.project} | ${r.status}${r.human ? ' (human)' : ''} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${usd(r.builder.usd + r.reviewer.usd)} | ${r.commits ?? '-'} | ${r.files ?? '-'} | ${r.added == null ? '-' : `+${r.added}/-${r.removed}`} |`,
+      `| ${r.task} | ${r.project} | ${r.status}${r.human ? ' (human)' : ''} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns + r.auditor.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${usd(r.builder.usd + r.reviewer.usd + r.auditor.usd)} | ${r.commits ?? '-'} | ${r.files ?? '-'} | ${r.added == null ? '-' : `+${r.added}/-${r.removed}`} |`,
     );
   }
   const projects = [...new Set(rows.map((r) => r.project))].sort();
@@ -279,10 +290,10 @@ export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>, 
     for (const pr of projects) {
       const rs = rows.filter((r) => r.project === pr);
       const n = (st: string): number => rs.filter((r) => r.status === st).length;
-      const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in));
-      const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out));
+      const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in + r.auditor.in));
+      const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out + r.auditor.out));
       out.push(
-        `| ${pr === '-' ? '(ad hoc)' : pr} | ${rs.length} | ${n('done')} | ${n('doing') + n('review')} | ${n('todo')} | ${n('blocked')} | ${n('cancelled')} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} | ${usd(sum(rs.map((r) => r.builder.usd + r.reviewer.usd)))} |`,
+        `| ${pr === '-' ? '(ad hoc)' : pr} | ${rs.length} | ${n('done')} | ${n('doing') + n('review')} | ${n('todo')} | ${n('blocked')} | ${n('cancelled')} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} | ${usd(sum(rs.map((r) => r.builder.usd + r.reviewer.usd + r.auditor.usd)))} |`,
       );
     }
   }
@@ -316,10 +327,10 @@ export function render({ rows, summary: s }: Pick<Metrics, 'rows' | 'summary'>, 
   );
   out.push(`- Rework rounds ${s.rework_rounds}, merge conflicts ${s.conflicts}`);
   out.push(
-    `- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) · ${s.turns} turns`,
+    `- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out, auditors ${kfmt(s.auditor_tokens_in)} in / ${kfmt(s.auditor_tokens_out)} out (input includes cache reads and writes) · ${s.turns} turns`,
   );
   out.push(
-    `- Cost: ${usd(s.cost_usd)} (builders ${usd(s.builder_cost_usd)}, reviewers ${usd(s.reviewer_cost_usd)}), from the \`total_cost_usd\` of each run`,
+    `- Cost: ${usd(s.cost_usd)} (builders ${usd(s.builder_cost_usd)}, reviewers ${usd(s.reviewer_cost_usd)}, auditors ${usd(s.auditor_cost_usd)}), from the \`total_cost_usd\` of each run`,
   );
   out.push(`- Lines changed in done tasks: +${s.lines_added} / -${s.lines_removed}`);
   return out.join('\n') + '\n';
@@ -336,15 +347,15 @@ export function renderTsv({ rows }: Pick<Metrics, 'rows'>): string {
           r.status,
           r.work_ms,
           r.review_ms,
-          r.builder.turns + r.reviewer.turns,
-          r.builder.in + r.reviewer.in,
-          r.builder.out + r.reviewer.out,
+          r.builder.turns + r.reviewer.turns + r.auditor.turns,
+          r.builder.in + r.reviewer.in + r.auditor.in,
+          r.builder.out + r.reviewer.out + r.auditor.out,
           r.builder_runs,
           r.review_runs,
           r.rework,
           r.conflicts,
           r.lead_ms ?? '',
-          (r.builder.usd + r.reviewer.usd).toFixed(4),
+          (r.builder.usd + r.reviewer.usd + r.auditor.usd).toFixed(4),
         ].join('\t'),
       )
       .join('\n') + '\n'

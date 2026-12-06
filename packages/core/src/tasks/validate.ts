@@ -34,7 +34,7 @@ export interface NewTaskInput {
 export type NewTask = { ok: true; name: string; file: string; text: string } | { ok: false; error: string };
 
 const NAME_PART = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const FORBIDDEN_SECTION = /^##?\s+(Log|Result|Review)\b/im;
+const FORBIDDEN_SECTION = /^##?\s+(Log|Result|Review|Findings)\b/im;
 /** A lens name is a simple word: lowercase letters and digits, starting with a letter, at most 32 characters. */
 const LENS = /^[a-z][a-z0-9]{0,31}$/;
 const TASK_NUM = /^[A-Za-z0-9]+-(\d{4})-/;
@@ -70,7 +70,8 @@ const oneLine = (s: unknown): boolean => typeof s === 'string' && s.trim() !== '
 
 function section(label: string, v: unknown): string | null {
   if (typeof v !== 'string' || !v.trim()) return `${label} is empty`;
-  if (FORBIDDEN_SECTION.test(v)) return `${label} must not contain a "## Log", "## Result" or "## Review" section`;
+  if (FORBIDDEN_SECTION.test(v))
+    return `${label} must not contain a "## Log", "## Result", "## Review" or "## Findings" section`;
   if (/^#{1,2}\s/m.test(v)) return `${label} must not contain "#" or "##" headings (use "###" or lower)`;
   return null;
 }

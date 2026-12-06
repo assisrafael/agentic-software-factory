@@ -102,9 +102,15 @@ test('an audit task with findings goes to a reviewer, not to done', async () => 
   assert.equal(t.fm.status, 'review');
   const rec = readRecord('reviewers', 'P-0001-a') as { mode?: string };
   assert.equal(rec.mode, 'findings');
-  const prompt = fs.readdirSync(root).filter((f) => f.startsWith('prompt-'));
-  const texts = prompt.map((f) => fs.readFileSync(path.join(root, f), 'utf8'));
-  const p = texts.find((x) => /validate the findings/.test(x)) as string;
+  // the fake agent writes its prompt asynchronously: wait for it
+  const readPrompt = () =>
+    fs
+      .readdirSync(root)
+      .filter((f) => f.startsWith('prompt-'))
+      .map((f) => fs.readFileSync(path.join(root, f), 'utf8'))
+      .find((x) => /validate the findings/.test(x));
+  for (let i = 0; i < 100 && !readPrompt(); i++) await new Promise((r) => setTimeout(r, 50));
+  const p = readPrompt() as string;
   assert.match(p, /1\. high `f.txt:1`/);
   assert.match(p, /2\. high/);
   assert.match(p, /sf-reviewer validate --finding/);

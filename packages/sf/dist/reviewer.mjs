@@ -1565,6 +1565,89 @@ function run(cmd, args, opts2 = {}) {
   }
   return timed(kind, () => withHeartbeat(exec));
 }
+function runAsync(cmd, args, opts2 = {}) {
+  const exec = () => new Promise((resolve, reject) => {
+    const timeout = opts2.timeoutMs ?? commandTimeoutMs(opts2.long);
+    const maxBuffer = opts2.maxBuffer ?? 1024 * 1024;
+    const child = spawn(cmd, args, {
+      cwd: opts2.cwd,
+      stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
+      ...opts2.env ? { env: opts2.env } : {}
+    });
+    const out = [];
+    const err = [];
+    let outLen = 0;
+    let errLen = 0;
+    let failure = null;
+    let killed = false;
+    let settled = false;
+    const kill = () => {
+      killed = true;
+      child.kill("SIGKILL");
+    };
+    const timer = setTimeout(() => {
+      failure ??= Object.assign(new Error(`spawnAsync ${cmd} ETIMEDOUT`), {
+        code: "ETIMEDOUT"
+      });
+      kill();
+    }, timeout);
+    const collect = (chunks, len, d) => {
+      chunks.push(d);
+      len += d.length;
+      if (len > maxBuffer && !killed) {
+        failure ??= Object.assign(new Error(`${cmd} stdout maxBuffer length exceeded`), {
+          code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+        });
+        kill();
+      }
+      return len;
+    };
+    child.stdout.on("data", (d) => outLen = collect(out, outLen, d));
+    child.stderr?.on("data", (d) => errLen = collect(err, errLen, d));
+    child.on("error", (e) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(e);
+    });
+    child.on("exit", (status, signal) => {
+      if (failure) finish(status, signal);
+    });
+    child.on("close", (status, signal) => finish(status, signal));
+    const finish = (status, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const stdout = Buffer.concat(out).toString("utf8");
+      const stderr = Buffer.concat(err).toString("utf8");
+      if (!failure && status === 0) return resolve(stdout);
+      const e = failure ?? new Error(`Command failed: ${cmd} ${args.join(" ")}
+${stderr}`);
+      reject(
+        Object.assign(e, {
+          pid: child.pid,
+          status,
+          signal,
+          killed: killed && !!failure,
+          stdout,
+          stderr: opts2.stderr === "ignore" ? null : stderr
+        })
+      );
+    };
+    if (opts2.input !== void 0) {
+      child.stdin.on("error", () => {
+      });
+      child.stdin.end(opts2.input);
+    }
+  });
+  beatIfDue();
+  return timed(opts2.kind ?? cmdKind(cmd, args), exec);
+}
+function gitAsync(repo, ...args) {
+  return runAsync("git", ["-C", repo, ...args], {
+    long: args[0] === "push"
+  }).then((o) => o.trim());
+}
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
 }
@@ -1584,9 +1667,33 @@ function setApprovedLabel(repo, pr, label, on = true) {
     return String(errStderr(e) || errMessage(e)).split("\n")[0];
   }
 }
+async function setApprovedLabelAsync(repo, pr, label, on = true) {
+  if (!label || !pr) return "";
+  const gh2 = async (...a) => (await runAsync("gh", a, { cwd: repo })).trim();
+  try {
+    if (on) {
+      try {
+        await gh2("label", "create", label, "--color", "0E8A16", "--description", "Approved by the factory reviewer");
+      } catch {
+      }
+      await gh2("pr", "edit", String(pr), "--add-label", label);
+    } else await gh2("pr", "edit", String(pr), "--remove-label", label);
+    return "";
+  } catch (e) {
+    return String(errStderr(e) || errMessage(e)).split("\n")[0];
+  }
+}
 var gitOk = (repo, ...args) => {
   try {
     git(repo, ...args);
+    return true;
+  } catch {
+    return false;
+  }
+};
+var gitOkAsync = async (repo, ...args) => {
+  try {
+    await gitAsync(repo, ...args);
     return true;
   } catch {
     return false;
@@ -1750,6 +1857,11 @@ var gh = (repo, ...a) => run("gh", a, {
   maxBuffer: 64 * 1024 * 1024,
   long: a[0] === "run"
 });
+var ghAsync = (repo, ...a) => runAsync("gh", a, {
+  cwd: repo,
+  maxBuffer: 64 * 1024 * 1024,
+  long: a[0] === "run"
+});
 var viewCache = null;
 function readView(repo, pr, fresh = false) {
   const key = `${repo}#${pr}`;
@@ -1758,6 +1870,18 @@ function readView(repo, pr, fresh = false) {
   const v = fetchView(repo, pr);
   viewCache?.set(key, v);
   return v;
+}
+async function readViewAsync(repo, pr, fresh = false) {
+  const key = `${repo}#${pr}`;
+  const hit = fresh ? void 0 : viewCache?.get(key);
+  if (hit) return hit;
+  const v = await fetchViewAsync(repo, pr);
+  viewCache?.set(key, v);
+  return v;
+}
+var VIEW_FIELDS = "mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state";
+async function fetchViewAsync(repo, pr) {
+  return JSON.parse(await ghAsync(repo, "pr", "view", String(pr), "--json", VIEW_FIELDS));
 }
 function fetchView(repo, pr) {
   return JSON.parse(
@@ -2121,6 +2245,13 @@ function breakerSuccess() {
 // packages/sf/src/agents/reviewer.ts
 var KIND = "reviewers";
 var num = (v) => Number(v) || 0;
+async function inAct(act, fn) {
+  let pending;
+  act(() => {
+    pending = fn();
+  });
+  await pending;
+}
 function reviewOutcome(verdict, timedOut, round, maxRounds) {
   if (timedOut) return "failed";
   if (verdict === "approved") return "approved";
@@ -2131,6 +2262,17 @@ function passedChecks(task, tip) {
   if (!task.fm.pr) return null;
   try {
     const v = readView(repoOf(task), String(task.fm.pr));
+    if (v.headRefOid !== tip || !v.statusCheckRollup?.length || classifyChecks(v.statusCheckRollup).state !== "green")
+      return null;
+    return [...new Set(v.statusCheckRollup.map((c) => String(c.name ?? c.context ?? "check")))];
+  } catch {
+    return null;
+  }
+}
+async function passedChecksAsync(task, tip) {
+  if (!task.fm.pr) return null;
+  try {
+    const v = await readViewAsync(repoOf(task), String(task.fm.pr));
     if (v.headRefOid !== tip || !v.statusCheckRollup?.length || classifyChecks(v.statusCheckRollup).state !== "green")
       return null;
     return [...new Set(v.statusCheckRollup.map((c) => String(c.name ?? c.context ?? "check")))];
@@ -2183,6 +2325,33 @@ function startReviewer(task, cfg) {
     model: cfg.reviewer.model ?? cfg.workers.model,
     effort: cfg.reviewer.effort ?? cfg.workers.effort,
     prompt: reviewPrompt(task, cfg, tip, cfg.reviewer.run_checks === "when_no_ci" ? passedChecks(task, tip) : null),
+    addDirs: [ROOT, CONTROL, repo],
+    logName: `${task.name}.review.log`,
+    meta: { sha: tip, round: nextReviewRound(task) },
+    onError: (e) => {
+      setFields2(task.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts() });
+      appendLog2(task.file, `reviewer failed to start: ${e.message}`);
+    }
+  });
+}
+async function startReviewerAsync(task, cfg) {
+  const { branch } = task.fm;
+  const repo = repoOf(task);
+  const worktree = worktreeOf(task, cfg);
+  if (!fs11.existsSync(worktree)) throw new Error("worktree missing: <worktree>");
+  const tip = await gitAsync(repo, "rev-parse", branch);
+  setFields2(task.file, { review_verdict: "pending", updated: ts() });
+  appendLog2(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
+  event("review_started", task.name, { round: nextReviewRound(task), sha: tip });
+  const ciPassed = cfg.reviewer.run_checks === "when_no_ci" ? await passedChecksAsync(task, tip) : null;
+  spawnClaude({
+    kind: KIND,
+    name: task.name,
+    cwd: worktree,
+    cfg,
+    model: cfg.reviewer.model ?? cfg.workers.model,
+    effort: cfg.reviewer.effort ?? cfg.workers.effort,
+    prompt: reviewPrompt(task, cfg, tip, ciPassed),
     addDirs: [ROOT, CONTROL, repo],
     logName: `${task.name}.review.log`,
     meta: { sha: tip, round: nextReviewRound(task) },
@@ -2309,6 +2478,123 @@ function collectReviews(cfg, say, act) {
     }
   }
 }
+async function collectReviewsAsync(cfg, say, act) {
+  const byName = new Map(listTasks2().map((t) => [t.name, t]));
+  for (const name of listRecords(KIND)) {
+    const rec = readRecord(KIND, name);
+    const t = byName.get(name);
+    if (!rec || !t) {
+      act(() => removeRecord(KIND, name));
+      continue;
+    }
+    let timedOut = false;
+    if (isAlive(rec)) {
+      if (Date.now() - rec.started <= cfg.reviewer.max_review_minutes * 6e4) continue;
+      timedOut = true;
+      act(() => {
+        try {
+          process.kill(-rec.pid, "SIGTERM");
+        } catch {
+        }
+      });
+    }
+    act(() => endRun(KIND, name, rec, { verdict: String(t.fm.review_verdict ?? ""), timed_out: timedOut }));
+    if (t.fm.status !== "review") continue;
+    const verdict = String(t.fm.review_verdict ?? "");
+    const noVerdict = verdict === "" || verdict === "pending";
+    const limit = !timedOut && noVerdict && rec.out ? readLimit(rec.out) : null;
+    if (limit) {
+      say(`${name}: reviewer hit the usage limit; reviewed again after the reset`);
+      act(() => {
+        const until = holdForLimit(limit);
+        setFields2(t.file, { review_verdict: "", updated: ts() });
+        appendLog2(t.file, `reviewer hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
+      });
+      continue;
+    }
+    const cls = !timedOut && noVerdict && rec.out ? classifyRun(rec.out) : null;
+    if (cls && retryable(cls) && retriesLeft(cfg, t, "review_retries")) {
+      const r = (Number(t.fm.review_retries) || 0) + 1;
+      say(
+        `${name}: reviewer ended on a ${cls.kind} failure; reviewed again (retry ${r} of ${cfg.recovery.max_retries})`
+      );
+      act(() => {
+        breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
+        setFields2(t.file, { review_retries: r, review_verdict: "", updated: ts() });
+        appendLog2(
+          t.file,
+          `reviewer ended on a ${cls.kind} failure (${cls.message}); reviewed again, retry ${r} of ${cfg.recovery.max_retries}`
+        );
+      });
+      continue;
+    }
+    const round = num(t.fm.rework_round);
+    const outcome = reviewOutcome(verdict, timedOut, round, cfg.reviewer.max_rework_rounds);
+    if (outcome === "approved") {
+      say(`${name}: review approved`);
+      await inAct(act, async () => {
+        setFields2(t.file, { reviewed_sha: rec.sha, updated: ts() });
+        appendLog2(
+          t.file,
+          `review approved (round ${round + 1}), ${mergeModeOf(t, cfg) === "auto" ? "merging" : "held for your merge"}`
+        );
+        if (t.fm.pr && t.fm.repo) {
+          const err = await setApprovedLabelAsync(repoOf(t), String(t.fm.pr), cfg.merge.pr_label, true);
+          appendLog2(
+            t.file,
+            err ? `could not label PR ${t.fm.pr} ${cfg.merge.pr_label}: ${err}` : `PR ${t.fm.pr} labeled ${cfg.merge.pr_label}`
+          );
+        }
+      });
+    } else if (outcome === "blocked" || outcome === "rework") {
+      if (t.fm.pr && t.fm.repo)
+        await inAct(act, async () => {
+          const err = await setApprovedLabelAsync(repoOf(t), String(t.fm.pr), cfg.merge.pr_label, false);
+          if (err) appendLog2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`);
+        });
+      if (outcome === "blocked") {
+        say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
+        act(() => {
+          const why = `review still requests changes after ${round} rework round(s); see ## Review, needs a human`;
+          setFields2(t.file, {
+            status: "blocked",
+            blocked_reason: "rework_limit",
+            blocked_detail: blockedDetail(why),
+            reviewed_sha: rec.sha,
+            updated: ts()
+          });
+          appendLog2(t.file, why);
+        });
+      } else {
+        say(`${name}: review requested changes -> todo (rework round ${round + 1})`);
+        act(() => {
+          event("sent_back", name, { reason: "review", round: round + 1 });
+          setFields2(t.file, {
+            status: "todo",
+            review_verdict: "sent_back",
+            reviewed_sha: rec.sha,
+            rework_round: round + 1,
+            rework_reason: "review",
+            updated: ts()
+          });
+          appendLog2(
+            t.file,
+            `review requested changes, sent back for rework round ${round + 1} of ${cfg.reviewer.max_rework_rounds}`
+          );
+        });
+      }
+    } else {
+      say(`${name}: reviewer ${timedOut ? "timed out" : "ended without a verdict"}; leaving in review`);
+      act(() => {
+        setFields2(t.file, { review_verdict: "failed", reviewed_sha: rec.sha, updated: ts() });
+        appendLog2(
+          t.file,
+          `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : "ended without a verdict"} (log: ${portablePath(rec.log)}); not retrying, you decide`
+        );
+      });
+    }
+  }
+}
 function startReviews(cfg, say, act, dry, budget) {
   if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
   const live = listRecords(KIND).filter((n) => {
@@ -2361,11 +2647,66 @@ function startReviews(cfg, say, act, dry, budget) {
     });
   }
 }
+async function startReviewsAsync(cfg, say, act, dry, budget) {
+  if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
+  const live = listRecords(KIND).filter((n) => {
+    const r = readRecord(KIND, n);
+    return r && isAlive(r);
+  }).length;
+  let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
+  for (const t of listTasks2()) {
+    setCmdTask(t.name);
+    if (t.fm.status !== "review" || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
+    const repo = repoOf(t);
+    const branch = String(t.fm.branch);
+    if (!await gitOkAsync(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    if (readRecord(KIND, t.name) || taskAgentAlive(t.name)) continue;
+    if (readRecord("builders", t.name)) continue;
+    if (readRecord("resolvers", t.name)) continue;
+    if (t.fm.pr && t.fm.ci_state !== "green") continue;
+    const tip = await gitAsync(repo, "rev-parse", branch);
+    if (t.fm.reviewed_sha === tip) {
+      if (t.fm.review_verdict === "sent_back") {
+        say(`${t.name}: rework made no new commits -> blocked`);
+        act(() => {
+          const why = "rework finished without new commits; see ## Review";
+          setFields2(t.file, {
+            status: "blocked",
+            blocked_reason: "no_commits",
+            blocked_detail: blockedDetail(why),
+            updated: ts()
+          });
+          appendLog2(t.file, why);
+        });
+      }
+      continue;
+    }
+    if (slots <= 0 || budget.left <= 0) {
+      say(`${t.name}: needs review, no free ${slots <= 0 ? "reviewer" : "agent"} slot`);
+      continue;
+    }
+    slots--;
+    budget.left--;
+    say(`${t.name}: ${dry ? "would start" : "starting"} reviewer`);
+    await inAct(act, async () => {
+      try {
+        await startReviewerAsync(t, cfg);
+      } catch (e) {
+        setFields2(t.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts() });
+        appendLog2(t.file, `dispatcher could not start the reviewer: ${e.message}`);
+        say(`${t.name}: could not start reviewer (${e.message})`);
+      }
+    });
+  }
+}
 export {
   checksLine,
   collectReviews,
+  collectReviewsAsync,
   passedChecks,
+  passedChecksAsync,
   reviewOutcome,
   reviewPrompt,
-  startReviews
+  startReviews,
+  startReviewsAsync
 };

@@ -322,8 +322,8 @@ test('weeklySummary: per week done, merged, cost, first-pass rate and cost per p
     ],
   );
   assert.deepEqual(r.costPerProjectDay, [
-    { project: 'A', usd: [1.5, 0, 0, 0] },
-    { project: 'B', usd: [0, 0, 0, 2] },
+    { project: 'A', usd: [1.5, 0, 0] },
+    { project: 'B', usd: [0, 0, 2] },
   ]);
   const empty = weeklySummary([], new Map(), now, 2);
   assert.deepEqual(empty.costPerProject, []);

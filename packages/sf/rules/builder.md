@@ -27,3 +27,13 @@ Each builder handles exactly one task. Read the task's Goal, Details and accepta
 - Edit the task file, or the copy of it a monorepo worktree holds (it would pollute the pull request).
 - Merge a task branch into the base branch. Merging the base INTO your own branch inside your worktree is allowed when asked.
 - Create or remove worktrees, switch branches, force-push or push at all.
+
+## Fix tasks (tasks carrying `ci_signature`)
+
+A fix task repairs one CI failure and nothing else. After you commit, the dispatcher scans the branch's diff and refuses it (the task blocks for a person) when it:
+- adds a skipped or focused test (`skip`, `todo`, `only`, `xit`, `xdescribe`), deletes a test or a test file, removes an assertion or replaces it with a weaker one, or raises a timeout;
+- touches a protected merge path (`merge.protected_paths`, by default `.github/**`, the lockfile, `package.json`).
+
+A change to engine or core source (`packages/sf/src/`, `packages/core/src/`) is allowed but its merge becomes manual: a person merges it. A test-only fix follows the project's merge mode.
+
+When the failure cannot be fixed within this scope, do not widen it: run `sf-builder blocked --reason "<what change outside the scope is needed>"`.

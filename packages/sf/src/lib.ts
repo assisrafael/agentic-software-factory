@@ -94,7 +94,8 @@ export const portablePath = (p: string | undefined): string => {
 
 // The merge mode that applies to a task: its `merge:`, else its project's, else `merge.mode` in config.yml.
 export const mergeModeOf = (t: Task, cfg: Config): string =>
-  String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
+  // a fix task whose pull request changes engine or core source is merged by a person (`ci_heal_manual`, set by the gate)
+  t.fm.ci_heal_manual ? 'manual' : String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
 
 // Why a task's repo cannot be used (naming the reference, the path looked at and the fix), or null when it is fine
 // or the task has no repo. The engine never clones: a missing repo is for a person to clone into .repos/.

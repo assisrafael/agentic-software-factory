@@ -952,6 +952,22 @@ var FIELDS = [
     description: "On a fix task filed for red CI: the failure signature key it fixes (one open fix task per signature)."
   },
   {
+    name: "ci_heal_manual",
+    scope: T,
+    type: "boolean",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "On a fix task whose pull request changes engine or core source: merge mode is manual."
+  },
+  {
+    name: "ci_heal_scan_sha",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "On a fix task: the branch tip whose diff was last scanned (scan and path limits)."
+  },
+  {
     name: "ci_heal_filed_at",
     scope: T,
     type: "number",
@@ -1002,6 +1018,7 @@ var EVENT_SPECS = {
   ci_verdict: "A task blocked at the CI round limit got a verdict on its red CI (`verdict`, `why`, `signatures`, `base`, `other_prs`, `file_in_diff`, `flipped`); log only.",
   ci_heal_rerun: "A red PR with an infra or flaky verdict had its failed jobs re-run without counting a CI round (`verdict`, `why`, `checks`, `rerun`).",
   ci_heal_fix_filed: "A fix task was filed for a red-CI failure signature shared with the base or other PRs (`signature`, `for`, `mode`).",
+  ci_heal_fix_refused: "A fix task's pull request was refused by the diff scan or the path limits (`refusals`).",
   ci_heal_waiting: "A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.",
   ci_heal_retry: "A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).",
   builder_started: "A builder started (`round`, `reason`).",
@@ -2039,7 +2056,10 @@ var portablePath = (p) => {
   const rel = path10.relative(CONTROL, p);
   return rel && !rel.startsWith("..") && !path10.isAbsolute(rel) ? `<factory>/${rel}` : path10.basename(p);
 };
-var mergeModeOf = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
+var mergeModeOf = (t, cfg) => (
+  // a fix task whose pull request changes engine or core source is merged by a person (`ci_heal_manual`, set by the gate)
+  t.fm.ci_heal_manual ? "manual" : String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode)
+);
 function repoProblem(t, workspace = WORKSPACE) {
   const ref = t.fm.repo;
   if (!ref) return null;
@@ -5995,6 +6015,84 @@ function releaseWaiting(say, act) {
     });
   }
 }
+var TEST_FILE = /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|_test\.(?:go|py)$|(?:^|\/)test_[^/]+\.py$/;
+var SKIP = /\b(?:it|test|describe|suite)\.(?:skip|todo)\b|\b(?:xit|xtest|xdescribe)\s*\(|\.only\s*\(|\bfit\s*\(|\bfdescribe\s*\(|\{\s*(?:skip|todo)\s*:\s*(?:true|['"`])|@pytest\.mark\.skip|\bt\.Skip\w*\(/;
+var CASE = /^\s*(?:it|test)(?:\.(?:skip|only|todo))?\s*\(|^\s*(?:it|test)\.(?:each|concurrent)\b|^\s*(?:async\s+)?def test_|^\s*func Test\w+\(/;
+var ASSERT = /\bassert(?:\.\w+)?\s*\(|\bassert\.\w+\(|\bexpect\s*\(|\bt\.(?:Error|Fatal)\w*\(|^\s*assert\s/;
+var WEAK = /\bassert\.ok\(\s*(?:true|1)\s*\)|\bassert\(\s*(?:true|1)\s*\)|\.toBeTruthy\(|\.toBeDefined\(|expect\(\s*true\s*\)|\.not\.toThrow\(|\.toBeGreaterThanOrEqual\(\s*0\s*\)/;
+var TIMEOUT = /(\btimeout\w*|\bTIMEOUT\w*|\btimeout-minutes|\bsetTimeout)\s*[:=(]?\s*[`'"]?(\d[\d_]*)/i;
+function parsePatch(patch) {
+  const out = [];
+  let cur = null;
+  for (const l of patch.split("\n")) {
+    if (l.startsWith("diff --git ")) {
+      cur = { file: l.match(/ b\/(.+)$/)?.[1] ?? "", deleted: false, added: [], removed: [] };
+      out.push(cur);
+    } else if (!cur) continue;
+    else if (l.startsWith("deleted file mode")) cur.deleted = true;
+    else if (l.startsWith("+++ ") || l.startsWith("--- ")) continue;
+    else if (l.startsWith("+")) cur.added.push(l.slice(1));
+    else if (l.startsWith("-")) cur.removed.push(l.slice(1));
+  }
+  return out;
+}
+var timeoutOf = (l) => {
+  const m = TIMEOUT.exec(l);
+  return m ? Number(String(m[2]).replace(/_/g, "")) : null;
+};
+function scanFixDiff(patch) {
+  const found = [];
+  for (const h of parsePatch(patch)) {
+    const isTest = TEST_FILE.test(h.file);
+    for (const l of h.added) {
+      if (SKIP.test(l)) found.push({ rule: "skipped or focused test added", file: h.file, line: l.trim() });
+    }
+    if (isTest && h.deleted) {
+      found.push({ rule: "test file deleted", file: h.file, line: "" });
+      continue;
+    }
+    if (isTest) {
+      const cases = (ls) => ls.filter((l) => CASE.test(l)).length;
+      if (cases(h.removed) > cases(h.added)) {
+        found.push({
+          rule: "test deleted",
+          file: h.file,
+          line: (h.removed.find((l) => CASE.test(l)) ?? "").trim()
+        });
+      }
+      const count = (ls) => ls.filter((l) => ASSERT.test(l)).length;
+      const weak = h.added.find((l) => WEAK.test(l));
+      if (weak) found.push({ rule: "assertion loosened", file: h.file, line: weak.trim() });
+      else if (cases(h.removed) <= cases(h.added) && count(h.removed) > count(h.added)) {
+        found.push({
+          rule: "assertion removed",
+          file: h.file,
+          line: (h.removed.find((l) => ASSERT.test(l)) ?? "").trim()
+        });
+      }
+    }
+    const before = h.removed.map(timeoutOf).filter((n) => n !== null);
+    for (const l of h.added) {
+      const n = timeoutOf(l);
+      if (n !== null && before.some((b) => n > b)) {
+        found.push({ rule: "timeout raised", file: h.file, line: l.trim() });
+        break;
+      }
+    }
+  }
+  return found;
+}
+var ENGINE_SOURCE = [/^packages\/sf\/src\//, /^packages\/core\/src\//];
+var isTestOnly = (f) => TEST_FILE.test(f) || /\.test\.[cm]?[jt]s$/.test(f);
+function evaluateFixPr(files, patch, protectedHits2) {
+  const refusals = [];
+  if (protectedHits2.length) refusals.push(`touches protected path(s): ${protectedHits2.slice(0, 5).join(", ")}`);
+  for (const f of scanFixDiff(patch).slice(0, 5)) {
+    refusals.push(`${f.rule} in ${f.file}${f.line ? `: ${f.line.slice(0, 80)}` : ""}`);
+  }
+  const manual = files.some((f) => ENGINE_SOURCE.some((r) => r.test(f)) && !isTestOnly(f));
+  return { refusals, manual };
+}
 
 // packages/sf/src/feedback.ts
 import fs27 from "node:fs";
@@ -6602,6 +6700,44 @@ function recordHeal(t, cfg, ci, c, pr, say) {
 function classifyOrReal(ci, ev) {
   return classifyRed(ev ?? unreadable(ci.failed));
 }
+var wantsFixGate = (t, tip) => !!t.fm.ci_signature && t.fm.ci_heal_scan_sha !== tip;
+function applyFixGate(t, g, tip, say) {
+  if (g.refusals.length) {
+    const why = `fix task pull request refused: ${g.refusals.join("; ")}. Fix only the failure within its scope, or block and say a change outside it is needed`;
+    setFields2(t.file, {
+      status: "blocked",
+      blocked_reason: "needs_human",
+      blocked_detail: blockedDetail(why),
+      review_verdict: "changes_requested",
+      ci_heal_scan_sha: tip,
+      updated: ts()
+    });
+    appendLog2(t.file, why);
+    event("ci_heal_fix_refused", t.name, { refusals: g.refusals });
+    say(`${t.name}: ${why}`);
+    return true;
+  }
+  setFields2(t.file, { ci_heal_scan_sha: tip, ci_heal_manual: g.manual, updated: ts() });
+  t.fm.ci_heal_manual = g.manual;
+  if (g.manual) appendLog2(t.file, "fix task changes engine or core source: merge mode is manual, a person merges it");
+  return false;
+}
+async function gateFixPrAsync(t, cfg, repo, branch, base, tip, say) {
+  if (!wantsFixGate(t, tip)) return false;
+  try {
+    const files = names(await gitAsync(repo, "diff", "--name-only", `${base}...${branch}`));
+    const patch = await gitAsync(repo, "diff", `${base}...${branch}`);
+    const hits = await protectedHitsAsync(t, cfg, repo, branch, base);
+    return applyFixGate(t, evaluateFixPr(files, patch, hits), tip, say);
+  } catch (e) {
+    say(`${t.name}: could not scan the fix pull request, holding it: ${String(errMessage3(e)).split("\n")[0]}`);
+    return true;
+  }
+}
+function fixPrRed(t, cfg, ci) {
+  if (!t.fm.ci_signature) return;
+  breakerFailure(cfg, `${t.name}: the fix pull request is red (${ci.failed.map((f) => f.name).join(", ")})`);
+}
 var RERUN_WAIT_MS = 2 * 60 * 1e3;
 var asGlobs = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
 function protectedHits(t, cfg, repo, branch, base) {
@@ -6811,6 +6947,7 @@ async function syncPrAsync(t, cfg, why, say, budget) {
 async function sendBackRedAsync(t, cfg, ci, tip, say) {
   const repo = repoOf(t);
   const pr = String(t.fm.pr);
+  if (t.fm.ci_rerun_sha !== tip) fixPrRed(t, cfg, ci);
   if (t.fm.ci_rerun_sha !== tip) {
     const n = await rerunFailedAsync(repo, ci.failed);
     setFields2(t.file, {
@@ -7055,6 +7192,10 @@ async function mergeApprovedAsync(cfg, say, act, budget) {
     const repo = repoOf(t);
     const worktree = worktreeOf(t, cfg);
     if (t.fm.status !== "review" || !runnable(t) || !repo || !branch) continue;
+    if (t.fm.ci_signature && t.fm.review_verdict === "approved" && fs29.existsSync(repo) && await gitOkAsync(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
+      const b = await baseBranchAsync(repo, cfg);
+      if (await gateFixPrAsync(t, cfg, repo, branch, b, await gitAsync(repo, "rev-parse", branch), say)) continue;
+    }
     const released = isReleased(t.name);
     if (mergeModeOf(t, cfg) !== "auto" && !released) continue;
     if (t.fm.review_verdict !== "approved") continue;

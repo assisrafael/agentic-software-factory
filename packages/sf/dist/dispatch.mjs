@@ -144,15 +144,15 @@ function parseScalar(v) {
 // packages/core/src/config/load.ts
 function loadConfig(configFile) {
   const cfg = structuredClone(DEFAULTS);
-  let text = "";
+  let text2 = "";
   try {
-    text = fs.readFileSync(configFile, "utf8");
+    text2 = fs.readFileSync(configFile, "utf8");
   } catch {
     return cfg;
   }
   const sections = cfg;
   let section4 = null;
-  for (const raw of text.split("\n")) {
+  for (const raw of text2.split("\n")) {
     const line2 = stripComment(raw).replace(/\s+$/, "");
     if (!line2.trim()) continue;
     const m = line2.match(/^(\s*)([A-Za-z0-9_]+|"[^"]+"|'[^']+'|[A-Za-z0-9_.-]+):\s*(.*)$/);
@@ -223,8 +223,8 @@ var PATTERNS = [
   /\bsk-ant-[A-Za-z0-9_-]{8,}/g,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g
 ];
-function redact(text, env = process.env) {
-  let out = text;
+function redact(text2, env = process.env) {
+  let out = text2;
   for (const [name, value] of Object.entries(env)) {
     if (value && value.length >= 8 && /(?:_TOKEN|_SECRET|_KEY)$/.test(name)) out = out.split(value).join(R);
   }
@@ -252,8 +252,8 @@ function logNames(list3, maxNames = 5, maxLen = 120) {
 
 // packages/core/src/tasks/frontmatter.ts
 var FM = /^---\n([\s\S]*?)\n---/;
-function parseFrontmatter(text) {
-  const m = text.match(FM);
+function parseFrontmatter(text2) {
+  const m = text2.match(FM);
   const fm = {};
   if (m) {
     for (const l of m[1].split("\n")) {
@@ -264,8 +264,8 @@ function parseFrontmatter(text) {
   return fm;
 }
 var fmtValue = (v) => Array.isArray(v) ? `[${v.join(", ")}]` : String(v);
-function setFieldsText(text, fields) {
-  const m = text.match(FM);
+function setFieldsText(text2, fields) {
+  const m = text2.match(FM);
   if (!m) throw new Error("no frontmatter");
   let block = m[1];
   for (const [k4, v] of Object.entries(fields)) {
@@ -276,62 +276,62 @@ ${k4}: ${fmtValue(v)}`;
   }
   return `---
 ${block}
----${text.slice(m[0].length)}`;
+---${text2.slice(m[0].length)}`;
 }
 function ts(d = /* @__PURE__ */ new Date()) {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
-function appendLogText(text, msg) {
+function appendLogText(text2, msg) {
   const line2 = `- ${ts()} ${redact(msg)}`;
-  const idx = text.indexOf("\n## Log");
-  if (idx === -1) return `${text.trimEnd()}
+  const idx = text2.indexOf("\n## Log");
+  if (idx === -1) return `${text2.trimEnd()}
 
 ## Log
 
 ${line2}
 `;
-  const next = text.indexOf("\n## ", idx + 1);
-  const end = next === -1 ? text.length : next;
-  const section4 = text.slice(idx, end).trimEnd();
-  return `${text.slice(0, idx)}${section4}
+  const next = text2.indexOf("\n## ", idx + 1);
+  const end = next === -1 ? text2.length : next;
+  const section4 = text2.slice(idx, end).trimEnd();
+  return `${text2.slice(0, idx)}${section4}
 ${line2}
-${text.slice(end)}`;
+${text2.slice(end)}`;
 }
-function appendLogOnceText(text, msg) {
-  const idx = text.indexOf("\n## Log");
+function appendLogOnceText(text2, msg) {
+  const idx = text2.indexOf("\n## Log");
   if (idx !== -1) {
-    const next = text.indexOf("\n## ", idx + 1);
-    const lines = text.slice(idx, next === -1 ? text.length : next).split("\n").filter((l) => l.startsWith("- "));
+    const next = text2.indexOf("\n## ", idx + 1);
+    const lines = text2.slice(idx, next === -1 ? text2.length : next).split("\n").filter((l) => l.startsWith("- "));
     const last = lines[lines.length - 1];
     if (last !== void 0 && last.replace(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "- ") === `- ${redact(msg)}`)
-      return text;
+      return text2;
   }
-  return appendLogText(text, msg);
+  return appendLogText(text2, msg);
 }
-function appendHistoryText(text, line2) {
-  let out = `${text.trimEnd()}
+function appendHistoryText(text2, line2) {
+  let out = `${text2.trimEnd()}
 `;
   if (!out.includes("\n## History")) out += "\n## History\n";
   return `${out}- ${ts()} ${redact(line2)}
 `;
 }
-function appendReviewText(text, rawEntry) {
+function appendReviewText(text2, rawEntry) {
   const entry = redact(rawEntry);
-  const idx = text.search(/^## Review[ \t]*$/m);
-  if (idx === -1) return `${text.trimEnd()}
+  const idx = text2.search(/^## Review[ \t]*$/m);
+  if (idx === -1) return `${text2.trimEnd()}
 
 ## Review
 
 ${entry}
 `;
-  const rest = text.slice(idx + 1);
+  const rest = text2.slice(idx + 1);
   const m = rest.search(/\n## /);
-  const end = m === -1 ? text.length : idx + 1 + m;
-  return `${text.slice(0, end).trimEnd()}
+  const end = m === -1 ? text2.length : idx + 1 + m;
+  return `${text2.slice(0, end).trimEnd()}
 
 ${entry}
-${text.slice(end)}`;
+${text2.slice(end)}`;
 }
 
 // packages/core/src/tasks/write.ts
@@ -402,9 +402,9 @@ function withLock(lock, fn) {
   }
 }
 var seq = 0;
-var apply = (text, change) => {
-  if (typeof change === "function") return change(text);
-  let out = text;
+var apply = (text2, change) => {
+  if (typeof change === "function") return change(text2);
+  let out = text2;
   for (const op of change) {
     if ("set" in op) out = setFieldsText(out, op.set);
     else if ("log" in op) out = appendLogText(out, op.log);
@@ -454,7 +454,7 @@ function appendLog(file, msg) {
   updateTask(file, [{ log: msg }]);
 }
 function appendLogOnce(file, msg) {
-  updateTask(file, (text) => appendLogOnceText(text, msg));
+  updateTask(file, (text2) => appendLogOnceText(text2, msg));
 }
 
 // packages/core/src/tasks/files.ts
@@ -477,8 +477,8 @@ function listProjects(ctx2) {
     const dir = path2.join(root, d);
     const file = path2.join(dir, "project.md");
     if (!fs3.existsSync(file)) continue;
-    const text = fs3.readFileSync(file, "utf8");
-    const fm = parseFrontmatter(text);
+    const text2 = fs3.readFileSync(file, "utf8");
+    const fm = parseFrontmatter(text2);
     const priority = String(fm.priority);
     out.push({
       name: d,
@@ -488,19 +488,19 @@ function listProjects(ctx2) {
       id: String(fm.id ?? ""),
       status: String(fm.status ?? "active"),
       priority: PRIORITIES.includes(priority) ? priority : "medium",
-      title: (text.match(/^# (.+)$/m) || [])[1] || d
+      title: (text2.match(/^# (.+)$/m) || [])[1] || d
     });
   }
   return out;
 }
 function readTask(full, project = null) {
-  const text = fs3.readFileSync(full, "utf8");
+  const text2 = fs3.readFileSync(full, "utf8");
   const file = path2.basename(full);
   return {
     name: file.replace(/\.md$/, ""),
     file: full,
-    fm: parseFrontmatter(text),
-    title: (text.match(/^# (.+)$/m) || [])[1] || file,
+    fm: parseFrontmatter(text2),
+    title: (text2.match(/^# (.+)$/m) || [])[1] || file,
     project
   };
 }
@@ -913,6 +913,7 @@ var EVENT_SPECS = {
   status: "A task changed status (`from`, `to`).",
   done: "A task finished (`why`, `via`, plus merge stats).",
   sent_back: "A task went back to the builder (`reason`, `round`).",
+  ci_verdict: "A task blocked at the CI round limit got a verdict on its red CI (`verdict`, `why`, `signatures`, `base`, `other_prs`, `file_in_diff`, `flipped`); log only.",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
   review_started: "A reviewer started (`round`, `sha`).",
@@ -999,8 +1000,8 @@ function parseLogRecord(line2) {
   for (const kind of LOG_RECORD_KINDS) {
     const prefix = `${kind}:`;
     if (rest.startsWith(prefix)) {
-      const text = rest.slice(prefix.length).trim();
-      return text === "" ? null : { kind, ts: ts3, text };
+      const text2 = rest.slice(prefix.length).trim();
+      return text2 === "" ? null : { kind, ts: ts3, text: text2 };
     }
   }
   return null;
@@ -1062,8 +1063,8 @@ function reviewerFinding(first, cont) {
       rest = rest.slice(tick[0].length).replace(/^\s*[:,\-–—]?\s*/, "");
     }
   }
-  const text = [rest, ...cont.map((c) => c.trim())].join(" ").trim();
-  return { severity, ...file ? { file } : {}, ...line2 ? { line: line2 } : {}, text };
+  const text2 = [rest, ...cont.map((c) => c.trim())].join(" ").trim();
+  return { severity, ...file ? { file } : {}, ...line2 ? { line: line2 } : {}, text: text2 };
 }
 function humanFindings(lines) {
   const out = [];
@@ -1292,7 +1293,7 @@ function validateNewTask(ctx2, project, input, number) {
 ## Implementation notes
 ${input.notes.trim()}
 ` : "";
-  const text = `---
+  const text2 = `---
 ${fm.join("\n")}
 ---
 
@@ -1307,7 +1308,7 @@ ${input.details.trim()}
 ## Acceptance criteria
 ${input.acceptance.trim()}
 ${notes}`;
-  return { ok: true, name, file, text };
+  return { ok: true, name, file, text: text2 };
 }
 function addTask(ctx2, projectName, input) {
   if (!NAME_PART.test(projectName)) return { ok: false, error: `"${projectName}" is not a project name` };
@@ -1471,8 +1472,8 @@ function formatProblem(factory, supported = FORMAT_VERSION) {
 import fs9 from "node:fs";
 import path8 from "node:path";
 var show = (v) => typeof v === "string" ? v : JSON.stringify(v);
-function addMissingConfigKeys(text) {
-  const lines = text.split("\n");
+function addMissingConfigKeys(text2) {
+  const lines = text2.split("\n");
   const present = /* @__PURE__ */ new Map();
   let section4 = null;
   lines.forEach((raw, i) => {
@@ -1496,8 +1497,8 @@ function addMissingConfigKeys(text) {
     const missing = Object.entries(keys).filter(([k4]) => !have?.keys.has(k4));
     if (!missing.length) continue;
     for (const [k4] of missing) added.push(`${sec}.${k4}`);
-    const rows = missing.map(([k4, v]) => `  # ${k4}: ${show(v)}`);
-    if (have) inserts.set(have.last, [...inserts.get(have.last) ?? [], ...rows]);
+    const rows2 = missing.map(([k4, v]) => `  # ${k4}: ${show(v)}`);
+    if (have) inserts.set(have.last, [...inserts.get(have.last) ?? [], ...rows2]);
     else tail.push("", `# ${sec}:`, ...missing.map(([k4, v]) => `#   ${k4}: ${show(v)}`));
   }
   const out = [];
@@ -1782,21 +1783,21 @@ function validateEntry(e) {
   return null;
 }
 var oneLine2 = (s) => s.replace(/\s+/g, " ").trim();
-function setSectionText(text, heading, body) {
-  const idx = text.search(new RegExp(`^## ${heading}[ \\t]*$`, "m"));
-  if (idx === -1) return `${text.trimEnd()}
+function setSectionText(text2, heading, body) {
+  const idx = text2.search(new RegExp(`^## ${heading}[ \\t]*$`, "m"));
+  if (idx === -1) return `${text2.trimEnd()}
 
 ## ${heading}
 
 ${body}
 `;
-  const rest = text.slice(idx + 1);
+  const rest = text2.slice(idx + 1);
   const m = rest.search(/\n## /);
-  const end = m === -1 ? text.length : idx + 1 + m;
-  return `${text.slice(0, idx)}## ${heading}
+  const end = m === -1 ? text2.length : idx + 1 + m;
+  return `${text2.slice(0, idx)}## ${heading}
 
 ${body}
-${end < text.length ? "\n" : ""}${text.slice(end).replace(/^\n+/, "")}`;
+${end < text2.length ? "\n" : ""}${text2.slice(end).replace(/^\n+/, "")}`;
 }
 function reviewOp(e, round, line2) {
   const marker = `run ${e.run.slice(0, 8)}`;
@@ -1996,12 +1997,12 @@ var listTasks2 = () => listTasks(ctx);
 var findTask2 = (ref) => findTask(ctx, String(ref));
 var SNAPSHOTS = path10.join(STATE, "snapshots");
 var snapshotOf = (file) => path10.join(SNAPSHOTS, path10.basename(file));
-var hashOf = (text) => createHash("sha256").update(text).digest("hex");
-var writeSnapshot = (file, text) => {
+var hashOf = (text2) => createHash("sha256").update(text2).digest("hex");
+var writeSnapshot = (file, text2) => {
   const snap = snapshotOf(file);
   fs11.rmSync(snap, { force: true });
-  fs11.writeFileSync(snap, text, { mode: 420 });
-  return hashOf(text);
+  fs11.writeFileSync(snap, text2, { mode: 420 });
+  return hashOf(text2);
 };
 var snapshotSay = (line2) => console.error(line2);
 var setSnapshotSay = (say) => {
@@ -2010,19 +2011,19 @@ var setSnapshotSay = (say) => {
 var refreshSnapshot = (file) => {
   if (!fs11.existsSync(snapshotOf(file))) return;
   const name = path10.basename(file, ".md");
-  let text;
+  let text2;
   try {
-    text = fs11.readFileSync(file, "utf8");
+    text2 = fs11.readFileSync(file, "utf8");
   } catch {
     return;
   }
   try {
-    const h = hashOf(text);
+    const h = hashOf(text2);
     for (const kind of Object.keys(AGENT_ROLES)) {
       const r = readRecord(kind, name);
       if (r) fs11.writeFileSync(recordFile(kind, name), JSON.stringify({ ...r, snapHash: h }));
     }
-    writeSnapshot(file, text);
+    writeSnapshot(file, text2);
   } catch (e) {
     event("task_edit_reverted", name, {
       fields: [],
@@ -2042,9 +2043,9 @@ function setFields2(file, fields) {
       });
   }
   if (fields.status && fields.status !== "blocked" && (!("blocked_reason" in fields) || !("blocked_detail" in fields))) {
-    const text = fs11.readFileSync(file, "utf8");
-    if (!("blocked_reason" in fields) && /^blocked_reason:/m.test(text)) fields = { ...fields, blocked_reason: "" };
-    if (!("blocked_detail" in fields) && /^blocked_detail:/m.test(text)) fields = { ...fields, blocked_detail: "" };
+    const text2 = fs11.readFileSync(file, "utf8");
+    if (!("blocked_reason" in fields) && /^blocked_reason:/m.test(text2)) fields = { ...fields, blocked_reason: "" };
+    if (!("blocked_detail" in fields) && /^blocked_detail:/m.test(text2)) fields = { ...fields, blocked_detail: "" };
   }
   setFields(file, fields);
   refreshSnapshot(file);
@@ -2515,7 +2516,7 @@ function unlockIdleTasks() {
     }
   }
 }
-var fmLines = (text) => (/^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "").split("\n");
+var fmLines = (text2) => (/^---\n([\s\S]*?)\n---/.exec(text2)?.[1] ?? "").split("\n");
 function restoreAgentEdits(say, tasks = listTasks2()) {
   const byName = taskMap(tasks);
   let names2;
@@ -2811,14 +2812,14 @@ function beforePush(t, cfg, dir) {
   if (committed) appendLog2(t.file, "dispatcher committed the fixups changes as `chore: fixups`");
   for (const f of failures) appendLogOnce2(t.file, `fixup failed (pushing anyway): ${f}`);
 }
-var section2 = (text, heading) => {
-  const m = new RegExp(`^## ${heading}[ \\t]*\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, "m").exec(text);
+var section2 = (text2, heading) => {
+  const m = new RegExp(`^## ${heading}[ \\t]*\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, "m").exec(text2);
   return (m?.[1] ?? "").trim();
 };
 function prText(t, repo) {
-  const text = fs13.readFileSync(t.file, "utf8");
-  const title = /^# (.+)$/m.exec(text)?.[1]?.trim() || t.name;
-  const assumptions = section2(text, "Log").split("\n").filter((l) => /^- \S+ \S+ assumption: /.test(l)).map((l) => `- ${l.replace(/^- \S+ \S+ assumption: /, "")}`);
+  const text2 = fs13.readFileSync(t.file, "utf8");
+  const title = /^# (.+)$/m.exec(text2)?.[1]?.trim() || t.name;
+  const assumptions = section2(text2, "Log").split("\n").filter((l) => /^- \S+ \S+ assumption: /.test(l)).map((l) => `- ${l.replace(/^- \S+ \S+ assumption: /, "")}`);
   const rel = path13.relative(repo, t.file);
   const link = rel && !rel.startsWith("..") && !path13.isAbsolute(rel) ? rel : portablePath(t.file);
   const body = [
@@ -2826,7 +2827,7 @@ function prText(t, repo) {
     "",
     "## Result",
     "",
-    section2(text, "Result") || "(no result text)",
+    section2(text2, "Result") || "(no result text)",
     ...assumptions.length ? ["", "## Assumptions", "", ...assumptions] : []
   ].join("\n");
   return { title, body: redact(body) };
@@ -3980,15 +3981,15 @@ function nextReviewRound(task) {
 }
 var NOISE = /^\s*(UNKNOWN STEP|Post job cleanup|##\[group\]Post|Cleaning up orphan|Removing includeIf)/i;
 function failureExcerpt(log2, step = "", maxLines = 40, maxChars = 4e3) {
-  const rows = log2.split("\n").filter((l) => l.trim());
-  const parse = (l) => {
+  const rows2 = log2.split("\n").filter((l) => l.trim());
+  const parse2 = (l) => {
     const p = l.split("	");
     return p.length >= 3 ? {
       step: p[1] ?? "",
       text: p.slice(2).join("	").replace(/^\S+Z /, "")
     } : { step: "", text: l };
   };
-  const parsed = rows.map(parse);
+  const parsed = rows2.map(parse2);
   const isErr = (t) => t.includes("##[error]");
   const real = parsed.filter((r) => !NOISE.test(r.step) && !NOISE.test(r.text));
   const errSteps = new Set(real.filter((r) => isErr(r.text)).map((r) => r.step));
@@ -3996,8 +3997,8 @@ function failureExcerpt(log2, step = "", maxLines = 40, maxChars = 4e3) {
   let pick = failing ? real.filter((r) => r.step === failing) : [];
   if (!pick.length) pick = real.filter((r) => isErr(r.text));
   if (!pick.length) pick = real;
-  const text = pick.map((r) => r.text).slice(-maxLines).join("\n");
-  return text.length > maxChars ? text.slice(-maxChars) : text;
+  const text2 = pick.map((r) => r.text).slice(-maxLines).join("\n");
+  return text2.length > maxChars ? text2.slice(-maxChars) : text2;
 }
 var isCodeScanning = (name) => /codeql|code.?scanning/i.test(name);
 function parseAlerts(json) {
@@ -4630,8 +4631,8 @@ function startScout(task, cfg) {
     }
   });
 }
-function parseTouches(text) {
-  const m = String(text ?? "").match(/\[[\s\S]*\]/);
+function parseTouches(text2) {
+  const m = String(text2 ?? "").match(/\[[\s\S]*\]/);
   if (!m) return [];
   let arr;
   try {
@@ -4892,13 +4893,13 @@ function optionRefusal(argv) {
   return null;
 }
 var META = new Set(";&|<>(){}$`*?~\\!#");
-function tokenize(text) {
-  if (/[\n\r]/.test(text)) return { refusal: "contains a newline" };
+function tokenize(text2) {
+  if (/[\n\r]/.test(text2)) return { refusal: "contains a newline" };
   const argv = [];
   let cur = "";
   let has = false;
   let q = null;
-  for (const c of text) {
+  for (const c of text2) {
     if (c === "$" || c === "`") return { refusal: `contains "${c}"` };
     if (q) {
       if (c === q) q = null;
@@ -5036,6 +5037,218 @@ function doneHumanTask(ref) {
 import fs28 from "node:fs";
 import { execFileSync as execFileSync5 } from "node:child_process";
 
+// packages/sf/src/ci-heal.ts
+var TEST_NAME = /^\s*(?:not ok \d+ - |✖ |FAIL |● )(.+?)(?:\s+\(\d[\d.]*ms\))?\s*$/;
+var FILE = /[\w@.\-/]+\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|rs|go|rb|java)\b/g;
+var INFRA = /\b403\b.{0,60}(?:forbidden|advisor)|(?:forbidden|advisor).{0,60}\b403\b|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|getaddrinfo|network (?:error|is unreachable)|HTTP (?:5\d\d|429)|rate limit exceeded|Service Unavailable|Bad Gateway/i;
+var SECURITY = /gitleaks|secret|audit|security|dependency.?review/i;
+var rows = (log2, check) => {
+  const lines = log2.split("\n");
+  const mine = lines.filter((l) => l.split("	")[0] === check);
+  return (mine.length ? mine : lines).join("\n");
+};
+var text = (log2, check) => rows(log2, check).split("\n").map((l) => {
+  const p = l.split("	");
+  return (p.length >= 3 ? p.slice(2).join("	") : l).replace(/^\S+Z /, "");
+}).join("\n");
+function failureSignatures(log2, check) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const l of text(log2, check).split("\n")) {
+    const m = l.match(TEST_NAME);
+    const test = m?.[1]?.trim();
+    if (!test || seen.has(test)) continue;
+    seen.add(test);
+    out.push({ check, test });
+  }
+  return out;
+}
+function failureFiles(log2, check) {
+  const set = /* @__PURE__ */ new Set();
+  for (const f of text(log2, check).match(FILE) ?? []) {
+    const p = f.replace(/^.*?(?:file:\/\/)/, "").replace(/^\.\//, "");
+    if (!p.includes("node_modules")) set.add(p);
+  }
+  return [...set];
+}
+var sameSig = (a, b) => a.check === b.check && a.test === b.test;
+var inDiff = (file, diff) => diff.some((d) => file === d || file.endsWith(`/${d}`));
+function one(f, ev) {
+  const base = (verdict, why, extra = {}) => ({
+    verdict,
+    signatures: [],
+    files: [],
+    fileInDiff: null,
+    flipped: f.flipped,
+    baseResult: ev.base.result,
+    otherPrs: [],
+    why,
+    ...extra
+  });
+  if (f.log === null || !f.log.trim()) return base("real", "no readable log");
+  const signatures = failureSignatures(f.log, f.check);
+  const files = failureFiles(f.log, f.check);
+  const security = SECURITY.test(f.check) || SECURITY.test(f.workflow) || isCodeScanning(f.check);
+  const infra = INFRA.test(text(f.log, f.check));
+  if (infra && (security || !signatures.length)) return base("infra", "the log shows a non-code error", { files });
+  if (security) return base("real", "a security check failed", { signatures, files });
+  const fileInDiff = ev.diffFiles === null ? null : files.some((x) => inDiff(x, ev.diffFiles));
+  const part = { signatures, files, fileInDiff };
+  if (!signatures.length) return base("real", "no failing test could be read from the log", part);
+  if (fileInDiff !== false) {
+    return base("real", fileInDiff ? "the failing file is in the diff" : "the diff could not be read", part);
+  }
+  if (f.flipped) return base("flaky", "an earlier attempt of the same job on this commit passed", part);
+  if (!ev.base.read) return base("real", "the base branch could not be read", part);
+  const onBase = signatures.every((s) => ev.base.failing.some((b) => sameSig(s, b)));
+  const otherPrs = ev.others.filter((o) => signatures.every((s) => o.failing.some((b) => sameSig(s, b)))).map((o) => o.pr);
+  if (onBase || otherPrs.length) {
+    return base(
+      "main-red",
+      onBase ? "the same check and test fail on the base" : "the same signature fails on another open PR",
+      {
+        ...part,
+        otherPrs
+      }
+    );
+  }
+  return base("real", "no match on the base or on other open PRs", part);
+}
+function classifyRed(ev) {
+  if (!ev.failures.length) return one({ check: "", workflow: "", log: null, flipped: null }, ev);
+  const all = ev.failures.map((f) => one(f, ev));
+  const first = all[0];
+  if (all.every((c) => c.verdict === first.verdict)) {
+    return {
+      ...first,
+      signatures: all.flatMap((c) => c.signatures),
+      files: [...new Set(all.flatMap((c) => c.files))],
+      otherPrs: [...new Set(all.flatMap((c) => c.otherPrs))]
+    };
+  }
+  return {
+    ...first,
+    verdict: "real",
+    why: "the failing checks do not agree",
+    signatures: all.flatMap((c) => c.signatures)
+  };
+}
+function describeVerdict(c, failed) {
+  const sigs = c.signatures.length ? c.signatures.map((s) => `${s.check} :: ${s.test}`).join("; ") : "none read";
+  const yn = (v) => v === null ? "unknown" : v ? "yes" : "no";
+  return `CI verdict (log only): ${c.verdict} - ${c.why}. checks: ${failed.map((f) => f.name).join(", ") || "none"}; signatures: ${sigs}; base: ${c.baseResult}; other open PRs with the same signature: ${c.otherPrs.join(", ") || "none"}; failing file in the diff: ${yn(c.fileInDiff)}; rerun flipped the result: ${yn(c.flipped)}`;
+}
+var parse = (s) => {
+  try {
+    return s === null ? null : JSON.parse(s);
+  } catch {
+    return null;
+  }
+};
+function* jobLog(runId, check) {
+  const log2 = yield ["run", "view", runId, "--log-failed"];
+  return log2 === null || !log2.trim() ? { log: null, sigs: [] } : { log: log2, sigs: failureSignatures(log2, check) };
+}
+function* gather(pr, base, failed) {
+  const n = String(pr).match(/(\d+)\s*$/)?.[1] ?? String(pr);
+  const failures = [];
+  let baseRead = true;
+  let baseResult = "unknown";
+  const baseFailing = [];
+  const seenWf = /* @__PURE__ */ new Set();
+  for (const f of failed) {
+    let log2 = null;
+    let flipped = null;
+    if (f.runId) {
+      const raw = yield ["run", "view", f.runId, "--log-failed"];
+      log2 = raw === null || !raw.trim() ? null : raw;
+      const info = parse(yield ["run", "view", f.runId, "--json", "attempt"]);
+      const attempt = Number(info?.attempt) || 0;
+      if (info && attempt > 1) {
+        flipped = false;
+        for (let a = 1; a < attempt; a++) {
+          const jobs = parse(yield ["api", `repos/{owner}/{repo}/actions/runs/${f.runId}/attempts/${a}/jobs`]);
+          if (!jobs) flipped = null;
+          else if ((jobs.jobs ?? []).some((j) => j.name === f.name && j.conclusion === "success")) flipped = true;
+        }
+      } else if (info) flipped = false;
+    }
+    failures.push({ check: f.name, workflow: f.workflow, log: log2, flipped });
+    if (!f.workflow || seenWf.has(f.workflow)) {
+      if (!f.workflow) baseRead = false;
+      continue;
+    }
+    seenWf.add(f.workflow);
+    const list3 = parse(
+      yield [
+        "run",
+        "list",
+        "--workflow",
+        f.workflow,
+        "--branch",
+        base,
+        "--status",
+        "completed",
+        "--limit",
+        "1",
+        "--json",
+        "databaseId,conclusion"
+      ]
+    );
+    const latest = Array.isArray(list3) ? list3[0] : null;
+    if (!latest) baseRead = false;
+    else if (latest.conclusion === "success") baseResult = baseResult === "failure" ? "failure" : "success";
+    else {
+      baseResult = "failure";
+      const { log: bl } = yield* jobLog(String(latest.databaseId), f.name);
+      if (bl === null) baseRead = false;
+      else for (const s of failureSignatures(bl, f.name)) baseFailing.push(s);
+    }
+  }
+  const others = [];
+  const prs = parse(yield ["pr", "list", "--state", "open", "--json", "number,statusCheckRollup", "--limit", "20"]);
+  let looked = 0;
+  for (const o of Array.isArray(prs) ? prs : []) {
+    if (String(o.number) === n || looked >= 5) continue;
+    const bad = (o.statusCheckRollup ?? []).filter(
+      (c) => failed.some((f) => f.name === c.name) && ["FAILURE", "TIMED_OUT"].includes(String(c.conclusion).toUpperCase())
+    );
+    const id = String(bad[0]?.detailsUrl ?? "").match(/\/actions\/runs\/(\d+)/)?.[1];
+    if (!bad.length || !id) continue;
+    looked++;
+    const { sigs } = yield* jobLog(id, String(bad[0].name));
+    if (sigs.length) others.push({ pr: `#${o.number}`, failing: sigs });
+  }
+  const diff = yield ["pr", "diff", n, "--name-only"];
+  const diffFiles = diff === null ? null : diff.split("\n").map((l) => l.trim()).filter(Boolean);
+  return {
+    failures,
+    base: { read: baseRead && baseResult !== "unknown", result: baseResult, failing: baseFailing },
+    others,
+    diffFiles
+  };
+}
+function readEvidence(repo, pr, base, failed) {
+  const g = gather(pr, base, failed);
+  let r = g.next();
+  while (!r.done) {
+    let out;
+    try {
+      out = run("gh", r.value, { cwd: repo, maxBuffer: 64 * 1024 * 1024, long: r.value[0] === "run" });
+    } catch {
+      out = null;
+    }
+    r = g.next(out);
+  }
+  return r.value;
+}
+var unreadable = (failed) => ({
+  failures: failed.map((f) => ({ check: f.name, workflow: f.workflow, log: null, flipped: null })),
+  base: { read: false, result: "unknown", failing: [] },
+  others: [],
+  diffFiles: null
+});
+
 // packages/sf/src/feedback.ts
 import fs26 from "node:fs";
 var num2 = (v) => Number(v) || 0;
@@ -5123,8 +5336,8 @@ function authorCheck(cfg, repo) {
   }
   if (mode === "any") return () => true;
   if (mode !== "collaborators") {
-    const one = String(mode).toLowerCase();
-    return (who) => who.toLowerCase() === one;
+    const one2 = String(mode).toLowerCase();
+    return (who) => who.toLowerCase() === one2;
   }
   return (who) => {
     const key = `${repo}\0${who.toLowerCase()}`;
@@ -5153,7 +5366,7 @@ var live = (t) => ["builders", "reviewers", "resolvers"].some((k4) => {
 });
 var prNumber = (pr) => String(pr).replace(/^.*\//, "");
 var threadsOf = (t) => (Array.isArray(t.fm.feedback_threads) ? t.fm.feedback_threads.map(String) : []).filter(Boolean);
-function replyTaken(t, repo, pr, fb, text) {
+function replyTaken(t, repo, pr, fb, text2) {
   const n = prNumber(pr);
   const ids = [];
   const fail = (e) => appendLogOnce2(t.file, `could not reply on PR ${pr}: ${errMessage2(e).split("\n")[0]}`);
@@ -5169,7 +5382,7 @@ function replyTaken(t, repo, pr, fb, text) {
           "POST",
           `repos/{owner}/{repo}/pulls/${n}/comments/${c.id}/replies`,
           "-f",
-          `body=${text}
+          `body=${text2}
 
 ${MARKER}`
         );
@@ -5180,7 +5393,7 @@ ${MARKER}`
   }
   if (fb.reviews.some((r) => r.body)) {
     try {
-      gh2(repo, "pr", "comment", n, "--body", `${text}
+      gh2(repo, "pr", "comment", n, "--body", `${text2}
 
 ${MARKER}`);
     } catch (e) {
@@ -5189,10 +5402,10 @@ ${MARKER}`);
   }
   return ids;
 }
-function resultNotes(text) {
-  const idx = text.search(/^## Result[ \t]*$/m);
+function resultNotes(text2) {
+  const idx = text2.search(/^## Result[ \t]*$/m);
   if (idx === -1) return [];
-  const rest = text.slice(idx + 1);
+  const rest = text2.slice(idx + 1);
   const m = rest.search(/\n## /);
   const body = m === -1 ? rest : rest.slice(0, m);
   const out = [];
@@ -5250,7 +5463,7 @@ function closeThreads(say, act) {
       for (const id of ids) {
         const where = paths.get(id);
         const note = where ? notes.find((x) => x.path === where.path && (!x.line || !where.line || x.line === where.line)) : void 0;
-        const text = note ? note.fixed ? `Addressed in ${sha}${note.note ? `: ${note.note}` : "."}` : `Not changed${note.note ? `: ${note.note}` : "."} Leaving this thread open for you.` : `Reworked in ${sha} and the new tip is approved; the builder left no note for this comment, so I leave the thread open for you.`;
+        const text2 = note ? note.fixed ? `Addressed in ${sha}${note.note ? `: ${note.note}` : "."}` : `Not changed${note.note ? `: ${note.note}` : "."} Leaving this thread open for you.` : `Reworked in ${sha} and the new tip is approved; the builder left no note for this comment, so I leave the thread open for you.`;
         try {
           gh2(
             repo,
@@ -5259,7 +5472,7 @@ function closeThreads(say, act) {
             "POST",
             `repos/{owner}/{repo}/pulls/${n}/comments/${id}/replies`,
             "-f",
-            `body=${text}
+            `body=${text2}
 
 ${MARKER}`
           );
@@ -5785,6 +5998,29 @@ function syncPr(t, cfg, why, say, budget) {
     appendLogOnce2(t.file, `PR pass failed: ${String(errMessage3(e)).split("\n")[0]}`);
   }
 }
+function recordVerdict(t, ci, ev) {
+  const c = classifyRed(ev);
+  appendLog2(t.file, describeVerdict(c, ci.failed));
+  event("ci_verdict", t.name, {
+    verdict: c.verdict,
+    why: c.why,
+    checks: ci.failed.map((f) => f.name),
+    signatures: c.signatures.map((s) => `${s.check} :: ${s.test}`),
+    base: c.baseResult,
+    other_prs: c.otherPrs,
+    file_in_diff: c.fileInDiff,
+    flipped: c.flipped
+  });
+}
+function logVerdict(t, ci, read) {
+  let ev;
+  try {
+    ev = read();
+  } catch {
+    ev = unreadable(ci.failed);
+  }
+  recordVerdict(t, ci, ev);
+}
 var RERUN_WAIT_MS = 2 * 60 * 1e3;
 function sendBackRed(t, cfg, ci, tip, say) {
   const repo = repoOf(t);
@@ -5823,6 +6059,7 @@ function sendBackRed(t, cfg, ci, tip, say) {
       updated: ts()
     });
     appendLog2(t.file, why);
+    logVerdict(t, ci, () => readEvidence(repo, pr, baseBranch(repo, cfg), ci.failed));
     return;
   }
   appendReview(t.file, ciEntry(repo, pr, ci, nextReviewRound(t)));
@@ -6446,7 +6683,7 @@ function compute() {
   const projectNames = new Set(listProjects2().map((p) => p.name));
   const isProjectEvent = (name) => !status.has(name) && (projectNames.has(name) || !/^[A-Za-z][A-Za-z0-9]*-\d+/.test(name));
   const names2 = [.../* @__PURE__ */ new Set([...status.keys(), ...events.map((e) => e.task).filter((n) => !isProjectEvent(n))])].sort();
-  const rows = names2.map((name) => {
+  const rows2 = names2.map((name) => {
     const ev = events.filter((e) => e.task === name);
     const first = (type) => ev.find((e) => e.type === type);
     const all = (type) => ev.filter((e) => e.type === type);
@@ -6494,15 +6731,15 @@ function compute() {
       human: humans.has(name)
     };
   });
-  const agentRows = rows.filter((r) => !r.human);
+  const agentRows = rows2.filter((r) => !r.human);
   const finished = agentRows.filter((r) => r.is_done);
   const total = (f) => sum(agentRows.map(f));
   const summary = {
-    tasks: rows.length,
-    done: rows.filter((r) => r.is_done).length,
-    in_progress: rows.filter((r) => ["doing", "review"].includes(r.status)).length,
-    blocked: rows.filter((r) => r.status === "blocked").length,
-    todo: rows.filter((r) => r.status === "todo").length,
+    tasks: rows2.length,
+    done: rows2.filter((r) => r.is_done).length,
+    in_progress: rows2.filter((r) => ["doing", "review"].includes(r.status)).length,
+    blocked: rows2.filter((r) => r.status === "blocked").length,
+    todo: rows2.filter((r) => r.status === "todo").length,
     first_pass_rate: finished.length ? finished.filter((r) => r.rework === 0).length / finished.length : null,
     avg_lead_ms: avg(finished.map((r) => r.lead_ms).filter((x) => x != null)),
     avg_work_ms: avg(finished.map((r) => r.work_ms)),
@@ -6526,9 +6763,9 @@ function compute() {
     lines_removed: total((r) => r.removed),
     since: events[0]?.at ?? null
   };
-  return { rows, summary, events };
+  return { rows: rows2, summary, events };
 }
-function render({ rows, summary: s }, budgets = []) {
+function render({ rows: rows2, summary: s }, budgets = []) {
   const out = [];
   out.push(`# factory metrics`, "");
   out.push(
@@ -6539,12 +6776,12 @@ function render({ rows, summary: s }, budgets = []) {
     "| task | project | status | lead | queue | work | review | b/r runs | rework | conflicts | must-fix | nits | assumptions | decisions | turns | tokens in/out (builder) | tokens in/out (reviewer) | cost | commits | files | +/- |"
   );
   out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
-  for (const r of rows) {
+  for (const r of rows2) {
     out.push(
       `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${usd(r.builder.usd + r.reviewer.usd)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
     );
   }
-  const projects = [...new Set(rows.map((r) => r.project))].sort();
+  const projects = [...new Set(rows2.map((r) => r.project))].sort();
   if (projects.length > 1 || projects[0] && projects[0] !== "-") {
     out.push(
       "",
@@ -6554,7 +6791,7 @@ function render({ rows, summary: s }, budgets = []) {
       "|---|---|---|---|---|---|---|---|---|---|"
     );
     for (const pr of projects) {
-      const rs = rows.filter((r) => r.project === pr);
+      const rs = rows2.filter((r) => r.project === pr);
       const n = (st) => rs.filter((r) => r.status === st).length;
       const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in));
       const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out));
@@ -6601,8 +6838,8 @@ function render({ rows, summary: s }, budgets = []) {
   out.push(`- Lines changed in done tasks: +${s.lines_added} / -${s.lines_removed}`);
   return out.join("\n") + "\n";
 }
-function renderTsv({ rows }) {
-  return rows.map(
+function renderTsv({ rows: rows2 }) {
+  return rows2.map(
     (r) => [
       r.task,
       r.status,
@@ -7010,14 +7247,14 @@ function retryTask(ref, opts2 = {}) {
   const keys = [...RETRY_CLEARED, ...opts2.resetRounds ? RETRY_COUNTERS : []];
   updateTask2(t.file, [
     {
-      edit: (text) => {
-        const m = text.match(/^---\n([\s\S]*?)\n---/);
+      edit: (text2) => {
+        const m = text2.match(/^---\n([\s\S]*?)\n---/);
         const fm = m ? m[1] : "";
         if (!/^status: blocked$/m.test(fm)) throw new Error(`${t.name} changed status meanwhile; retry again`);
         const present = Object.fromEntries(
           keys.filter((k4) => new RegExp(`^${k4}:`, "m").test(fm)).map((k4) => [k4, opts2.resetRounds && RETRY_COUNTERS.includes(k4) ? 0 : ""])
         );
-        return setFieldsText(text, { ...present, status: "todo", updated: ts() });
+        return setFieldsText(text2, { ...present, status: "todo", updated: ts() });
       }
     },
     { log: `retried by a person${opts2.resetRounds ? " (rounds reset)" : ""}` }
@@ -7079,14 +7316,14 @@ function requeueReview(ref) {
   if (live4.length) throw new Error(`${t.name} has a live agent (${live4.join(", ")}); stop it first`);
   updateTask2(t.file, [
     {
-      edit: (text) => {
-        const fm = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
+      edit: (text2) => {
+        const fm = /^---\n([\s\S]*?)\n---/.exec(text2)?.[1] ?? "";
         if (!/^status: review$/m.test(fm) || !/^review_verdict: failed$/m.test(fm))
           throw new Error(`${t.name} changed meanwhile; try again`);
         const present = Object.fromEntries(
           ["review_verdict", "reviewed_sha"].filter((k4) => new RegExp(`^${k4}:`, "m").test(fm)).map((k4) => [k4, ""])
         );
-        return setFieldsText(text, { ...present, updated: ts() });
+        return setFieldsText(text2, { ...present, updated: ts() });
       }
     },
     { log: "review re-queued by a person" }
@@ -7645,12 +7882,12 @@ var SECTION_KEYS = {
   "Implementation notes": "notes"
 };
 var DRAFT_KEYS = ["status", "repo", "depends-on", "touches", "assignee", "check", "overlap", "merge", "priority"];
-function parseDraft(text) {
+function parseDraft(text2) {
   const out = {};
-  let body = text;
-  const fm = /^---\n([\s\S]*?)\n---\n?/.exec(text);
+  let body = text2;
+  const fm = /^---\n([\s\S]*?)\n---\n?/.exec(text2);
   if (fm) {
-    body = text.slice(fm[0].length);
+    body = text2.slice(fm[0].length);
     for (const line2 of fm[1].split("\n")) {
       const m = /^([a-z_]+):\s*(.*)$/.exec(line2.trim());
       if (!m) continue;
@@ -7695,8 +7932,8 @@ ${taskAddUsage}`);
 ${taskAddUsage}`);
   if (v.priority !== void 0 && !adhoc) throw new Error("--priority is only for an ad hoc task");
   if (v.file !== void 0) {
-    const text2 = v.file === "-" ? readStdin() : fs37.readFileSync(v.file, "utf8");
-    for (const [k4, t] of Object.entries(parseDraft(text2))) if (v[k4] === void 0) v[k4] = t;
+    const text3 = v.file === "-" ? readStdin() : fs37.readFileSync(v.file, "utf8");
+    for (const [k4, t] of Object.entries(parseDraft(text3))) if (v[k4] === void 0) v[k4] = t;
     if (v.priority !== void 0 && !adhoc) throw new Error('the draft key "priority" is only for an ad hoc task');
   }
   const input = {
@@ -7748,11 +7985,11 @@ ${taskAddUsage}`);
   const r = validateNewTask(ctx2, stand, input, 1);
   if (!r.ok) throw new Error(r.error);
   if (listTasks(ctx2).some((t) => t.name === slug)) throw new Error(`a task named ${slug} exists already`);
-  const text = r.text.replace(/^(---\nstatus: todo\n)/, `$1${v.priority ? `priority: ${v.priority}
+  const text2 = r.text.replace(/^(---\nstatus: todo\n)/, `$1${v.priority ? `priority: ${v.priority}
 ` : ""}`);
   const file = path29.join(dir, `${slug}.md`);
   try {
-    createTaskFile(file, text);
+    createTaskFile(file, text2);
   } catch (e) {
     if (e.code === "EEXIST") throw new Error(`a task named ${slug} exists already`);
     throw e;
@@ -7829,16 +8066,16 @@ function eventsOf(name, file = EVENTS) {
   }
   return out;
 }
-function logOf(text) {
-  const idx = text.indexOf("\n## Log");
+function logOf(text2) {
+  const idx = text2.indexOf("\n## Log");
   if (idx === -1) return [];
-  const next = text.indexOf("\n## ", idx + 1);
+  const next = text2.indexOf("\n## ", idx + 1);
   const out = [];
-  for (const l of text.slice(idx, next === -1 ? text.length : next).split("\n")) {
+  for (const l of text2.slice(idx, next === -1 ? text2.length : next).split("\n")) {
     const m = l.match(/^- (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) (.*)$/);
     if (m) {
-      const [, y, mo, d, h, mi, text2] = m.map((x, i) => i && i < 6 ? Number(x) : x);
-      out.push({ at: new Date(y, mo - 1, d, h, mi).getTime(), source: "log", text: text2 });
+      const [, y, mo, d, h, mi, text3] = m.map((x, i) => i && i < 6 ? Number(x) : x);
+      out.push({ at: new Date(y, mo - 1, d, h, mi).getTime(), source: "log", text: text3 });
     }
   }
   return out;
@@ -7870,10 +8107,10 @@ function history2(ref) {
 
 // packages/sf/src/trace.ts
 import fs39 from "node:fs";
-var section3 = (text, heading) => {
-  const m = new RegExp(`^## ${heading}[ \\t]*$`, "mi").exec(text);
+var section3 = (text2, heading) => {
+  const m = new RegExp(`^## ${heading}[ \\t]*$`, "mi").exec(text2);
   if (!m) return "";
-  const rest = text.slice(m.index + m[0].length);
+  const rest = text2.slice(m.index + m[0].length);
   const end = rest.search(/\n## /);
   return (end === -1 ? rest : rest.slice(0, end)).trim();
 };
@@ -7919,7 +8156,7 @@ function commitsOf(deps, repo, base, branch) {
   return null;
 }
 function traceTask(t, deps, repoPath = void 0) {
-  const text = fs39.readFileSync(t.file, "utf8");
+  const text2 = fs39.readFileSync(t.file, "utf8");
   const fm = t.fm;
   const str2 = (k4) => fm[k4] === void 0 || fm[k4] === "" ? null : String(fm[k4]);
   const missing = [];
@@ -7929,13 +8166,13 @@ function traceTask(t, deps, repoPath = void 0) {
     project = { id: t.project.id, title: t.project.title, goal };
     if (!goal) missing.push("project goal");
   } else missing.push("project (ad hoc task)");
-  const acceptance = bullets(section3(text, "Acceptance criteria"));
+  const acceptance = bullets(section3(text2, "Acceptance criteria"));
   if (!acceptance.length) missing.push("acceptance criteria");
   const repo = str2("repo");
   const branch = str2("branch");
   const baseSha = str2("base_sha");
   if (!branch) missing.push("branch");
-  const rounds = parseReview(text);
+  const rounds = parseReview(text2);
   const reviews = rounds.map((r) => ({
     round: r.round,
     date: r.date,
@@ -8165,10 +8402,10 @@ function lastRunOf(name, eventsFile = EVENTS) {
     cost_usd: typeof u.cost_usd === "number" ? u.cost_usd : null
   };
 }
-function blockedLogLine(text) {
-  const idx = text.indexOf("\n## Log");
+function blockedLogLine(text2) {
+  const idx = text2.indexOf("\n## Log");
   if (idx === -1) return null;
-  const lines = text.slice(idx).split("\n").filter((l) => /^- \d{4}-\d{2}-\d{2} /.test(l) && /block/i.test(l));
+  const lines = text2.slice(idx).split("\n").filter((l) => /^- \d{4}-\d{2}-\d{2} /.test(l) && /block/i.test(l));
   return lines.length ? lines[lines.length - 1].slice(2) : null;
 }
 function showTask(ref) {
@@ -8177,7 +8414,7 @@ function showTask(ref) {
   const cfg = loadConfig2();
   const fm = t.fm;
   const n = (k4) => Number(fm[k4]) || 0;
-  const text = fs40.readFileSync(t.file, "utf8");
+  const text2 = fs40.readFileSync(t.file, "utf8");
   const prUrl = fm.pr ? String(fm.pr) : null;
   const prStates = readPrStates();
   const ps = prStates[t.name];
@@ -8202,7 +8439,7 @@ function showTask(ref) {
     status,
     phase: phaseLabel(phaseOf(t, { tasks: listTasks2(), cfg, prStates })),
     blocked_reason: status === "blocked" && fm.blocked_reason ? redact(String(fm.blocked_reason)) : null,
-    blocked_log: status === "blocked" ? redact(fm.blocked_detail ? String(fm.blocked_detail) : blockedLogLine(text) ?? "") || null : null,
+    blocked_log: status === "blocked" ? redact(fm.blocked_detail ? String(fm.blocked_detail) : blockedLogLine(text2) ?? "") || null : null,
     rounds: {
       rework: n("rework_round"),
       ci: n("ci_round"),
@@ -8320,7 +8557,7 @@ function statusRows(opts2 = {}) {
   const all = listTasks2();
   const prStates = readPrStates();
   const inflight = inflightFootprints(all, cfg);
-  const rows = [];
+  const rows2 = [];
   for (const t of all) {
     const status = String(t.fm.status);
     if (opts2.open && (status === "done" || status === "cancelled")) continue;
@@ -8354,7 +8591,7 @@ function statusRows(opts2 = {}) {
     }
     const check = t.fm.assignee === "human" && t.fm.check && status !== "done" && status !== "cancelled" ? firstLine2(String(t.fm.check)) : null;
     if (check) note += `  [check: ${check}]`;
-    rows.push({
+    rows2.push({
       task: t.name,
       project: t.project?.id ?? null,
       status,
@@ -8365,16 +8602,16 @@ function statusRows(opts2 = {}) {
       check
     });
   }
-  return rows;
+  return rows2;
 }
 var formatRow = (r) => `${r.status.padEnd(9)} ${r.task}${r.project ? "" : "  (ad hoc)"}${r.note}`;
-function summarize(rows) {
+function summarize(rows2) {
   const counts = {};
-  for (const r of rows) counts[r.status] = (counts[r.status] ?? 0) + 1;
+  for (const r of rows2) counts[r.status] = (counts[r.status] ?? 0) + 1;
   const out = [
     `tasks: ${Object.entries(counts).map(([k4, v]) => `${v} ${k4}`).join(", ") || "none"}`
   ];
-  for (const r of rows) {
+  for (const r of rows2) {
     if (r.status === "blocked") out.push(`blocked: ${r.task}${r.note}`);
     else if (r.check || r.status === "review" || r.status === "doing") out.push(`${r.status}: ${r.task}${r.note}`);
   }
@@ -8472,18 +8709,18 @@ function initFactory(folder, pluginRoot, env = process.env, repos = []) {
 // packages/sf/src/add-missing-keys.ts
 import fs43 from "node:fs";
 import path32 from "node:path";
-var uncomment = (text) => text.split("\n").map((l) => {
+var uncomment = (text2) => text2.split("\n").map((l) => {
   const m = l.match(/^(\s*)#(\s{0,3})([A-Za-z0-9_]+:.*)$/);
   if (!m) return l;
   const indent = m[1].length ? m[1] : m[2].length > 1 ? "  " : "";
   return indent + m[3];
 }).join("\n");
-function missingConfigKeys(text) {
-  return addMissingConfigKeys(uncomment(text)).added;
+function missingConfigKeys(text2) {
+  return addMissingConfigKeys(uncomment(text2)).added;
 }
-function withMissingKeys(text) {
-  const added = missingConfigKeys(text);
-  if (!added.length) return { text, added };
+function withMissingKeys(text2) {
+  const added = missingConfigKeys(text2);
+  if (!added.length) return { text: text2, added };
   const want = new Set(added);
   const block = [];
   let section4 = "";
@@ -8501,7 +8738,7 @@ function withMissingKeys(text) {
     header = "";
     block.push(l);
   }
-  return { text: `${text.replace(/\n*$/, "\n")}${block.join("\n")}
+  return { text: `${text2.replace(/\n*$/, "\n")}${block.join("\n")}
 `, added };
 }
 function addMissingKeys(control, dryRun) {
@@ -8862,11 +9099,11 @@ async function main() {
       console.error(`usage: dispatch.mjs ${COMMANDS.find((c) => c.name === "status").usage}`);
       process.exit(2);
     }
-    const rows = statusRows({ open: args.includes("--open"), project });
+    const rows2 = statusRows({ open: args.includes("--open"), project });
     if (args.includes("--json"))
-      console.log(JSON.stringify({ dispatcher: h ? { pid: h.pid } : null, tasks: rows }, null, 2));
-    else if (args.includes("--summary")) console.log(summarize(rows));
-    else for (const r of rows) console.log(formatRow(r));
+      console.log(JSON.stringify({ dispatcher: h ? { pid: h.pid } : null, tasks: rows2 }, null, 2));
+    else if (args.includes("--summary")) console.log(summarize(rows2));
+    else for (const r of rows2) console.log(formatRow(r));
     return;
   }
   if (cmd === "init") {

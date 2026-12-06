@@ -46,3 +46,26 @@ test('watch --once shows held PRs, notifications, cost and burn, attention group
   assert.match(out, /COST AND BURN[\s\S]*DEMO \$3\.50 of \$10\.00 \(35%\) · burn \$0\.50\/day · ~13d left/);
   assert.match(out, /WEEKLY SUMMARY[\s\S]*1 done · 1 merged · \$3\.50 · first pass 100%/);
 });
+
+test('watch --once shows the plan-usage line in its header, with the hold marker, and none without a reading', () => {
+  const run = () =>
+    execFileSync(
+      process.execPath,
+      [fileURLToPath(new URL('../src/watch.ts', import.meta.url)), '--once', '--no-color'],
+      {
+        env: { ...process.env, FACTORY_CONTROL: control },
+        encoding: 'utf8',
+      },
+    );
+  assert.doesNotMatch(run(), /5h [█░]{5}/);
+  const limits = [
+    { kind: 'five_hour', percentUsed: 62, resetsAt: new Date(Date.now() + 80 * 60_000 + 30_000).toISOString() },
+    { kind: 'seven_day', percentUsed: 38, resetsAt: new Date(Date.now() + 72 * 3600_000 + 30_000).toISOString() },
+  ];
+  write('.dispatcher/usage.json', JSON.stringify({ at: Date.now(), limits }));
+  const out = run();
+  assert.match(out, /5h ███░░ 62% ↻1h2?\dm · 7d ██░░░ 38% ↻3d0h/);
+  assert.doesNotMatch(out, /usage hold/);
+  write('.dispatcher/limit', JSON.stringify({ until: Date.now() + 3600_000, message: 'limit' }));
+  assert.match(run(), /⏸ usage hold until \d\d:\d\d UTC/);
+});

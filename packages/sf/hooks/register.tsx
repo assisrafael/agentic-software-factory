@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code';
 import { MetricsTab } from './MetricsTab.tsx';
 import { OverviewTab } from './OverviewTab.tsx';
 import { ProjectsTab } from './ProjectsTab.tsx';
-import { CONFIRM_MS, TABS, age, fit, logParts, until } from './shared.ts';
+import { CONFIRM_MS, TABS, age, fit, logParts, until, usageLine } from './shared.ts';
 import type { TabCtx } from './shared.ts';
 import type { AddFormState, DetailView, DispatcherView, TaskViewState, ViewProject, ViewRow } from '../types';
 
@@ -200,6 +200,22 @@ const noneText = () =>
     ? 'No factory here: set FACTORY_CONTROL or start in a folder with config.yml and projects/.'
     : `No ${VIEW} (build the sf plugin).`;
 
+// The plan usage in the host status line (any sidebar tab), cleared with no reading. The reading is also stored for
+// watch.mjs (`view usage`), which has no session of its own.
+let lastUsage = '';
+async function showUsage($: EngineInterface, v: DispatcherView) {
+  const text = usageLine(v.limits, v.usageHold ?? '', Date.now());
+  $.ui.status(text || undefined);
+  const stored = JSON.stringify(v.limits);
+  if (stored === lastUsage) return;
+  lastUsage = stored;
+  try {
+    await runView($, ['usage', stored]);
+  } catch {
+    /* watch just shows no usage */
+  }
+}
+
 async function poll($: EngineInterface) {
   const keep = await read($, view);
   let next: DispatcherView = {
@@ -246,6 +262,7 @@ async function poll($: EngineInterface) {
     /* keep the last reading */
   }
   await update($, view, () => next);
+  await showUsage($, next);
   await notify($, next.state === 'ok');
   await loadItem($);
 }

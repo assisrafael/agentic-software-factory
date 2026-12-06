@@ -121,6 +121,8 @@ export type DispatcherView = {
   totals: string
   // The plan's rate-limit windows from the last API response of this session (the pane's own, not view.mjs's)
   limits: PlanLimit[]
+  /** until when new agents are held for the usage limit ('14:05 UTC'), '' when not; from view.mjs */
+  usageHold?: string
   // The pane's own: a transient message, a stop waiting for its second press, the closed-projects toggle.
   notice: string
   /** one entry per task and kind (newest event only), newest first; `message` has no age, `at` is the event time (ms); the task id opens its overlay */

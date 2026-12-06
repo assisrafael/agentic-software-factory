@@ -64,7 +64,7 @@ import {
 import { resolveNow, releaseTask, isReleased } from './merge.ts';
 import { historyOf } from './history.ts';
 import { showTask, taskLogs, formatLogs } from './taskshow.ts';
-import { activeHold, hhmm } from './agents/run.ts';
+import { activeHold, hhmm, limitHold } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
 import { restartFailure } from './selfupdate.ts';
 import { taskAdd } from './task-add.ts';
@@ -73,6 +73,35 @@ import { formatTrace, traceOf } from './trace.ts';
 import { isHuman, CHECK_RESULTS, NOT_ALLOWED, doneHumanTask } from './human.ts';
 
 const STOP = path.join(STATE, 'stop');
+const USAGE = path.join(STATE, 'usage.json');
+const USAGE_FRESH_MS = 2 * 3600 * 1000;
+
+export interface UsageLimit {
+  kind: string;
+  percentUsed: number;
+  resetsAt: string;
+}
+/** The plan-usage reading the sidebar hook last stored (`view usage <json>`); none once it is older than two hours. */
+export function readUsage(now = Date.now()): UsageLimit[] {
+  try {
+    const u = JSON.parse(fs.readFileSync(USAGE, 'utf8'));
+    if (typeof u.at !== 'number' || now - u.at > USAGE_FRESH_MS || !Array.isArray(u.limits)) return [];
+    return u.limits.filter((l: UsageLimit) => l && typeof l.percentUsed === 'number');
+  } catch {
+    return [];
+  }
+}
+/** Stores the reading the hook sends; an empty list removes it. */
+export function saveUsage(raw: string | undefined): string {
+  try {
+    const limits = JSON.parse(raw ?? '[]');
+    if (!Array.isArray(limits) || limits.length === 0) fs.rmSync(USAGE, { force: true });
+    else fs.writeFileSync(USAGE, JSON.stringify({ at: Date.now(), limits }));
+    return 'ok';
+  } catch (e) {
+    return clean((e as Error).message);
+  }
+}
 const LOG = path.join(STATE, 'dispatcher.log');
 export const clean = (s: unknown): string => String(s ?? '').replace(/[\x00-\x1f\x7f]/g, '');
 const short = (n: string) => (/^\d+/.exec(n) || [n])[0];
@@ -551,8 +580,11 @@ export function buildView(now = Date.now()) {
         queued: isReleased(r.name),
       };
     });
+  const usageHold = limitHold();
   return {
     at: now,
+    usageLimits: readUsage(now),
+    usageHold: usageHold ? hhmm(usageHold.until) : '',
     running,
     paused,
     heartbeatAge,
@@ -1315,6 +1347,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   else if (cmd === 'done') console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
   else if ((OVERLAY_ACTIONS as readonly string[]).includes(cmd))
     console.log(JSON.stringify({ message: await taskAction(cmd, process.argv[3]) }));
+  else if (cmd === 'usage') console.log(JSON.stringify({ message: saveUsage(process.argv[3]) }));
   else if (cmd === 'add-task') {
     let input: AddTaskInput = {};
     try {
@@ -1332,7 +1365,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
     console.error(
-      'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>|set-field task|project <name> priority|merge <value>]',
+      'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>|usage <json>|set-field task|project <name> priority|merge <value>]',
     );
     process.exit(2);
   }

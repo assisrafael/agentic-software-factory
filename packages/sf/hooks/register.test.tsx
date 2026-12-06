@@ -85,6 +85,7 @@ const actions: string[] = [];
 let refuseMerge = false;
 let queued = false;
 const toasts: string[] = [];
+const statuses: (string | undefined)[] = [];
 let eventsText = '';
 let REFUSAL = 'Open has a live agent';
 
@@ -143,6 +144,10 @@ function engine(
   });
   o('ui.toast', (_: unknown, e: { text: string }) => {
     toasts.push(e.text);
+    return { value: undefined };
+  });
+  o('ui.status', (_: unknown, e: { text?: string }) => {
+    statuses.push(e.text);
     return { value: undefined };
   });
   o('clock.every', () => ({ value: () => {} }));
@@ -287,14 +292,43 @@ test('plan-usage reset countdowns switch to days from 24 hours', async ($, on) =
   const limits = [
     { kind: 'five_hour', percentUsed: 10, resetsAt: at(4 * H + 52 * 60_000 + 30_000) },
     { kind: 'seven_day', percentUsed: 20, resetsAt: at(24 * H + 30_000) },
-    { kind: 'spend_limit', percentUsed: 30, resetsAt: at(115 * H + 2 * 60_000 + 30_000) },
   ];
   (on as (n: string, f: () => unknown) => void)('session.usage', () => ({ value: { rateLimits: limits } }));
+  statuses.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  expect(await side.find({ type: 'Text', text: /↻4h52m/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /↻1d0h/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /↻4d19h/ })).toBeDefined();
+  expect(statuses[statuses.length - 1]).toContain('↻4h52m');
+  expect(statuses[statuses.length - 1]).toContain('↻1d0h');
+  await side.unmount();
+});
+
+test('plan usage is the status line: both windows, a hold marker, cleared with no reading; not in the sidebar', async ($, on) => {
+  const H = 3600_000;
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const limits = [
+    { kind: 'five_hour', percentUsed: 62, resetsAt: at(80 * 60_000 + 30_000) },
+    { kind: 'seven_day', percentUsed: 38, resetsAt: at(72 * H + 30_000) },
+  ];
+  engine(on, () => DETAIL, [], [], { ...VIEW, usageHold: '14:05 UTC' });
+  (on as (n: string, f: () => unknown) => void)('session.usage', () => ({ value: { rateLimits: limits } }));
+  statuses.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const last = statuses[statuses.length - 1];
+  expect(last).toContain('5h ███░░ 62% ↻1h20m');
+  expect(last).toContain('7d ██░░░ 38% ↻3d0h');
+  expect(last).toContain('⏸ usage hold until 14:05 UTC');
+  expect(await side.find({ type: 'Text', text: /↻1h20m/ })).toBeUndefined();
+  await side.unmount();
+});
+
+test('the status line is cleared with no usage reading and carries no hold marker without a hold', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  statuses.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(statuses.length).toBeGreaterThan(0);
+  expect(statuses[statuses.length - 1]).toBeUndefined();
   await side.unmount();
 });
 

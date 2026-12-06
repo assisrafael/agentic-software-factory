@@ -4941,8 +4941,10 @@ __export(view_exports, {
   projectActionsOf: () => projectActionsOf,
   projectDetail: () => projectDetail,
   readTail: () => readTail,
+  readUsage: () => readUsage2,
   requestStop: () => requestStop,
   reviewAlert: () => reviewAlert,
+  saveUsage: () => saveUsage,
   setField: () => setField,
   setPaused: () => setPaused,
   shortId: () => shortId,
@@ -4957,6 +4959,25 @@ import fs27 from "node:fs";
 import path24 from "node:path";
 import { spawn as spawn3 } from "node:child_process";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
+function readUsage2(now = Date.now()) {
+  try {
+    const u = JSON.parse(fs27.readFileSync(USAGE, "utf8"));
+    if (typeof u.at !== "number" || now - u.at > USAGE_FRESH_MS || !Array.isArray(u.limits)) return [];
+    return u.limits.filter((l) => l && typeof l.percentUsed === "number");
+  } catch {
+    return [];
+  }
+}
+function saveUsage(raw) {
+  try {
+    const limits = JSON.parse(raw ?? "[]");
+    if (!Array.isArray(limits) || limits.length === 0) fs27.rmSync(USAGE, { force: true });
+    else fs27.writeFileSync(USAGE, JSON.stringify({ at: Date.now(), limits }));
+    return "ok";
+  } catch (e) {
+    return clean(e.message);
+  }
+}
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
   const total = { work: 0, turns: 0, in: 0, out: 0, usd: 0 };
@@ -5280,8 +5301,11 @@ function buildView(now = Date.now()) {
       queued: isReleased(r.name)
     };
   });
+  const usageHold = limitHold();
   return {
     at: now,
+    usageLimits: readUsage2(now),
+    usageHold: usageHold ? hhmm(usageHold.until) : "",
     running,
     paused,
     heartbeatAge,
@@ -5811,7 +5835,7 @@ function setField(kind, ref, field, value) {
     return clean(e.message);
   }
 }
-var STOP, LOG, clean, short, KIND2, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, shortId, ALERT_TTL_MS, movedOn, CI_HEAL_EVENTS, DAY, weekStart, OVERLAY_ACTIONS, FINISHED2, liveOf, PROJECT_ACTIONS, liveOfProject, plainName, SET_FIELDS;
+var STOP, USAGE, USAGE_FRESH_MS, LOG, clean, short, KIND2, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, shortId, ALERT_TTL_MS, movedOn, CI_HEAL_EVENTS, DAY, weekStart, OVERLAY_ACTIONS, FINISHED2, liveOf, PROJECT_ACTIONS, liveOfProject, plainName, SET_FIELDS;
 var init_view = __esm({
   async "packages/sf/src/view.ts"() {
     "use strict";
@@ -5833,6 +5857,8 @@ var init_view = __esm({
     init_trace();
     init_human();
     STOP = path24.join(STATE, "stop");
+    USAGE = path24.join(STATE, "usage.json");
+    USAGE_FRESH_MS = 2 * 3600 * 1e3;
     LOG = path24.join(STATE, "dispatcher.log");
     clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
     short = (n) => (/^\d+/.exec(n) || [n])[0];
@@ -5925,6 +5951,7 @@ var init_view = __esm({
       else if (cmd === "done") console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
       else if (OVERLAY_ACTIONS.includes(cmd))
         console.log(JSON.stringify({ message: await taskAction(cmd, process.argv[3]) }));
+      else if (cmd === "usage") console.log(JSON.stringify({ message: saveUsage(process.argv[3]) }));
       else if (cmd === "add-task") {
         let input = {};
         try {
@@ -5941,7 +5968,7 @@ var init_view = __esm({
       else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
       else {
         console.error(
-          "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>|set-field task|project <name> priority|merge <value>]"
+          "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>|usage <json>|set-field task|project <name> priority|merge <value>]"
         );
         process.exit(2);
       }
@@ -6103,6 +6130,18 @@ function oneLine3(v) {
   return s;
 }
 var DAY_MS2 = 864e5;
+function usageLine(limits, hold, now) {
+  const label = { five_hour: "5h", seven_day: "7d" };
+  const parts = limits.filter((l) => label[l.kind]).map((l) => {
+    const pct = Math.max(0, Math.min(100, l.percentUsed));
+    const filled = Math.round(pct / 20);
+    const secs = l.resetsAt ? (Date.parse(l.resetsAt) - now) / 1e3 : 0;
+    const reset = !Number.isFinite(secs) || secs <= 0 ? "" : secs >= 86400 ? `${Math.floor(secs / 86400)}d${Math.floor(secs % 86400 / 3600)}h` : secs < 60 ? `${Math.floor(secs)}s` : secs < 3600 ? `${Math.floor(secs / 60)}m` : `${Math.floor(secs / 3600)}h${String(Math.floor(secs % 3600 / 60)).padStart(2, "0")}m`;
+    return `${label[l.kind]} ${"\u2588".repeat(filled)}${"\u2591".repeat(5 - filled)} ${Math.round(pct)}%${reset ? ` \u21BB${reset}` : ""}`;
+  });
+  if (hold) parts.push(`\u23F8 usage hold until ${hold}`);
+  return parts.join(" \xB7 ");
+}
 function sections(v, cols, max) {
   const out = [];
   const head = (t, n) => out.push(`${B(CYA(t))}${n === void 0 ? "" : ` ${D(`(${n})`)}`}`);
@@ -6186,6 +6225,8 @@ function draw() {
   out.push(
     `${B("factory")} ${dotc(ascii ? "*" : "\u25CF")} ${v.paused ? "paused" : v.running ? "running" : "stopped"}${v.heartbeatAge >= 0 ? ` ${D(`hb ${v.heartbeatAge}s`)}` : ""}  ${D(agentsLine2(v))}`
   );
+  const usage = usageLine(v.usageLimits, v.usageHold, Date.now());
+  if (usage) out.push(D(fit2(usage, cols)));
   if (msg) out.push(YEL(fit2(msg, cols)));
   const bw = Math.max(10, cols - 11);
   const cell = (n) => n > 0 ? Math.max(1, Math.floor(n * bw / c.total)) : 0;
@@ -6355,3 +6396,6 @@ if (process.stdin.isTTY) {
 }
 safeDraw();
 setInterval(safeDraw, every * 1e3);
+export {
+  usageLine
+};

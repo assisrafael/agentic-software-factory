@@ -80,11 +80,7 @@ export class LaneScheduler {
       const blocked = new Set<string>();
       for (let i = 0; i < this.queue.length;) {
         const p = this.queue[i]!;
-        if (
-          blocked.has(p.task) ||
-          this.running[p.lane] >= this.caps[p.lane] ||
-          this.busyTasks.has(p.task)
-        ) {
+        if (blocked.has(p.task) || this.running[p.lane] >= this.caps[p.lane] || this.busyTasks.has(p.task)) {
           blocked.add(p.task);
           i++;
           continue;

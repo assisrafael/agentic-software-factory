@@ -69,3 +69,42 @@ test('watch --once shows the plan-usage line in its header, with the hold marker
   write('.dispatcher/limit', JSON.stringify({ until: Date.now() + 3600_000, message: 'limit' }));
   assert.match(run(), /⏸ usage hold until \d\d:\d\d UTC/);
 });
+
+// Sections the sidebar shows that the terminal dashboard must also show, each with what to look for in its frame.
+// Every section title found in the sidebar's tabs (hooks/*Tab.tsx) is either here or in `sidebarOnly`.
+const dataSections: Record<string, RegExp> = {
+  Projects: /COST AND BURN\n\s+DEMO /,
+  Tasks: /STAGE\s+TASK/,
+  Attention: /NEEDS YOU/,
+  'Held PRs': /HELD PRS/,
+  Cost: /COST AND BURN/,
+  'Looking back': /WEEKLY SUMMARY/,
+};
+// Sections that exist only in the sidebar, each with why. A new sidebar section is a deliberate choice: add it
+// here (layout only, the terminal dashboard waits for the sidebar's look to be validated) or to `dataSections`.
+// The status grid and the progress bar are not section headers; they are listed for the record.
+const sidebarOnly: Record<string, string> = {
+  Next: 'layout: the most urgent item with its command or button; the terminal dashboard has NEEDS YOU',
+  Log: 'layout: the log tail has no header in the terminal dashboard and only shows on tall panes',
+  'status grid': 'layout: one block per task, not a section header',
+  'progress bar': 'layout: N% done bar, not a section header',
+};
+
+test('every sidebar section is either shown by watch --once or listed as sidebar-only', () => {
+  const dir = fileURLToPath(new URL('../hooks/', import.meta.url));
+  const titles = new Set<string>();
+  for (const f of fs.readdirSync(dir).filter((n) => /Tab\.tsx$/.test(n)))
+    for (const m of fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/sectionHeader\(ui, cols, '([^']+)'/g))
+      titles.add(m[1]);
+  assert.ok(titles.size >= 6, `found only ${[...titles].join(', ')}`);
+  const out = execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL('../src/watch.ts', import.meta.url)), '--once', '--no-color'],
+    { env: { ...process.env, FACTORY_CONTROL: control }, encoding: 'utf8' },
+  );
+  for (const t of titles) {
+    if (t in sidebarOnly) continue;
+    assert.ok(t in dataSections, `sidebar section "${t}" is in neither dataSections nor sidebarOnly (test/watch-parity.test.ts)`);
+    assert.match(out, dataSections[t], `watch --once does not show the "${t}" section`);
+  }
+});

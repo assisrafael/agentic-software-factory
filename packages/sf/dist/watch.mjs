@@ -1388,7 +1388,8 @@ function nextTaskNumber(tasksDir2) {
 }
 function section(label, v) {
   if (typeof v !== "string" || !v.trim()) return `${label} is empty`;
-  if (FORBIDDEN_SECTION.test(v)) return `${label} must not contain a "## Log", "## Result" or "## Review" section`;
+  if (FORBIDDEN_SECTION.test(v))
+    return `${label} must not contain a "## Log", "## Result", "## Review" or "## Findings" section`;
   if (/^#{1,2}\s/m.test(v)) return `${label} must not contain "#" or "##" headings (use "###" or lower)`;
   return null;
 }
@@ -1528,10 +1529,17 @@ var init_validate = __esm({
     init_write();
     init_files();
     NAME_PART = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-    FORBIDDEN_SECTION = /^##?\s+(Log|Result|Review)\b/im;
+    FORBIDDEN_SECTION = /^##?\s+(Log|Result|Review|Findings)\b/im;
     LENS = /^[a-z][a-z0-9]{0,31}$/;
     TASK_NUM = /^[A-Za-z0-9]+-(\d{4})-/;
     oneLine = (s) => typeof s === "string" && s.trim() !== "" && !/[\r\n]/.test(s);
+  }
+});
+
+// packages/core/src/tasks/findings.ts
+var init_findings = __esm({
+  "packages/core/src/tasks/findings.ts"() {
+    "use strict";
   }
 });
 
@@ -1548,6 +1556,7 @@ var init_tasks = __esm({
     init_review();
     init_types();
     init_validate();
+    init_findings();
   }
 });
 

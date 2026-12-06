@@ -113,7 +113,7 @@ refused('missing section', ['task', 'add', '--title', 'x', '--goal', 'g'], /Deta
 refused(
   'forbidden section in text',
   ['task', 'add', ...flags({ details: 'x\n## Result\ny' })],
-  /"## Log", "## Result" or "## Review"/,
+  /"## Log", "## Result", "## Review" or "## Findings"/,
 );
 refused('unknown flag (status)', ['task', 'add', ...flags(), '--status', 'done'], /not a flag/);
 refused('verb that edits', ['task', 'edit'], /can only "task add"/);
@@ -190,4 +190,13 @@ test('more than one section read from stdin is refused', () => {
   const r = cli(['task', 'add', '--title', 'T', '--goal', '-', '--details', '-', '--acceptance', 'A'], 'x');
   assert.notEqual(r.code, 0);
   assert.match(r.out, /only one of/);
+});
+
+test('a new task whose text holds a findings section is refused', () => {
+  const p = listProjects(ctx).find((x) => x.name === 'beta');
+  assert.ok(p);
+  for (const field of ['goal', 'details'] as const) {
+    const r = validateNewTask(ctx, p, input({ [field]: 'x\n\n## Findings\n\n### Run 1 (d)' }));
+    assert.ok(!r.ok && /Findings/.test(r.error), field);
+  }
 });

@@ -5,10 +5,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { appendReviewText, redact, ts, updateTask } from '@software-factory/core';
-import type { TaskOp } from '@software-factory/core';
+import { appendFindingsText, appendReviewText, parseFindings, redact, ts, updateTask } from '@software-factory/core';
+import type { AuditFinding, FindingSeverity, TaskOp } from '@software-factory/core';
 
-export const ROLES = ['builder', 'reviewer', 'resolver', 'planner'] as const;
+export const ROLES = ['builder', 'reviewer', 'resolver', 'planner', 'auditor'] as const;
 export type Role = (typeof ROLES)[number];
 export const isRole = (s: unknown): s is Role => (ROLES as readonly string[]).includes(String(s));
 
@@ -17,6 +17,7 @@ export const MAX_TEXT = 2000; // any free-text field, in characters
 export const MAX_REF = 300; // file path, url, sha
 
 export const SEVERITIES = ['must-fix', 'nit', 'info'] as const;
+export const AUDIT_SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const;
 export const VERDICTS = ['approved', 'changes_requested'] as const;
 
 type FieldKind = 'text' | 'ref' | 'line' | 'severity' | 'verdict';
@@ -39,6 +40,8 @@ export const ENTRY_TYPES: Record<string, Spec> = {
   assumption: { required: ['text'], optional: [] },
   decision: { required: ['text'], optional: [] },
   finding: { required: ['severity', 'text'], optional: ['file', 'line'] },
+  // an auditor's `finding` verb (VERB_TYPE): a structured finding that ends up in the task's `## Findings`
+  audit_finding: { required: ['severity', 'file', 'evidence', 'fix'], optional: ['line'] },
   verdict: { required: ['verdict', 'sha'], optional: [] },
   result: { required: ['summary'], optional: [] },
   blocked: { required: ['reason'], optional: [] },
@@ -48,6 +51,8 @@ const FIELD_KIND: Record<string, FieldKind> = {
   summary: 'text',
   reason: 'text',
   file: 'ref',
+  evidence: 'text',
+  fix: 'text',
   sha: 'ref',
   line: 'line',
   severity: 'severity',
@@ -63,7 +68,14 @@ export const ROLE_VERBS: Record<Role, string[]> = {
   reviewer: ['log', 'finding', 'verdict'],
   resolver: ['log', 'blocked'],
   planner: ['log', 'assumption', 'decision'],
+  auditor: ['log', 'finding', 'assumption', 'decision', 'result', 'blocked'],
 };
+
+/** Verbs whose entry type differs from the verb (the auditor's `finding` is not the reviewer's). */
+export const VERB_TYPE: Partial<Record<Role, Record<string, string>>> = { auditor: { finding: 'audit_finding' } };
+export const entryTypeOf = (role: Role, verb: string): string => VERB_TYPE[role]?.[verb] ?? verb;
+/** The entry types a role may write. */
+export const roleTypes = (role: Role): string[] => ROLE_VERBS[role].map((v) => entryTypeOf(role, v));
 
 /**
  * Everything each role may use through its CLI: its journal verbs (ROLE_VERBS, read by the journal CLIs and the
@@ -76,6 +88,7 @@ export const ROLE_REGISTRY: Record<Role, { journal: string[]; direct: string[] }
   reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
   resolver: { journal: ROLE_VERBS.resolver, direct: [] },
   planner: { journal: ROLE_VERBS.planner, direct: ['task add'] },
+  auditor: { journal: ROLE_VERBS.auditor, direct: [] },
 };
 
 export interface Entry {
@@ -117,13 +130,18 @@ export function validateEntry(e: unknown): string | null {
         if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > 1e7) return 'line is not a positive integer';
         break;
       case 'severity':
-        if (!(SEVERITIES as readonly unknown[]).includes(v)) return `severity must be ${SEVERITIES.join('|')}`;
+        {
+          const allowed: readonly string[] = o.type === 'audit_finding' ? AUDIT_SEVERITIES : SEVERITIES;
+          if (!allowed.includes(v as string)) return `severity must be ${allowed.join('|')}`;
+        }
         break;
       case 'verdict':
         if (!(VERDICTS as readonly unknown[]).includes(v)) return `verdict must be ${VERDICTS.join('|')}`;
         break;
     }
   }
+  if (o.type === 'audit_finding' && /[`\r\n]/.test(String(o.file)))
+    return 'file must not contain a backtick or a line break';
   return null;
 }
 
@@ -159,6 +177,10 @@ export interface RunInfo {
   sha?: string;
   /** The review round a reviewer was started for (1-based). */
   round?: number;
+  /** The audit run number (`### Run N` in `## Findings`) an auditor's findings go under; default: the next one. */
+  auditRun?: number;
+  /** The lens an auditor was started with, shown in the run heading. */
+  lens?: string;
 }
 export interface ConsolidateOptions {
   taskFile: string;
@@ -199,6 +221,8 @@ function reviewOp(e: Entry, round: number | undefined, line: string): TaskOp {
 }
 
 function toOps(e: Entry, run: RunInfo, hasRepo: boolean): TaskOp[] {
+  // an audit run is read-only and opens no pull request: its result ends the task
+  if (run.role === 'auditor') hasRepo = false;
   const s = (k: string): string => String(e[k]);
   switch (e.type) {
     case 'log':
@@ -211,6 +235,8 @@ function toOps(e: Entry, run: RunInfo, hasRepo: boolean): TaskOp[] {
       const where = e.file ? ` \`${s('file')}${e.line ? `:${s('line')}` : ''}\`` : '';
       return [reviewOp(e, run.round, `- **${s('severity')}**${where} ${oneLine(s('text'))}`)];
     }
+    case 'audit_finding':
+      return []; // grouped per run by consolidateJournal
     case 'verdict':
       return [
         { set: { review_verdict: s('verdict'), reviewed_sha: s('sha'), updated: ts() } },
@@ -228,7 +254,7 @@ function toOps(e: Entry, run: RunInfo, hasRepo: boolean): TaskOp[] {
         },
       ];
     default: // blocked: a builder blocks its task, a resolver only reports (its task stays in review)
-      return run.role === 'builder'
+      return run.role === 'builder' || run.role === 'auditor'
         ? [
             {
               set: {
@@ -272,6 +298,7 @@ export function consolidateJournal(o: ConsolidateOptions): ConsolidateResult {
   const end = buf.lastIndexOf(10) + 1; // a half line at the end is still being written
   if (end <= start) return out;
   const ops: TaskOp[] = [];
+  const auditFindings = new Map<string, AuditFinding[]>();
   const drop = (why: string): void => {
     out.dropped++;
     if (!out.reasons.includes(why)) out.reasons.push(why);
@@ -298,13 +325,38 @@ export function consolidateJournal(o: ConsolidateOptions): ConsolidateResult {
     const run = o.runs[entry.run];
     if (!run) drop(`${entry.type} from run ${entry.run}, which the dispatcher did not start for this task`);
     else if (run.role !== entry.role) drop(`${entry.type} claims role ${entry.role}, the run was a ${run.role}`);
-    else if (!ROLE_VERBS[run.role].includes(entry.type)) drop(`${run.role} may not write ${entry.type}`);
+    else if (!roleTypes(run.role).includes(entry.type)) drop(`${run.role} may not write ${entry.type}`);
     else if (entry.type === 'verdict' && (!run.sha || entry.sha !== run.sha))
       drop(`verdict for ${String(entry.sha).slice(0, 7)}, the reviewer was started on ${(run.sha ?? '?').slice(0, 7)}`);
     else {
+      if (entry.type === 'audit_finding') {
+        const list = auditFindings.get(entry.run) ?? [];
+        list.push({
+          severity: entry.severity as FindingSeverity,
+          file: String(entry.file),
+          ...(entry.line !== undefined ? { line: Number(entry.line) } : {}),
+          evidence: redact(String(entry.evidence)),
+          fix: redact(String(entry.fix)),
+          validation: { state: 'pending' },
+        });
+        auditFindings.set(entry.run, list);
+      }
       ops.push(...toOps(entry, run, !!o.hasRepo));
       out.applied++;
     }
+  }
+  // one `### Run N` entry per audit run and consolidation batch
+  for (const [runId, findings] of auditFindings) {
+    const info = o.runs[runId] as RunInfo;
+    ops.push({
+      edit: (t) =>
+        appendFindingsText(t, {
+          run: info.auditRun ?? Math.max(0, ...parseFindings(t).map((r) => r.run)) + 1,
+          date: ts(),
+          ...(info.lens ? { lens: info.lens } : {}),
+          findings,
+        }),
+    });
   }
   if (out.dropped)
     ops.push({

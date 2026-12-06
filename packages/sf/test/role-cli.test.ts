@@ -116,3 +116,115 @@ test('the role launchers exist on a PATH folder in the state dir', () => {
     assert.match(fs.readFileSync(path.join(dir, `sf-${r}`), 'utf8'), new RegExp(`sf-${r}\\.mjs`));
   }
 });
+
+// ---- the auditor: finding, log, assumption, decision, result, blocked
+const FIND = [
+  'finding',
+  '--severity',
+  'high',
+  '--file',
+  'src/a.ts',
+  '--line',
+  '12',
+  '--evidence',
+  'input reaches exec',
+  '--fix',
+  'use execFile',
+];
+
+test('an auditor reports every verb and the dispatcher records them as Log, Findings and Result', () => {
+  const { name, file } = mkTask('repo: .\n');
+  record('auditors', name, { run: 'a1', pid: 1, lens: 'security' });
+  lib.snapshotTask(name);
+  for (const argv of [
+    ['log', 'reading'],
+    ['assumption', 'a thing'],
+    ['decision', 'chose x'],
+    FIND,
+    ['finding', '--severity', 'low', '--file', 'README.md', '--evidence', 'stale', '--fix', 'drop it'],
+  ])
+    assert.equal(cli(name, 'auditor', 'a1', argv).code, 0, argv.join(' '));
+  assert.equal(cli(name, 'auditor', 'a1', ['result', '--summary', 'two findings']).code, 0);
+  lib.restoreAgentEdits(() => {});
+  lib.consolidateJournals(() => {});
+  const t = fs.readFileSync(file, 'utf8');
+  assert.match(t, /^status: done$/m);
+  assert.match(t, /assumption: a thing/);
+  assert.match(t, /decision: chose x/);
+  assert.match(t, /## Result\n\ntwo findings\n/);
+  assert.match(
+    t,
+    /## Findings\n\n### Run 1 \(.*\) - security\n- high `src\/a\.ts:12`\n {2}- evidence: input reaches exec\n {2}- fix: use execFile\n {2}- validation: pending\n- low `README\.md`/,
+  );
+});
+
+test('an auditor can block its task', () => {
+  const { name, file } = mkTask('repo: .\n');
+  record('auditors', name, { run: 'a2', pid: 1 });
+  assert.equal(cli(name, 'auditor', 'a2', ['blocked', '--reason', 'no access']).code, 0);
+  lib.consolidateJournals(() => {});
+  assert.match(fs.readFileSync(file, 'utf8'), /^status: blocked$/m);
+});
+
+test('an auditor finding with no evidence, no fix, no file or an unknown severity is refused', () => {
+  const { name } = mkTask('repo: .\n');
+  const without = (flag: string) => {
+    const a = [...FIND];
+    const i = a.indexOf(flag);
+    a.splice(i, 2);
+    return a;
+  };
+  for (const flag of ['--evidence', '--fix', '--file', '--severity']) {
+    const r = cli(name, 'auditor', 'a3', without(flag));
+    assert.equal(r.code, 2, flag);
+    assert.match(r.out, new RegExp(`finding needs ${flag.slice(2)}`));
+  }
+  const bad = cli(name, 'auditor', 'a3', [
+    'finding',
+    '--severity',
+    'must-fix',
+    '--file',
+    'a',
+    '--evidence',
+    'e',
+    '--fix',
+    'f',
+  ]);
+  assert.equal(bad.code, 2);
+  assert.match(bad.out, /severity must be critical\|high\|medium\|low\|info/);
+  assert.equal(
+    cli(name, 'auditor', 'a3', ['finding', '--severity', 'low', '--file', 'a`b', '--evidence', 'e', '--fix', 'f']).code,
+    2,
+  );
+  assert.equal(cli(name, 'auditor', 'a3', ['verdict', '--verdict', 'approved', '--sha', SHA]).code, 2);
+});
+
+test('a secret-shaped value in a finding is scrubbed before it is journaled', () => {
+  const { name, file } = mkTask('repo: .\n');
+  record('auditors', name, { run: 'a4', pid: 1 });
+  const secret = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8';
+  const r = cli(name, 'auditor', 'a4', [
+    'finding',
+    '--severity',
+    'high',
+    '--file',
+    'src/a.ts',
+    '--evidence',
+    `token ${secret} in source`,
+    '--fix',
+    'rotate it',
+  ]);
+  assert.equal(r.code, 0);
+  assert.ok(!fs.readFileSync(lib.journalFile(name), 'utf8').includes(secret));
+  lib.consolidateJournals(() => {});
+  const t = fs.readFileSync(file, 'utf8');
+  assert.ok(!t.includes(secret));
+  assert.match(t, /## Findings/);
+});
+
+test('other roles cannot use the auditor verbs and an auditor cannot write a reviewer finding', () => {
+  const { name } = mkTask('repo: .\n');
+  assert.equal(cli(name, 'builder', 'b9', FIND).code, 2);
+  assert.equal(cli(name, 'reviewer', 'r9', FIND).code, 2);
+  assert.equal(cli(name, 'auditor', 'a5', ['verdict', '--verdict', 'approved', '--sha', SHA]).code, 2);
+});

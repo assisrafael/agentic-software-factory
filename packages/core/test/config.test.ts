@@ -135,6 +135,8 @@ test('auditor: defaults, overrides, null falls back', () => {
   assert.equal(d.max_minutes, 30);
   assert.equal(d.max_parallel_auditors, 1);
   assert.deepEqual(DEFAULTS.auditor, d);
-  const o = loadConfig(write('auditor:\n  model: sonnet\n  effort: low\n  max_minutes: 5\n  max_parallel_auditors: 3\n')).auditor;
+  const o = loadConfig(
+    write('auditor:\n  model: sonnet\n  effort: low\n  max_minutes: 5\n  max_parallel_auditors: 3\n'),
+  ).auditor;
   assert.deepEqual(o, { model: 'sonnet', effort: 'low', max_minutes: 5, max_parallel_auditors: 3 });
 });

@@ -382,6 +382,7 @@ test('closed projects appear only after the toggle', async ($, on) => {
   engine(on, () => DETAIL, []);
   await start($);
   const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'tab:projects' });
   expect(await side.find({ type: 'Text', text: /OLD/ })).toBeUndefined();
   expect(await labels(side)).toContain('Show closed projects');
   await side.press({ key: 'closed' });
@@ -398,6 +399,7 @@ test('the project overlay shows the buttons of its status; one click confirms, t
   actions.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'tab:projects' });
   await side.press({ key: 'project:OPEN' });
   const ui = await $.ui.mount({ ...OVERLAY, props: { ...OVERLAY.props, title: 'Open' } });
   expect(await labels(ui)).toEqual(expect.arrayContaining(['Pause', 'Close']));
@@ -559,6 +561,7 @@ test('the cost section shows dollars per project, recent days and a bar against 
   engine(on, () => DETAIL, [], [], view);
   await start($);
   const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'tab:metrics' });
   expect(await side.find({ type: 'Text', text: /^Cost$/ })).toBeDefined();
   const calm = await side.find({ type: 'Text', text: /^CALM +\$/ });
   expect(calm?.text).toContain('$2.00');
@@ -582,6 +585,7 @@ test('the looking-back section shows the latest weeks and a cost trend per proje
   engine(on, () => DETAIL, [], [], { ...VIEW, weekly });
   await start($);
   const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'tab:metrics' });
   expect(await side.find({ type: 'Text', text: /^Looking back$/ })).toBeDefined();
   const w = await side.find({ type: 'Text', text: /^11-30 4 done/ });
   expect(w?.text).toContain('3 merged · $12.50 · 75% first pass');
@@ -645,6 +649,7 @@ test('the project overlay has a button per priority and merge value, marks the c
   actions.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'tab:projects' });
   await side.press({ key: 'project:OPEN' });
   const ui = await $.ui.mount({ ...OVERLAY, props: { ...OVERLAY.props, title: 'Open' } });
   expect(await labels(ui)).toEqual(expect.arrayContaining(['low', '[medium]', 'high', 'critical', '[auto]', 'manual']));
@@ -672,5 +677,27 @@ test('the task overlay has merge buttons only, confirmed before acting', async (
   await ui.press({ key: 'field-merge:auto' });
   expect(actions).toEqual(['set-field task SF-0001-x merge auto']);
   await ui.unmount();
+  await side.unmount();
+});
+
+test('tabs: Overview is first, one tab shows only its sections, the count stays on the Overview label, the selection survives a poll', async ($, on) => {
+  const v = { ...VIEW, attention: ['a', 'b', 'c'], attentionItems: [] };
+  engine(on, () => DETAIL, [], [], v);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(await labels(side)).toContain('Overview (3)');
+  expect(await labels(side)).toContain('Projects');
+  expect(await labels(side)).toContain('Metrics');
+  expect(await side.find({ key: 'closed' })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /^Cost$/ })).toBeUndefined();
+  await side.press({ key: 'tab:projects' });
+  expect(await side.find({ key: 'closed' })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /NEEDS YOU/ })).toBeUndefined();
+  expect(await labels(side)).toContain('Overview (3)');
+  await side.press({ key: 'tab:metrics' });
+  expect(await side.find({ key: 'closed' })).toBeUndefined();
+  expect(await labels(side)).toContain('Overview (3)');
+  await side.press({ key: 'tab:overview' });
+  expect(await side.find({ type: 'Text', text: /NEEDS YOU/ })).toBeDefined();
   await side.unmount();
 });

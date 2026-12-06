@@ -4474,6 +4474,16 @@ function buildView(now = Date.now()) {
 }
 var MAX_BODY = 200 * 1024;
 var cleanBody = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").replace(/\r\n?/g, "\n");
+var shortId = (name) => /^[A-Za-z][A-Za-z0-9]*-\d+/.exec(name)?.[0] ?? name;
+function reviewAlert(task, verdict) {
+  const id = shortId(task);
+  if (verdict === "approved") return `\u2713 ${id} approved`;
+  if (verdict === "changes_requested") return `\u270E ${id} changes requested`;
+  if (verdict === "failed") return `\u2717 ${id} review failed`;
+  return `${id} review finished`;
+}
+var ALERT_TTL_MS = 36e5;
+var movedOn = (status) => status === "done" || status === "cancelled" || status === "merged";
 function parseEvents(text) {
   const out = [];
   for (const l of text.split("\n")) {
@@ -4497,16 +4507,40 @@ function createNotifier() {
       for (const e of events) {
         const task = String(e.task);
         if (e.type === "status" && e.to === "blocked")
-          found.push({ key: `blocked:${task}:${e.t}`, kind: "blocked", task, message: `${task} is blocked` });
+          found.push({
+            key: `blocked:${task}:${e.t}`,
+            kind: "blocked",
+            task,
+            message: `${task} is blocked`,
+            alert: `${task} is blocked`,
+            alertKey: `blocked:${task}`,
+            at: e.t
+          });
         else if (e.type === "reviewer_finished")
-          found.push({ key: `review:${task}:${e.t}`, kind: "review", task, message: `review finished: ${task}` });
+          found.push({
+            key: `review:${task}:${e.t}`,
+            kind: "review",
+            task,
+            message: `review finished: ${task}`,
+            alert: reviewAlert(task, rows.find((r) => r.name === task)?.verdict ?? ""),
+            alertKey: `review:${task}`,
+            at: e.t
+          });
       }
       const yours = new Set(rows.filter((r) => r.assignee === "human" && r.stage === "you").map((r) => r.name));
       for (const name of yours)
         if (!prevYours.has(name)) {
           const n = (turns.get(name) ?? 0) + 1;
           turns.set(name, n);
-          found.push({ key: `human:${name}:${n}`, kind: "human", task: name, message: `${name} needs you` });
+          found.push({
+            key: `human:${name}:${n}`,
+            kind: "human",
+            task: name,
+            message: `${name} needs you`,
+            alert: `${name} needs you`,
+            alertKey: `human:${name}`,
+            at: Date.now()
+          });
         }
       prevYours = yours;
       const out = [];
@@ -4901,7 +4935,7 @@ function startDispatcher() {
     stdio: ["ignore", out, out]
   });
   child.unref();
-  return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
+  return "Dispatcher started";
 }
 if (process.argv[1] === fileURLToPath2(import.meta.url)) {
   const cmd = process.argv[2] || "json";
@@ -4976,6 +5010,7 @@ function setField(kind, ref, field, value) {
   }
 }
 export {
+  ALERT_TTL_MS,
   OVERLAY_ACTIONS,
   PROJECT_ACTIONS,
   SET_FIELDS,
@@ -4991,14 +5026,17 @@ export {
   fit,
   kf,
   markDone,
+  movedOn,
   parseEvents,
   projectAction,
   projectActionsOf,
   projectDetail,
   readTail,
   requestStop,
+  reviewAlert,
   setField,
   setPaused,
+  shortId,
   startDispatcher,
   taskAction,
   taskDetail,

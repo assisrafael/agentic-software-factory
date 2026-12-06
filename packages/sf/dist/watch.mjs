@@ -174,7 +174,7 @@ function loadConfig(configFile) {
   } catch {
     return cfg;
   }
-  const sections = cfg;
+  const sections2 = cfg;
   let section3 = null;
   let sub = null;
   for (const raw of text.split("\n")) {
@@ -189,18 +189,18 @@ function loadConfig(configFile) {
     if (indent.length === 0 && value === "") {
       section3 = key2;
       sub = null;
-      sections[section3] ??= {};
+      sections2[section3] ??= {};
       continue;
     }
     if (section3 && indent.length > 0 && value === "") {
-      const cur = sections[section3][key2];
+      const cur = sections2[section3][key2];
       if (cur !== null && typeof cur === "object" && !Array.isArray(cur)) {
         sub = key2;
         continue;
       }
     }
     if (section3 && indent.length > 0) {
-      const sec = sections[section3];
+      const sec = sections2[section3];
       const subPad = sub && typeof sec[sub] === "object" ? sec[sub] : null;
       if (subPad && indent.length >= 4) subPad[key2] = parseScalar(value);
       else {
@@ -2674,6 +2674,13 @@ var init_phase2 = __esm({
 });
 
 // packages/sf/src/prune.ts
+var prune_exports = {};
+__export(prune_exports, {
+  gc: () => gc,
+  prune: () => prune,
+  pruneIfDue: () => pruneIfDue,
+  readEventLines: () => readEventLines
+});
 import fs14 from "node:fs";
 import path14 from "node:path";
 import zlib from "node:zlib";
@@ -2695,11 +2702,186 @@ function readEventLines() {
   }
   return { lines, skipped };
 }
-var ARCHIVE, archives;
+function prune(cfg, { dryRun = false, now = Date.now() } = {}) {
+  const out = [];
+  const days = Number(cfg.retention.logs_days);
+  const maxMb = Number(cfg.retention.events_max_mb);
+  const finished = listTasks2().filter((t) => t.fm.status === "done" || t.fm.status === "cancelled").map((t) => t.name);
+  let files = [];
+  try {
+    files = fs14.readdirSync(LOGS);
+  } catch {
+  }
+  if (Number.isFinite(days) && days >= 0) {
+    for (const f of files) {
+      if (!finished.some((n) => f.startsWith(`${n}.`))) continue;
+      const p = path14.join(LOGS, f);
+      try {
+        const st = fs14.statSync(p);
+        if (!st.isFile() || now - st.mtimeMs < days * DAY_MS) continue;
+        if (!dryRun) fs14.rmSync(p, { force: true });
+        out.push(`${dryRun ? "would remove" : "removed"} log ${f}`);
+      } catch {
+      }
+    }
+  }
+  const capMb = Number(cfg.retention.logs_max_mb ?? 500);
+  if (Number.isFinite(capMb) && capMb > 0) {
+    const gone = new Set(out.map((l) => l.split(" log ")[1]));
+    const ts2 = files.filter((f) => f.endsWith(".jsonl") && finished.some((n) => f.startsWith(`${n}.`)) && !gone.has(f)).map((f) => {
+      try {
+        const st = fs14.statSync(path14.join(LOGS, f));
+        return { f, size: st.size, mtime: st.mtimeMs };
+      } catch {
+        return null;
+      }
+    }).filter((x) => !!x).sort((a, b) => a.mtime - b.mtime);
+    let total = ts2.reduce((a, x) => a + x.size, 0);
+    for (const x of ts2) {
+      if (total <= capMb * 1048576) break;
+      if (!dryRun) fs14.rmSync(path14.join(LOGS, x.f), { force: true });
+      total -= x.size;
+      out.push(`${dryRun ? "would remove" : "removed"} log ${x.f} (transcripts over ${capMb} MB)`);
+    }
+  }
+  if (Number.isFinite(maxMb) && maxMb > 0) {
+    let size = 0;
+    try {
+      size = fs14.statSync(EVENTS).size;
+    } catch {
+    }
+    if (size > maxMb * 1024 * 1024) {
+      let name = `events-${ymd(now)}.jsonl.gz`;
+      for (let n = 2; fs14.existsSync(path14.join(STATE, name)); n++) name = `events-${ymd(now)}-${n}.jsonl.gz`;
+      out.push(`${dryRun ? "would archive" : "archived"} events.jsonl (${(size / 1048576).toFixed(1)} MB) to ${name}`);
+      if (!dryRun) {
+        const tmp = `${EVENTS}.rotating`;
+        fs14.renameSync(EVENTS, tmp);
+        fs14.writeFileSync(path14.join(STATE, name), zlib.gzipSync(fs14.readFileSync(tmp)));
+        fs14.rmSync(tmp, { force: true });
+      }
+    }
+  }
+  return out;
+}
+function pruneIfDue(cfg, now = Date.now()) {
+  let last = 0;
+  try {
+    last = fs14.statSync(STAMP2()).mtimeMs;
+  } catch {
+  }
+  if (now - last < DAY_MS) return [];
+  const out = [...prune(cfg, { now }), ...gc(cfg, { now })];
+  fs14.mkdirSync(STATE, { recursive: true });
+  fs14.writeFileSync(STAMP2(), String(now));
+  fs14.utimesSync(STAMP2(), new Date(now), new Date(now));
+  return out.map((l) => `prune: ${l}`);
+}
+function gc(cfg, { dryRun = false, now = Date.now() } = {}) {
+  const out = [];
+  const say = (verb, what) => out.push(`${dryRun ? `would ${verb}` : PAST[verb] ?? verb} ${what}`);
+  const tasks = listTasks2();
+  const isFinished = (s) => s === "done" || s === "cancelled";
+  const finished = tasks.filter((t) => isFinished(t.fm.status));
+  const live3 = new Set(tasks.filter((t) => !isFinished(t.fm.status)).map((t) => t.name));
+  const gone = new Set(finished.map((t) => t.name));
+  const prefix = cfg.git.branch_prefix || "task/";
+  const repos = /* @__PURE__ */ new Map();
+  for (const t of finished) {
+    let repo;
+    try {
+      repo = repoOf(t);
+    } catch {
+    }
+    if (repo && fs14.existsSync(repo)) repos.set(repo, [...repos.get(repo) ?? [], t.name]);
+  }
+  for (const [repo, names2] of repos) {
+    const removedWts = /* @__PURE__ */ new Set();
+    try {
+      for (const t of finished.filter((x) => names2.includes(x.name))) {
+        const wt = worktreeOf(t, cfg);
+        if (!fs14.existsSync(wt)) continue;
+        try {
+          if (dryRun) {
+            if (git(wt, "status", "--porcelain")) throw new Error("dirty");
+          } else git(repo, "worktree", "remove", wt);
+          removedWts.add(fs14.realpathSync(wt));
+          say("remove", `worktree ${wt}`);
+        } catch {
+          out.push(`kept worktree ${wt} (not clean)`);
+        }
+      }
+      const stale2 = git(repo, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("prunable")).length;
+      if (stale2) {
+        if (!dryRun) git(repo, "worktree", "prune");
+        say("prune", `${stale2} stale worktree entr${stale2 === 1 ? "y" : "ies"} of ${repo}`);
+      }
+      const base = baseBranch(repo, cfg);
+      const checkedOut = [];
+      let cur = "";
+      for (const l of git(repo, "worktree", "list", "--porcelain").split("\n")) {
+        if (l.startsWith("worktree ")) cur = l.slice(9);
+        else if (l.startsWith("branch ") && !(dryRun && removedWts.has(cur))) checkedOut.push(l.slice(18));
+      }
+      const ancestors = new Set(git(repo, "branch", "--merged", base, "--format=%(refname:short)").split("\n"));
+      const branches = git(repo, "branch", "--list", `${prefix}*`, "--format=%(refname:short)").split("\n").filter((b) => b && b !== base);
+      for (const b of branches) {
+        const name = b.slice(prefix.length);
+        if (live3.has(name) || checkedOut.includes(b)) continue;
+        const t = finished.find((x) => x.name === name);
+        const landed = ancestors.has(b) || t?.fm.status === "done" && String(t.fm.done_via ?? "").startsWith("merged");
+        if (!landed) continue;
+        if (!dryRun) {
+          try {
+            git(repo, "branch", "-D", b);
+          } catch {
+            continue;
+          }
+        }
+        say("delete", `merged branch ${b}`);
+      }
+    } catch {
+    }
+  }
+  const sweep = (dir, match) => {
+    let files = [];
+    try {
+      files = fs14.readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const f of files) {
+      const n = match(f);
+      if (!n || !gone.has(n) || live3.has(n)) continue;
+      if (!dryRun) fs14.rmSync(path14.join(dir, f), { force: true });
+      say("remove", `${path14.relative(STATE, path14.join(dir, f))}`);
+    }
+  };
+  sweep(JOURNAL, (f) => /^(.+)\.(jsonl|offset)$/.exec(f)?.[1] ?? null);
+  sweep(SNAPSHOTS, (f) => /^(.+)\.md$/.exec(f)?.[1] ?? null);
+  for (const f of ["human-checks.json", "human-check-results.json"]) {
+    const file = path14.join(STATE, f);
+    try {
+      const data = JSON.parse(fs14.readFileSync(file, "utf8"));
+      const drop = Object.keys(data).filter((k3) => gone.has(k3));
+      if (!drop.length) continue;
+      for (const k3 of drop) delete data[k3];
+      if (!dryRun) fs14.writeFileSync(file, JSON.stringify(data));
+      say("drop", `${drop.length} finished-task entr${drop.length === 1 ? "y" : "ies"} from ${f}`);
+    } catch {
+    }
+  }
+  const maxMb = Number(cfg.retention.events_max_mb);
+  for (const f of ["dispatcher.log", "sidebar.log"]) rotateLog(path14.join(STATE, f), maxMb, dryRun, now, out);
+  return out;
+}
+var DAY_MS, STAMP2, ARCHIVE, archives, ymd, PAST, rotateLog;
 var init_prune = __esm({
   "packages/sf/src/prune.ts"() {
     "use strict";
     init_lib();
+    DAY_MS = 864e5;
+    STAMP2 = () => path14.join(STATE, "prune.stamp");
     ARCHIVE = /^events-\d{4}-\d{2}-\d{2}(-\d+)?\.jsonl\.gz$/;
     archives = () => {
       try {
@@ -2708,10 +2890,46 @@ var init_prune = __esm({
         return [];
       }
     };
+    ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+    PAST = {
+      remove: "removed",
+      delete: "deleted",
+      prune: "pruned",
+      drop: "dropped"
+    };
+    rotateLog = (file, maxMb, dryRun, now, out) => {
+      let size = 0;
+      try {
+        size = fs14.statSync(file).size;
+      } catch {
+        return;
+      }
+      if (!(maxMb > 0) || size <= maxMb * 1024 * 1024) return;
+      const base = path14.basename(file, ".log");
+      let name = `${base}-${ymd(now)}.log.gz`;
+      for (let n = 2; fs14.existsSync(path14.join(STATE, name)); n++) name = `${base}-${ymd(now)}-${n}.log.gz`;
+      out.push(
+        `${dryRun ? "would rotate" : "rotated"} ${path14.basename(file)} (${(size / 1048576).toFixed(1)} MB) to ${name}`
+      );
+      if (dryRun) return;
+      fs14.writeFileSync(path14.join(STATE, name), zlib.gzipSync(fs14.readFileSync(file)));
+      fs14.truncateSync(file, 0);
+    };
   }
 });
 
 // packages/sf/src/budget.ts
+var budget_exports = {};
+__export(budget_exports, {
+  budgetTokens: () => budgetTokens,
+  projectLimit: () => projectLimit,
+  projectSpend: () => projectSpend,
+  projectTokens: () => projectTokens,
+  projectUsdLimit: () => projectUsdLimit,
+  spendByDay: () => spendByDay,
+  spendBySubject: () => spendBySubject,
+  usd: () => usd
+});
 function spendBySubject() {
   const by = /* @__PURE__ */ new Map();
   for (const l of readEventLines().lines) {
@@ -2770,6 +2988,9 @@ function spendByDay() {
     m.set(day, (m.get(day) ?? 0) + d);
   }
   return out;
+}
+function projectTokens() {
+  return new Map([...projectSpend()].map(([id, s]) => [id, s.tokens]));
 }
 function projectLimit(p, defaultMax) {
   return limitOf(p.fm.max_tokens ?? defaultMax);
@@ -4537,6 +4758,7 @@ var init_trace = __esm({
 // packages/sf/src/view.ts
 var view_exports = {};
 __export(view_exports, {
+  ALERT_TTL_MS: () => ALERT_TTL_MS,
   OVERLAY_ACTIONS: () => OVERLAY_ACTIONS,
   PROJECT_ACTIONS: () => PROJECT_ACTIONS,
   SET_FIELDS: () => SET_FIELDS,
@@ -4552,14 +4774,17 @@ __export(view_exports, {
   fit: () => fit,
   kf: () => kf,
   markDone: () => markDone,
+  movedOn: () => movedOn,
   parseEvents: () => parseEvents,
   projectAction: () => projectAction,
   projectActionsOf: () => projectActionsOf,
   projectDetail: () => projectDetail,
   readTail: () => readTail,
   requestStop: () => requestStop,
+  reviewAlert: () => reviewAlert,
   setField: () => setField,
   setPaused: () => setPaused,
+  shortId: () => shortId,
   startDispatcher: () => startDispatcher,
   taskAction: () => taskAction,
   taskDetail: () => taskDetail,
@@ -4924,6 +5149,13 @@ function buildView(now = Date.now()) {
     totals: total.turns > 0 ? `total ${total.turns}t \xB7 ${usd(total.usd)} \xB7 ${Math.floor(total.work / 6e4)}m work` : ""
   };
 }
+function reviewAlert(task, verdict) {
+  const id = shortId(task);
+  if (verdict === "approved") return `\u2713 ${id} approved`;
+  if (verdict === "changes_requested") return `\u270E ${id} changes requested`;
+  if (verdict === "failed") return `\u2717 ${id} review failed`;
+  return `${id} review finished`;
+}
 function parseEvents(text) {
   const out = [];
   for (const l of text.split("\n")) {
@@ -4947,16 +5179,40 @@ function createNotifier() {
       for (const e of events) {
         const task = String(e.task);
         if (e.type === "status" && e.to === "blocked")
-          found.push({ key: `blocked:${task}:${e.t}`, kind: "blocked", task, message: `${task} is blocked` });
+          found.push({
+            key: `blocked:${task}:${e.t}`,
+            kind: "blocked",
+            task,
+            message: `${task} is blocked`,
+            alert: `${task} is blocked`,
+            alertKey: `blocked:${task}`,
+            at: e.t
+          });
         else if (e.type === "reviewer_finished")
-          found.push({ key: `review:${task}:${e.t}`, kind: "review", task, message: `review finished: ${task}` });
+          found.push({
+            key: `review:${task}:${e.t}`,
+            kind: "review",
+            task,
+            message: `review finished: ${task}`,
+            alert: reviewAlert(task, rows.find((r) => r.name === task)?.verdict ?? ""),
+            alertKey: `review:${task}`,
+            at: e.t
+          });
       }
       const yours = new Set(rows.filter((r) => r.assignee === "human" && r.stage === "you").map((r) => r.name));
       for (const name of yours)
         if (!prevYours.has(name)) {
           const n = (turns.get(name) ?? 0) + 1;
           turns.set(name, n);
-          found.push({ key: `human:${name}:${n}`, kind: "human", task: name, message: `${name} needs you` });
+          found.push({
+            key: `human:${name}:${n}`,
+            kind: "human",
+            task: name,
+            message: `${name} needs you`,
+            alert: `${name} needs you`,
+            alertKey: `human:${name}`,
+            at: Date.now()
+          });
         }
       prevYours = yours;
       const out = [];
@@ -5008,7 +5264,7 @@ function weeklySummary(events, owner, now, count = 12) {
   for (const w of weeks) w.firstPassRate = w.done ? w.firstPass / w.done : 0;
   return {
     weeks,
-    costPerProject: [...perProject].sort(([a], [b]) => a.localeCompare(b)).map(([project, usd2]) => ({ project, usd: usd2 }))
+    costPerProject: [...perProject].sort(([a], [b]) => a.localeCompare(b)).map(([project, usd3]) => ({ project, usd: usd3 }))
   };
 }
 function actionsOf(t) {
@@ -5328,7 +5584,7 @@ function startDispatcher() {
     stdio: ["ignore", out, out]
   });
   child.unref();
-  return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
+  return "Dispatcher started";
 }
 function setField(kind, ref, field, value) {
   if (!SET_FIELDS.includes(field))
@@ -5359,7 +5615,7 @@ function setField(kind, ref, field, value) {
     return clean(e.message);
   }
 }
-var STOP, LOG, clean, short, KIND2, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, DAY, weekStart, OVERLAY_ACTIONS, FINISHED2, liveOf, PROJECT_ACTIONS, liveOfProject, plainName, SET_FIELDS;
+var STOP, LOG, clean, short, KIND2, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, shortId, ALERT_TTL_MS, movedOn, DAY, weekStart, OVERLAY_ACTIONS, FINISHED2, liveOf, PROJECT_ACTIONS, liveOfProject, plainName, SET_FIELDS;
 var init_view = __esm({
   "packages/sf/src/view.ts"() {
     "use strict";
@@ -5425,6 +5681,9 @@ var init_view = __esm({
     mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
     MAX_BODY = 200 * 1024;
     cleanBody = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").replace(/\r\n?/g, "\n");
+    shortId = (name) => /^[A-Za-z][A-Za-z0-9]*-\d+/.exec(name)?.[0] ?? name;
+    ALERT_TTL_MS = 36e5;
+    movedOn = (status) => status === "done" || status === "cancelled" || status === "merged";
     DAY = 864e5;
     weekStart = (t) => {
       const d = Math.floor(t / DAY) * DAY;
@@ -5576,8 +5835,14 @@ var startDispatcher2;
 var age2;
 var fit2;
 var agentsLine2;
+var createNotifier2;
+var parseEvents2;
+var usd2;
+var readEventLines2;
 try {
-  ({ buildView: buildView2, setPaused: setPaused2, requestStop: requestStop2, startDispatcher: startDispatcher2, age: age2, fit: fit2, agentsLine: agentsLine2 } = await Promise.resolve().then(() => (init_view(), view_exports)));
+  ({ buildView: buildView2, setPaused: setPaused2, requestStop: requestStop2, startDispatcher: startDispatcher2, age: age2, fit: fit2, agentsLine: agentsLine2, createNotifier: createNotifier2, parseEvents: parseEvents2 } = await Promise.resolve().then(() => (init_view(), view_exports)));
+  ({ usd: usd2 } = await Promise.resolve().then(() => (init_budget(), budget_exports)));
+  ({ readEventLines: readEventLines2 } = await Promise.resolve().then(() => (init_prune(), prune_exports)));
 } catch (e) {
   const file = logError("watch", e);
   console.error(`watch: cannot load the engine: ${errorHeadline(e)}${file ? `
@@ -5589,10 +5854,12 @@ var every = 3;
 var ascii = !!process.env.WATCH_ASCII;
 var noColor = !!process.env.NO_COLOR;
 var line = false;
+var once = false;
 for (const a of args) {
   if (a === "--ascii") ascii = true;
   else if (a === "--no-color") noColor = true;
   else if (a === "--line") line = true;
+  else if (a === "--once") once = true;
   else if (/^\d+$/.test(a)) every = Number(a);
 }
 var paint = (code) => (s) => noColor ? s : `\x1B[${code}m${s}\x1B[0m`;
@@ -5626,14 +5893,74 @@ function oneLine3(v) {
   if (v.attention.length) s += ` \xB7 ! ${v.attention.length} need you`;
   return s;
 }
+var DAY_MS2 = 864e5;
+function sections(v, cols, max) {
+  const out = [];
+  const head = (t, n) => out.push(`${B(CYA(t))}${n === void 0 ? "" : ` ${D(`(${n})`)}`}`);
+  const more = (n) => n > max && out.push(D(`  +${n - max} more`));
+  const groups = /* @__PURE__ */ new Map();
+  for (const a of v.attentionItems) groups.set(a.action, (groups.get(a.action) ?? 0) + 1);
+  if (groups.size) {
+    head("ATTENTION GROUPS", v.attentionItems.length);
+    out.push(D(fit2([...groups].map(([k3, n]) => `${k3} ${n}`).join(" \xB7 "), cols)));
+  }
+  if (v.heldPrs.length) {
+    head("HELD PRS", v.heldPrs.length);
+    for (const h of v.heldPrs.slice(0, max))
+      out.push(
+        fit2(
+          `  ${h.task} ${h.pr ? `${h.pr} ` : ""}${D(`${h.why}${h.paths ? ` (${h.paths})` : ""}${h.ci ? ` \xB7 ci ${h.ci}` : ""}${h.queued ? " \xB7 queued" : ""}`)}`,
+          cols
+        )
+      );
+    more(v.heldPrs.length);
+  }
+  const notifier = createNotifier2();
+  notifier.next([], []);
+  const events = parseEvents2(readEventLines2().lines.join("\n"));
+  const notices = notifier.next(v.rows, events);
+  if (notices.length) {
+    head("NOTIFICATIONS", notices.length);
+    for (const n of notices.slice(-max).reverse()) out.push(D(fit2(`  ${n.kind}: ${n.message}`, cols)));
+    more(notices.length);
+  }
+  const costly = v.projects.filter((p) => p.cost.usd > 0 || p.cost.maxUsd != null);
+  if (costly.length) {
+    head("COST AND BURN");
+    const since = new Date(v.at - 7 * DAY_MS2).toISOString().slice(0, 10);
+    for (const p of costly.slice(0, max)) {
+      const burn = p.cost.perDay.filter((d) => d.day >= since).reduce((a, d) => a + d.usd, 0) / 7;
+      let l = `  ${p.id || p.name} ${usd2(p.cost.usd)}`;
+      if (p.cost.maxUsd != null) l += ` of ${usd2(p.cost.maxUsd)} (${Math.round((p.cost.share ?? 0) * 100)}%)`;
+      l += ` \xB7 burn ${usd2(burn)}/day`;
+      if (p.cost.remaining != null && burn > 0) l += ` \xB7 ~${Math.floor(p.cost.remaining / burn)}d left`;
+      out.push(D(fit2(l, cols)));
+    }
+    more(costly.length);
+  }
+  const weeks = v.weekly.weeks.filter((w) => w.done || w.merged || w.usd).slice(-2);
+  if (weeks.length) {
+    head("WEEKLY SUMMARY");
+    for (const w of weeks.reverse())
+      out.push(
+        D(
+          fit2(
+            `  ${w.week} ${w.done} done \xB7 ${w.merged} merged \xB7 ${usd2(w.usd)} \xB7 first pass ${Math.round(w.firstPassRate * 100)}%`,
+            cols
+          )
+        )
+      );
+  }
+  return out;
+}
 function draw() {
   const v = buildView2();
   if (line) {
     console.log(oneLine3(v));
     return;
   }
-  const cols = process.stdout.columns || 44;
-  const lines = process.stdout.rows || 24;
+  const cols = once ? 100 : process.stdout.columns || 44;
+  const lines = once ? 1e3 : process.stdout.rows || 24;
   const c = v.counts;
   const cn = (k3) => c[k3] ?? 0;
   const out = [];
@@ -5665,6 +5992,10 @@ function draw() {
   } else out.push(D(`${ascii ? "+" : "\u2713"} nothing needs you`));
   for (const n of v.notes) out.push(D(fit2(`~ ${n}`, cols)));
   out.push("");
+  if (lines >= 30) {
+    const extra = sections(v, cols, once ? 50 : 3);
+    if (extra.length) out.push(...extra, "");
+  }
   const longest = Math.max(0, ...v.rows.map((r) => r.name.length));
   const namew = Math.max(12, Math.min(longest, Math.floor(cols * 2 / 5) - 3));
   const infow = cols - 10 - namew - 1;
@@ -5724,7 +6055,8 @@ function draw() {
         )
       );
   }
-  process.stdout.write(`\x1B[H\x1B[J${out.slice(0, lines - 1).join("\n")}`);
+  if (once) console.log(out.join("\n"));
+  else process.stdout.write(`\x1B[H\x1B[J${out.slice(0, lines - 1).join("\n")}`);
 }
 function key(k3) {
   if (k3 !== "x" && k3 !== "q") confirm = "";
@@ -5774,7 +6106,7 @@ function safeDraw() {
       );
   }
 }
-if (line) {
+if (line || once) {
   try {
     draw();
   } catch (e) {

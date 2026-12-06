@@ -175,6 +175,32 @@ test('notifications: first load is silent, each transition fires once, a repeat 
   assert.deepEqual(n.next(rows2, events), []);
 });
 
+test('notifications: a re-review keeps one alert key per task, with the verdict of the latest review', () => {
+  const n = createNotifier();
+  const ev = (t: number) => ({ type: 'reviewer_finished', task: 'ASY-0017-x', t });
+  n.next([], []);
+  const a = n.next([{ name: 'ASY-0017-x', stage: 'review', assignee: 'agent', verdict: 'changes_requested' }], [ev(1)]);
+  const b = n.next([{ name: 'ASY-0017-x', stage: 'review', assignee: 'agent', verdict: 'approved' }], [ev(1), ev(2)]);
+  assert.equal(a.length, 1);
+  assert.equal(b.length, 1); // still one toast per new event
+  assert.equal(a[0]?.alertKey, b[0]?.alertKey);
+  assert.equal(a[0]?.alert, '✎ ASY-0017 changes requested');
+  assert.equal(b[0]?.alert, '✓ ASY-0017 approved');
+  assert.equal(b[0]?.at, 2);
+});
+
+test('alerts: expiry and moved-on tasks', async () => {
+  const { movedOn, ALERT_TTL_MS } = await import('../src/view.ts');
+  assert.equal(ALERT_TTL_MS, 3600000);
+  for (const s of ['done', 'cancelled', 'merged']) assert.equal(movedOn(s), true);
+  for (const s of ['review', 'blocked', undefined]) assert.equal(movedOn(s), false);
+});
+
+test('startDispatcher answers plainly', async () => {
+  const src = fs.readFileSync(new URL('../src/view.ts', import.meta.url), 'utf8');
+  assert.match(src, /return 'Dispatcher started';/);
+});
+
 test('notifications: a human task that stops being yours and returns fires again; parseEvents skips torn lines', () => {
   const n = createNotifier();
   const yours = [{ name: 'H', stage: 'you', assignee: 'human' }];

@@ -89,7 +89,7 @@ const empty: DispatcherView = {
 };
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-13' });
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-14' });
 
 const noItem: TaskViewState = {
   open: false,
@@ -351,8 +351,20 @@ const seenKeys = new Set<string>();
 let primed = false;
 let prevYours = new Set<string>();
 const turns = new Map<string, number>();
+const shortId = (name: string): string => /^[A-Za-z][A-Za-z0-9]*-\d+/.exec(name)?.[0] ?? name;
+function reviewAlert(task: string, verdict: string): string {
+  const id = shortId(task);
+  if (verdict === 'approved') return `✓ ${id} approved`;
+  if (verdict === 'changes_requested') return `✎ ${id} changes requested`;
+  if (verdict === 'failed') return `✗ ${id} review failed`;
+  return `${id} review finished`;
+}
+const ALERT_TTL_MS = 3600000;
+const movedOn = (status: string | undefined): boolean =>
+  status === 'done' || status === 'cancelled' || status === 'merged';
+type Fresh = { key: string; kind: string; task: string; message: string; alert: string; alertKey: string; at: number };
 function fresh(rows: ViewRow[], text: string) {
-  const found: { key: string; task: string; message: string }[] = [];
+  const found: Fresh[] = [];
   for (const l of text.split('\n')) {
     let e: Record<string, unknown>;
     try {
@@ -362,16 +374,42 @@ function fresh(rows: ViewRow[], text: string) {
     }
     if (!e || typeof e.task !== 'string' || typeof e.t !== 'number') continue;
     if (e.type === 'status' && e.to === 'blocked')
-      found.push({ key: `blocked:${e.task}:${e.t}`, task: e.task, message: `${e.task} is blocked` });
-    else if (e.type === 'reviewer_finished')
-      found.push({ key: `review:${e.task}:${e.t}`, task: e.task, message: `review finished: ${e.task}` });
+      found.push({
+        key: `blocked:${e.task}:${e.t}`,
+        kind: 'blocked',
+        task: e.task,
+        message: `${e.task} is blocked`,
+        alert: `${e.task} is blocked`,
+        alertKey: `blocked:${e.task}`,
+        at: e.t,
+      });
+    else if (e.type === 'reviewer_finished') {
+      const name = e.task;
+      found.push({
+        key: `review:${name}:${e.t}`,
+        kind: 'review',
+        task: name,
+        message: `review finished: ${name}`,
+        alert: reviewAlert(name, rows.find((r) => r.name === name)?.verdict ?? ''),
+        alertKey: `review:${name}`,
+        at: e.t,
+      });
+    }
   }
   const yours = new Set(rows.filter((r) => r.assignee === 'human' && r.stage === 'you').map((r) => r.name));
   for (const name of yours)
     if (!prevYours.has(name)) {
       const n = (turns.get(name) ?? 0) + 1;
       turns.set(name, n);
-      found.push({ key: `human:${name}:${n}`, task: name, message: `${name} needs you` });
+      found.push({
+        key: `human:${name}:${n}`,
+        kind: 'human',
+        task: name,
+        message: `${name} needs you`,
+        alert: `${name} needs you`,
+        alertKey: `human:${name}`,
+        at: Date.now(),
+      });
     }
   prevYours = yours;
   const out = found.filter((n) => !seenKeys.has(n.key) && seenKeys.add(n.key));
@@ -383,13 +421,19 @@ async function notify($: EngineInterface, ok: boolean) {
   if (!ok) return;
   try {
     const ev = await $.process.run(['tail', '-n', '500', `${FACTORY}/.dispatcher/events.jsonl`], { timeoutMs: 5000 });
-    const list = fresh((await read($, view)).rows, ev.exitCode === 0 ? ev.stdout : '');
-    if (list.length === 0) return;
+    const rows = (await read($, view)).rows;
+    const list = fresh(rows, ev.exitCode === 0 ? ev.stdout : '');
     for (const n of list) $.ui.toast(n.message, { timeoutMs: 8000 });
-    await update($, view, (v) => ({
-      ...v,
-      alerts: [...list.map((n) => ({ task: n.task, message: n.message })), ...v.alerts].slice(0, 5),
-    }));
+    // one entry per task and kind (the newest), none older than an hour or of a task that moved on
+    const now = Date.now();
+    await update($, view, (v) => {
+      const all = [...list.map((n) => ({ task: n.task, kind: n.kind, message: n.alert, at: n.at })), ...v.alerts]
+        .filter((a) => now - a.at < ALERT_TTL_MS && !movedOn(rows.find((r) => r.name === a.task)?.status))
+        .sort((a, b) => b.at - a.at);
+      const seen = new Set<string>();
+      const alerts = all.filter((a) => !seen.has(`${a.kind}:${a.task}`) && seen.add(`${a.kind}:${a.task}`)).slice(0, 8);
+      return alerts.length === v.alerts.length && alerts.every((a, i) => a === v.alerts[i]) ? v : { ...v, alerts };
+    });
   } catch (error) {
     $.ui.log(`notifications failed: ${String(error).slice(0, 200)}`);
   }
@@ -519,6 +563,9 @@ async function act($: EngineInterface, action: string, confirm: DispatcherView['
     /* keep stderr */
   }
   await update($, view, (v) => ({ ...v, notice, confirm }));
+  // the Start answer goes away by itself, like the Stop confirm
+  if (action === 'start')
+    void $.clock.after(CONFIRM_MS, () => update($, view, (v) => (v.notice === notice ? { ...v, notice: '' } : v)));
   await poll($);
 }
 
@@ -837,14 +884,22 @@ export const register: Register = (on) => {
         </Text>
         <Text dimColor>{fit(agentsLine(v), cols)}</Text>
         {v.notice !== '' && <Text color="yellow">{fit(v.notice, cols)}</Text>}
-        {v.alerts.map((a) => (
+        {v.alerts.map((a, i) => (
           <Button
-            key={`alert:${a.task}`}
-            label={fit(a.message, cols)}
+            key={v.alerts.findIndex((o) => o.task === a.task) === i ? `alert:${a.task}` : `alert:${a.task}:${a.kind}`}
+            label={fit(`${a.message} · ${age(Math.max(0, (Date.now() - a.at) / 1000))}`, cols)}
             plain
             onPress={() => openItem($, 'task', a.task)}
           />
         ))}
+        {v.alerts.length > 0 && (
+          <Button
+            key="alerts-clear"
+            label="Clear"
+            plain
+            onPress={() => update($, view, (s) => ({ ...s, alerts: [] }))}
+          />
+        )}
         {v.stale !== '' && (
           <Text color="yellow" dimColor>
             {fit(`stale: ${v.stale}`, cols)}

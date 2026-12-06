@@ -1,0 +1,52 @@
+# Spell check configuration for the `typos` checker (https://github.com/crate-ci/typos).
+# Run `typos` from the repository root.
+
+[files]
+extend-exclude = [
+  # generated pages, build output, dependencies, lockfiles
+  "**/dist/**",
+  "**/node_modules/**",
+  "**/.vitepress/cache/**",
+  "pnpm-lock.yaml",
+  "*.lock",
+  # runtime state, clones, worktrees and the pnpm store
+  ".dispatcher/",
+  ".repos/",
+  ".worktrees/",
+  ".pnpm-store/",
+  # test fixtures: made-up projects and recorded runtime state
+  "packages/*/test/fixtures/**",
+  # dispatcher-owned task logs that quote a typo or paste truncated CI output
+  "examples/factory/projects/factory-hardening/tasks/FHD-0012-*.md",
+  "examples/factory/projects/guardrails/tasks/GOV-0010-*.md",
+]
+
+[default]
+# task file names are truncated slugs, which look like misspellings
+check-filename = false
+# commit hashes, run ids and UUIDs quoted in task logs and CI output
+extend-ignore-re = [
+  "\\b[0-9a-f]{7,40}\\b",
+  "[0-9a-f]{8}(\\\\?-[0-9a-f]{4,12})+",
+  # the former, misspelled name of a project and a slug cut off at 50 characters
+  "softare-factory-meta",
+  "-gh-hel\\b",
+]
+
+[default.extend-words]
+# Task id prefix of the sample factory's "game" project, used in cost tests.
+GAM = "GAM"
+gam = "gam"
+# Jest/Vitest names for a disabled test group; the rules and CI healer name them.
+xdescribe = "xdescribe"
+# Variable for GitHub's `nameWithOwner`.
+nwo = "nwo"
+# Regular expression stem that matches "temporary" and "temporarily".
+temporar = "temporar"
+# Valid spelling variant used in comments and task logs.
+unparseable = "unparseable"
+# Short variable names in tests: before/after (ba), pending (pn).
+ba = "ba"
+pn = "pn"
+# The deliberate misspelling a did-you-mean test feeds in.
+statuss = "statuss"

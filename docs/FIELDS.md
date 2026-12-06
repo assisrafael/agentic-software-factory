@@ -14,6 +14,7 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `depends_on` | task | list |  | human | person or planner | Task names that must be done first. |
 | `touches` | task | list |  | agent | person, planner or scout | Files, directories or globs the task will edit; overlapping tasks run one at a time. |
 | `assignee` | task | enum | `agent`, `human` | human | person or planner | `human` marks a step only a person can do. |
+| `audit` | task | string |  | human | person or planner | Marks the task as an audit and names its lens, one lowercase word such as `security`. Needs a `repo`; never a human task. |
 | `check` | task | string |  | human | person or planner | Human tasks only: a shell command whose exit 0 completes the task. |
 | `merge` | task, project | enum | `auto`, `manual` | human | person | Overrides `merge.mode` for the task or project. |
 | `overlap` | task, project | enum | `serialize`, `off` | human | person | Overrides `scheduler.overlap` for the task or project. |

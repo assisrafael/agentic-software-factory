@@ -121,7 +121,7 @@ export async function startAuditor(task: Task, cfg: Config): Promise<void> {
 
 // Removes the audit worktree once its run is over, so the repository is as it was (a worktree that holds changes
 // is kept and named, never discarded).
-async function releaseWorktree(t: Task, cfg: Config): Promise<void> {
+export async function releaseWorktree(t: Task, cfg: Config): Promise<void> {
   const repo = repoOf(t);
   const wt = worktreeOf(t, cfg);
   if (!repo || !fs.existsSync(wt)) return;

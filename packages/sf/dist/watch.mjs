@@ -2021,6 +2021,10 @@ function validateEntry(e) {
           if (!allowed.includes(v)) return `severity must be ${allowed.join("|")}`;
         }
         break;
+      case "state":
+        if (!VALIDATION_STATES.includes(v))
+          return `state must be ${VALIDATION_STATES.join("|")}`;
+        break;
       case "verdict":
         if (!VERDICTS.includes(v)) return `verdict must be ${VERDICTS.join("|")}`;
         break;
@@ -2046,6 +2050,17 @@ ${body}
 ${body}
 ${end < text.length ? "\n" : ""}${text.slice(end).replace(/^\n+/, "")}`;
 }
+function setFindingValidation(text, n, validation) {
+  const runs = parseFindings(text);
+  let i = 0;
+  for (const r of runs)
+    for (const f of r.findings)
+      if (++i === n) {
+        f.validation = validation;
+        return setSectionText(text, "Findings", runs.map(renderFindingsRun).join("\n\n"));
+      }
+  return null;
+}
 function reviewOp(e, round, line2) {
   const marker = `run ${e.run.slice(0, 8)}`;
   return {
@@ -2055,8 +2070,8 @@ function reviewOp(e, round, line2) {
     }
   };
 }
-function toOps(e, run2, hasRepo) {
-  if (run2.role === "auditor") hasRepo = false;
+function toOps(e, run2, hasRepo, auditReview = false) {
+  if (run2.role === "auditor") hasRepo = auditReview;
   const s = (k3) => String(e[k3]);
   switch (e.type) {
     case "log":
@@ -2072,6 +2087,15 @@ function toOps(e, run2, hasRepo) {
     case "audit_finding":
       return [];
     // grouped per run by consolidateJournal
+    case "finding_validation":
+      return [
+        {
+          edit: (t) => setFindingValidation(t, Number(e.finding), {
+            state: e.state,
+            reason: oneLine3(redact(s("reason")))
+          }) ?? t
+        }
+      ];
     case "verdict":
       return [
         { set: { review_verdict: s("verdict"), reviewed_sha: s("sha"), updated: ts() } },
@@ -2083,7 +2107,7 @@ function toOps(e, run2, hasRepo) {
         {
           set: {
             status: hasRepo ? "review" : "done",
-            ...hasRepo ? {} : { done_via: "delivered" },
+            ...hasRepo ? { review_verdict: "" } : { done_via: "delivered" },
             updated: ts()
           }
         }
@@ -2100,6 +2124,14 @@ function toOps(e, run2, hasRepo) {
         },
         { log: `blocked: ${oneLine3(s("reason"))}` }
       ] : [{ log: `${run2.role} blocked: ${oneLine3(s("reason"))}` }];
+  }
+}
+function auditNeedsReview(taskFile2, batch, runId) {
+  if (batch.get(runId)?.length) return true;
+  try {
+    return hasPendingFindings(fs10.readFileSync(taskFile2, "utf8"));
+  } catch {
+    return false;
   }
 }
 function readOffset(file) {
@@ -2150,6 +2182,8 @@ function consolidateJournal(o) {
     if (!run2) drop(`${entry.type} from run ${entry.run}, which the dispatcher did not start for this task`);
     else if (run2.role !== entry.role) drop(`${entry.type} claims role ${entry.role}, the run was a ${run2.role}`);
     else if (!roleTypes(run2.role).includes(entry.type)) drop(`${run2.role} may not write ${entry.type}`);
+    else if (entry.type === "finding_validation" && !run2.findings)
+      drop("validate from a reviewer that was not started to validate findings");
     else if (entry.type === "verdict" && (!run2.sha || entry.sha !== run2.sha))
       drop(`verdict for ${String(entry.sha).slice(0, 7)}, the reviewer was started on ${(run2.sha ?? "?").slice(0, 7)}`);
     else {
@@ -2165,7 +2199,14 @@ function consolidateJournal(o) {
         });
         auditFindings.set(entry.run, list3);
       }
-      ops.push(...toOps(entry, run2, !!o.hasRepo));
+      ops.push(
+        ...toOps(
+          entry,
+          run2,
+          !!o.hasRepo,
+          entry.type === "result" && auditNeedsReview(o.taskFile, auditFindings, entry.run)
+        )
+      );
       out.applied++;
     }
   }
@@ -2191,7 +2232,7 @@ function consolidateJournal(o) {
   fs10.renameSync(tmp, o.offsetFile);
   return out;
 }
-var ROLES, isRole, MAX_LINE_BYTES, MAX_TEXT, MAX_REF, SEVERITIES2, AUDIT_SEVERITIES, VERDICTS, ENTRY_TYPES, FIELD_KIND, ENVELOPE, LEGACY, ROLE_VERBS, VERB_TYPE, entryTypeOf, roleTypes, ROLE_REGISTRY, oneLine3;
+var ROLES, isRole, MAX_LINE_BYTES, MAX_TEXT, MAX_REF, SEVERITIES2, AUDIT_SEVERITIES, VALIDATION_STATES, VERDICTS, ENTRY_TYPES, FIELD_KIND, ENVELOPE, LEGACY, ROLE_VERBS, VERB_TYPE, entryTypeOf, roleTypes, ROLE_REGISTRY, oneLine3, hasPendingFindings;
 var init_journal = __esm({
   "packages/sf/src/journal.ts"() {
     "use strict";
@@ -2203,6 +2244,7 @@ var init_journal = __esm({
     MAX_REF = 300;
     SEVERITIES2 = ["must-fix", "nit", "info"];
     AUDIT_SEVERITIES = ["critical", "high", "medium", "low", "info"];
+    VALIDATION_STATES = ["confirmed", "unverified"];
     VERDICTS = ["approved", "changes_requested"];
     ENTRY_TYPES = {
       log: { required: ["text"], optional: [] },
@@ -2211,6 +2253,8 @@ var init_journal = __esm({
       finding: { required: ["severity", "text"], optional: ["file", "line"] },
       // an auditor's `finding` verb (VERB_TYPE): a structured finding that ends up in the task's `## Findings`
       audit_finding: { required: ["severity", "file", "evidence", "fix"], optional: ["line"] },
+      // a reviewer's `validate` verb (VERB_TYPE): the state of one audit finding, by its number in `## Findings`
+      finding_validation: { required: ["finding", "state", "reason"], optional: [] },
       verdict: { required: ["verdict", "sha"], optional: [] },
       result: { required: ["summary"], optional: [] },
       blocked: { required: ["reason"], optional: [] }
@@ -2225,18 +2269,23 @@ var init_journal = __esm({
       sha: "ref",
       line: "line",
       severity: "severity",
-      verdict: "verdict"
+      verdict: "verdict",
+      finding: "line",
+      state: "state"
     };
     ENVELOPE = ["type", "ts", "run", "role"];
     LEGACY = { result: ["pr"] };
     ROLE_VERBS = {
       builder: ["log", "assumption", "decision", "result", "blocked"],
-      reviewer: ["log", "finding", "verdict"],
+      reviewer: ["log", "finding", "validate", "verdict"],
       resolver: ["log", "blocked"],
       planner: ["log", "assumption", "decision"],
       auditor: ["log", "finding", "assumption", "decision", "result", "blocked"]
     };
-    VERB_TYPE = { auditor: { finding: "audit_finding" } };
+    VERB_TYPE = {
+      auditor: { finding: "audit_finding" },
+      reviewer: { validate: "finding_validation" }
+    };
     entryTypeOf = (role, verb) => VERB_TYPE[role]?.[verb] ?? verb;
     roleTypes = (role) => ROLE_VERBS[role].map((v) => entryTypeOf(role, v));
     ROLE_REGISTRY = {
@@ -2247,6 +2296,7 @@ var init_journal = __esm({
       auditor: { journal: ROLE_VERBS.auditor, direct: [] }
     };
     oneLine3 = (s) => s.replace(/\s+/g, " ").trim();
+    hasPendingFindings = (text) => parseFindings(text).some((r) => r.findings.some((f) => f.validation.state === "pending"));
   }
 });
 
@@ -2663,7 +2713,8 @@ function consolidateTaskJournal(name, say, byName) {
         sha: typeof r.sha === "string" ? r.sha : void 0,
         round: typeof r.round === "number" ? r.round : void 0,
         auditRun: typeof r.audit_run === "number" ? r.audit_run : void 0,
-        lens: typeof r.lens === "string" ? r.lens : void 0
+        lens: typeof r.lens === "string" ? r.lens : void 0,
+        findings: r.mode === "findings" ? true : void 0
       };
   }
   const statusBefore = /^status:\s*(.*)$/m.exec(fs15.readFileSync(t.file, "utf8"))?.[1];

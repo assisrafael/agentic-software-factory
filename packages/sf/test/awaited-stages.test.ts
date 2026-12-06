@@ -1,5 +1,5 @@
-// The async twins of the builder and reviewer stages run the same git commands in the same order as the blocking
-// functions, and a slow setup command while a builder starts does not stop timers.
+// The builder and reviewer stages run a fixed git command sequence (the same on two identical fixtures), and a slow
+// setup command while a builder starts does not stop timers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -78,11 +78,11 @@ function mk(setup?: string) {
   return { t, repo, name, cfg };
 }
 
-test('startBuilderAsync runs the same git commands in the same order as startBuilder', async () => {
+test('startBuilder runs a repeatable git command sequence', async () => {
   const a = mk('true');
   const b = mk('true');
   const sa = await record(() => builder.startBuilder(a.t as any, a.cfg));
-  const sb = await record(() => builder.startBuilderAsync(b.t as any, b.cfg));
+  const sb = await record(() => builder.startBuilder(b.t as any, b.cfg));
   assert.ok(sa.length > 3);
   const f = (s: string[], x: typeof a) => s.map((l) => norm(l, [x.repo, '<R>'], [x.name, '<N>'], [ws, '<W>']));
   assert.deepEqual(f(sb, b), f(sa, a));
@@ -95,19 +95,19 @@ test('a slow setup command while a builder starts does not stop a timer', async 
   const c = mk('sleep 2');
   let ticks = 0;
   const iv = setInterval(() => ticks++, 50);
-  await builder.startBuilderAsync(c.t as any, c.cfg);
+  await builder.startBuilder(c.t as any, c.cfg);
   clearInterval(iv);
   assert.ok(ticks >= 15, `timer fired ${ticks} times`);
 });
 
-test('a failing setup undoes the worktree and the branch, like the blocking version', async () => {
+test('a failing setup undoes the worktree and the branch', async () => {
   const c = mk('exit 1');
-  await assert.rejects(() => builder.startBuilderAsync(c.t as any, c.cfg), /setup failed/);
+  await assert.rejects(() => builder.startBuilder(c.t as any, c.cfg), /setup failed/);
   assert.equal(fs.existsSync(path.join(ws, DEFAULTS.git.worktree_dir, c.name)), false);
   assert.equal(g(c.repo, 'branch', '--list', `task/${c.name}`), '');
 });
 
-test('startReviewsAsync starts a reviewer for an unreviewed tip with the same git commands', async () => {
+test('startReviews starts a reviewer for an unreviewed tip with a repeatable git command sequence', async () => {
   const mkReview = () => {
     const x = mk();
     g(x.repo, 'branch', `task/${x.name}`);
@@ -125,7 +125,7 @@ test('startReviewsAsync starts a reviewer for an unreviewed tip with the same gi
   const act: any = (fn: () => void) => fn();
   const say = () => {};
   const sa = await record(() => reviewer.startReviews(a.cfg, say, act, false, { left: 1 }));
-  const sb = await record(() => reviewer.startReviewsAsync(b.cfg, say, act, false, { left: 1 }));
+  const sb = await record(() => reviewer.startReviews(b.cfg, say, act, false, { left: 1 }));
   assert.ok(sa.length > 0);
   const f = (s: string[], x: typeof a) =>
     s.filter((l) => l.includes(x.repo)).map((l) => norm(l, [x.repo, '<R>'], [x.name, '<N>'], [ws, '<W>']));

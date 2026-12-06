@@ -84,22 +84,22 @@ const reset = () => {
     for (const f of fs.readdirSync(d)) fs.rmSync(path.join(d, f));
   }
 };
-const order = (r: string) => computeQueues(cfg(), true).byRepo.get(r);
+const order = async (r: string) => (await computeQueues(cfg(), true)).byRepo.get(r);
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-test('order: priority first, then the oldest approval; a later higher-priority PR goes ahead', () => {
+test('order: priority first, then the oldest approval; a later higher-priority PR goes ahead', async () => {
   reset();
   const r = repo();
   const a = task(r);
   sleep(5);
   const b = task(r);
-  assert.deepEqual(order(r), [a.name, b.name]);
+  assert.deepEqual(await order(r), [a.name, b.name]);
   sleep(5);
   const c = task(r, { priority: 'high' });
-  assert.deepEqual(order(r), [c.name, a.name, b.name]);
+  assert.deepEqual(await order(r), [c.name, a.name, b.name]);
 });
 
-test('held-for-human, red CI, not approved and other repos do not take part', () => {
+test('held-for-human, red CI, not approved and other repos do not take part', async () => {
   reset();
   const r = repo();
   const other = repo();
@@ -107,7 +107,7 @@ test('held-for-human, red CI, not approved and other repos do not take part', ()
   task(r, { ci: 'red' });
   task(r, { extra: '' });
   const o = task(other);
-  const qs = computeQueues(cfg(), true);
+  const qs = await computeQueues(cfg(), true);
   assert.equal(qs.byRepo.get(r)?.[0], a.name);
   assert.equal(qs.byRepo.get(r)?.length, 2);
   assert.deepEqual(qs.byRepo.get(other), [o.name]);
@@ -121,10 +121,10 @@ test('held-for-human, red CI, not approved and other repos do not take part', ()
   sh(wt, 'commit', '-qm', 'gh');
   const raw = fs.readFileSync(p.file, 'utf8').replace(p.tip, sh(r, 'rev-parse', `task/${p.name}`));
   fs.writeFileSync(p.file, raw);
-  assert.ok(!order(r)!.includes(p.name));
+  assert.ok(!(await order(r))!.includes(p.name));
 });
 
-test('only the head is synced; a conflict starts a resolver for the head only', () => {
+test('only the head is synced; a conflict starts a resolver for the head only', async () => {
   reset();
   const r = repo();
   const head = task(r, { worktree: true });
@@ -136,7 +136,7 @@ test('only the head is synced; a conflict starts a resolver for the head only', 
   sh(r, 'push', '-q', 'origin', 'main');
   process.env.FAKE_HEAD = head.tip;
   const said: string[] = [];
-  mergeApproved(
+  await mergeApproved(
     cfg(),
     (m: string) => said.push(m),
     Object.assign((f: () => void) => f(), { dry: false }),

@@ -73,7 +73,7 @@ const waitDead = async (kind: string, name: string) => {
 test('review start works with repo: <name>', async () => {
   const t = mk('review');
   const lines: string[] = [];
-  startReviews(cfg(), (l) => lines.push(l), act as any, false, { left: 5 });
+  await startReviews(cfg(), (l) => lines.push(l), act as any, false, { left: 5 });
   assert.ok(
     lines.some((l) => l.includes(`${t.name}: starting reviewer`)),
     lines.join('\n'),
@@ -85,19 +85,19 @@ test('review start works with repo: <name>', async () => {
 
 test('resolver start and collect work with repo: <name>', async () => {
   const t = mk('review', 'pr: https://github.com/x/y/pull/9\n');
-  startResolver(get(t.name), cfg(), ['a.txt']);
+  await startResolver(get(t.name), cfg(), ['a.txt']);
   const rec = lib.readRecord('resolvers', t.name);
   assert.ok(rec);
   await waitDead('resolvers', t.name);
   g(t.wt, 'commit', '-q', '--allow-empty', '-m', 'resolved'); // the "resolver" moved the tip
-  collectResolvers(cfg(), () => {}, act as any);
+  await collectResolvers(cfg(), () => {}, act as any);
   const text = fs.readFileSync(t.file, 'utf8');
   assert.match(text, /conflicts resolved at/);
   assert.match(text, /could not push|pushed/);
   assert.match(fs.readFileSync(ghLog, 'utf8'), /pr edit|label/);
 });
 
-test('cancel works with repo: <name>', () => {
+test('cancel works with repo: <name>', async () => {
   const t = mk('review', 'pr: https://github.com/x/y/pull/9\n');
   const out = cancelTask(t.name);
   assert.match(out, /closed the PR/);
@@ -110,9 +110,9 @@ test('cancel works with repo: <name>', () => {
   );
 });
 
-test('finish works with repo: <name>: stats and worktree removal', () => {
+test('finish works with repo: <name>: stats and worktree removal', async () => {
   const t = mk('review');
-  lib.finish(get(t.name), cfg(), 'merged', 'merged_by_dispatcher');
+  await lib.finish(get(t.name), cfg(), 'merged', 'merged_by_dispatcher');
   const ev = fs
     .readFileSync(lib.EVENTS, 'utf8')
     .split('\n')
@@ -125,7 +125,7 @@ test('finish works with repo: <name>: stats and worktree removal', () => {
 
 // Guard: `fm.repo` is a reference (a name, a URL or a path), never a path. Only repoOf()/repoProblem() in lib.ts
 // resolve it; anywhere else it may be tested for presence, logged or compared, not destructured or passed on.
-test('guard: task.fm.repo is not used as a path outside lib.ts', () => {
+test('guard: task.fm.repo is not used as a path outside lib.ts', async () => {
   const src = path.resolve(import.meta.dirname, '../src');
   const files: string[] = [];
   const walk = (d: string) => {

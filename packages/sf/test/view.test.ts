@@ -29,13 +29,13 @@ write('.dispatcher/metrics.tsv', 'DEMO-0001-first\tdone\t60000\t0\t5\t2000\t300\
 
 const { buildView, clean, age, kf, fit } = await import('../src/view.ts');
 
-test('clean strips control characters', () => {
+test('clean strips control characters', async () => {
   assert.equal(clean('a\u001b[31mb\u0000c\u007fd\ne'), 'a[31mbcde');
   assert.equal(clean(null), '');
   assert.equal(clean(42), '42');
 });
 
-test('formatting helpers', () => {
+test('formatting helpers', async () => {
   assert.equal(age(5), '5s');
   assert.equal(age(120), '2m');
   assert.equal(age(3700), '1h01m');
@@ -46,7 +46,7 @@ test('formatting helpers', () => {
   assert.equal(fit('abc', 4), 'abc');
 });
 
-test('buildView on a fixture factory', () => {
+test('buildView on a fixture factory', async () => {
   const v = buildView(Date.now());
   assert.equal(v.running, false);
   assert.equal(v.paused, false);
@@ -88,7 +88,7 @@ const project = (name: string, id: string, status: string, tasks: string[]) => {
   );
 };
 
-test('only an active project with every task done is flagged as complete', () => {
+test('only an active project with every task done is flagged as complete', async () => {
   project('fin', 'FIN', 'active', ['done', 'done', 'cancelled']);
   project('todo-one', 'TOD', 'active', ['done', 'todo']);
   project('doing-one', 'DOI', 'active', ['done', 'doing']);
@@ -101,7 +101,7 @@ test('only an active project with every task done is flagged as complete', () =>
   assert.deepEqual(done, ['fin complete: close it with /sf:project:done FIN']);
 });
 
-test('a ready human task is yours: stage, attention line first, check result; waiting and agent tasks are not', () => {
+test('a ready human task is yours: stage, attention line first, check result; waiting and agent tasks are not', async () => {
   write(
     'projects/demo/tasks/DEMO-0010-pages.md',
     '---\nstatus: todo\nassignee: human\ncheck: test -f pages.txt\n---\n\n# Enable GitHub Pages\n',
@@ -128,7 +128,7 @@ test('a ready human task is yours: stage, attention line first, check result; wa
   assert.equal(buildView(Date.now()).attention.filter((a) => a.includes('needs you')).length, 0);
 });
 
-test('a CI send-back reads "CI · rework queued", never "rework undefined queued"', () => {
+test('a CI send-back reads "CI · rework queued", never "rework undefined queued"', async () => {
   write(
     'projects/demo/tasks/DEMO-0020-ci.md',
     '---\nstatus: todo\nci_round: 1\nrework_reason: ci\n---\n\n# CI send-back\n',
@@ -140,7 +140,7 @@ test('a CI send-back reads "CI · rework queued", never "rework undefined queued
   assert.ok(!row.info.includes('undefined'));
 });
 
-test('a blocked task shows blocked_detail in info and last, even after later Log lines', () => {
+test('a blocked task shows blocked_detail in info and last, even after later Log lines', async () => {
   write(
     'projects/demo/tasks/DEMO-0020-det.md',
     '---\nstatus: blocked\nblocked_reason: builder_failed\nblocked_detail: the real reason\n---\n\n# Det\n\n## Log\n- 2026-01-01 10:00 blocked: the real reason\n- 2026-01-01 11:00 later noise\n',
@@ -154,7 +154,7 @@ test('a blocked task shows blocked_detail in info and last, even after later Log
 
 const { createNotifier, parseEvents } = await import('../src/view.ts');
 
-test('notifications: first load is silent, each transition fires once, a repeat fires none', () => {
+test('notifications: first load is silent, each transition fires once, a repeat fires none', async () => {
   const n = createNotifier();
   const ev = (type: string, task: string, t: number, extra = {}) => ({ type, task, t, ...extra });
   const old = [ev('status', 'A', 1, { to: 'blocked' }), ev('reviewer_finished', 'B', 2)];
@@ -175,7 +175,7 @@ test('notifications: first load is silent, each transition fires once, a repeat 
   assert.deepEqual(n.next(rows2, events), []);
 });
 
-test('notifications: a re-review keeps one alert key per task, with the verdict of the latest review', () => {
+test('notifications: a re-review keeps one alert key per task, with the verdict of the latest review', async () => {
   const n = createNotifier();
   const ev = (t: number) => ({ type: 'reviewer_finished', task: 'ASY-0017-x', t });
   n.next([], []);
@@ -201,7 +201,7 @@ test('startDispatcher answers plainly', async () => {
   assert.match(src, /return 'Dispatcher started';/);
 });
 
-test('notifications: a human task that stops being yours and returns fires again; parseEvents skips torn lines', () => {
+test('notifications: a human task that stops being yours and returns fires again; parseEvents skips torn lines', async () => {
   const n = createNotifier();
   const yours = [{ name: 'H', stage: 'you', assignee: 'human' }];
   n.next([], []);
@@ -241,7 +241,7 @@ test('cost per project and per day against max_usd', async () => {
   assert.deepEqual(adhoc.cost.perDay, [{ day: '2026-02-02', usd: 0.25 }]);
 });
 
-test('missing cost file yields zeros', () => {
+test('missing cost file yields zeros', async () => {
   fs.rmSync(path.join(control, '.dispatcher/events.jsonl'));
   write('projects/demo/project.md', '---\nid: DEMO\nstatus: active\npriority: high\nmax_usd: 8\n---\n\n# Demo\n');
   const demo = buildView(Date.now()).projects.find((p) => p.id === 'DEMO')!;
@@ -274,8 +274,8 @@ test('heldPrs lists held approved PRs with CI, verdict, reason and queued flag; 
     ['red', 'protected path', '.github/ci.yml', true],
   );
   const { taskAction } = await import('../src/view.ts');
-  assert.match(taskAction('merge', 'HELD-1'), /has no PR to merge|no local branch/);
-  assert.match(taskAction('merge', 'NOPE'), /no task/);
+  assert.match(await taskAction('merge', 'HELD-1'), /has no PR to merge|no local branch/);
+  assert.match(await taskAction('merge', 'NOPE'), /no task/);
 });
 
 test('weeklySummary: per week done, merged, cost, first-pass rate and cost per project; empty weeks are zeros', async () => {
@@ -318,7 +318,7 @@ test('weeklySummary: per week done, merged, cost, first-pass rate and cost per p
   assert.ok(empty.weeks.every((w) => w.done + w.merged + w.usd + w.firstPassRate === 0));
 });
 
-test('buildView carries the weekly trend', () => {
+test('buildView carries the weekly trend', async () => {
   const v = buildView(Date.now());
   assert.equal(v.weekly.weeks.length, 12);
 });

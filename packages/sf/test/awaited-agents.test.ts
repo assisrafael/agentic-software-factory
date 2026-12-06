@@ -43,41 +43,38 @@ const mkRepo = (name: string) => {
   return d;
 };
 
-test('fixBranchProvenanceAsync rewrites the same commits as the sync version', async () => {
-  const a = mkRepo('pa');
+test('fixBranchProvenance rewrites the unpushed commits whose trailers are wrong', async () => {
   const b = mkRepo('pb');
-  const base = g(a, 'rev-parse', 'main');
-  const ra = prov.fixBranchProvenance(a, 'task/T-1', base, 'T-1', 'main');
-  const rb = await prov.fixBranchProvenanceAsync(b, 'task/T-1', g(b, 'rev-parse', 'main'), 'T-1', 'main');
-  assert.equal(rb.rewritten.length, ra.rewritten.length);
-  assert.deepEqual(rb.pushedBad, ra.pushedBad);
-  assert.equal(g(b, 'log', '-1', '--format=%B', 'task/T-1'), g(a, 'log', '-1', '--format=%B', 'task/T-1'));
-  assert.equal(g(b, 'rev-parse', 'task/T-1^{tree}'), g(a, 'rev-parse', 'task/T-1^{tree}'));
-  const none = await prov.fixBranchProvenanceAsync(b, 'nope', 'main', 'T-1');
+  const before = g(b, 'rev-parse', 'task/T-1');
+  const rb = await prov.fixBranchProvenance(b, 'task/T-1', g(b, 'rev-parse', 'main'), 'T-1', 'main');
+  assert.equal(rb.rewritten.length, 2);
+  assert.deepEqual(rb.pushedBad, []);
+  assert.notEqual(g(b, 'rev-parse', 'task/T-1'), before);
+  assert.match(g(b, 'log', '-1', '--format=%B', 'task/T-1'), /Factory-Task: T-1/);
+  assert.equal(g(b, 'rev-parse', 'task/T-1^{tree}'), g(b, 'rev-parse', `${before}^{tree}`));
+  const none = await prov.fixBranchProvenance(b, 'nope', 'main', 'T-1');
   assert.deepEqual(none, { rewritten: [], pushedBad: [] });
 });
 
-test('installTrailerHookAsync writes the same hooks as installTrailerHook', async () => {
-  const a = mkRepo('ha');
+test('installTrailerHook writes the hook and points the worktree at it', async () => {
   const b = mkRepo('hb');
-  hook.installTrailerHook(a, ['Factory-Task: T-1']);
-  await hook.installTrailerHookAsync(b, ['Factory-Task: T-1']);
+  await hook.installTrailerHook(b, ['Factory-Task: T-1']);
   const read = (d: string) => fs.readFileSync(path.join(d, '.git', 'sf-hooks', 'prepare-commit-msg'), 'utf8');
-  assert.equal(read(b), read(a));
+  assert.match(read(b), /Factory-Task: T-1/);
   assert.match(g(b, 'config', '--worktree', 'core.hooksPath'), /sf-hooks$/);
 });
 
-test('runCommandAsync keeps the timer firing during a slow command', async () => {
+test('runCommand keeps the timer firing during a slow command', async () => {
   let ticks = 0;
   const iv = setInterval(() => ticks++, 50);
   const t0 = Date.now();
-  await rc.runCommandAsync('sleep 2', root);
+  await rc.runCommand('sleep 2', root);
   clearInterval(iv);
   assert.ok(Date.now() - t0 >= 1900);
   assert.ok(ticks >= 15, `timer fired ${ticks} times`);
 });
 
-test('runCommandAsync failure and timeout messages match runCommand', async () => {
+test('runCommand failure and timeout messages', async () => {
   const msg = async (f: () => unknown) => {
     try {
       await f();
@@ -86,13 +83,9 @@ test('runCommandAsync failure and timeout messages match runCommand', async () =
       return e.message;
     }
   };
-  for (const cmd of ['echo boom >&2; exit 3', 'true', 'exit 1']) {
-    assert.equal(await msg(() => rc.runCommandAsync(cmd, root)), await msg(() => rc.runCommand(cmd, root)));
-  }
+  assert.match(await msg(() => rc.runCommand('echo boom >&2; exit 3', root)), /failed: boom/);
+  assert.equal(await msg(() => rc.runCommand('true', root)), 'ok');
+  assert.match(await msg(() => rc.runCommand('exit 1', root)), /failed/);
   // the limit is 1s x 10 for declared commands
-  const slow = 'sleep 30';
-  const sync = await msg(() => rc.runCommand(slow, root));
-  const async_ = await msg(() => rc.runCommandAsync(slow, root));
-  assert.match(sync, /failed/);
-  assert.equal(async_, sync);
+  assert.match(await msg(() => rc.runCommand('sleep 30', root)), /failed: spawnSync sh ETIMEDOUT/);
 });

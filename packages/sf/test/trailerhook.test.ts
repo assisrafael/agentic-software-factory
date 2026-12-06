@@ -10,7 +10,7 @@ import { provenanceTrailers } from '../src/agents/rules.ts';
 // @ts-expect-error plain ESM script without types
 const { checkCommits } = await import('../../../scripts/check-provenance.mjs');
 
-test('commits in a worktree get the trailer block without the test adding it', () => {
+test('commits in a worktree get the trailer block without the test adding it', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-th-'));
   const repo = path.join(d, 'repo');
   const wt = path.join(d, 'wt');
@@ -30,7 +30,7 @@ test('commits in a worktree get the trailer block without the test adding it', (
   g(repo, 'add', '.githooks');
   g(repo, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'base');
   g(repo, 'worktree', 'add', '-q', '-b', 'task/T-1', wt);
-  installTrailerHook(wt, provenanceTrailers('builder', 'T-1', 'sonnet', 'medium'));
+  await installTrailerHook(wt, provenanceTrailers('builder', 'T-1', 'sonnet', 'medium'));
 
   fs.writeFileSync(path.join(wt, 'a.txt'), 'a');
   g(wt, 'add', '.');

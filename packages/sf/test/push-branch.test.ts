@@ -28,20 +28,20 @@ function diverge(branch: string): void {
   g(work, 'commit', '-q', '--amend', '--allow-empty', '-m', 'one amended');
 }
 
-test('a task branch that diverged is force-pushed with a lease', () => {
+test('a task branch that diverged is force-pushed with a lease', async () => {
   diverge('task/X-1');
-  pushBranch(work, 'task/X-1');
+  await pushBranch(work, 'task/X-1');
   assert.equal(g(remote, 'rev-parse', 'task/X-1'), g(work, 'rev-parse', 'HEAD'));
 });
 
-test('other branches are never force-pushed', () => {
+test('other branches are never force-pushed', async () => {
   diverge('feature/y');
-  assert.throws(() => pushBranch(work, 'feature/y'));
+  await assert.rejects(() => pushBranch(work, 'feature/y'));
 });
 
-test('pushBranch with lease false does not force a diverged task branch', () => {
+test('pushBranch with lease false does not force a diverged task branch', async () => {
   diverge('task/X-2');
-  assert.throws(() => pushBranch(work, 'task/X-2', { lease: false }));
-  pushBranch(work, 'task/X-2');
+  await assert.rejects(() => pushBranch(work, 'task/X-2', { lease: false }));
+  await pushBranch(work, 'task/X-2');
   assert.equal(g(remote, 'rev-parse', 'task/X-2'), g(work, 'rev-parse', 'HEAD'));
 });

@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, gitOk, baseBranch, repoOf, worktreeOf, STATE } from './lib.ts';
+import { gitSync, gitOkSync, baseBranchSync } from './cli-sync.ts';
 import type { Task } from './lib.ts';
 import type { Config, Scalar } from '@software-factory/core';
 
@@ -48,21 +49,78 @@ export const firstOverlap = (as: string[], bs: string[]): string | null => {
   return null;
 };
 
+// The git reads below are written once, as generators that yield what they need (`git`, a yes/no `git`, the base
+// branch). The dispatcher drives them with the awaited runner (`inflightFootprints`, `blockedBy`, ...); the read models
+// of the CLI commands (status, graph, view, task show) drive the same code with the blocking helpers (`...Sync`).
+type Op = { k: 'git' | 'ok'; repo: string; args: string[] } | { k: 'base'; repo: string; cfg: Config };
+type Io<T> = Generator<Op, T, never>;
+const gitOp = (repo: string, ...args: string[]): Op => ({ k: 'git', repo, args });
+const okOp = (repo: string, ...args: string[]): Op => ({ k: 'ok', repo, args });
+const baseOp = (repo: string, cfg: Config): Op => ({ k: 'base', repo, cfg });
+// `yield` has no type of its own here: what an Op answers is a string (`git`, `base`) or a boolean (`ok`).
+const ask = function* <T>(op: Op): Generator<Op, T, never> {
+  return (yield op) as unknown as T;
+};
+function driveSync<T>(g: Io<T>): T {
+  let step = g.next();
+  while (!step.done) {
+    const op = step.value;
+    try {
+      const v =
+        op.k === 'base'
+          ? baseBranchSync(op.repo, op.cfg)
+          : op.k === 'ok'
+            ? gitOkSync(op.repo, ...op.args)
+            : gitSync(op.repo, ...op.args);
+      step = g.next(v as never);
+    } catch (e) {
+      step = g.throw(e);
+    }
+  }
+  return step.value;
+}
+async function drive<T>(g: Io<T>): Promise<T> {
+  let step = g.next();
+  while (!step.done) {
+    const op = step.value;
+    try {
+      const v =
+        op.k === 'base'
+          ? await baseBranch(op.repo, op.cfg)
+          : op.k === 'ok'
+            ? await gitOk(op.repo, ...op.args)
+            : await git(op.repo, ...op.args);
+      step = g.next(v as never);
+    } catch (e) {
+      step = g.throw(e);
+    }
+  }
+  return step.value;
+}
+
 // Files the task's branch and worktree have changed so far; `added` collects those that are new (not in the base).
-function changedFiles(t: Task, cfg: Config, added?: Set<string>): Set<string> {
+function* changedFiles(t: Task, cfg: Config, added?: Set<string>): Io<Set<string>> {
   const { branch } = t.fm as Record<string, string | undefined>;
   const repo = repoOf(t);
   const worktree = worktreeOf(t, cfg);
   const out = new Set<string>();
-  if (!repo || !branch || !fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))
+  if (
+    !repo ||
+    !branch ||
+    !fs.existsSync(repo) ||
+    !(yield* ask<boolean>(okOp(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)))
+  )
     return out;
   try {
-    const mb = git(repo, 'merge-base', baseBranch(repo, cfg), branch);
-    for (const f of git(repo, 'diff', '--name-only', mb, branch).split('\n')) if (f) out.add(f);
+    const mb = yield* ask<string>(gitOp(repo, 'merge-base', yield* ask<string>(baseOp(repo, cfg)), branch));
+    for (const f of (yield* ask<string>(gitOp(repo, 'diff', '--name-only', mb, branch))).split('\n')) if (f) out.add(f);
     if (added)
-      for (const f of git(repo, 'diff', '--name-only', '--diff-filter=A', mb, branch).split('\n')) if (f) added.add(f);
+      for (const f of (yield* ask<string>(gitOp(repo, 'diff', '--name-only', '--diff-filter=A', mb, branch))).split(
+        '\n',
+      ))
+        if (f) added.add(f);
     if (worktree && fs.existsSync(worktree)) {
-      for (const l of git(worktree, 'status', '--porcelain').split('\n'))
+      for (const l of (yield* ask<string>(gitOp(worktree, 'status', '--porcelain'))).split('\n'))
         if (l.length > 3) {
           const f = l.slice(3).replace(/^.* -> /, '');
           out.add(f);
@@ -95,14 +153,16 @@ export function globRe(g: string): RegExp {
 }
 
 // Which of these paths does the repo mark `linguist-generated`? Asked to git itself, one call.
-function markedGenerated(t: Task, paths: string[]): Set<string> {
+function* markedGenerated(t: Task, paths: string[]): Io<Set<string>> {
   const out = new Set<string>();
   const repo = repoOf(t);
   const wt = repo ? worktreeOf(t) : undefined;
   const dir = wt && fs.existsSync(wt) ? wt : repo;
   if (!paths.length || !dir || !fs.existsSync(dir)) return out;
   try {
-    const parts = git(dir, 'check-attr', '-z', 'linguist-generated', '--', ...paths).split('\0');
+    const parts = (yield* ask<string>(gitOp(dir, 'check-attr', '-z', 'linguist-generated', '--', ...paths))).split(
+      '\0',
+    );
     for (let i = 0; i + 2 < parts.length; i += 3)
       if (!['unspecified', 'unset', 'false'].includes(parts[i + 2] as string)) out.add(parts[i] as string);
   } catch {
@@ -118,35 +178,48 @@ export function dropSoft(cfg: Config, entries: string[]): string[] {
 }
 
 // Footprint entries that are generated files: matched by `scheduler.ignore` or `linguist-generated`.
-export function dropGenerated(t: Task, cfg: Config, entries: string[]): string[] {
+function* dropGeneratedIo(t: Task, cfg: Config, entries: string[]): Io<string[]> {
   const res = (cfg.scheduler.ignore ?? []).map(globRe);
   const byConfig = (e: string) => res.some((r) => r.test(e) || r.test(e.endsWith('/') ? e : `${e}/`));
   const rest = entries.filter((e) => !byConfig(e));
   // a directory entry is probed through a file inside it; a glob entry is not checked
   const probe = (e: string) => (e.endsWith('/') ? `${e}x` : e);
-  const marked = markedGenerated(t, rest.filter((e) => !isGlob(e)).map(probe));
+  const marked = yield* markedGenerated(t, rest.filter((e) => !isGlob(e)).map(probe));
   return rest.filter((e) => isGlob(e) || !marked.has(probe(e)));
 }
 
-export function footprint(t: Task, cfg: Config, added?: Set<string>): string[] {
-  const all = [...new Set([...asList(t.fm.touches), ...changedFiles(t, cfg, added)])];
-  return dropSoft(cfg, dropGenerated(t, cfg, all));
+export const dropGenerated = (t: Task, cfg: Config, entries: string[]): Promise<string[]> =>
+  drive(dropGeneratedIo(t, cfg, entries));
+export const dropGeneratedSync = (t: Task, cfg: Config, entries: string[]): string[] =>
+  driveSync(dropGeneratedIo(t, cfg, entries));
+
+function* footprintIo(t: Task, cfg: Config, added?: Set<string>): Io<string[]> {
+  const all = [...new Set([...asList(t.fm.touches), ...(yield* changedFiles(t, cfg, added))])];
+  return dropSoft(cfg, yield* dropGeneratedIo(t, cfg, all));
 }
+export const footprint = (t: Task, cfg: Config, added?: Set<string>): Promise<string[]> =>
+  drive(footprintIo(t, cfg, added));
+export const footprintSync = (t: Task, cfg: Config, added?: Set<string>): string[] =>
+  driveSync(footprintIo(t, cfg, added));
 
 // A task is gated when it is about to start fresh work. Rework after a review
 // continues work that is already in flight, so it is not.
 export const gated = (t: Task): boolean => !t.fm.branch;
 
 // In-flight footprints: tasks that hold a branch which has not landed yet.
-export function inflightFootprints(tasks: Task[], cfg: Config): Inflight[] {
-  return tasks
-    .filter((t) => (t.fm.status === 'doing' || t.fm.status === 'review') && t.fm.repo && overlapMode(t, cfg) !== 'off')
-    .map((t) => {
-      const added = new Set<string>();
-      const files = footprint(t, cfg, added);
-      return { name: t.name, repo: repoOf(t) as string, files, ...(added.size ? { added: [...added] } : {}) };
-    });
+function* inflightIo(tasks: Task[], cfg: Config): Io<Inflight[]> {
+  const out: Inflight[] = [];
+  for (const t of tasks) {
+    if (!((t.fm.status === 'doing' || t.fm.status === 'review') && t.fm.repo && overlapMode(t, cfg) !== 'off'))
+      continue;
+    const added = new Set<string>();
+    const files = yield* footprintIo(t, cfg, added);
+    out.push({ name: t.name, repo: repoOf(t) as string, files, ...(added.size ? { added: [...added] } : {}) });
+  }
+  return out;
 }
+export const inflightFootprints = (tasks: Task[], cfg: Config): Promise<Inflight[]> => drive(inflightIo(tasks, cfg));
+export const inflightFootprintsSync = (tasks: Task[], cfg: Config): Inflight[] => driveSync(inflightIo(tasks, cfg));
 
 // First overlap of my footprint with an in-flight task's. A directory entry of mine (`src/`) overlaps only a file of
 // theirs that already exists in the base, not one their branch added: a new file cannot conflict with anything.
@@ -161,9 +234,10 @@ function overlapWith(mine: string[], o: Inflight): string | null {
 }
 
 // → { by, on } when `t` overlaps an in-flight task in the same repo, else null.
-export function blockedBy(t: Task, inflight: Inflight[], cfg: Config): { by: string; on: string } | null {
+type Hold = { by: string; on: string } | null;
+function* blockedByIo(t: Task, inflight: Inflight[], cfg: Config): Io<Hold> {
   if (overlapMode(t, cfg) === 'off' || !t.fm.repo || !gated(t)) return null;
-  const mine = footprint(t, cfg);
+  const mine = yield* footprintIo(t, cfg);
   if (!mine.length) return null;
   for (const o of inflight) {
     if (o.repo !== repoOf(t) || o.name === t.name) continue;
@@ -172,6 +246,10 @@ export function blockedBy(t: Task, inflight: Inflight[], cfg: Config): { by: str
   }
   return null;
 }
+export const blockedBy = (t: Task, inflight: Inflight[], cfg: Config): Promise<Hold> =>
+  drive(blockedByIo(t, inflight, cfg));
+export const blockedBySync = (t: Task, inflight: Inflight[], cfg: Config): Hold =>
+  driveSync(blockedByIo(t, inflight, cfg));
 
 // The pass writes the in-flight footprints here once per pass so the sidebar's poll reads a file instead of running
 // git for every in-flight task: { at, inflight: Inflight[] } in .dispatcher/footprints.json.

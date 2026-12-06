@@ -20,8 +20,6 @@ import {
   appendLog,
   updateTask,
   createTaskFile,
-  git,
-  gitOk,
   ts,
   readRecord,
   isAlive,
@@ -29,10 +27,9 @@ import {
   CONTROL,
   worktreeOf,
   repoOf,
-  run,
-  pushBranch,
 } from './lib.ts';
 import type { Project, Task } from './lib.ts';
+import { gitSync, gitOkSync, runSync, pushBranchSync } from './cli-sync.ts';
 import { lint } from './lint.ts';
 import { endRun } from './agents/run.ts';
 import { projectSpend, projectLimit, projectUsdLimit, usd } from './budget.ts';
@@ -85,7 +82,7 @@ function stopAgents(t: Task, outcome: string): string[] {
     const wt = t.fm.repo ? worktreeOf(t) : undefined;
     if (kind === 'resolvers' && wt && fs.existsSync(wt)) {
       try {
-        git(wt, 'merge', '--abort');
+        gitSync(wt, 'merge', '--abort');
       } catch {
         /* none in progress */
       }
@@ -112,7 +109,7 @@ export function cancelTask(ref: string | undefined): string {
   const worktree = repo ? worktreeOf(t) : undefined;
   if (pr) {
     try {
-      run('gh', ['pr', 'close', String(pr), '--delete-branch', '--comment', 'Task cancelled in the factory.'], {
+      runSync('gh', ['pr', 'close', String(pr), '--delete-branch', '--comment', 'Task cancelled in the factory.'], {
         cwd: repo,
       });
       notes.push('closed the PR');
@@ -122,15 +119,15 @@ export function cancelTask(ref: string | undefined): string {
   }
   if (repo && worktree && fs.existsSync(worktree)) {
     try {
-      git(repo, 'worktree', 'remove', '--force', worktree);
+      gitSync(repo, 'worktree', 'remove', '--force', worktree);
       notes.push('removed the worktree');
     } catch (e) {
       notes.push(`could not remove the worktree (${String(errMessage(e)).split('\n')[0]})`);
     }
   }
-  if (repo && branch && gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) {
+  if (repo && branch && gitOkSync(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) {
     try {
-      git(repo, 'branch', '-D', branch);
+      gitSync(repo, 'branch', '-D', branch);
       notes.push('deleted the branch');
     } catch (e) {
       notes.push(`could not delete the branch (${String(errMessage(e)).split('\n')[0]})`);
@@ -267,12 +264,12 @@ export function pushTask(ref: string | undefined, opts: { lease?: boolean } = {}
     throw new Error(`--lease only applies to task/* branches; ${branch} is never force-pushed`);
   const wt = worktreeOf(t);
   const dir = fs.existsSync(wt) ? wt : repo;
-  if (!gitOk(dir, 'rev-parse', '--verify', `refs/heads/${branch}`))
+  if (!gitOkSync(dir, 'rev-parse', '--verify', `refs/heads/${branch}`))
     throw new Error(`no local branch ${branch} in ${dir}`);
-  const local = git(dir, 'rev-parse', branch);
-  const before = git(dir, 'ls-remote', 'origin', `refs/heads/${branch}`).split(/\s/)[0] || '(none)';
+  const local = gitSync(dir, 'rev-parse', branch);
+  const before = gitSync(dir, 'ls-remote', 'origin', `refs/heads/${branch}`).split(/\s/)[0] || '(none)';
   try {
-    pushBranch(dir, branch, { lease: !!opts.lease });
+    pushBranchSync(dir, branch, { lease: !!opts.lease });
   } catch (e) {
     const first = (e instanceof Error ? e.message : String(e)).split('\n')[0];
     const msg = `push of ${branch} failed (local ${local.slice(0, 7)}, remote ${before.slice(0, 7)}): ${first}`;
@@ -281,7 +278,7 @@ export function pushTask(ref: string | undefined, opts: { lease?: boolean } = {}
       `${msg}${opts.lease || !branch.startsWith('task/') ? '' : '; if the branch diverged, retry with --lease'}`,
     );
   }
-  const after = git(dir, 'ls-remote', 'origin', `refs/heads/${branch}`).split(/\s/)[0] || '(none)';
+  const after = gitSync(dir, 'ls-remote', 'origin', `refs/heads/${branch}`).split(/\s/)[0] || '(none)';
   const out = `${t.name}: pushed ${branch} (local ${local.slice(0, 7)}, remote ${before.slice(0, 7)} -> ${after.slice(0, 7)})${opts.lease ? ' [lease allowed]' : ''}`;
   appendLog(t.file, out.slice(t.name.length + 2));
   return out;

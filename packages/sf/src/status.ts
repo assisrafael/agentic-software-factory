@@ -4,7 +4,7 @@ import { listTasks, loadConfig, isAlive, readRecord } from './lib.ts';
 import fs from 'node:fs';
 import { redact } from '@software-factory/core';
 import { readBuilder } from './agents/builder.ts';
-import { overlapMode, inflightFootprints } from './overlap.ts';
+import { overlapMode, inflightFootprintsSync } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { queuePosition } from './queue.ts';
 import { blockedLogLine } from './taskshow.ts';
@@ -31,7 +31,7 @@ export function statusRows(opts: StatusOpts = {}): StatusRow[] {
   const cfg = loadConfig();
   const all = listTasks();
   const prStates = readPrStates();
-  const inflight = inflightFootprints(all, cfg);
+  const inflight = inflightFootprintsSync(all, cfg);
   const rows: StatusRow[] = [];
   for (const t of all) {
     const status = String(t.fm.status);

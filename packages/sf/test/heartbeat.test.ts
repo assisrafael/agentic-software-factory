@@ -1,4 +1,4 @@
-// The dispatcher heartbeat advances during a long synchronous command.
+// The dispatcher heartbeat stays fresh while a slow command runs: the command is awaited, no helper process is started.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,22 +17,46 @@ process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 const { run, enableHeartbeat, writeBeat, BEAT } = await import('../src/lib.ts');
 const { HEARTBEAT_FRESH_S } = await import('@software-factory/core');
 
-test('the heartbeat file advances while a slow command blocks the process', () => {
+// The pids whose parent is this process, with their command lines (Linux /proc).
+const children = (): string[] =>
+  fs
+    .readdirSync('/proc')
+    .filter((d) => /^\d+$/.test(d))
+    .flatMap((d) => {
+      try {
+        const stat = fs.readFileSync(`/proc/${d}/stat`, 'utf8');
+        const ppid = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
+        return ppid === process.pid ? [fs.readFileSync(`/proc/${d}/cmdline`, 'utf8').replace(/\0/g, ' ')] : [];
+      } catch {
+        return [];
+      }
+    });
+
+test('a slow command starts no helper process and the heartbeat stays fresh while the loop keeps running', async () => {
   enableHeartbeat();
   fs.writeFileSync(BEAT, '1');
-  const seen: number[] = [];
-  run('gh', ['pr', 'view']);
-  seen.push(Number(fs.readFileSync(BEAT, 'utf8')));
-  assert.ok(seen[0]! > 1 && Date.now() / 1000 - seen[0]! < HEARTBEAT_FRESH_S);
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 50);
+  const slow = run('gh', ['pr', 'view']);
+  await new Promise((r) => setTimeout(r, 500));
+  const seen = children();
+  await slow;
+  clearInterval(timer);
+  assert.ok(ticks >= 5, `the event loop served ${ticks} timer ticks during the command`);
+  assert.deepEqual(
+    seen.filter((c) => !/\bsleep\b/.test(c)),
+    [],
+    'only the command itself runs as a child',
+  );
+  const beat = Number(fs.readFileSync(BEAT, 'utf8'));
+  assert.ok(beat > 1 && Date.now() / 1000 - beat < HEARTBEAT_FRESH_S);
 });
 
-test('a command longer than the interval sees the file rewritten mid-call', () => {
-  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\nsleep 12\ncat ${BEAT}\n`, { mode: 0o755 });
+test('writeBeat rewrites the file with the current time', () => {
+  fs.writeFileSync(BEAT, '1');
   writeBeat();
-  const start = Number(fs.readFileSync(BEAT, 'utf8'));
-  fs.writeFileSync(BEAT, String(start - 100)); // old value: only the helper can refresh it while gh sleeps
-  const during = Number(run('gh', ['pr', 'view']).trim());
-  assert.ok(during > start - 100, 'heartbeat advanced during the call');
+  const beat = Number(fs.readFileSync(BEAT, 'utf8'));
+  assert.ok(Date.now() / 1000 - beat < HEARTBEAT_FRESH_S);
 });
 
 test('one freshness constant: no other 90 / BEAT_FRESH_S in the engine', () => {

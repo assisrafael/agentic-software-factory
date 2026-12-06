@@ -12,13 +12,13 @@ const script = path.resolve(import.meta.dirname, '../../../scripts/check-provena
 const msg = (task?: string) =>
   `Do a thing\n\nbody\n${task ? `\nFactory-Task: ${task}\nFactory-Agent: builder; model=sonnet; effort=medium\n` : ''}`;
 
-test('taskOfBranch: only task/* branches', () => {
+test('taskOfBranch: only task/* branches', async () => {
   assert.equal(taskOfBranch('task/GOV-0007-x'), 'GOV-0007-x');
   assert.equal(taskOfBranch('main'), null);
   assert.equal(taskOfBranch('feature/task/x'), null);
 });
 
-test('checkCommits: with, without and wrong trailer', () => {
+test('checkCommits: with, without and wrong trailer', async () => {
   const b = 'task/GOV-0007-x';
   assert.deepEqual(checkCommits(b, [{ sha: 'aaaaaaaa', message: msg('GOV-0007-x') }]), []);
   assert.match(checkCommits(b, [{ sha: 'bbbbbbbb', message: msg() }])[0], /^bbbbbbb: missing trailer/);
@@ -28,7 +28,7 @@ test('checkCommits: with, without and wrong trailer', () => {
   assert.equal(checkCommits(b, [{ sha: 'eeeeeeee', message: 'x\n\nFactory-Task: GOV-0007-x\n\nmore text' }]).length, 1);
 });
 
-test('script: git range, merge commits skipped, other branches skipped', () => {
+test('script: git range, merge commits skipped, other branches skipped', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-prov-'));
   const g = (...a: string[]) =>
     execFileSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
@@ -56,7 +56,7 @@ test('script: git range, merge commits skipped, other branches skipped', () => {
 // @ts-expect-error plain ESM script without types
 const { normaliseTrailers, taskTrailers } = await import('../../../scripts/check-provenance.mjs');
 
-test('normaliseTrailers: split blocks become one, a missing Factory-Task is added, bodies stay', () => {
+test('normaliseTrailers: split blocks become one, a missing Factory-Task is added, bodies stay', async () => {
   const split =
     'Do a thing\n\nbody para\n\nFactory-Task: T-1\nFactory-Agent: builder; model=s; effort=m\n\nCo-Authored-By: X <x@x>\n';
   assert.deepEqual(taskTrailers(split), []);
@@ -97,7 +97,7 @@ test('fixBranchProvenance: unpushed commits are rewritten, pushed ones are only 
   sh(d, 'commit', '-q', '-m', split('local'));
   sh(d, 'commit', '-q', '--allow-empty', '-m', 'no trailer at all');
   const treeBefore = sh(d, 'rev-parse', 'HEAD^{tree}');
-  const r = fixBranchProvenance(d, 'task/T-1', base, 'T-1');
+  const r = await fixBranchProvenance(d, 'task/T-1', base, 'T-1');
   assert.equal(r.rewritten.length, 2);
   assert.deepEqual(r.pushedBad, [pushedSha.slice(0, 7)]);
   assert.equal(sh(d, 'rev-parse', 'HEAD^{tree}'), treeBefore);
@@ -139,7 +139,7 @@ test('fixBranchProvenance: a base-branch commit merged into the task branch is n
   sh('checkout', '-q', 'task/T-1');
   sh('merge', '-q', '--no-edit', 'main');
   const first = sh('rev-list', '--max-parents=0', 'HEAD');
-  const r = fixBranchProvenance(d, 'task/T-1', first, 'T-1', 'main');
+  const r = await fixBranchProvenance(d, 'task/T-1', first, 'T-1', 'main');
   assert.deepEqual(r, { rewritten: [], pushedBad: [] });
 });
 
@@ -155,8 +155,8 @@ test('checkProvenance: pushed bad commit blocks once with one Log line; unpushed
       .filter((l) => l.startsWith('- ') && /provenance|already pushed/.test(l));
   sh('commit', '-q', '--allow-empty', '-m', 'pushed bad');
   sh('push', '-q', 'origin', 'task/T-1');
-  checkProvenance(readTask(file), cfg);
-  checkProvenance(readTask(file), cfg);
+  await checkProvenance(readTask(file), cfg);
+  await checkProvenance(readTask(file), cfg);
   assert.equal(lines().length, 1);
   assert.match(lines()[0], /already pushed/);
   assert.match(fs.readFileSync(file, 'utf8'), /status: blocked/);
@@ -164,7 +164,7 @@ test('checkProvenance: pushed bad commit blocks once with one Log line; unpushed
   assert.equal(sh('log', '-1', '--format=%B').trim(), 'pushed bad');
 
   sh('commit', '-q', '--allow-empty', '-m', 'local bad\n\nFactory-Task: T-1\n\nCo-Authored-By: X <x@x>');
-  checkProvenance(readTask(file), cfg);
+  await checkProvenance(readTask(file), cfg);
   assert.equal(lines().filter((l) => /fixed the provenance trailers/.test(l)).length, 1);
   assert.match(sh('log', '-1', '--format=%B'), /Factory-Task: T-1\nCo-Authored-By: X <x@x>/);
 });

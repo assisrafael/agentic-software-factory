@@ -12,10 +12,10 @@ import {
   setFields,
   appendLog,
   appendLogOnce,
-  gitAsync,
-  gitOkAsync,
-  baseBranchAsync,
-  syncBaseFromRemoteAsync,
+  git,
+  gitOk,
+  baseBranch,
+  syncBaseFromRemote,
   runnable,
   priorityOf,
   depRefs,
@@ -26,7 +26,7 @@ import {
   markEligible,
   repoOf,
   repoProblem,
-  runAsync,
+  run,
   consolidateJournals,
   setSnapshotSay,
   restoreAgentEdits,
@@ -38,15 +38,15 @@ import {
   notePassEligible,
   setCmdTask,
 } from './lib.ts';
-import { collectBuildersAsync, startBuilderAsync, recoverFailuresAsync } from './agents/builder.ts';
-import { collectReviewsAsync, startReviewsAsync } from './agents/reviewer.ts';
+import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
+import { collectReviews, startReviews } from './agents/reviewer.ts';
 import { collectResolvers } from './agents/resolver.ts';
 import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.ts';
 import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
-import { isHuman, collectHumanChecksAsync } from './human.ts';
-import { mergeApprovedAsync } from './merge.ts';
+import { isHuman, collectHumanChecks } from './human.ts';
+import { mergeApproved } from './merge.ts';
 import { releaseWaiting } from './ci-heal.ts';
-import { readViewAsync, startViewCache, stopViewCache } from './ci.ts';
+import { readView, startViewCache, stopViewCache } from './ci.ts';
 import { inflightFootprints, writeFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
 import { writeGraphFile } from './graph.ts';
@@ -97,8 +97,8 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   tasks = listTasks();
 
   // 1. builders that ended (or ran too long)
-  await collectBuildersAsync(tasks, cfg, say, act);
-  await recoverFailuresAsync(tasks, cfg, say, act);
+  await collectBuilders(tasks, cfg, say, act);
+  await recoverFailures(tasks, cfg, say, act);
   if (stopped()) return report;
   tasks = listTasks();
 
@@ -113,10 +113,10 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       let state: string | null = null;
       const prRepo = repoOf(t);
       try {
-        if (prRepo && fs.existsSync(prRepo)) state = (await readViewAsync(prRepo, t.fm.pr as string)).state ?? null;
+        if (prRepo && fs.existsSync(prRepo)) state = (await readView(prRepo, t.fm.pr as string)).state ?? null;
         else
           state = (
-            await runAsync('gh', ['pr', 'view', String(t.fm.pr), '--json', 'state', '-q', '.state'], {
+            await run('gh', ['pr', 'view', String(t.fm.pr), '--json', 'state', '-q', '.state'], {
               stderr: 'ignore',
             })
           ).trim();
@@ -126,9 +126,9 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       if (state === 'MERGED') {
         say(`${t.name}: PR merged -> done`);
         if (!dry) {
-          const err = t.fm.repo ? await syncBaseFromRemoteAsync(repoOf(t) as string, cfg) : null;
+          const err = t.fm.repo ? await syncBaseFromRemote(repoOf(t) as string, cfg) : null;
           if (err) appendLog(t.file, `PR merged, but the local base branch could not be updated: ${err}`);
-          finish(t, cfg, 'PR merged', 'merged_by_person'); // the dispatcher finishes its own merges at once
+          await finish(t, cfg, 'PR merged', 'merged_by_person'); // the dispatcher finishes its own merges at once
         }
       } else if (state === 'CLOSED') {
         say(`${t.name}: PR closed unmerged -> blocked`);
@@ -148,8 +148,8 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
     const repo = repoOf(t);
     const branch = t.fm.branch as string | undefined;
     if (!repo || !branch || !fs.existsSync(repo)) continue;
-    const base = await baseBranchAsync(repo, cfg);
-    if (!(await gitOkAsync(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) {
+    const base = await baseBranch(repo, cfg);
+    if (!(await gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) {
       say(`${t.name}: branch ${branch} is gone -> blocked`);
       act(() => {
         const why = `branch ${branch} no longer exists and was not recorded as merged`;
@@ -163,7 +163,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       });
       continue;
     }
-    const tip = await gitAsync(repo, 'rev-parse', branch);
+    const tip = await git(repo, 'rev-parse', branch);
     if (tip === t.fm.base_sha) {
       say(`${t.name}: branch has no commits -> blocked`);
       act(() => {
@@ -176,9 +176,9 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
         });
         appendLog(t.file, why);
       });
-    } else if (await gitOkAsync(repo, 'merge-base', '--is-ancestor', branch, base)) {
+    } else if (await gitOk(repo, 'merge-base', '--is-ancestor', branch, base)) {
       say(`${t.name}: ${branch} merged into ${base} -> done`);
-      act(() => finish(t, cfg, `${branch} merged into ${base}`, 'merged_by_person'));
+      if (!dry) await finish(t, cfg, `${branch} merged into ${base}`, 'merged_by_person');
     }
   }
 
@@ -186,15 +186,15 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
 
   // 2b. reviewers that finished: approve, or send the task back for rework
   if (stopped()) return report;
-  await collectReviewsAsync(cfg, say, act);
+  await collectReviews(cfg, say, act);
 
   // 2c. resolvers that finished: check the merge they were asked to complete
   if (stopped()) return report;
-  collectResolvers(cfg, say, act);
+  await collectResolvers(cfg, say, act);
 
   // 2d0. human tasks whose check: passes are done
   if (stopped()) return report;
-  await collectHumanChecksAsync(cfg, say, act);
+  await collectHumanChecks(cfg, say, act);
 
   // 2d. scouts that finished: record the files they expect each task to touch
   if (stopped()) return report;
@@ -230,7 +230,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
 
   // 2e. approved reviews: sync with the base branch and merge (README, "Merging")
   if (stopped()) return report;
-  await mergeApprovedAsync(cfg, say, act, budget);
+  await mergeApproved(cfg, say, act, budget);
   if (stopped()) return report;
 
   // 2f. planners for approved projects (after merges and reviews, before scouts and builders)
@@ -257,7 +257,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   setCmdTask(null);
 
   // 3. reviewers for tasks in review whose branch has not been reviewed yet
-  await startReviewsAsync(cfg, say, act, dry, budget);
+  await startReviews(cfg, say, act, dry, budget);
   if (stopped()) return report;
 
   setCmdTask(null);
@@ -266,7 +266,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   tasks = listTasks();
   const waiting: string[] = [];
   const heldNames: string[] = [];
-  const inflight = inflightFootprints(tasks, cfg);
+  const inflight = await inflightFootprints(tasks, cfg);
   if (!dry) writeFootprints(inflight);
   let scoutSlots = Math.max(0, cfg.scheduler.max_parallel_scouts - liveScouts());
 
@@ -384,7 +384,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       });
       continue;
     }
-    const held = blockedBy(t, inflight, cfg);
+    const held = await blockedBy(t, inflight, cfg);
     if (held) {
       say(`${t.name}: held, overlaps ${held.by} (${logNames([held.on])})`);
       continue;
@@ -396,14 +396,14 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
     }
     budget.left--;
     if (t.fm.repo && overlapMode(t, cfg) !== 'off')
-      inflight.push({ name: t.name, repo: repoOf(t) as string, files: footprint(t, cfg) });
+      inflight.push({ name: t.name, repo: repoOf(t) as string, files: await footprint(t, cfg) });
     say(`${t.name}: ${dry ? 'would start' : 'starting'} builder`);
     act(() =>
       event('builder_started', t.name, { round: Number(t.fm.rework_round) || 0, reason: t.fm.rework_reason ?? null }),
     );
     if (!dry) {
       try {
-        await startBuilderAsync(t, cfg);
+        await startBuilder(t, cfg);
       } catch (e) {
         breakerFailure(cfg, `could not start ${t.name}: ${errMessage(e)}`);
         const why = `dispatcher could not start the task: ${errMessage(e)}`;
@@ -425,6 +425,6 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   if (waiting.length) say(`${waiting.length} task(s) waiting on dependencies (see status)`);
 
   act(() => writeMetricsFile(cfg.budget.default_max_tokens, cfg.budget.default_max_usd));
-  act(() => writeGraphFile(cfg));
+  if (!dry) await writeGraphFile(cfg);
   return report;
 }

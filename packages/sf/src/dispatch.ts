@@ -20,7 +20,6 @@ import {
   LOCK,
   BEAT,
   writeBeat,
-  withHeartbeat,
   timed,
   enableHeartbeat,
   listProjects,
@@ -437,7 +436,7 @@ async function main(): Promise<void> {
       }
       if (sub === 'merge') {
         if (process.argv.length !== 5) throw new Error('usage: dispatch.mjs task merge <task>');
-        console.log(releaseTask(process.argv[4], loadConfig()));
+        console.log(await releaseTask(process.argv[4], loadConfig()));
         return;
       }
       if (sub === 'review') {
@@ -511,7 +510,7 @@ async function main(): Promise<void> {
   }
   if (cmd === 'resolve') {
     try {
-      console.log(resolveNow(process.argv[3], loadConfig()));
+      console.log(await resolveNow(process.argv[3], loadConfig()));
     } catch (e) {
       console.error(errMessage(e));
       process.exit(2);
@@ -576,7 +575,6 @@ async function main(): Promise<void> {
           releaseLock: () => fs.rmSync(LOCK, { force: true }),
           logFile: path.join(STATE, 'dispatcher.log'),
           restartFile: RESTART_FILE,
-          aroundBuild: (fn) => timed('build', () => withHeartbeat(fn)),
           log,
         }),
       );
@@ -590,7 +588,7 @@ async function main(): Promise<void> {
     beat();
     let cfg = loadConfig();
     // a new plugin version or dist/: drain (no new agents), then restart onto the new code
-    if (updater && updater.step().hold) cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
+    if (updater && (await updater.step()).hold) cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
     const o = await guardedPass(
       () => pass(cfg, false, { shouldStop: () => fs.existsSync(STOP) }),
       failures,

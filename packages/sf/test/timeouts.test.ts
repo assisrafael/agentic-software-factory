@@ -28,14 +28,14 @@ test('the timeout comes from config, longer for long calls', async () => {
 test('a hung git or gh call throws after the timeout', async () => {
   for (const f of [() => run('gh', ['pr', 'view']), () => git(root, 'status')]) {
     const t0 = Date.now();
-    assert.throws(f);
+    await assert.rejects(f);
     assert.ok(Date.now() - t0 < 10_000, 'returned promptly');
   }
 });
 
 test('a caught call reports the failure instead of hanging', async () => {
   const t0 = Date.now();
-  const err = setApprovedLabel(root, 1, 'approved', false);
+  const err = await setApprovedLabel(root, 1, 'approved', false);
   assert.ok(err !== '', 'failure reported');
   assert.ok(Date.now() - t0 < 10_000);
 });
@@ -68,5 +68,5 @@ test('no engine source runs git or gh without a timeout', async () => {
       assert.fail(`${f}: direct ${m[0]}; use run()`);
   }
   const lib = fs.readFileSync(path.join(src, 'lib.ts'), 'utf8');
-  assert.match(lib, /timeout: commandTimeoutMs\(/);
+  assert.match(lib, /commandTimeoutMs\(opts\.long\)/);
 });

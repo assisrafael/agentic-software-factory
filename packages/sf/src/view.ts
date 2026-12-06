@@ -47,7 +47,7 @@ import {
 } from './lib.ts';
 import type { Task, Project } from './lib.ts';
 import type { Config, Priority, TaskPhase } from '@software-factory/core';
-import { overlapMode, readFootprints, blockedBy } from './overlap.ts';
+import { overlapMode, readFootprints, blockedBySync } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { projectSpend, projectLimit, projectUsdLimit, usd, spendBySubject, spendByDay } from './budget.ts';
 import { readEventLines } from './prune.ts';
@@ -1020,7 +1020,7 @@ export function waitsFor(t: Task, tasks: Task[], cfg: Config): string[] {
   const out: string[] = [];
   const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== 'done');
   if (unmet.length) out.push(`dependencies not done: ${unmet.map((d) => clean(String(d))).join(', ')}`);
-  const hold = blockedBy(t, readFootprints(), cfg);
+  const hold = blockedBySync(t, readFootprints(), cfg);
   if (hold) out.push(`overlaps ${clean(hold.by)} on ${clean(hold.on)}`);
   const p = t.project;
   if (p && p.status === 'paused') {
@@ -1194,7 +1194,7 @@ export function markDone(ref: string | undefined): string {
 
 // The overlay's buttons: each runs the engine function behind the matching `dispatch` command, after the same
 // live-agent refusal, and answers with a message (a refusal is a message too).
-export function taskAction(action: string | undefined, ref: string | undefined): string {
+export async function taskAction(action: string | undefined, ref: string | undefined): Promise<string> {
   if (!OVERLAY_ACTIONS.includes(action as never)) return `unknown task action "${clean(action ?? '')}"`;
   const t = findTask(String(ref));
   if (!t) return `no task "${clean(ref ?? '')}"`;
@@ -1208,11 +1208,11 @@ export function taskAction(action: string | undefined, ref: string | undefined):
       case 'review':
         return requeueReview(t.name);
       case 'resolve':
-        return resolveNow(t.name, loadConfig());
+        return await resolveNow(t.name, loadConfig());
       case 'cancel':
         return cancelTask(t.name);
       case 'merge':
-        return releaseTask(t.name, loadConfig());
+        return await releaseTask(t.name, loadConfig());
       case 'pr':
         return t.fm.pr ? clean(String(t.fm.pr)) : `${t.name} has no PR`;
       default: {
@@ -1346,7 +1346,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   else if (cmd === 'project') console.log(JSON.stringify(projectDetail(process.argv[3])));
   else if (cmd === 'done') console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
   else if ((OVERLAY_ACTIONS as readonly string[]).includes(cmd))
-    console.log(JSON.stringify({ message: taskAction(cmd, process.argv[3]) }));
+    console.log(JSON.stringify({ message: await taskAction(cmd, process.argv[3]) }));
   else if (cmd === 'usage') console.log(JSON.stringify({ message: saveUsage(process.argv[3]) }));
   else if (cmd === 'add-task') {
     let input: AddTaskInput = {};

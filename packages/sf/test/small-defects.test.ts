@@ -40,7 +40,7 @@ process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
 const lib = await import('../src/lib.ts');
 const { pass } = await import('../src/pass.ts');
-const { footprint } = await import('../src/overlap.ts');
+const { footprintSync } = await import('../src/overlap.ts');
 
 const cfg = () => {
   const c = structuredClone(DEFAULTS) as any;
@@ -69,11 +69,11 @@ test('the generated check asks the task worktree, not the main checkout', async 
   const task: any = { name: 'P-0001-t', file: 'x', fm: { repo, touches: ['out/x.js', 'src/a.ts'] } };
   const c = cfg();
   c.scheduler.ignore = [];
-  assert.deepEqual(footprint(task, c), ['out/x.js', 'src/a.ts'], 'no worktree: the main checkout marks nothing');
+  assert.deepEqual(footprintSync(task, c), ['out/x.js', 'src/a.ts'], 'no worktree: the main checkout marks nothing');
   const wt = lib.worktreeOf(task);
   fs.mkdirSync(path.dirname(wt), { recursive: true });
   git(repo, 'worktree', 'add', '-q', wt, 'task/P-0001-t');
-  assert.deepEqual(footprint(task, c), ['src/a.ts'], 'the worktree marks out/** generated');
+  assert.deepEqual(footprintSync(task, c), ['src/a.ts'], 'the worktree marks out/** generated');
 });
 
 test('a pass reads `gh pr view` once per review task', async () => {

@@ -72,10 +72,10 @@ const reset = () => {
   process.env.FAKE_VIEW = JSON.stringify({ headRefName: 'task/T-1', baseRefName: 'main', isCrossRepository: false });
 };
 
-test('the engine pushes the branch, creates the PR and records pr', () => {
+test('the engine pushes the branch, creates the PR and records pr', async () => {
   reset();
   const t = mk();
-  assert.equal(publishTask(t, cfg()), true);
+  assert.equal(await publishTask(t, cfg()), true);
   assert.equal(sh(remote, 'rev-parse', 'task/T-1'), sh(repo, 'rev-parse', 'task/T-1'));
   const c = ghCalls();
   assert.match(c, /pr create --head task\/T-1 --base main --title My title --body /);
@@ -86,24 +86,24 @@ test('the engine pushes the branch, creates the PR and records pr', () => {
   assert.match(fs.readFileSync(t.file, 'utf8'), /^pr: https:\/\/github.com\/o\/r\/pull\/7$/m);
 });
 
-test('a rework updates the existing PR instead of creating one', () => {
+test('a rework updates the existing PR instead of creating one', async () => {
   reset();
   const t = mk('pr: https://github.com/o/r/pull/7\n');
-  assert.equal(publishTask(t, cfg()), true);
+  assert.equal(await publishTask(t, cfg()), true);
   assert.match(ghCalls(), /pr edit https:\/\/github.com\/o\/r\/pull\/7 --title My title/);
   assert.doesNotMatch(ghCalls(), /pr create/);
 });
 
-test('an existing PR for the branch is found and not created twice', () => {
+test('an existing PR for the branch is found and not created twice', async () => {
   reset();
   process.env.FAKE_EXISTING = 'https://github.com/o/r/pull/9';
   const t = mk();
-  assert.equal(publishTask(t, cfg()), true);
+  assert.equal(await publishTask(t, cfg()), true);
   assert.doesNotMatch(ghCalls(), /pr create/);
   assert.match(fs.readFileSync(t.file, 'utf8'), /^pr: https:\/\/github.com\/o\/r\/pull\/9$/m);
 });
 
-test('a PR from another head, base or repository is refused', () => {
+test('a PR from another head, base or repository is refused', async () => {
   for (const view of [
     { headRefName: 'evil', baseRefName: 'main', isCrossRepository: false },
     { headRefName: 'task/T-1', baseRefName: 'dev', isCrossRepository: false },
@@ -112,21 +112,21 @@ test('a PR from another head, base or repository is refused', () => {
     reset();
     process.env.FAKE_VIEW = JSON.stringify(view);
     const t = mk('pr: https://github.com/o/r/pull/66\n');
-    publishTask(t, cfg());
+    await publishTask(t, cfg());
     assert.doesNotMatch(ghCalls(), /pr edit/);
     assert.match(fs.readFileSync(t.file, 'utf8'), /dispatcher refused to use PR/);
   }
   reset();
   process.env.FAKE_VIEW = JSON.stringify({ headRefName: 'evil', baseRefName: 'main' });
   const t = mk();
-  publishTask(t, cfg());
+  await publishTask(t, cfg());
   assert.doesNotMatch(fs.readFileSync(t.file, 'utf8'), /^pr:/m);
 });
 
-test('open_pr false pushes nothing; a failed push is a logged retryable failure; draft_pr is honoured', () => {
+test('open_pr false pushes nothing; a failed push is a logged retryable failure; draft_pr is honoured', async () => {
   reset();
   assert.equal(
-    publishTask(
+    await publishTask(
       mk(),
       cfg((c) => (c.git.open_pr = false)),
     ),
@@ -134,14 +134,14 @@ test('open_pr false pushes nothing; a failed push is a logged retryable failure;
   );
   assert.equal(ghCalls(), '');
   const bad = mk('repo: /nonexistent/xyz\n');
-  assert.equal(publishTask(bad, cfg()), false);
+  assert.equal(await publishTask(bad, cfg()), false);
   const bad2 = mk();
   sh(repo, 'remote', 'set-url', 'origin', path.join(root, 'nowhere.git'));
-  assert.equal(publishTask(bad2, cfg()), false);
+  assert.equal(await publishTask(bad2, cfg()), false);
   assert.match(fs.readFileSync(bad2.file, 'utf8'), /could not push for task\/T-1 \(will retry\)/);
   sh(repo, 'remote', 'set-url', 'origin', remote);
   assert.equal(
-    publishTask(
+    await publishTask(
       mk(),
       cfg((c) => (c.git.draft_pr = true)),
     ),

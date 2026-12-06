@@ -2037,7 +2037,7 @@ var init_journal = __esm({
 // packages/sf/src/lib.ts
 import fs11 from "node:fs";
 import path10 from "node:path";
-import { execFileSync as execFileSync2, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function repoOf(t, workspace = WORKSPACE) {
@@ -2116,24 +2116,6 @@ function writeBeat(covered = false) {
   } catch {
   }
 }
-function withHeartbeat(fn) {
-  if (!beatEnabled) return fn();
-  beatIfDue();
-  let helper;
-  try {
-    helper = spawn(process.execPath, ["-e", HELPER, BEAT, String(HEARTBEAT_INTERVAL_S * 1e3), String(process.pid)], {
-      stdio: "ignore"
-    });
-    helper.unref();
-  } catch {
-  }
-  try {
-    return fn();
-  } finally {
-    helper?.kill("SIGKILL");
-    writeBeat(!!helper);
-  }
-}
 function cmdKind(cmd, args2) {
   if (cmd !== "git" && cmd !== "gh") return cmd;
   const a = args2[0] === "-C" ? args2.slice(2) : args2;
@@ -2174,61 +2156,123 @@ function timed(kind, fn) {
   return result;
 }
 function run(cmd, args2, opts2 = {}) {
-  const exec = () => execFileSync2(cmd, args2, {
-    cwd: opts2.cwd,
-    encoding: "utf8",
-    stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
-    ...opts2.input === void 0 ? {} : { input: opts2.input },
-    ...opts2.env ? { env: opts2.env } : {},
-    timeout: commandTimeoutMs(opts2.long),
-    killSignal: "SIGKILL",
-    ...opts2.maxBuffer ? { maxBuffer: opts2.maxBuffer } : {}
+  const exec = () => new Promise((resolve, reject) => {
+    const timeout = opts2.timeoutMs ?? commandTimeoutMs(opts2.long);
+    const maxBuffer = opts2.maxBuffer ?? 1024 * 1024;
+    const child = spawn(cmd, args2, {
+      cwd: opts2.cwd,
+      stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
+      ...opts2.env ? { env: opts2.env } : {}
+    });
+    const out = [];
+    const err = [];
+    let outLen = 0;
+    let errLen = 0;
+    let failure = null;
+    let killed = false;
+    let settled = false;
+    const kill = () => {
+      killed = true;
+      child.kill("SIGKILL");
+    };
+    const timer = setTimeout(() => {
+      failure ??= Object.assign(new Error(`spawnAsync ${cmd} ETIMEDOUT`), {
+        code: "ETIMEDOUT"
+      });
+      kill();
+    }, timeout);
+    const collect = (chunks, len, d) => {
+      chunks.push(d);
+      len += d.length;
+      if (len > maxBuffer && !killed) {
+        failure ??= Object.assign(new Error(`${cmd} stdout maxBuffer length exceeded`), {
+          code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+        });
+        kill();
+      }
+      return len;
+    };
+    child.stdout.on("data", (d) => outLen = collect(out, outLen, d));
+    child.stderr?.on("data", (d) => errLen = collect(err, errLen, d));
+    child.on("error", (e) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(e);
+    });
+    child.on("exit", (status, signal) => {
+      if (failure) finish2(status, signal);
+    });
+    child.on("close", (status, signal) => finish2(status, signal));
+    const finish2 = (status, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const stdout = Buffer.concat(out).toString("utf8");
+      const stderr = Buffer.concat(err).toString("utf8");
+      if (!failure && status === 0) return resolve(stdout);
+      const e = failure ?? new Error(`Command failed: ${cmd} ${args2.join(" ")}
+${stderr}`);
+      reject(
+        Object.assign(e, {
+          pid: child.pid,
+          status,
+          signal,
+          killed: killed && !!failure,
+          stdout,
+          stderr: opts2.stderr === "ignore" ? null : stderr
+        })
+      );
+    };
+    if (opts2.input !== void 0) {
+      child.stdin.on("error", () => {
+      });
+      child.stdin.end(opts2.input);
+    }
   });
-  const kind = cmdKind(cmd, args2);
-  if (commandTimeoutMs(opts2.long) < 3e4) {
-    beatIfDue();
-    return timed(kind, exec);
-  }
-  return timed(kind, () => withHeartbeat(exec));
+  beatIfDue();
+  return timed(opts2.kind ?? cmdKind(cmd, args2), exec);
 }
 function git(repo, ...args2) {
-  return run("git", ["-C", repo, ...args2], { long: args2[0] === "push" }).trim();
+  return run("git", ["-C", repo, ...args2], {
+    long: args2[0] === "push"
+  }).then((o) => o.trim());
 }
-function pushBranch(repo, branch, opts2 = {}) {
+async function pushBranch(repo, branch, opts2 = {}) {
   try {
-    return git(repo, "push", "origin", branch);
+    return await git(repo, "push", "origin", branch);
   } catch (e) {
     const msg2 = `${e?.stderr ?? ""}${e instanceof Error ? e.message : ""}`;
     if (opts2.lease === false || !branch.startsWith("task/") || !/non-fast-forward|fetch first|\[rejected\]/.test(msg2))
       throw e;
-    const remote = git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split(/\s/)[0];
+    const remote = (await git(repo, "ls-remote", "origin", `refs/heads/${branch}`)).split(/\s/)[0];
     if (!remote) throw e;
-    return git(repo, "push", `--force-with-lease=refs/heads/${branch}:${remote}`, "origin", branch);
+    return await git(repo, "push", `--force-with-lease=refs/heads/${branch}:${remote}`, "origin", branch);
   }
 }
-function setApprovedLabel(repo, pr, label, on = true) {
+async function setApprovedLabel(repo, pr, label, on = true) {
   if (!label || !pr) return "";
-  const gh = (...a) => run("gh", a, { cwd: repo }).trim();
+  const gh = async (...a) => (await run("gh", a, { cwd: repo })).trim();
   try {
     if (on) {
       try {
-        gh("label", "create", label, "--color", "0E8A16", "--description", "Approved by the factory reviewer");
+        await gh("label", "create", label, "--color", "0E8A16", "--description", "Approved by the factory reviewer");
       } catch {
       }
-      gh("pr", "edit", String(pr), "--add-label", label);
-    } else gh("pr", "edit", String(pr), "--remove-label", label);
+      await gh("pr", "edit", String(pr), "--add-label", label);
+    } else await gh("pr", "edit", String(pr), "--remove-label", label);
     return "";
   } catch (e) {
     return String(errStderr(e) || errMessage(e)).split("\n")[0];
   }
 }
-function baseBranch(repo, cfg) {
+async function baseBranch(repo, cfg) {
   if (cfg.git.base_branch) return cfg.git.base_branch;
   try {
-    return git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").replace(/^origin\//, "");
+    return (await git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")).replace(/^origin\//, "");
   } catch {
   }
-  for (const b of ["main", "master"]) if (gitOk(repo, "rev-parse", "--verify", `refs/heads/${b}`)) return b;
+  for (const b of ["main", "master"]) if (await gitOk(repo, "rev-parse", "--verify", `refs/heads/${b}`)) return b;
   return git(repo, "rev-parse", "--abbrev-ref", "HEAD");
 }
 function consolidateTaskJournal(name, say, byName) {
@@ -2287,7 +2331,7 @@ function unlockTask(name, byName) {
   const f = taskFile(name, byName);
   if (f && !(fs11.statSync(f).mode & 128)) fs11.chmodSync(f, 420);
 }
-var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, mergeModeOf, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, updateTask2, errMessage, errStderr, LONG_FACTOR, timeoutCache, beatEnabled, lastBeat, maxBeatGap, beatIfDue, HELPER, cmdTask, passId, gitOk, procStart, isAlive, recordFile, readRecord, removeRecord, listRecords, AGENT_KINDS, liveAgentCounts, taskMap, AGENT_ROLES, journalFile, taskAgentAlive, taskFile;
+var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, mergeModeOf, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, updateTask2, errMessage, errStderr, LONG_FACTOR, timeoutCache, beatEnabled, lastBeat, maxBeatGap, beatIfDue, cmdTask, passId, gitOk, procStart, isAlive, recordFile, readRecord, removeRecord, listRecords, AGENT_KINDS, liveAgentCounts, taskMap, AGENT_ROLES, journalFile, taskAgentAlive, taskFile;
 var init_lib = __esm({
   "packages/sf/src/lib.ts"() {
     "use strict";
@@ -2371,12 +2415,11 @@ var init_lib = __esm({
     beatIfDue = () => {
       if (beatEnabled && Date.now() - lastBeat >= HEARTBEAT_INTERVAL_S * 1e3) writeBeat();
     };
-    HELPER = `const fs=require('node:fs');const [f,ms,pp]=process.argv.slice(1);const t=()=>{try{process.kill(+pp,0)}catch{process.exit(0)};try{fs.writeFileSync(f,String(Math.floor(Date.now()/1000)))}catch{}};setInterval(t,+ms);`;
     cmdTask = null;
     passId = null;
-    gitOk = (repo, ...args2) => {
+    gitOk = async (repo, ...args2) => {
       try {
-        git(repo, ...args2);
+        await git(repo, ...args2);
         return true;
       } catch {
         return false;
@@ -2460,6 +2503,48 @@ var init_lib = __esm({
   }
 });
 
+// packages/sf/src/cli-sync.ts
+import { execFileSync as execFileSync2 } from "node:child_process";
+function runSync(cmd, args2, opts2 = {}) {
+  return execFileSync2(cmd, args2, {
+    cwd: opts2.cwd,
+    encoding: "utf8",
+    stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
+    ...opts2.input === void 0 ? {} : { input: opts2.input },
+    ...opts2.env ? { env: opts2.env } : {},
+    timeout: commandTimeoutMs(opts2.long),
+    killSignal: "SIGKILL",
+    ...opts2.maxBuffer ? { maxBuffer: opts2.maxBuffer } : {}
+  });
+}
+function gitSync(repo, ...args2) {
+  return runSync("git", ["-C", repo, ...args2], { long: args2[0] === "push" }).trim();
+}
+function baseBranchSync(repo, cfg) {
+  if (cfg.git.base_branch) return cfg.git.base_branch;
+  try {
+    return gitSync(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").replace(/^origin\//, "");
+  } catch {
+  }
+  for (const b of ["main", "master"]) if (gitOkSync(repo, "rev-parse", "--verify", `refs/heads/${b}`)) return b;
+  return gitSync(repo, "rev-parse", "--abbrev-ref", "HEAD");
+}
+var gitOkSync;
+var init_cli_sync = __esm({
+  "packages/sf/src/cli-sync.ts"() {
+    "use strict";
+    init_lib();
+    gitOkSync = (repo, ...args2) => {
+      try {
+        gitSync(repo, ...args2);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+  }
+});
+
 // packages/sf/src/overlap.ts
 import fs12 from "node:fs";
 import path11 from "node:path";
@@ -2473,21 +2558,50 @@ function entriesOverlap(a, b) {
   const y = stem(b);
   return x.startsWith(y) || y.startsWith(x);
 }
-function changedFiles(t, cfg, added) {
+function driveSync(g) {
+  let step = g.next();
+  while (!step.done) {
+    const op = step.value;
+    try {
+      const v = op.k === "base" ? baseBranchSync(op.repo, op.cfg) : op.k === "ok" ? gitOkSync(op.repo, ...op.args) : gitSync(op.repo, ...op.args);
+      step = g.next(v);
+    } catch (e) {
+      step = g.throw(e);
+    }
+  }
+  return step.value;
+}
+async function drive(g) {
+  let step = g.next();
+  while (!step.done) {
+    const op = step.value;
+    try {
+      const v = op.k === "base" ? await baseBranch(op.repo, op.cfg) : op.k === "ok" ? await gitOk(op.repo, ...op.args) : await git(op.repo, ...op.args);
+      step = g.next(v);
+    } catch (e) {
+      step = g.throw(e);
+    }
+  }
+  return step.value;
+}
+function* changedFiles(t, cfg, added) {
   const { branch } = t.fm;
   const repo = repoOf(t);
   const worktree = worktreeOf(t, cfg);
   const out = /* @__PURE__ */ new Set();
-  if (!repo || !branch || !fs12.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
+  if (!repo || !branch || !fs12.existsSync(repo) || !(yield* ask(okOp(repo, "rev-parse", "--verify", `refs/heads/${branch}`))))
     return out;
   try {
-    const mb = git(repo, "merge-base", baseBranch(repo, cfg), branch);
-    for (const f of git(repo, "diff", "--name-only", mb, branch).split("\n")) if (f) out.add(f);
+    const mb = yield* ask(gitOp(repo, "merge-base", yield* ask(baseOp(repo, cfg)), branch));
+    for (const f of (yield* ask(gitOp(repo, "diff", "--name-only", mb, branch))).split("\n")) if (f) out.add(f);
     if (added) {
-      for (const f of git(repo, "diff", "--name-only", "--diff-filter=A", mb, branch).split("\n")) if (f) added.add(f);
+      for (const f of (yield* ask(gitOp(repo, "diff", "--name-only", "--diff-filter=A", mb, branch))).split(
+        "\n"
+      ))
+        if (f) added.add(f);
     }
     if (worktree && fs12.existsSync(worktree)) {
-      for (const l of git(worktree, "status", "--porcelain").split("\n"))
+      for (const l of (yield* ask(gitOp(worktree, "status", "--porcelain"))).split("\n"))
         if (l.length > 3) {
           const f = l.slice(3).replace(/^.* -> /, "");
           out.add(f);
@@ -2515,14 +2629,16 @@ function globRe(g) {
   }
   return new RegExp(`^${re}$`);
 }
-function markedGenerated(t, paths) {
+function* markedGenerated(t, paths) {
   const out = /* @__PURE__ */ new Set();
   const repo = repoOf(t);
   const wt = repo ? worktreeOf(t) : void 0;
   const dir = wt && fs12.existsSync(wt) ? wt : repo;
   if (!paths.length || !dir || !fs12.existsSync(dir)) return out;
   try {
-    const parts = git(dir, "check-attr", "-z", "linguist-generated", "--", ...paths).split("\0");
+    const parts = (yield* ask(gitOp(dir, "check-attr", "-z", "linguist-generated", "--", ...paths))).split(
+      "\0"
+    );
     for (let i = 0; i + 2 < parts.length; i += 3)
       if (!["unspecified", "unset", "false"].includes(parts[i + 2])) out.add(parts[i]);
   } catch {
@@ -2533,24 +2649,28 @@ function dropSoft(cfg, entries) {
   const res = (cfg.scheduler.soft_paths ?? []).map(globRe);
   return entries.filter((e) => !res.some((r) => r.test(e) || r.test(e.endsWith("/") ? e : `${e}/`)));
 }
-function dropGenerated(t, cfg, entries) {
+function* dropGeneratedIo(t, cfg, entries) {
   const res = (cfg.scheduler.ignore ?? []).map(globRe);
   const byConfig = (e) => res.some((r) => r.test(e) || r.test(e.endsWith("/") ? e : `${e}/`));
   const rest = entries.filter((e) => !byConfig(e));
   const probe = (e) => e.endsWith("/") ? `${e}x` : e;
-  const marked = markedGenerated(t, rest.filter((e) => !isGlob(e)).map(probe));
+  const marked = yield* markedGenerated(t, rest.filter((e) => !isGlob(e)).map(probe));
   return rest.filter((e) => isGlob(e) || !marked.has(probe(e)));
 }
-function footprint(t, cfg, added) {
-  const all = [.../* @__PURE__ */ new Set([...asList(t.fm.touches), ...changedFiles(t, cfg, added)])];
-  return dropSoft(cfg, dropGenerated(t, cfg, all));
+function* footprintIo(t, cfg, added) {
+  const all = [.../* @__PURE__ */ new Set([...asList(t.fm.touches), ...yield* changedFiles(t, cfg, added)])];
+  return dropSoft(cfg, yield* dropGeneratedIo(t, cfg, all));
 }
-function inflightFootprints(tasks, cfg) {
-  return tasks.filter((t) => (t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo && overlapMode(t, cfg) !== "off").map((t) => {
+function* inflightIo(tasks, cfg) {
+  const out = [];
+  for (const t of tasks) {
+    if (!((t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo && overlapMode(t, cfg) !== "off"))
+      continue;
     const added = /* @__PURE__ */ new Set();
-    const files = footprint(t, cfg, added);
-    return { name: t.name, repo: repoOf(t), files, ...added.size ? { added: [...added] } : {} };
-  });
+    const files = yield* footprintIo(t, cfg, added);
+    out.push({ name: t.name, repo: repoOf(t), files, ...added.size ? { added: [...added] } : {} });
+  }
+  return out;
 }
 function overlapWith(mine, o) {
   const added = new Set(o.added ?? []);
@@ -2561,9 +2681,9 @@ function overlapWith(mine, o) {
     }
   return null;
 }
-function blockedBy(t, inflight, cfg) {
+function* blockedByIo(t, inflight, cfg) {
   if (overlapMode(t, cfg) === "off" || !t.fm.repo || !gated(t)) return null;
-  const mine = footprint(t, cfg);
+  const mine = yield* footprintIo(t, cfg);
   if (!mine.length) return null;
   for (const o of inflight) {
     if (o.repo !== repoOf(t) || o.name === t.name) continue;
@@ -2580,16 +2700,26 @@ function readFootprints() {
     return [];
   }
 }
-var overlapMode, asList, stem, isGlob, gated, FOOTPRINTS_FILE;
+var overlapMode, asList, stem, isGlob, gitOp, okOp, baseOp, ask, dropGenerated, gated, inflightFootprintsSync, blockedBySync, FOOTPRINTS_FILE;
 var init_overlap = __esm({
   "packages/sf/src/overlap.ts"() {
     "use strict";
     init_lib();
+    init_cli_sync();
     overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
     asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
     stem = (p) => p.split("*")[0] ?? "";
     isGlob = (p) => p.includes("*");
+    gitOp = (repo, ...args2) => ({ k: "git", repo, args: args2 });
+    okOp = (repo, ...args2) => ({ k: "ok", repo, args: args2 });
+    baseOp = (repo, cfg) => ({ k: "base", repo, cfg });
+    ask = function* (op) {
+      return yield op;
+    };
+    dropGenerated = (t, cfg, entries) => drive(dropGeneratedIo(t, cfg, entries));
     gated = (t) => !t.fm.branch;
+    inflightFootprintsSync = (tasks, cfg) => driveSync(inflightIo(tasks, cfg));
+    blockedBySync = (t, inflight, cfg) => driveSync(blockedByIo(t, inflight, cfg));
     FOOTPRINTS_FILE = path11.join(STATE, "footprints.json");
   }
 });
@@ -2631,11 +2761,11 @@ function readPrStates() {
 }
 function phaseOf(t, o) {
   const unmetDeps = depRefs(t).filter((d) => resolveDep(o.tasks, d)?.fm.status !== "done");
-  const inflight = o.inflight ?? inflightFootprints(o.tasks, o.cfg);
+  const inflight = o.inflight ?? inflightFootprintsSync(o.tasks, o.cfg);
   const ctx2 = {
     unmetDeps: unmetDeps.map((d) => String(d)),
     human: isHuman(t),
-    heldBy: t.fm.status === "todo" && !unmetDeps.length ? blockedBy(t, inflight, o.cfg)?.by ?? null : null,
+    heldBy: t.fm.status === "todo" && !unmetDeps.length ? o.holds ? o.holds.get(t.name) ?? null : blockedBySync(t, inflight, o.cfg)?.by ?? null : null,
     agents: {
       builder: live("builders", t.name),
       reviewer: live("reviewers", t.name),
@@ -2823,28 +2953,28 @@ function gc(cfg, { dryRun = false, now = Date.now() } = {}) {
         if (!fs14.existsSync(wt)) continue;
         try {
           if (dryRun) {
-            if (git(wt, "status", "--porcelain")) throw new Error("dirty");
-          } else git(repo, "worktree", "remove", wt);
+            if (gitSync(wt, "status", "--porcelain")) throw new Error("dirty");
+          } else gitSync(repo, "worktree", "remove", wt);
           removedWts.add(fs14.realpathSync(wt));
           say("remove", `worktree ${wt}`);
         } catch {
           out.push(`kept worktree ${wt} (not clean)`);
         }
       }
-      const stale2 = git(repo, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("prunable")).length;
+      const stale2 = gitSync(repo, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("prunable")).length;
       if (stale2) {
-        if (!dryRun) git(repo, "worktree", "prune");
+        if (!dryRun) gitSync(repo, "worktree", "prune");
         say("prune", `${stale2} stale worktree entr${stale2 === 1 ? "y" : "ies"} of ${repo}`);
       }
-      const base = baseBranch(repo, cfg);
+      const base = baseBranchSync(repo, cfg);
       const checkedOut = [];
       let cur = "";
-      for (const l of git(repo, "worktree", "list", "--porcelain").split("\n")) {
+      for (const l of gitSync(repo, "worktree", "list", "--porcelain").split("\n")) {
         if (l.startsWith("worktree ")) cur = l.slice(9);
         else if (l.startsWith("branch ") && !(dryRun && removedWts.has(cur))) checkedOut.push(l.slice(18));
       }
-      const ancestors = new Set(git(repo, "branch", "--merged", base, "--format=%(refname:short)").split("\n"));
-      const branches = git(repo, "branch", "--list", `${prefix}*`, "--format=%(refname:short)").split("\n").filter((b) => b && b !== base);
+      const ancestors = new Set(gitSync(repo, "branch", "--merged", base, "--format=%(refname:short)").split("\n"));
+      const branches = gitSync(repo, "branch", "--list", `${prefix}*`, "--format=%(refname:short)").split("\n").filter((b) => b && b !== base);
       for (const b of branches) {
         const name = b.slice(prefix.length);
         if (live3.has(name) || checkedOut.includes(b)) continue;
@@ -2853,7 +2983,7 @@ function gc(cfg, { dryRun = false, now = Date.now() } = {}) {
         if (!landed) continue;
         if (!dryRun) {
           try {
-            git(repo, "branch", "-D", b);
+            gitSync(repo, "branch", "-D", b);
           } catch {
             continue;
           }
@@ -2900,6 +3030,7 @@ var init_prune = __esm({
   "packages/sf/src/prune.ts"() {
     "use strict";
     init_lib();
+    init_cli_sync();
     DAY_MS = 864e5;
     STAMP2 = () => path14.join(STATE, "prune.stamp");
     ARCHIVE = /^events-\d{4}-\d{2}-\d{2}(-\d+)?\.jsonl\.gz$/;
@@ -3046,6 +3177,7 @@ var init_lint = __esm({
   "packages/sf/src/lint.ts"() {
     "use strict";
     init_lib();
+    init_cli_sync();
     init_src();
   }
 });
@@ -3440,7 +3572,7 @@ function stopAgents(t, outcome) {
     const wt = t.fm.repo ? worktreeOf(t) : void 0;
     if (kind === "resolvers" && wt && fs17.existsSync(wt)) {
       try {
-        git(wt, "merge", "--abort");
+        gitSync(wt, "merge", "--abort");
       } catch {
       }
     }
@@ -3459,7 +3591,7 @@ function cancelTask(ref) {
   const worktree = repo ? worktreeOf(t) : void 0;
   if (pr) {
     try {
-      run("gh", ["pr", "close", String(pr), "--delete-branch", "--comment", "Task cancelled in the factory."], {
+      runSync("gh", ["pr", "close", String(pr), "--delete-branch", "--comment", "Task cancelled in the factory."], {
         cwd: repo
       });
       notes.push("closed the PR");
@@ -3469,15 +3601,15 @@ function cancelTask(ref) {
   }
   if (repo && worktree && fs17.existsSync(worktree)) {
     try {
-      git(repo, "worktree", "remove", "--force", worktree);
+      gitSync(repo, "worktree", "remove", "--force", worktree);
       notes.push("removed the worktree");
     } catch (e) {
       notes.push(`could not remove the worktree (${String(errMessage2(e)).split("\n")[0]})`);
     }
   }
-  if (repo && branch && gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
+  if (repo && branch && gitOkSync(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
     try {
-      git(repo, "branch", "-D", branch);
+      gitSync(repo, "branch", "-D", branch);
       notes.push("deleted the branch");
     } catch (e) {
       notes.push(`could not delete the branch (${String(errMessage2(e)).split("\n")[0]})`);
@@ -3655,6 +3787,7 @@ var init_projects = __esm({
   "packages/sf/src/projects.ts"() {
     "use strict";
     init_lib();
+    init_cli_sync();
     init_lint();
     init_run();
     init_budget();
@@ -3710,16 +3843,16 @@ var init_rules = __esm({
 // packages/sf/src/agents/trailerhook.ts
 import fs19 from "node:fs";
 import path18 from "node:path";
-function installTrailerHook(wt, trailers) {
-  const gitDir = path18.resolve(wt, git(wt, "rev-parse", "--absolute-git-dir"));
+async function installTrailerHook(wt, trailers) {
+  const gitDir = path18.resolve(wt, await git(wt, "rev-parse", "--absolute-git-dir"));
   const dir = path18.join(gitDir, HOOKS);
   fs19.mkdirSync(dir, { recursive: true });
   const origFile = path18.join(dir, ORIG);
   let orig;
   if (fs19.existsSync(origFile)) orig = fs19.readFileSync(origFile, "utf8").trim();
   else {
-    const configured = gitOk(wt, "config", "--get", "core.hooksPath") ? git(wt, "config", "--get", "core.hooksPath") : "";
-    orig = path18.resolve(wt, configured || git(wt, "rev-parse", "--git-path", "hooks"));
+    const configured = await gitOk(wt, "config", "--get", "core.hooksPath") ? await git(wt, "config", "--get", "core.hooksPath") : "";
+    orig = path18.resolve(wt, configured || await git(wt, "rev-parse", "--git-path", "hooks"));
     fs19.writeFileSync(origFile, `${orig}
 `);
   }
@@ -3748,8 +3881,8 @@ ${delegate("prepare-commit-msg")}`
       write(name, delegate(name));
     }
   }
-  git(wt, "config", "extensions.worktreeConfig", "true");
-  git(wt, "config", "--worktree", "core.hooksPath", dir);
+  await git(wt, "config", "extensions.worktreeConfig", "true");
+  await git(wt, "config", "--worktree", "core.hooksPath", dir);
 }
 var HOOKS, ORIG, sq;
 var init_trailerhook = __esm({
@@ -3812,10 +3945,10 @@ var init_builder = __esm({
 
 // packages/sf/src/agents/resolver.ts
 import path19 from "node:path";
-function incoming(repo, base, branch) {
+async function incoming(repo, base, branch) {
   try {
-    const mb = git(repo, "merge-base", base, branch);
-    const log = git(repo, "log", "--format=%h %an: %s", "--max-count=40", `${mb}..${base}`);
+    const mb = await git(repo, "merge-base", base, branch);
+    const log = await git(repo, "log", "--format=%h %an: %s", "--max-count=40", `${mb}..${base}`);
     return { mb, log: log || "(none)" };
   } catch {
     return { mb: "?", log: "(unavailable)" };
@@ -3859,15 +3992,15 @@ function resolverPrompt(task, cfg, base, files, tip, inc) {
     "- Do not use the asf plugin. Do not write memories."
   ].join("\n");
 }
-function startResolver(task, cfg, files) {
+async function prepareResolver(task, cfg) {
   if (taskAgentAlive(task.name)) throw new Error("another agent of this task is still running");
   const { branch } = task.fm;
   const repo = repoOf(task);
   const worktree = worktreeOf(task, cfg);
-  const base = baseBranch(repo, cfg);
-  const tip = git(repo, "rev-parse", branch);
-  const inc = incoming(repo, base, branch);
-  installTrailerHook(
+  const base = await baseBranch(repo, cfg);
+  const tip = await git(repo, "rev-parse", branch);
+  const inc = await incoming(repo, base, branch);
+  await installTrailerHook(
     worktree,
     provenanceTrailers(
       "resolver",
@@ -3876,6 +4009,11 @@ function startResolver(task, cfg, files) {
       cfg.resolver.effort ?? cfg.workers.effort
     )
   );
+  return { repo, worktree, base, tip, inc };
+}
+async function startResolver(task, cfg, files) {
+  const { worktree, base, tip, inc } = await prepareResolver(task, cfg);
+  const repo = repoOf(task);
   event("resolver_started", task.name, { files, round: Number(task.fm.conflict_round) || 0 });
   spawnClaude({
     kind: KIND,
@@ -3889,13 +4027,15 @@ function startResolver(task, cfg, files) {
     logName: `${task.name}.resolve.log`,
     meta: { tip },
     onError: (e) => {
-      try {
-        git(worktree, "merge", "--abort");
-      } catch {
-      }
-      appendLog2(task.file, `resolver failed to start: ${e.message}`);
+      void abortMerge(worktree).then(() => appendLog2(task.file, `resolver failed to start: ${e.message}`));
     }
   });
+}
+async function abortMerge(worktree) {
+  try {
+    await git(worktree, "merge", "--abort");
+  } catch {
+  }
 }
 var KIND;
 var init_resolver = __esm({
@@ -4107,73 +4247,6 @@ var init_queue = __esm({
 
 // packages/sf/src/merge.ts
 import fs21 from "node:fs";
-function resolveNow(ref, cfg) {
-  const tasks = listTasks2();
-  const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
-  if (!t) throw new Error(`no task "${ref}"`);
-  const { branch, pr } = t.fm;
-  const repo = repoOf(t);
-  const worktree = repo ? worktreeOf(t, cfg) : "";
-  if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
-  if (!repo || !branch || !worktree || !fs21.existsSync(worktree))
-    throw new Error(`${t.name} has no worktree to merge in`);
-  if (live2("resolvers", t.name)) throw new Error(`${t.name} already has a resolver running`);
-  if (live2("reviewers", t.name)) throw new Error(`${t.name} is being reviewed; wait for the review to finish`);
-  if (gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD"))
-    throw new Error(`${t.name} has a merge in progress in <worktree>; finish or abort it first`);
-  if (git(worktree, "status", "--porcelain", "--untracked-files=no"))
-    throw new Error(`<worktree> has uncommitted changes; commit or discard them first`);
-  const base = baseBranch(repo, cfg);
-  try {
-    git(worktree, "fetch", "origin", base);
-  } catch {
-  }
-  const target = gitOk(worktree, "rev-parse", "--verify", `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
-  const before = git(worktree, "rev-parse", "HEAD");
-  try {
-    git(worktree, "merge", "--no-edit", target);
-  } catch {
-    const files = names(git(worktree, "diff", "--name-only", "--diff-filter=U"));
-    if (!files.length) {
-      try {
-        git(worktree, "merge", "--abort");
-      } catch {
-      }
-      throw new Error(`merging ${target} failed without conflicts; see git in <worktree>`);
-    }
-    const n = num(t.fm.conflict_round) + 1;
-    setFields2(t.file, { conflict_round: n, updated: ts() });
-    appendLog2(
-      t.file,
-      `resolve requested by hand: merging ${target} conflicted in ${logNames(files)}; started a resolver (round ${n})`
-    );
-    event("conflict", t.name, { round: n, files, manual: true });
-    try {
-      startResolver(t, cfg, files);
-    } catch (e) {
-      try {
-        git(worktree, "merge", "--abort");
-      } catch {
-      }
-      throw e;
-    }
-    return `${t.name}: conflicts in ${logNames(files)}; resolver started (output: .dispatcher/logs/${t.name}.resolve.out.json). The running dispatcher collects it, pushes the branch and queues a new review.`;
-  }
-  const after = git(worktree, "rev-parse", "HEAD");
-  if (after === before) return `${t.name}: already up to date with ${target}; nothing to resolve`;
-  appendLog2(
-    t.file,
-    `resolve requested by hand: merged ${target} cleanly into the branch (${after.slice(0, 7)}); the new tip gets a new review`
-  );
-  let pushed = "not pushed (no PR)";
-  if (pr) {
-    pushBranch(worktree, branch);
-    setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-    pushed = `pushed to PR ${pr}`;
-    appendLog2(t.file, `pushed ${branch}; the ${cfg.merge.pr_label} label is off until the new tip is approved`);
-  }
-  return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
-}
 function loadReleases() {
   try {
     return JSON.parse(fs21.readFileSync(RELEASE_FILE, "utf8")) ?? {};
@@ -4186,7 +4259,7 @@ function saveReleases(all) {
   fs21.writeFileSync(`${RELEASE_FILE}.tmp`, JSON.stringify(all));
   fs21.renameSync(`${RELEASE_FILE}.tmp`, RELEASE_FILE);
 }
-function releaseTask(ref, cfg) {
+async function releaseTask(ref, cfg) {
   const t = listTasks2().find((x) => x.name === ref);
   if (!t) throw new Error(`no task "${ref}"`);
   const { branch, pr } = t.fm;
@@ -4196,12 +4269,12 @@ function releaseTask(ref, cfg) {
   const liveKinds = ["builders", "reviewers", "resolvers"].filter((k3) => live2(k3, t.name));
   if (liveKinds.length) throw new Error(`${t.name} has a live agent (${liveKinds.join(", ")}); stop it first`);
   if (t.fm.review_verdict !== "approved") throw new Error(`${t.name} is not approved by the reviewer`);
-  if (!fs21.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
+  if (!fs21.existsSync(repo) || !await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
     throw new Error(`${t.name} has no local branch ${branch}`);
-  if (t.fm.reviewed_sha !== git(repo, "rev-parse", branch))
+  if (t.fm.reviewed_sha !== await git(repo, "rev-parse", branch))
     throw new Error(`${t.name} is not approved at its current tip`);
   const manual = mergeModeOf(t, cfg) !== "auto";
-  const hits = manual ? [] : protectedHits(t, cfg, repo, branch, baseBranch(repo, cfg));
+  const hits = manual ? [] : await protectedHits(t, cfg, repo, branch, await baseBranch(repo, cfg));
   if (!manual && !hits.length) throw new Error(`${t.name} is not held: the dispatcher merges it by itself`);
   if (isReleased(t.name)) return `${t.name}: already released; the dispatcher lands it on its next pass`;
   saveReleases({ ...loadReleases(), [t.name]: { at: ts() } });
@@ -4211,7 +4284,68 @@ function releaseTask(ref, cfg) {
   );
   return `${t.name}: released; the dispatcher lands PR ${pr} on its next pass`;
 }
-function protectedHits(t, cfg, repo, branch, base) {
+async function resolveNow(ref, cfg) {
+  const tasks = listTasks2();
+  const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
+  if (!t) throw new Error(`no task "${ref}"`);
+  const { branch, pr } = t.fm;
+  const repo = repoOf(t);
+  const worktree = repo ? worktreeOf(t, cfg) : "";
+  if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
+  if (!repo || !branch || !worktree || !fs21.existsSync(worktree))
+    throw new Error(`${t.name} has no worktree to merge in`);
+  if (live2("resolvers", t.name)) throw new Error(`${t.name} already has a resolver running`);
+  if (live2("reviewers", t.name)) throw new Error(`${t.name} is being reviewed; wait for the review to finish`);
+  if (await gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD"))
+    throw new Error(`${t.name} has a merge in progress in <worktree>; finish or abort it first`);
+  if (await git(worktree, "status", "--porcelain", "--untracked-files=no"))
+    throw new Error(`<worktree> has uncommitted changes; commit or discard them first`);
+  const base = await baseBranch(repo, cfg);
+  try {
+    await git(worktree, "fetch", "origin", base);
+  } catch {
+  }
+  const target = await gitOk(worktree, "rev-parse", "--verify", `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
+  const before = await git(worktree, "rev-parse", "HEAD");
+  try {
+    await git(worktree, "merge", "--no-edit", target);
+  } catch {
+    const files = names(await git(worktree, "diff", "--name-only", "--diff-filter=U"));
+    if (!files.length) {
+      await abortMerge(worktree);
+      throw new Error(`merging ${target} failed without conflicts; see git in <worktree>`);
+    }
+    const n = num(t.fm.conflict_round) + 1;
+    setFields2(t.file, { conflict_round: n, updated: ts() });
+    appendLog2(
+      t.file,
+      `resolve requested by hand: merging ${target} conflicted in ${logNames(files)}; started a resolver (round ${n})`
+    );
+    event("conflict", t.name, { round: n, files, manual: true });
+    try {
+      await startResolver(t, cfg, files);
+    } catch (e) {
+      await abortMerge(worktree);
+      throw e;
+    }
+    return `${t.name}: conflicts in ${logNames(files)}; resolver started (output: .dispatcher/logs/${t.name}.resolve.out.json). The running dispatcher collects it, pushes the branch and queues a new review.`;
+  }
+  const after = await git(worktree, "rev-parse", "HEAD");
+  if (after === before) return `${t.name}: already up to date with ${target}; nothing to resolve`;
+  appendLog2(
+    t.file,
+    `resolve requested by hand: merged ${target} cleanly into the branch (${after.slice(0, 7)}); the new tip gets a new review`
+  );
+  let pushed = "not pushed (no PR)";
+  if (pr) {
+    await pushBranch(worktree, branch);
+    await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+    pushed = `pushed to PR ${pr}`;
+    appendLog2(t.file, `pushed ${branch}; the ${cfg.merge.pr_label} label is off until the new tip is approved`);
+  }
+  return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
+}
+async function protectedHits(t, cfg, repo, branch, base) {
   const globs = [
     ...cfg.merge.protected_paths ?? [],
     ...asGlobs(t.project?.fm.protected_paths),
@@ -4219,8 +4353,8 @@ function protectedHits(t, cfg, repo, branch, base) {
   ];
   if (!globs.length) return [];
   const res = globs.map(globRe);
-  const changed = names(git(repo, "diff", "--name-only", `${base}...${branch}`));
-  return dropGenerated(t, cfg, changed).filter((f) => res.some((r) => r.test(f)));
+  const changed = names(await git(repo, "diff", "--name-only", `${base}...${branch}`));
+  return (await dropGenerated(t, cfg, changed)).filter((f) => res.some((r) => r.test(f)));
 }
 var num, names, live2, PR_STATE_FILE, RELEASE_FILE, isReleased, RERUN_WAIT_MS, asGlobs;
 var init_merge = __esm({
@@ -4411,7 +4545,7 @@ function showTask(ref) {
   let dirty = null;
   if (exists) {
     try {
-      dirty = run("git", ["-C", wt, "status", "--porcelain"], { stderr: "ignore" }).split("\n").filter(Boolean).length;
+      dirty = runSync("git", ["-C", wt, "status", "--porcelain"], { stderr: "ignore" }).split("\n").filter(Boolean).length;
     } catch {
     }
   }
@@ -4507,6 +4641,7 @@ var init_taskshow = __esm({
     "use strict";
     init_src();
     init_lib();
+    init_cli_sync();
     init_run();
     init_phase2();
     KINDS = { builder: "", review: ".review", resolve: ".resolve" };
@@ -4540,7 +4675,7 @@ import path23 from "node:path";
 function currentGraph(cfg) {
   const tasks = listTasks2();
   const prStates = readPrStates();
-  const inflight = inflightFootprints(tasks, cfg);
+  const inflight = inflightFootprintsSync(tasks, cfg);
   return buildGraph({ control: CONTROL }, { phaseOf: (t) => phaseOf(t, { tasks, cfg, prStates, inflight }) });
 }
 function readGraphFile() {
@@ -4554,6 +4689,7 @@ var GRAPH_FILE;
 var init_graph2 = __esm({
   "packages/sf/src/graph.ts"() {
     "use strict";
+    init_src();
     init_src();
     init_lib();
     init_overlap();
@@ -4750,6 +4886,7 @@ var init_trace = __esm({
     "use strict";
     init_src();
     init_lib();
+    init_cli_sync();
     section2 = (text, heading) => {
       const m = new RegExp(`^## ${heading}[ \\t]*$`, "mi").exec(text);
       if (!m) return "";
@@ -4760,11 +4897,11 @@ var init_trace = __esm({
     bullets = (s) => s.split("\n").map((l) => /^\s*(?:[-*]|\d+\.)\s+(?:\[[ xX]\]\s+)?(.*\S)\s*$/.exec(l)?.[1]).filter((x) => !!x);
     SEP = "";
     realDeps = () => ({
-      git: (repo, args2) => run("git", ["-C", repo, ...args2], { stderr: "ignore" }).trim(),
+      git: (repo, args2) => runSync("git", ["-C", repo, ...args2], { stderr: "ignore" }).trim(),
       pr: (url, repo) => {
         try {
           return JSON.parse(
-            run("gh", ["pr", "view", url, "--json", "state,mergeCommit,mergedBy"], { cwd: repo, stderr: "ignore" })
+            runSync("gh", ["pr", "view", url, "--json", "state,mergeCommit,mergedBy"], { cwd: repo, stderr: "ignore" })
           );
         } catch {
           return null;
@@ -5449,7 +5586,7 @@ function waitsFor(t, tasks, cfg) {
   const out = [];
   const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done");
   if (unmet.length) out.push(`dependencies not done: ${unmet.map((d) => clean(String(d))).join(", ")}`);
-  const hold = blockedBy(t, readFootprints(), cfg);
+  const hold = blockedBySync(t, readFootprints(), cfg);
   if (hold) out.push(`overlaps ${clean(hold.by)} on ${clean(hold.on)}`);
   const p = t.project;
   if (p && p.status === "paused") {
@@ -5565,7 +5702,7 @@ function markDone(ref) {
     return clean(e.message);
   }
 }
-function taskAction(action, ref) {
+async function taskAction(action, ref) {
   if (!OVERLAY_ACTIONS.includes(action)) return `unknown task action "${clean(action ?? "")}"`;
   const t = findTask2(String(ref));
   if (!t) return `no task "${clean(ref ?? "")}"`;
@@ -5579,11 +5716,11 @@ function taskAction(action, ref) {
       case "review":
         return requeueReview(t.name);
       case "resolve":
-        return resolveNow(t.name, loadConfig2());
+        return await resolveNow(t.name, loadConfig2());
       case "cancel":
         return cancelTask(t.name);
       case "merge":
-        return releaseTask(t.name, loadConfig2());
+        return await releaseTask(t.name, loadConfig2());
       case "pr":
         return t.fm.pr ? clean(String(t.fm.pr)) : `${t.name} has no PR`;
       default: {
@@ -5700,7 +5837,7 @@ function setField(kind, ref, field, value) {
 }
 var STOP, USAGE, USAGE_FRESH_MS, LOG, clean, short, KIND2, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, shortId, ALERT_TTL_MS, movedOn, CI_HEAL_EVENTS, DAY, weekStart, OVERLAY_ACTIONS, FINISHED2, liveOf, PROJECT_ACTIONS, liveOfProject, plainName, SET_FIELDS;
 var init_view = __esm({
-  "packages/sf/src/view.ts"() {
+  async "packages/sf/src/view.ts"() {
     "use strict";
     init_src();
     init_lib();
@@ -5813,7 +5950,7 @@ var init_view = __esm({
       else if (cmd === "project") console.log(JSON.stringify(projectDetail(process.argv[3])));
       else if (cmd === "done") console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
       else if (OVERLAY_ACTIONS.includes(cmd))
-        console.log(JSON.stringify({ message: taskAction(cmd, process.argv[3]) }));
+        console.log(JSON.stringify({ message: await taskAction(cmd, process.argv[3]) }));
       else if (cmd === "usage") console.log(JSON.stringify({ message: saveUsage(process.argv[3]) }));
       else if (cmd === "add-task") {
         let input = {};
@@ -5939,7 +6076,7 @@ try {
     createNotifier: createNotifier2,
     parseEvents: parseEvents2,
     ciHealLine: ciHealLine2
-  } = await Promise.resolve().then(() => (init_view(), view_exports)));
+  } = await init_view().then(() => view_exports));
   ({ usd: usd2 } = await Promise.resolve().then(() => (init_budget(), budget_exports)));
   ({ readEventLines: readEventLines2 } = await Promise.resolve().then(() => (init_prune(), prune_exports)));
 } catch (e) {

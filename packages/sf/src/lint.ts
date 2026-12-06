@@ -2,7 +2,8 @@
 // (@software-factory/core) and the graph rules. Pure: reads files, writes nothing. `project list` reuses it.
 
 import fs from 'node:fs';
-import { baseBranch, git, loadConfig, repoOf } from './lib.ts';
+import { loadConfig, repoOf } from './lib.ts';
+import { baseBranchSync, gitSync } from './cli-sync.ts';
 import {
   FIELDS,
   PROJECT_STATUSES,
@@ -152,7 +153,7 @@ export function lint(ctx: FactoryContext): Finding[] {
     if (!repo || !fs.existsSync(repo)) return null;
     if (!lsCache.has(repo))
       try {
-        lsCache.set(repo, git(repo, 'ls-tree', '-r', '--name-only', baseBranch(repo, cfg)).split('\n'));
+        lsCache.set(repo, gitSync(repo, 'ls-tree', '-r', '--name-only', baseBranchSync(repo, cfg)).split('\n'));
       } catch {
         lsCache.set(repo, null);
       }

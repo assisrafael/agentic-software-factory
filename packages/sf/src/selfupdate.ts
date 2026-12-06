@@ -6,8 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFileSync, spawn } from 'node:child_process';
-import { runAsync } from './lib.ts';
+import { spawn } from 'node:child_process';
+import { run } from './lib.ts';
 
 export interface Snapshot {
   version: string;
@@ -25,8 +25,7 @@ export interface Deps {
   srcNewer(): boolean; // sources in src/ are newer than dist/
   srcStamp(): number; // newest mtime in src/; changes when the sources change
   canBuild(): boolean;
-  build(): void; // throws on failure
-  buildAsync?(): Promise<void>; // non-blocking twin of build (rejects on failure)
+  build(): Promise<void>; // rejects on failure
   liveAgents(): number;
   restart(): void; // re-execute detached and exit
   restartPending(): boolean; // a previous restart is not confirmed yet (restart.json present)
@@ -36,9 +35,7 @@ export interface Deps {
 
 export interface Updater {
   // Call once per pass, before it. `hold` true = start no new agents this pass.
-  step(): { hold: boolean };
-  // Non-blocking twin of step: the build does not freeze the event loop (falls back to build() without buildAsync).
-  stepAsync(): Promise<{ hold: boolean }>;
+  step(): Promise<{ hold: boolean }>;
 }
 
 export function createUpdater(deps: Deps): Updater {
@@ -107,22 +104,11 @@ export function createUpdater(deps: Deps): Updater {
     return { hold: true };
   };
   return {
-    step() {
+    async step() {
       const r = before();
       if (!('stamp' in r)) return r;
       try {
-        deps.build();
-      } catch (e) {
-        return buildFailed(r, e);
-      }
-      return after(r.live, r.now);
-    },
-    async stepAsync() {
-      const r = before();
-      if (!('stamp' in r)) return r;
-      try {
-        if (deps.buildAsync) await deps.buildAsync();
-        else deps.build();
+        await deps.build();
       } catch (e) {
         return buildFailed(r, e);
       }
@@ -260,8 +246,6 @@ export function realDeps(opts: {
   logFile: string;
   restartFile: string;
   log: (s: string) => void;
-  aroundBuild?: <T>(f: () => T) => T; // keeps the dispatcher heartbeat fresh during the build
-  aroundBuildAsync?: <T>(f: () => Promise<T>) => Promise<T>; // same, for the non-blocking build
 }): Deps {
   const repoRoot = path.resolve(opts.pluginRoot, '..', '..');
   return {
@@ -271,15 +255,8 @@ export function realDeps(opts: {
     canBuild: () =>
       fs.existsSync(path.join(opts.pluginRoot, 'build.mjs')) &&
       fs.existsSync(path.join(repoRoot, 'node_modules', '.bin', 'esbuild')),
-    build: () => {
-      const go = () =>
-        execFileSync('pnpm', ['build'], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'], timeout: 5 * 60e3 });
-      if (opts.aroundBuild) opts.aroundBuild(go);
-      else go();
-    },
-    buildAsync: async () => {
-      const go = () => runAsync('pnpm', ['build'], { cwd: repoRoot, timeoutMs: 5 * 60e3, kind: 'build' });
-      await (opts.aroundBuildAsync ? opts.aroundBuildAsync(go) : go());
+    build: async () => {
+      await run('pnpm', ['build'], { cwd: repoRoot, timeoutMs: 5 * 60e3, kind: 'build' });
     },
     liveAgents: opts.liveAgents,
     log: opts.log,

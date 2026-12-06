@@ -71,8 +71,8 @@ const setup = (fm: string, draft: boolean, labels: string[]) => {
     `---\nrepo: ${repo}\nbranch: task/P-0001-t\npr: https://example/pr/1\n${fm}\n---\n\n# t\n\n## Log\n\n## Result\n\n## Review\n`,
   );
 };
-const run = () =>
-  mergeApproved(
+const run = async () =>
+  await mergeApproved(
     cfg(),
     () => {},
     Object.assign((f: () => void) => f(), { dry: false }),
@@ -88,24 +88,24 @@ const pr = () => ({
   labels: fs.readFileSync(path.join(state, 'labels'), 'utf8').trim(),
 });
 
-test('blocked task: draft and hold label, second pass changes nothing', () => {
+test('blocked task: draft and hold label, second pass changes nothing', async () => {
   setup('status: blocked\nreview_verdict: approved\nreviewed_sha: ' + tip, false, []);
-  run();
+  await run();
   assert.deepEqual(pr(), { draft: 'true', labels: 'do-not-merge' });
   fs.rmSync(ghLog);
-  run();
+  await run();
   assert.deepEqual(writes(), []);
 });
 
-test('task under rework (todo, sent back): held', () => {
+test('task under rework (todo, sent back): held', async () => {
   setup('status: todo\nreview_verdict: sent_back', false, []);
-  run();
+  await run();
   assert.deepEqual(pr(), { draft: 'true', labels: 'do-not-merge' });
 });
 
-test('review with an unreviewed tip: held; approved tip: ready and label gone', () => {
+test('review with an unreviewed tip: held; approved tip: ready and label gone', async () => {
   setup('status: review', false, []);
-  run();
+  await run();
   assert.deepEqual(pr(), { draft: 'true', labels: 'do-not-merge' });
   fs.writeFileSync(
     file,
@@ -113,18 +113,18 @@ test('review with an unreviewed tip: held; approved tip: ready and label gone', 
       .readFileSync(file, 'utf8')
       .replace('status: review', `status: review\nreview_verdict: approved\nreviewed_sha: ${tip}`),
   );
-  run();
+  await run();
   assert.deepEqual(pr(), { draft: 'false', labels: '' });
   fs.rmSync(ghLog);
-  run();
+  await run();
   assert.deepEqual(writes(), []);
 });
 
-test('a failed gh call is logged in the task and does not block it', () => {
+test('a failed gh call is logged in the task and does not block it', async () => {
   setup('status: blocked', false, []);
   fs.writeFileSync(path.join(state, 'fail'), '');
-  run();
-  run();
+  await run();
+  await run();
   const t = listTasks().find((x) => x.name === 'P-0001-t')!;
   assert.equal(t.fm.status, 'blocked');
   assert.match(fs.readFileSync(file, 'utf8'), /do-not-merge guard: could not convert to draft: gh broke/);

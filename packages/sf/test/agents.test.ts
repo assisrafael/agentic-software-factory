@@ -17,7 +17,7 @@ const cfg = () => structuredClone(DEFAULTS);
 const task = (fm: Record<string, unknown>) => ({ name: 'T-1', file: '/x/T-1.md', fm }) as unknown as Task;
 const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8' }).trim();
 
-test('worktreePlan: branch prefix and worktree dir from config', () => {
+test('worktreePlan: branch prefix and worktree dir from config', async () => {
   const c = cfg();
   const p = worktreePlan('/ws', c, 'SF-0001-x');
   assert.equal(p.branch, `${c.git.branch_prefix}SF-0001-x`);
@@ -27,7 +27,7 @@ test('worktreePlan: branch prefix and worktree dir from config', () => {
   assert.deepEqual(worktreePlan('/ws', c, 'a'), { branch: 'feat/a', wt: '/abs/wt/a' });
 });
 
-test('builderExitDecision: retry only transient/crash failures with retries left', () => {
+test('builderExitDecision: retry only transient/crash failures with retries left', async () => {
   const c = cfg();
   c.recovery.enabled = true;
   c.recovery.max_retries = 2;
@@ -39,7 +39,7 @@ test('builderExitDecision: retry only transient/crash failures with retries left
   assert.equal(builderExitDecision({ kind: 'transient', message: '' }, c, task({})), 'blocked');
 });
 
-test('workerPrompt: repo, rework, resume and no-repo variants', () => {
+test('workerPrompt: repo, rework, resume and no-repo variants', async () => {
   const c = cfg();
   const base = { repo: '/r', branch: 'task/T-1', base_sha: 'abc' };
   c.workers.model = 'sonnet';
@@ -55,7 +55,7 @@ test('workerPrompt: repo, rework, resume and no-repo variants', () => {
   assert.match(workerPrompt(task({}), c, null), /no repo.*the task is then done/);
 });
 
-test('reviewOutcome: verdict handling', () => {
+test('reviewOutcome: verdict handling', async () => {
   assert.equal(reviewOutcome('approved', false, 0, 2), 'approved');
   assert.equal(reviewOutcome('approved', true, 0, 2), 'failed');
   assert.equal(reviewOutcome('changes_requested', false, 1, 2), 'rework');
@@ -64,7 +64,7 @@ test('reviewOutcome: verdict handling', () => {
   for (const v of ['', 'pending', 'failed', 'bogus']) assert.equal(reviewOutcome(v, false, 0, 2), 'failed');
 });
 
-test('reviewPrompt: round number and check mode', () => {
+test('reviewPrompt: round number and check mode', async () => {
   const c = cfg();
   const t = task({ branch: 'b', base_sha: 'abc', rework_round: 1 });
   assert.match(reviewPrompt(t, c, 'deadbeef'), /review round 2\./);
@@ -73,7 +73,7 @@ test('reviewPrompt: round number and check mode', () => {
   assert.match(reviewPrompt(t, c, 'x'), /do not run the repository's tests/);
 });
 
-test('reviewPrompt: run_checks modes with and without green CI', () => {
+test('reviewPrompt: run_checks modes with and without green CI', async () => {
   const t = task({ branch: 'b', base_sha: 'abc' });
   const ci = ['typecheck', 'test'];
   const p = (mode: any, passed: string[] | null) => {
@@ -91,7 +91,7 @@ test('reviewPrompt: run_checks modes with and without green CI', () => {
   assert.match(checksLine('when_no_ci', null), /^2\. Checks: run/);
 });
 
-test('incoming + resolverPrompt against a temp git repo', () => {
+test('incoming + resolverPrompt against a temp git repo', async () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-agents-repo-'));
   git(repo, 'init', '-q', '-b', 'main');
   git(repo, 'config', 'user.email', 't@example.com');
@@ -107,11 +107,11 @@ test('incoming + resolverPrompt against a temp git repo', () => {
   git(repo, 'checkout', '-q', 'main');
   fs.writeFileSync(path.join(repo, 'a.txt'), '2\n');
   git(repo, 'commit', '-q', '-am', 'landed on main');
-  const inc = incoming(repo, 'main', 'task/x');
+  const inc = await incoming(repo, 'main', 'task/x');
   assert.equal(inc.mb, git(repo, 'merge-base', 'main', 'task/x'));
   assert.match(inc.log, /Tester: landed on main/);
   assert.doesNotMatch(inc.log, /task work/);
-  assert.deepEqual(incoming(repo, 'nope', 'task/x'), { mb: '?', log: '(unavailable)' });
+  assert.deepEqual(await incoming(repo, 'nope', 'task/x'), { mb: '?', log: '(unavailable)' });
   const rc = cfg();
   rc.workers.model = 'sonnet';
   rc.workers.effort = 'medium';
@@ -126,7 +126,7 @@ test('incoming + resolverPrompt against a temp git repo', () => {
   assert.match(p, /no documented command, or it fails, run `git merge --abort`/);
 });
 
-test('builder prompt names the exact assumption and decision prefixes', () => {
+test('builder prompt names the exact assumption and decision prefixes', async () => {
   const p = workerPrompt(task({ status: 'doing' }), cfg(), '/wt');
   assert.match(p, /sf-builder assumption/);
   assert.match(p, /`assumption: <text>`/);

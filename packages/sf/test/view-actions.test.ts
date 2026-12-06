@@ -32,7 +32,7 @@ w(
 
 const { taskDetail, taskAction } = await import('../src/view.ts');
 
-test('facts row: reason, rounds, retries, tokens, cost, last run', () => {
+test('facts row: reason, rounds, retries, tokens, cost, last run', async () => {
   const d: any = taskDetail('P-0001');
   assert.equal(d.facts.reason, 'ci_failed');
   assert.equal(d.facts.detail, 'red[31m CI'); // control characters stripped
@@ -44,7 +44,7 @@ test('facts row: reason, rounds, retries, tokens, cost, last run', () => {
   assert.equal(/[\x00-\x1f]/.test(JSON.stringify(d.facts.detail)), false);
 });
 
-test('actions appear only where they apply', () => {
+test('actions appear only where they apply', async () => {
   assert.deepEqual((taskDetail('P-0001') as any).actions, ['retry', 'cancel', 'pr', 'lastrun']);
   assert.deepEqual((taskDetail('P-0002') as any).actions, ['review', 'resolve', 'cancel', 'lastrun']);
   assert.deepEqual((taskDetail('P-0003') as any).actions, ['cancel']);
@@ -52,35 +52,35 @@ test('actions appear only where they apply', () => {
   assert.ok(!(taskDetail('P-0005') as any).actions.includes('retry'));
 });
 
-test('pr prints the URL, lastrun the last output', () => {
-  assert.equal(taskAction('pr', 'P-0001-blocked'), 'https://example.test/pr/1');
-  assert.match(taskAction('pr', 'P-0003-todo'), /no PR/);
-  assert.ok(typeof taskAction('lastrun', 'P-0001-blocked') === 'string');
+test('pr prints the URL, lastrun the last output', async () => {
+  assert.equal(await taskAction('pr', 'P-0001-blocked'), 'https://example.test/pr/1');
+  assert.match(await taskAction('pr', 'P-0003-todo'), /no PR/);
+  assert.ok(typeof (await taskAction('lastrun', 'P-0001-blocked')) === 'string');
 });
 
-test('refusals', () => {
-  assert.match(taskAction('retry', 'P-0003-todo'), /not blocked/);
-  assert.match(taskAction('retry', 'P-0005-human'), /human task/);
-  assert.match(taskAction('review', 'P-0001-blocked'), /not review/);
-  assert.match(taskAction('cancel', 'P-0004-done'), /already done/);
-  assert.match(taskAction('resolve', 'P-0003-todo'), /only a task in review/);
-  assert.match(taskAction('retry', 'NOPE'), /no task/);
-  assert.match(taskAction('bogus', 'P-0001-blocked'), /unknown task action/);
+test('refusals', async () => {
+  assert.match(await taskAction('retry', 'P-0003-todo'), /not blocked/);
+  assert.match(await taskAction('retry', 'P-0005-human'), /human task/);
+  assert.match(await taskAction('review', 'P-0001-blocked'), /not review/);
+  assert.match(await taskAction('cancel', 'P-0004-done'), /already done/);
+  assert.match(await taskAction('resolve', 'P-0003-todo'), /only a task in review/);
+  assert.match(await taskAction('retry', 'NOPE'), /no task/);
+  assert.match(await taskAction('bogus', 'P-0001-blocked'), /unknown task action/);
 });
 
-test('a live agent is refused', () => {
+test('a live agent is refused', async () => {
   w(
     '.dispatcher/builders/P-0001-blocked.json',
     JSON.stringify({ pid: process.pid, task: 'P-0001-blocked', started: Date.now() }),
   );
-  const msg = taskAction('retry', 'P-0001-blocked');
+  const msg = await taskAction('retry', 'P-0001-blocked');
   fs.rmSync(path.join(control, '.dispatcher/builders/P-0001-blocked.json'));
   assert.match(msg, /live agent \(builder\)/);
 });
 
-test('retry and cancel work when idle', () => {
-  assert.match(taskAction('retry', 'P-0001-blocked'), /back to todo/);
-  assert.match(taskAction('cancel', 'P-0003-todo'), /P-0003-todo/);
+test('retry and cancel work when idle', async () => {
+  assert.match(await taskAction('retry', 'P-0001-blocked'), /back to todo/);
+  assert.match(await taskAction('cancel', 'P-0003-todo'), /P-0003-todo/);
   assert.match(fs.readFileSync(path.join(control, 'projects/p/tasks/P-0003-todo.md'), 'utf8'), /status: cancelled/);
 });
 
@@ -121,7 +121,7 @@ test('project action refused while an agent works on the project', async () => {
 
 const { addTask, addTaskArgs } = await import('../src/view.ts');
 
-test('addTask: a minimal and a full call build the task add arguments', () => {
+test('addTask: a minimal and a full call build the task add arguments', async () => {
   assert.deepEqual(addTaskArgs({ title: 'T', goal: 'G', details: 'D', acceptance: 'A', project: 'p' }), [
     '--project=p',
     '--title=T',
@@ -152,7 +152,7 @@ test('addTask: a minimal and a full call build the task add arguments', () => {
   );
 });
 
-test('addTask: adds a task, and refuses an unknown project or an empty title with the command message', () => {
+test('addTask: adds a task, and refuses an unknown project or an empty title with the command message', async () => {
   const ok = { goal: 'G', details: 'D', acceptance: 'A' };
   assert.match(addTask({ ...ok, title: 'Fresh one', project: 'p', merge: 'manual' }), /^added P-\d+-fresh-one/);
   assert.match(addTask({ ...ok, title: 'Adhoc one', priority: 'high' }), /^added T\d+-adhoc-one/);
@@ -160,7 +160,7 @@ test('addTask: adds a task, and refuses an unknown project or an empty title wit
   assert.match(addTask({ ...ok, title: '', project: 'p' }), /title is empty/);
 });
 
-test('addTask: values starting with -- are values, not flags', () => {
+test('addTask: values starting with -- are values, not flags', async () => {
   const m = addTask({ title: '--adhoc', goal: '--project=zzz', details: '--merge', acceptance: '--x', project: 'p' });
   assert.match(m, /^added P-\d+-adhoc/);
   const f = fs.readdirSync(path.join(control, 'projects/p/tasks')).find((x) => /adhoc/.test(x)) as string;

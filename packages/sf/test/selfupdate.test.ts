@@ -22,7 +22,7 @@ const mk = (over: Partial<Deps> & { snap: { version: string; hash: string; recor
     srcNewer: () => false,
     srcStamp: () => 1,
     canBuild: () => true,
-    build: () => void calls.build++,
+    build: async () => void calls.build++,
     liveAgents: () => 0,
     restart: () => void calls.restart++,
     restartPending: () => false,
@@ -33,24 +33,24 @@ const mk = (over: Partial<Deps> & { snap: { version: string; hash: string; recor
   return { deps, calls };
 };
 
-test('an incompatible record format drains, then restarts exactly once', () => {
+test('an incompatible record format drains, then restarts exactly once', async () => {
   const snap: { version: string; hash: string; recordFormat?: number } = { version: '1', hash: 'a' };
   let live = 2;
   const { deps, calls } = mk({ snap, liveAgents: () => live });
   const u = createUpdater(deps);
-  assert.equal(u.step().hold, false);
+  assert.equal((await u.step()).hold, false);
   snap.hash = 'b';
   snap.recordFormat = 2;
-  assert.equal(u.step().hold, true);
+  assert.equal((await u.step()).hold, true);
   assert.equal(calls.restart, 0);
   live = 0;
-  assert.equal(u.step().hold, true);
-  u.step();
+  assert.equal((await u.step()).hold, true);
+  await u.step();
   assert.equal(calls.restart, 1);
   assert.equal(calls.build, 0);
 });
 
-test('builds first when sources are newer; a failed build keeps the old process', () => {
+test('builds first when sources are newer; a failed build keeps the old process', async () => {
   const snap = { version: '1', hash: 'a' };
   const { deps, calls } = mk({
     snap,
@@ -62,12 +62,12 @@ test('builds first when sources are newer; a failed build keeps the old process'
   });
   const u = createUpdater(deps);
   snap.version = '2';
-  assert.equal(u.step().hold, false);
+  assert.equal((await u.step()).hold, false);
   assert.equal(calls.restart, 0);
   assert.ok(calls.logs.some((l) => /build failed/.test(l)));
 });
 
-test('after a failed build the next passes do not rebuild until the sources change', () => {
+test('after a failed build the next passes do not rebuild until the sources change', async () => {
   const snap = { version: '1', hash: 'a' };
   let stamp = 1;
   const { deps, calls } = mk({
@@ -81,16 +81,16 @@ test('after a failed build the next passes do not rebuild until the sources chan
   });
   const u = createUpdater(deps);
   snap.version = '2';
-  for (let i = 0; i < 3; i++) u.step();
+  for (let i = 0; i < 3; i++) await u.step();
   assert.equal(calls.build, 1);
   stamp = 2;
-  u.step();
-  u.step();
+  await u.step();
+  await u.step();
   assert.equal(calls.build, 2);
   assert.equal(calls.restart, 0);
 });
 
-test('after a failed build and a manual dist rebuild the updater restarts exactly once', () => {
+test('after a failed build and a manual dist rebuild the updater restarts exactly once', async () => {
   const snap = { version: '1', hash: 'a' };
   let newer = true;
   const { deps, calls } = mk({
@@ -103,29 +103,29 @@ test('after a failed build and a manual dist rebuild the updater restarts exactl
   });
   const u = createUpdater(deps);
   snap.hash = 'b';
-  u.step();
-  u.step();
+  await u.step();
+  await u.step();
   assert.equal(calls.build, 1);
   newer = false;
   snap.hash = 'c';
-  assert.equal(u.step().hold, true);
-  u.step();
-  u.step();
+  assert.equal((await u.step()).hold, true);
+  await u.step();
+  await u.step();
   assert.equal(calls.restart, 1);
   assert.equal(calls.build, 1);
 });
 
-test('without build tooling it logs and continues on the old code', () => {
+test('without build tooling it logs and continues on the old code', async () => {
   const snap = { version: '1', hash: 'a' };
   const { deps, calls } = mk({ snap, srcNewer: () => true, canBuild: () => false });
   const u = createUpdater(deps);
   snap.hash = 'b';
-  assert.equal(u.step().hold, false);
+  assert.equal((await u.step()).hold, false);
   assert.equal(calls.restart, 0);
   assert.equal(calls.build, 0);
 });
 
-test('readSnapshot reads the version and hashes dist; sourcesNewer compares mtimes', () => {
+test('readSnapshot reads the version and hashes dist; sourcesNewer compares mtimes', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-su-'));
   fs.mkdirSync(path.join(root, '.claude-plugin'));
   fs.mkdirSync(path.join(root, 'dist'));
@@ -151,7 +151,7 @@ const snaps = {
   to: { version: '2', hash: 'b', recordFormat: 1 },
 };
 
-test('a restart marks restart.json first; confirming removes it', () => {
+test('a restart marks restart.json first; confirming removes it', async () => {
   const dir = tmp();
   const file = path.join(dir, 'restart.json');
   const snap = { version: '1', hash: 'a' };
@@ -165,7 +165,7 @@ test('a restart marks restart.json first; confirming removes it', () => {
   });
   const u = createUpdater(deps);
   snap.version = '2';
-  u.step();
+  await u.step();
   assert.equal(calls.restart, 1);
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).to.version, '2');
   confirmRestart(file);
@@ -173,7 +173,7 @@ test('a restart marks restart.json first; confirming removes it', () => {
   assert.equal(restartFailure(file, path.join(dir, 'x.log'), false), null);
 });
 
-test('a failed restart is reported with the log tail, only once stale and with no live dispatcher', () => {
+test('a failed restart is reported with the log tail, only once stale and with no live dispatcher', async () => {
   const dir = tmp();
   const file = path.join(dir, 'restart.json');
   const logFile = path.join(dir, 'dispatcher.log');
@@ -188,28 +188,28 @@ test('a failed restart is reported with the log tail, only once stale and with n
   assert.deepEqual(r.slice(1), ['line 4', 'line 5', 'line 6', 'line 7', 'line 8']);
 });
 
-test('no second restart while the last one is unconfirmed', () => {
+test('no second restart while the last one is unconfirmed', async () => {
   const snap = { version: '1', hash: 'a' };
   const { deps, calls } = mk({ snap, restartPending: () => true });
   const u = createUpdater(deps);
   snap.version = '2';
-  assert.equal(u.step().hold, false);
-  u.step();
+  assert.equal((await u.step()).hold, false);
+  await u.step();
   assert.equal(calls.restart, 0);
   assert.equal(calls.logs.filter((l) => /not confirmed/.test(l)).length, 1);
 });
 
-test('an unchanged record format restarts at once with agents running', () => {
+test('an unchanged record format restarts at once with agents running', async () => {
   const snap = { version: '1', hash: 'a' };
   const { deps, calls } = mk({ snap, liveAgents: () => 3 });
   const u = createUpdater(deps);
   snap.hash = 'b';
-  assert.equal(u.step().hold, true);
+  assert.equal((await u.step()).hold, true);
   assert.equal(calls.restart, 1);
   assert.ok(calls.logs.some((l) => /3 running agent\(s\) keep going/.test(l)));
 });
 
-test('readSnapshot reads recordFormat from plugin.json, default 1', () => {
+test('readSnapshot reads recordFormat from plugin.json, default 1', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-rf-'));
   fs.mkdirSync(path.join(root, '.claude-plugin'));
   fs.mkdirSync(path.join(root, 'dist'));
@@ -219,7 +219,7 @@ test('readSnapshot reads recordFormat from plugin.json, default 1', () => {
   assert.equal(readSnapshot(root).recordFormat, 2);
 });
 
-test('sourcesNewer decides by content hash: matching stamp skips the build, a mismatch builds', () => {
+test('sourcesNewer decides by content hash: matching stamp skips the build, a mismatch builds', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-sh-'));
   fs.mkdirSync(path.join(root, 'dist'));
   fs.mkdirSync(path.join(root, 'src'));
@@ -233,7 +233,7 @@ test('sourcesNewer decides by content hash: matching stamp skips the build, a mi
   assert.equal(sourcesNewer(root), true);
 });
 
-test('build.mjs writes the stamp sourcesHash() computes', () => {
+test('build.mjs writes the stamp sourcesHash() computes', async () => {
   const root = path.resolve(import.meta.dirname, '..');
   const stamp = path.join(root, 'dist', '.src-hash');
   if (fs.existsSync(stamp)) assert.equal(fs.readFileSync(stamp, 'utf8').trim(), sourcesHash(root));

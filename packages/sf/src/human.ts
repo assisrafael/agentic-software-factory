@@ -4,11 +4,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import type { Config } from '@software-factory/core';
 import type { Act, Say, Task } from './lib.ts';
 import {
-  runAsync,
+  run,
   CONTROL,
   STATE,
   ts,
@@ -156,36 +155,12 @@ const firstLine = (s: unknown): string =>
     .split('\n')
     .map((l) => l.trim())
     .find(Boolean) ?? '';
-export function runCheck(command: string, timeoutSeconds: number, allow: string[]): CheckResult {
-  const p = parseCheck(command, allow);
-  if ('refusal' in p) return { ok: false, line: `check not allowed: ${p.refusal}` };
-  const r = timed('check', () =>
-    spawnSync(p.argv[0] as string, p.argv.slice(1), {
-      shell: false,
-      cwd: CONTROL,
-      env: checkEnv(),
-      encoding: 'utf8',
-      timeout: Math.max(1, timeoutSeconds) * 1000,
-      killSignal: 'SIGKILL',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }),
-  );
-  const line = firstLine(r.stdout) || firstLine(r.stderr);
-  if (r.error)
-    return {
-      ok: false,
-      line:
-        (r.error as { code?: string }).code === 'ETIMEDOUT' ? `timed out after ${timeoutSeconds}s` : r.error.message,
-    };
-  return { ok: r.status === 0, line };
-}
 
-/** Non-blocking twin of `runCheck`: same allow-list, environment, time limit and result rules, but timers keep firing. */
-export async function runCheckAsync(command: string, timeoutSeconds: number, allow: string[]): Promise<CheckResult> {
+export async function runCheck(command: string, timeoutSeconds: number, allow: string[]): Promise<CheckResult> {
   const p = parseCheck(command, allow);
   if ('refusal' in p) return { ok: false, line: `check not allowed: ${p.refusal}` };
   try {
-    const out = await runAsync(p.argv[0] as string, p.argv.slice(1), {
+    const out = await run(p.argv[0] as string, p.argv.slice(1), {
       cwd: CONTROL,
       env: checkEnv(),
       timeoutMs: Math.max(1, timeoutSeconds) * 1000,
@@ -201,8 +176,7 @@ export async function runCheckAsync(command: string, timeoutSeconds: number, all
   }
 }
 
-// Each pass: complete the human tasks whose dependencies are met and whose `check:` passes (at most once a minute per task).
-export function collectHumanChecks(cfg: Config, say: Say, act: Act): void {
+export async function collectHumanChecks(cfg: Config, say: Say, act: Act): Promise<void> {
   const tasks = listTasks();
   let last: Record<string, number> = {};
   try {
@@ -244,73 +218,7 @@ export function collectHumanChecks(cfg: Config, say: Say, act: Act): void {
       continue;
     }
     last[t.name] = Date.now();
-    const r = runCheck(String(t.fm.check), cfg.human.check_timeout_seconds, cfg.human.check_allow);
-    if (r.ok) delete results[t.name];
-    else results[t.name] = r.line;
-    if (r.ok) {
-      say(`${t.name}: check passed -> done`);
-      event('done', t.name, { why: 'check passed', via: 'check_passed' });
-      setFields(t.file, { status: 'done', done_via: 'check_passed', updated: ts() });
-      appendLog(t.file, `check passed, done${r.line ? `: ${r.line}` : ''}`);
-    } else failed.push(`${t.name}${r.line ? ` (${r.line})` : ''}`);
-  }
-  if (!act.dry) {
-    try {
-      fs.mkdirSync(STATE, { recursive: true });
-      fs.writeFileSync(CHECKS, JSON.stringify(last));
-      fs.writeFileSync(CHECK_RESULTS, JSON.stringify(results));
-    } catch {
-      /* ignore */
-    }
-  }
-  if (waiting.length) say(`human check waits for its project to be active: ${waiting.join(', ')}`);
-  if (failed.length) say(`human check not yet passing: ${failed.join('; ')}`);
-}
-
-/** Non-blocking twin of `collectHumanChecks`: the checks run one after another, the event loop stays free meanwhile. */
-export async function collectHumanChecksAsync(cfg: Config, say: Say, act: Act): Promise<void> {
-  const tasks = listTasks();
-  let last: Record<string, number> = {};
-  try {
-    last = JSON.parse(fs.readFileSync(CHECKS, 'utf8'));
-  } catch {
-    /* none yet */
-  }
-  let results: Record<string, string> = {};
-  try {
-    results = JSON.parse(fs.readFileSync(CHECK_RESULTS, 'utf8'));
-  } catch {
-    /* none yet */
-  }
-  const failed: string[] = [];
-  const waiting: string[] = [];
-  for (const t of tasks) {
-    setCmdTask(t.name);
-    if (t.fm.status !== 'todo' || !isHuman(t) || !t.fm.check) continue;
-    if (depRefs(t).some((d) => resolveDep(tasks, d)?.fm.status !== 'done')) continue;
-    if (!runnable(t)) {
-      // the planner wrote this command: it runs only once a person made the project active
-      waiting.push(t.name);
-      continue;
-    }
-    const refusal = checkRefusal(String(t.fm.check), cfg.human.check_allow);
-    if (refusal) {
-      if (act.dry) say(`${t.name}: its check would not run (${refusal})`);
-      else if (results[t.name] !== NOT_ALLOWED) {
-        // once: the stored result marks it as already said
-        results[t.name] = NOT_ALLOWED;
-        say(`${t.name}: check not run, ${refusal}`);
-        appendLog(t.file, `check not run (${refusal}); a person closes this with /sf:task:done`);
-      }
-      continue;
-    }
-    if (Date.now() - (last[t.name] ?? 0) < MIN_INTERVAL_MS) continue;
-    if (act.dry) {
-      say(`${t.name}: would run its check`);
-      continue;
-    }
-    last[t.name] = Date.now();
-    const r = await runCheckAsync(String(t.fm.check), cfg.human.check_timeout_seconds, cfg.human.check_allow);
+    const r = await runCheck(String(t.fm.check), cfg.human.check_timeout_seconds, cfg.human.check_allow);
     if (r.ok) delete results[t.name];
     else results[t.name] = r.line;
     if (r.ok) {

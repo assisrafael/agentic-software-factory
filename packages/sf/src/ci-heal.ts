@@ -3,18 +3,7 @@
 // `classifyRed` is pure (already-read evidence in, verdict out); the readers below gather the evidence through `gh`.
 
 import crypto from 'node:crypto';
-import {
-  run,
-  runAsync,
-  CONTROL,
-  ts,
-  listTasks,
-  setFields,
-  appendLog,
-  appendLogOnce,
-  event,
-  blockedDetail,
-} from './lib.ts';
+import { run, CONTROL, ts, listTasks, setFields, appendLog, appendLogOnce, event, blockedDetail } from './lib.ts';
 import type { Task } from './lib.ts';
 import type { Config } from '@software-factory/core';
 import { taskAdd } from './task-add.ts';
@@ -280,35 +269,13 @@ function* gather(pr: string, base: string, failed: Failure[]): Step<RedEvidence>
   };
 }
 
-/** Read the evidence with blocking `gh` calls (for the blocking dispatcher path). */
-export function readEvidence(repo: string, pr: string, base: string, failed: Failure[]): RedEvidence {
+export async function readEvidence(repo: string, pr: string, base: string, failed: Failure[]): Promise<RedEvidence> {
   const g = gather(pr, base, failed);
   let r = g.next();
   while (!r.done) {
     let out: string | null;
     try {
-      out = run('gh', r.value, { cwd: repo, maxBuffer: 64 * 1024 * 1024, long: r.value[0] === 'run' });
-    } catch {
-      out = null;
-    }
-    r = g.next(out);
-  }
-  return r.value;
-}
-
-/** Non-blocking twin of `readEvidence`: same commands in the same order. */
-export async function readEvidenceAsync(
-  repo: string,
-  pr: string,
-  base: string,
-  failed: Failure[],
-): Promise<RedEvidence> {
-  const g = gather(pr, base, failed);
-  let r = g.next();
-  while (!r.done) {
-    let out: string | null;
-    try {
-      out = await runAsync('gh', r.value, { cwd: repo, maxBuffer: 64 * 1024 * 1024, long: r.value[0] === 'run' });
+      out = await run('gh', r.value, { cwd: repo, maxBuffer: 64 * 1024 * 1024, long: r.value[0] === 'run' });
     } catch {
       out = null;
     }

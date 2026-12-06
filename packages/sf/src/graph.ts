@@ -5,8 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildGraph, graphToDot } from '@software-factory/core';
 import type { Config, Graph } from '@software-factory/core';
+import { depRefs, resolveDep } from '@software-factory/core';
 import { CONTROL, STATE, listTasks } from './lib.ts';
-import { inflightFootprints } from './overlap.ts';
+import { blockedBy, inflightFootprints, inflightFootprintsSync } from './overlap.ts';
 import { phaseOf, readPrStates } from './phase.ts';
 
 export const GRAPH_FILE = path.join(STATE, 'graph.json');
@@ -14,16 +15,29 @@ export const GRAPH_FILE = path.join(STATE, 'graph.json');
 export function currentGraph(cfg: Config): Graph {
   const tasks = listTasks();
   const prStates = readPrStates();
-  const inflight = inflightFootprints(tasks, cfg);
+  const inflight = inflightFootprintsSync(tasks, cfg);
   return buildGraph({ control: CONTROL }, { phaseOf: (t) => phaseOf(t, { tasks, cfg, prStates, inflight }) });
 }
 
+/** The graph for the pass: the git reads (footprints, overlap holds) are awaited instead of blocking. */
+async function passGraph(cfg: Config): Promise<Graph> {
+  const tasks = listTasks();
+  const prStates = readPrStates();
+  const inflight = await inflightFootprints(tasks, cfg);
+  const holds = new Map<string, string | null>();
+  for (const t of tasks)
+    if (t.fm.status === 'todo' && !depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== 'done').length)
+      holds.set(t.name, (await blockedBy(t, inflight, cfg))?.by ?? null);
+  return buildGraph({ control: CONTROL }, { phaseOf: (t) => phaseOf(t, { tasks, cfg, prStates, inflight, holds }) });
+}
+
 /** Writes graph.json atomically (temp file, then rename); never throws. */
-export function writeGraphFile(cfg: Config): void {
+export async function writeGraphFile(cfg: Config): Promise<void> {
   try {
+    const graph = await passGraph(cfg);
     fs.mkdirSync(STATE, { recursive: true });
     const tmp = `${GRAPH_FILE}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(currentGraph(cfg), null, 2) + '\n');
+    fs.writeFileSync(tmp, JSON.stringify(graph, null, 2) + '\n');
     fs.renameSync(tmp, GRAPH_FILE);
   } catch {
     /* the projection is optional */

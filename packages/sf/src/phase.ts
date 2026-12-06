@@ -9,7 +9,7 @@ import type { Config, PhaseContext, TaskPhase } from '@software-factory/core';
 import { STATE, isAlive, readRecord } from './lib.ts';
 import type { Task } from './lib.ts';
 import { isHuman } from './human.ts';
-import { blockedBy, inflightFootprints } from './overlap.ts';
+import { blockedBySync, inflightFootprintsSync } from './overlap.ts';
 import type { Inflight } from './overlap.ts';
 
 export type PrStates = Record<string, { state?: string; sha?: string; at: number }>;
@@ -32,17 +32,24 @@ export interface PhaseInputs {
   cfg: Config;
   prStates?: PrStates;
   inflight?: Inflight[];
+  /** The overlap holds already read (task name -> the task it waits on); without it they are read with git. */
+  holds?: Map<string, string | null>;
   now?: number;
 }
 
 /** The phase of one task. Pass `inflight` and `prStates` when looping over many tasks. */
 export function phaseOf(t: Task, o: PhaseInputs): TaskPhase {
   const unmetDeps = depRefs(t).filter((d) => resolveDep(o.tasks, d)?.fm.status !== 'done');
-  const inflight = o.inflight ?? inflightFootprints(o.tasks, o.cfg);
+  const inflight = o.inflight ?? inflightFootprintsSync(o.tasks, o.cfg);
   const ctx: PhaseContext = {
     unmetDeps: unmetDeps.map((d) => String(d)),
     human: isHuman(t),
-    heldBy: t.fm.status === 'todo' && !unmetDeps.length ? (blockedBy(t, inflight, o.cfg)?.by ?? null) : null,
+    heldBy:
+      t.fm.status === 'todo' && !unmetDeps.length
+        ? o.holds
+          ? (o.holds.get(t.name) ?? null)
+          : (blockedBySync(t, inflight, o.cfg)?.by ?? null)
+        : null,
     agents: {
       builder: live('builders', t.name),
       reviewer: live('reviewers', t.name),

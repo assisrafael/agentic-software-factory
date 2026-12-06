@@ -1,0 +1,131 @@
+import type { EngineInterface } from 'claude-code';
+
+import type { AddFormState, DispatcherView } from '../types';
+
+export const CONFIRM_MS = 5000; // a Stop left unconfirmed falls back to `Stop`
+export const NEXT = 5; // tasks listed after the ones in progress
+
+export const PRIORITIES = ['', 'low', 'medium', 'high', 'critical'];
+export const cycle = <T>(list: T[], cur: T) => list[(list.indexOf(cur) + 1) % list.length] as T;
+
+export const COLOR: Record<string, string> = {
+  doing: 'cyan',
+  review: 'yellow',
+  blocked: 'red',
+  done: 'green',
+  todo: 'gray',
+  you: 'magenta',
+  cancelled: 'gray',
+};
+export const ICON: Record<string, string> = {
+  doing: '●',
+  review: '◐',
+  blocked: '✗',
+  done: '✓',
+  todo: '○',
+  you: '☞',
+  cancelled: '–',
+};
+
+export const LIMIT_LABEL: Record<string, string> = { five_hour: '5h', seven_day: '7d', spend_limit: '$' };
+export const until = (iso: string, now: number) => {
+  const s = (Date.parse(iso) - now) / 1000;
+  if (!Number.isFinite(s) || s <= 0) return '';
+  // From 24 hours: days and hours (`4d19h`); minutes add nothing at that scale.
+  return s >= 86400 ? `${Math.floor(s / 86400)}d${Math.floor((s % 86400) / 3600)}h` : age(s);
+};
+export const hot = (p: number) => (p >= 90 ? 'red' : p >= 70 ? 'yellow' : 'green');
+
+export const PROJECT_ICON: Record<string, { icon: string; color: string }> = {
+  active: { icon: '▸', color: 'cyan' },
+  paused: { icon: '‖', color: 'yellow' },
+  draft: { icon: '✎', color: 'gray' },
+  planning: { icon: '⟳', color: 'cyan' },
+  done: { icon: '✓', color: 'green' },
+  cancelled: { icon: '✕', color: 'gray' },
+};
+// 'agents 2/3 · 1 builder · 1 resolver': running agent processes of every kind against the slot limit.
+export const KIND = {
+  builders: 'builder',
+  reviewers: 'reviewer',
+  scouts: 'scout',
+  resolvers: 'resolver',
+  planners: 'planner',
+} as const;
+// The attention list's groups, in display order: what each entry asks the person to do.
+export const ATTENTION_GROUPS: [string, string][] = [
+  ['merge', 'merge'],
+  ['review', 'review'],
+  ['close', 'close'],
+  ['do', 'do'],
+  ['unblock', 'unblock'],
+  ['resume', 'resume'],
+  ['dispatcher', 'dispatcher'],
+];
+
+export const agentsLine = (v: DispatcherView) => {
+  const parts = (Object.keys(KIND) as (keyof typeof KIND)[])
+    .filter((k) => v.agents[k] > 0)
+    .map((k) => `${v.agents[k]} ${KIND[k]}${v.agents[k] > 1 ? 's' : ''}`);
+  return [`agents ${v.agents.total}/${v.maxAgents}`, ...parts].join(' · ');
+};
+export const TASK_ID = /^(?:[A-Z][A-Z0-9]*-\d+|T\d+)(?=-|$)/;
+export const PR_URL = /(?:\bPR )?https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/(\d+)\S*/g;
+// Display-only shortening of a log line (a copy of src/logline.ts): [<time-or-date> <task-id>] <message>.
+export const logParts = (line: string, names: string[], today: string) => {
+  const m = /^\[(\d{4})-(\d\d-\d\d)(?: (\d\d:\d\d)(?::\d\d)?)?\] ?(.*)$/.exec(line);
+  if (!m) return { stamp: '', id: '', name: '', text: line.replace(PR_URL, 'PR #$1') };
+  const [, year = '', md = '', hm = '', rest = ''] = m;
+  const stamp = `${year}-${md}` === today && hm ? hm : year === today.slice(0, 4) ? md : `${year}-${md}`;
+  let text = rest;
+  let id = '';
+  let name = '';
+  const t = /^([A-Za-z0-9][\w.-]*): (.*)$/.exec(rest);
+  const tok = t?.[1] ?? '';
+  if (t) {
+    const full = names.find((n) => n === tok) ?? names.find((n) => n.startsWith(tok));
+    const idm = TASK_ID.exec(tok);
+    if (full || idm) {
+      name = full ?? '';
+      id = idm ? idm[0] : (full ?? tok);
+      text = t[2] ?? '';
+    }
+  }
+  return { stamp, id, name, text: text.replace(PR_URL, 'PR #$1') };
+};
+export const localDate = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+export const fit = (t: string, w: number) => (t.length > w ? `${t.slice(0, Math.max(1, w - 1))}…` : t);
+export const age = (s: number) =>
+  s < 60
+    ? `${Math.floor(s)}s`
+    : s < 3600
+      ? `${Math.floor(s / 60)}m`
+      : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
+
+export const isClosed = (status: string) => status === 'done' || status === 'cancelled';
+
+export type Tab = 'overview' | 'projects' | 'metrics';
+export const TABS: [Tab, string][] = [
+  ['overview', 'Overview'],
+  ['projects', 'Projects'],
+  ['metrics', 'Metrics'],
+];
+
+/** What a tab component gets from the sidebar: the engine, the pane's widgets, the view and the actions on it. */
+export type TabCtx = {
+  $: EngineInterface;
+  ui: { Box: any; Text: any; Button: any; TextInput: any };
+  v: DispatcherView;
+  form: AddFormState;
+  cols: number;
+  /** terminal rows available to the pane */
+  rows: number;
+  openItem: (kind: 'task' | 'project', name: string) => unknown;
+  mergeHeld: (task: string) => unknown;
+  submitForm: () => unknown;
+  setView: (fn: (s: DispatcherView) => DispatcherView) => unknown;
+  setForm: (fn: (s: AddFormState) => AddFormState) => unknown;
+};

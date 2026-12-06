@@ -1,6 +1,11 @@
 import { atom, read, update } from 'claude-code';
 import type { EngineInterface, Register } from 'claude-code';
 
+import { MetricsTab } from './MetricsTab.tsx';
+import { OverviewTab } from './OverviewTab.tsx';
+import { ProjectsTab } from './ProjectsTab.tsx';
+import { CONFIRM_MS, TABS, age, fit, logParts, until } from './shared.ts';
+import type { TabCtx } from './shared.ts';
 import type { AddFormState, DetailView, DispatcherView, TaskViewState, ViewProject, ViewRow } from '../types';
 
 // A right sidebar that mirrors dist/watch.mjs. All data and actions come from
@@ -53,9 +58,7 @@ async function locate($: EngineInterface) {
 const runView = ($: EngineInterface, args: string[], timeoutMs = 10000) =>
   $.process.run(['env', `FACTORY_CONTROL=${FACTORY}`, 'node', VIEW, ...args], { timeoutMs });
 const EVERY_MS = 5000;
-const CONFIRM_MS = 5000; // a Stop left unconfirmed falls back to `Stop`
 const WIDTH = 46;
-const NEXT = 5; // tasks listed after the ones in progress
 
 const empty: DispatcherView = {
   state: 'none',
@@ -86,10 +89,11 @@ const empty: DispatcherView = {
   mergeNotice: {},
   showClosed: false,
   showAllAttention: false,
+  tab: 'overview',
 };
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-14' });
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-15' });
 
 const noItem: TaskViewState = {
   open: false,
@@ -121,8 +125,6 @@ const noForm: AddFormState = {
 };
 // Change the tag when AddFormState's fields change.
 const addForm = atom({ plugin: 'sf', key: 'addForm' } as const, noForm, { shape: 'add-form-1' });
-const PRIORITIES = ['', 'low', 'medium', 'high', 'critical'];
-const cycle = <T,>(list: T[], cur: T) => list[(list.indexOf(cur) + 1) % list.length] as T;
 
 // Submit the form through view.mjs add-task; the answer is the new task id or the refusal (shown, the fields kept).
 async function submitForm($: EngineInterface) {
@@ -156,103 +158,6 @@ async function submitForm($: EngineInterface) {
       notice: String(message || 'no answer').slice(0, 300),
     }));
 }
-
-const COLOR: Record<string, string> = {
-  doing: 'cyan',
-  review: 'yellow',
-  blocked: 'red',
-  done: 'green',
-  todo: 'gray',
-  you: 'magenta',
-  cancelled: 'gray',
-};
-const ICON: Record<string, string> = {
-  doing: '●',
-  review: '◐',
-  blocked: '✗',
-  done: '✓',
-  todo: '○',
-  you: '☞',
-  cancelled: '–',
-};
-
-const LIMIT_LABEL: Record<string, string> = { five_hour: '5h', seven_day: '7d', spend_limit: '$' };
-const until = (iso: string, now: number) => {
-  const s = (Date.parse(iso) - now) / 1000;
-  if (!Number.isFinite(s) || s <= 0) return '';
-  // From 24 hours: days and hours (`4d19h`); minutes add nothing at that scale.
-  return s >= 86400 ? `${Math.floor(s / 86400)}d${Math.floor((s % 86400) / 3600)}h` : age(s);
-};
-const hot = (p: number) => (p >= 90 ? 'red' : p >= 70 ? 'yellow' : 'green');
-
-const PROJECT_ICON: Record<string, { icon: string; color: string }> = {
-  active: { icon: '▸', color: 'cyan' },
-  paused: { icon: '‖', color: 'yellow' },
-  draft: { icon: '✎', color: 'gray' },
-  planning: { icon: '⟳', color: 'cyan' },
-  done: { icon: '✓', color: 'green' },
-  cancelled: { icon: '✕', color: 'gray' },
-};
-// 'agents 2/3 · 1 builder · 1 resolver': running agent processes of every kind against the slot limit.
-const KIND = {
-  builders: 'builder',
-  reviewers: 'reviewer',
-  scouts: 'scout',
-  resolvers: 'resolver',
-  planners: 'planner',
-} as const;
-// The attention list's groups, in display order: what each entry asks the person to do.
-const ATTENTION_GROUPS: [string, string][] = [
-  ['merge', 'merge'],
-  ['review', 'review'],
-  ['close', 'close'],
-  ['do', 'do'],
-  ['unblock', 'unblock'],
-  ['resume', 'resume'],
-  ['dispatcher', 'dispatcher'],
-];
-
-const agentsLine = (v: DispatcherView) => {
-  const parts = (Object.keys(KIND) as (keyof typeof KIND)[])
-    .filter((k) => v.agents[k] > 0)
-    .map((k) => `${v.agents[k]} ${KIND[k]}${v.agents[k] > 1 ? 's' : ''}`);
-  return [`agents ${v.agents.total}/${v.maxAgents}`, ...parts].join(' · ');
-};
-const TASK_ID = /^(?:[A-Z][A-Z0-9]*-\d+|T\d+)(?=-|$)/;
-const PR_URL = /(?:\bPR )?https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/(\d+)\S*/g;
-// Display-only shortening of a log line (a copy of src/logline.ts): [<time-or-date> <task-id>] <message>.
-const logParts = (line: string, names: string[], today: string) => {
-  const m = /^\[(\d{4})-(\d\d-\d\d)(?: (\d\d:\d\d)(?::\d\d)?)?\] ?(.*)$/.exec(line);
-  if (!m) return { stamp: '', id: '', name: '', text: line.replace(PR_URL, 'PR #$1') };
-  const [, year = '', md = '', hm = '', rest = ''] = m;
-  const stamp = `${year}-${md}` === today && hm ? hm : year === today.slice(0, 4) ? md : `${year}-${md}`;
-  let text = rest;
-  let id = '';
-  let name = '';
-  const t = /^([A-Za-z0-9][\w.-]*): (.*)$/.exec(rest);
-  const tok = t?.[1] ?? '';
-  if (t) {
-    const full = names.find((n) => n === tok) ?? names.find((n) => n.startsWith(tok));
-    const idm = TASK_ID.exec(tok);
-    if (full || idm) {
-      name = full ?? '';
-      id = idm ? idm[0] : (full ?? tok);
-      text = t[2] ?? '';
-    }
-  }
-  return { stamp, id, name, text: text.replace(PR_URL, 'PR #$1') };
-};
-const localDate = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
-const fit = (t: string, w: number) => (t.length > w ? `${t.slice(0, Math.max(1, w - 1))}…` : t);
-const age = (s: number) =>
-  s < 60
-    ? `${Math.floor(s)}s`
-    : s < 3600
-      ? `${Math.floor(s / 60)}m`
-      : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
 
 // The line of a Node error worth showing (`Error [ERR_X]: message`), not the first line of the stack.
 const headline = (err: string) => {
@@ -307,6 +212,7 @@ async function poll($: EngineInterface) {
     mergeNotice: keep.mergeNotice,
     showClosed: keep.showClosed,
     showAllAttention: keep.showAllAttention,
+    tab: keep.tab,
   };
   try {
     if ((await locate($)) !== 'ok') {
@@ -831,49 +737,29 @@ export const register: Register = (on) => {
   });
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, TextInput } = $.ui.resolve(e) as ReturnType<typeof $.ui.resolve> & { TextInput: any };
+    const ui = $.ui.resolve(e) as ReturnType<typeof $.ui.resolve> & { TextInput: any };
+    const { Box, Text, Button } = ui;
     const v = await read($, view);
     const form = await read($, addForm);
     if (v.state === 'none') return <Text dimColor>{noneText()}</Text>;
     if (v.state === 'error') return <Text color="red">Status failed: {v.message}</Text>;
 
     const cols = Math.max(24, e.props.bodyColumns ?? WIDTH);
-    const c = v.counts;
     const dot = v.paused ? 'yellow' : v.running ? 'green' : 'red';
-
-    // Progress bar: each stage at least one cell when present.
-    const bw = Math.max(10, cols - 11);
-    const cell = (n: number) => (n > 0 ? Math.max(1, Math.floor((n * bw) / Math.max(1, c.total))) : 0);
-    const cDone = cell(c.done),
-      cReview = cell(c.review),
-      cDoing = cell(c.doing),
-      cBlocked = cell(c.blocked);
-    const cTodo = Math.max(0, bw - cDone - cReview - cDoing - cBlocked);
-    const seg = (n: number, color: string, ch: string) => (n > 0 ? <Text color={color}>{ch.repeat(n)}</Text> : null);
-    const counts = (['doing', 'review', 'blocked', 'todo'] as const)
-      .filter((s) => c[s] > 0)
-      .map((s) => `${c[s]} ${s}`)
-      .join(' · ');
-
-    const visible = v.rows.filter((r) => r.status !== 'cancelled' && r.status !== 'done');
-    const longest = Math.max(0, ...v.rows.map((r) => r.name.length));
-    const namew = Math.max(12, Math.min(longest, Math.floor((cols * 2) / 5) - 3));
-    const infow = cols - 10 - namew - 1;
-    const isClosed = (status: string) => status === 'done' || status === 'cancelled';
-    const closedCount = v.projects.filter((p) => isClosed(p.status)).length;
-    const projs = v.projects.filter((p) => !isClosed(p.status) || v.showClosed || p.counts.total > p.counts.done);
-    const room = Math.max(
-      3,
-      (e.viewport?.rows ?? 30) -
-        24 -
-        (v.showAllAttention ? v.attention.length : Math.min(3, v.attention.length)) -
-        (projs.length ? projs.length + 5 : 0) -
-        (closedCount > 0 ? 1 : 0),
-    );
-    const inProgress = visible.filter((r) => r.status === 'doing' || r.status === 'review');
-    const upcoming = visible.filter((r) => r.status === 'blocked' || r.status === 'todo').slice(0, NEXT);
-    const all = [...inProgress, ...upcoming];
-    const shown = all.slice(0, Math.max(room, inProgress.length));
+    const ctx: TabCtx = {
+      $,
+      ui: ui as TabCtx['ui'],
+      v,
+      form,
+      cols,
+      rows: e.viewport?.rows ?? 30,
+      openItem: (kind, name) => openItem($, kind, name),
+      mergeHeld: (task) => mergeHeld($, task),
+      submitForm: () => submitForm($),
+      setView: (fn) => update($, view, fn),
+      setForm: (fn) => update($, addForm, fn),
+    };
+    const tab = TABS.some(([t]) => t === v.tab) ? v.tab : 'overview';
 
     return (
       <Box flexDirection="column">
@@ -882,394 +768,12 @@ export const register: Register = (on) => {
           <Text color={dot}>● {v.paused ? 'paused' : v.running ? 'running' : 'stopped'}</Text>
           {v.heartbeatAge >= 0 && <Text dimColor> hb {v.heartbeatAge}s</Text>}
         </Text>
-        <Text dimColor>{fit(agentsLine(v), cols)}</Text>
         {v.notice !== '' && <Text color="yellow">{fit(v.notice, cols)}</Text>}
-        {v.alerts.map((a, i) => (
-          <Button
-            key={v.alerts.findIndex((o) => o.task === a.task) === i ? `alert:${a.task}` : `alert:${a.task}:${a.kind}`}
-            label={fit(`${a.message} · ${age(Math.max(0, (Date.now() - a.at) / 1000))}`, cols)}
-            plain
-            onPress={() => openItem($, 'task', a.task)}
-          />
-        ))}
-        {v.alerts.length > 0 && (
-          <Button
-            key="alerts-clear"
-            label="Clear"
-            plain
-            onPress={() => update($, view, (s) => ({ ...s, alerts: [] }))}
-          />
-        )}
         {v.stale !== '' && (
           <Text color="yellow" dimColor>
             {fit(`stale: ${v.stale}`, cols)}
           </Text>
         )}
-
-        <Text>
-          {c.total > 0 && seg(cDone, 'green', '█')}
-          {c.total > 0 && seg(cReview, 'yellow', '█')}
-          {c.total > 0 && seg(cDoing, 'cyan', '█')}
-          {c.total > 0 && seg(cBlocked, 'red', '█')}
-          {c.total > 0 && seg(cTodo, 'gray', '░')}
-          {c.total > 0 ? ' ' : ''}
-          {c.done}/{c.total}
-        </Text>
-        <Text dimColor>{fit(counts, cols)}</Text>
-        <Text> </Text>
-
-        <Box flexDirection="column">
-          {v.limits.length === 0 ? (
-            <Text dimColor>plan usage: no reading yet</Text>
-          ) : (
-            v.limits.map((l) => {
-              const pct = Math.max(0, Math.min(100, l.percentUsed));
-              const lw = Math.max(6, cols - 16);
-              const filled = Math.round((pct * lw) / 100);
-              const reset = l.resetsAt ? until(l.resetsAt, Date.now()) : '';
-              return (
-                <Text>
-                  <Text dimColor>{(LIMIT_LABEL[l.kind] ?? l.kind).padEnd(3)}</Text>
-                  <Text color={hot(pct)}>{'█'.repeat(filled)}</Text>
-                  <Text dimColor>{'░'.repeat(lw - filled)}</Text> {String(Math.round(pct)).padStart(3)}%
-                  <Text dimColor>{reset ? ` ↻${reset}` : ''}</Text>
-                </Text>
-              );
-            })
-          )}
-        </Box>
-        <Text> </Text>
-
-        {v.attention.length > 0 ? (
-          <Box flexDirection="column">
-            <Text>
-              <Text bold color="yellow">
-                NEEDS YOU
-              </Text>
-              <Text color="yellow" bold>
-                {' '}
-                [{v.attention.length}]
-              </Text>
-            </Text>
-            {ATTENTION_GROUPS.map(([action, label]) => {
-              const items = (v.showAllAttention ? v.attentionItems : v.attentionItems.slice(0, 3)).filter(
-                (a) => a.action === action,
-              );
-              if (items.length === 0) return null;
-              return (
-                <Box key={`attn-group:${action}`} flexDirection="column">
-                  <Text dimColor>
-                    {label} ({items.length})
-                  </Text>
-                  {items.map((a) =>
-                    a.target ? (
-                      <Button
-                        key={`attn:${a.kind}:${a.target}:${a.text}`}
-                        plain
-                        onPress={() => openItem($, a.kind as 'task' | 'project', a.target)}
-                      >
-                        {fit(`! ${a.text}${a.pr ? ` · ${a.pr}` : ''}`, cols)}
-                      </Button>
-                    ) : (
-                      <Text>
-                        <Text color="yellow">!</Text> {fit(a.text, cols - 2)}
-                      </Text>
-                    ),
-                  )}
-                </Box>
-              );
-            })}
-            {v.attention.length > 3 && (
-              <Button
-                key="attention"
-                hotkey="a"
-                onPress={() => update($, view, (s) => ({ ...s, showAllAttention: !s.showAllAttention }))}
-              >
-                {v.showAllAttention ? 'a show less' : `a +${v.attention.length - 3} more`}
-              </Button>
-            )}
-          </Box>
-        ) : (
-          <Text dimColor>✓ nothing needs you</Text>
-        )}
-        {v.notes.map((n) => (
-          <Text dimColor>{fit(`~ ${n}`, cols)}</Text>
-        ))}
-        <Text> </Text>
-
-        {projs.length > 0 && (
-          <Box flexDirection="column">
-            {(() => {
-              // A bordered table spanning the pane: status icon + ID | P (priority icon) | progress bar + done/total | STATE (activity;
-              // the status is the icon). The progress bar is dropped when STATE would get too narrow.
-              const idw = Math.max(2, ...projs.map((p) => (p.id || p.name).length));
-              const dw = Math.max(4, ...projs.map((p) => `${p.counts.done}/${p.counts.total}`.length));
-              const c1 = 2 + idw;
-              const fixed = 5 + 8 + c1 + 1; // five vertical bars, the cells' padding, the ID and P cells
-              // the done/total label is drawn inside the bar, centered; below 4 spare cells the bar becomes a plain DONE column
-              let barw = Math.min(12, Math.max(0, cols - fixed - 18));
-              if (barw < dw + 2) barw = 0;
-              const c3 = barw || dw;
-              const c4 = Math.max(0, cols - fixed - c3);
-              const line = (l: string, m: string, r: string) => (
-                <Text dimColor>
-                  {l}
-                  {'─'.repeat(c1 + 2)}
-                  {m}
-                  {'─'.repeat(3)}
-                  {m}
-                  {'─'.repeat(c3 + 2)}
-                  {m}
-                  {'─'.repeat(c4 + 2)}
-                  {r}
-                </Text>
-              );
-              const bar = <Text dimColor>│</Text>;
-              return (
-                <Box flexDirection="column">
-                  {line('┌', '┬', '┐')}
-                  <Text
-                    dimColor
-                  >{`│ ${'ID'.padEnd(c1)} │ P │ ${(barw >= 8 ? 'PROGRESS' : 'DONE').padStart(Math.floor((c3 + (barw >= 8 ? 8 : 4)) / 2)).padEnd(c3)} │ ${'STATE'.padEnd(c4)} │`}</Text>
-                  {line('├', '┼', '┤')}
-                  {projs.map((p) => {
-                    const pc = p.counts;
-                    const si = PROJECT_ICON[p.status] ?? { icon: '▸', color: 'gray' };
-                    // priority as an icon: critical ▲ red, high ▲ yellow, low ▽ dim, medium blank
-                    const prio =
-                      p.priority === 'critical'
-                        ? { icon: '▲', color: 'red' }
-                        : p.priority === 'high'
-                          ? { icon: '▲', color: 'yellow' }
-                          : p.priority === 'low'
-                            ? { icon: '▽', color: 'gray' }
-                            : { icon: ' ', color: 'gray' };
-                    const parts = isClosed(p.status)
-                      ? [`${p.status === 'done' ? 'took' : 'cancelled ·'} ${age(p.workSeconds)}`]
-                      : [
-                          p.planning !== ''
-                            ? `planner · ${p.planning}`
-                            : p.status === 'planning'
-                              ? 'planner queued'
-                              : '',
-                          pc.doing + pc.review ? `${pc.doing + pc.review} active` : '',
-                          pc.blocked ? `${pc.blocked} blocked` : '',
-                        ].filter(Boolean);
-                    const filled = pc.total > 0 ? Math.round((pc.done / pc.total) * barw) : 0;
-                    const label = `${pc.done}/${pc.total}`;
-                    const lpad = Math.floor((barw - label.length) / 2);
-                    const cells = (' '.repeat(lpad) + label).padEnd(barw);
-                    const row = (
-                      <Text>
-                        {bar} <Text color={si.color}>{si.icon}</Text> {(p.id || p.name).padEnd(idw)} {bar}{' '}
-                        <Text color={prio.color}>{prio.icon}</Text> {bar}{' '}
-                        {barw > 0 ? (
-                          <Text>
-                            <Text backgroundColor="green" color="black">
-                              {cells.slice(0, filled)}
-                            </Text>
-                            <Text backgroundColor="gray" color="white">
-                              {cells.slice(filled)}
-                            </Text>
-                          </Text>
-                        ) : (
-                          label.padStart(dw)
-                        )}{' '}
-                        {bar} <Text dimColor>{fit(parts.join(' · '), c4).padEnd(c4)}</Text> {bar}
-                      </Text>
-                    );
-                    return p.id ? (
-                      <Button key={`project:${p.id}`} plain onPress={() => openItem($, 'project', p.id)}>
-                        {row}
-                      </Button>
-                    ) : (
-                      row
-                    );
-                  })}
-                  {line('└', '┴', '┘')}
-                </Box>
-              );
-            })()}
-          </Box>
-        )}
-        {closedCount > 0 && (
-          <Button
-            key="closed"
-            label={v.showClosed ? 'Hide closed projects' : 'Show closed projects'}
-            onPress={() => update($, view, (s) => ({ ...s, showClosed: !s.showClosed }))}
-          />
-        )}
-        {(projs.length > 0 || closedCount > 0) && <Text> </Text>}
-        <Text dimColor>{fit(`  ${'STAGE'.padEnd(7)} ${'TASK'.padEnd(namew)}${infow >= 8 ? ' STATE' : ''}`, cols)}</Text>
-        {shown.map((r) => {
-          const wide = infow >= 32 && r.stats !== '' && r.status !== 'blocked' && r.status !== 'todo';
-          const info = fit(wide ? `${r.info}${r.info ? ' · ' : ''}${r.stats}` : r.info, infow);
-          return (
-            <Button key={`task:${r.name}`} plain onPress={() => openItem($, 'task', r.name)}>
-              <Text color={COLOR[r.stage] ?? 'gray'}>
-                {ICON[r.stage] ?? '○'} {r.stage.padEnd(7)}
-              </Text>{' '}
-              {fit(r.name, namew).padEnd(namew)}{' '}
-              <Text color={r.status === 'blocked' ? 'red' : undefined} dimColor={r.status !== 'blocked'}>
-                {infow >= 8 ? info : ''}
-              </Text>
-            </Button>
-          );
-        })}
-        {visible.length > shown.length && <Text dimColor> +{visible.length - shown.length} more waiting</Text>}
-        {(() => {
-          const costs = v.projects.filter((p) => p.cost && (p.cost.usd > 0 || p.cost.maxUsd != null));
-          if (costs.length === 0) return null;
-          const days = new Map<string, number>();
-          for (const p of costs) for (const d of p.cost?.perDay ?? []) days.set(d.day, (days.get(d.day) ?? 0) + d.usd);
-          const recent = [...days].sort(([a], [b]) => a.localeCompare(b)).slice(-5);
-          const barw = Math.max(4, Math.min(12, cols - 24));
-          return (
-            <Box flexDirection="column">
-              <Text> </Text>
-              <Text bold>Cost</Text>
-              {costs.map((p) => {
-                const c = p.cost as NonNullable<ViewProject['cost']>;
-                const share = c.share ?? 0;
-                const warn = c.maxUsd != null && share >= 0.8;
-                const filled = Math.min(barw, Math.round(share * barw));
-                return (
-                  <Text key={`cost:${p.id}`} color={warn ? 'red' : undefined}>
-                    {fit(`${(p.id || p.name).padEnd(8)} $${c.usd.toFixed(2)}`, cols - barw - 12)}
-                    {c.maxUsd != null
-                      ? ` ${'█'.repeat(filled)}${'░'.repeat(barw - filled)} ${Math.round(share * 100)}% of $${c.maxUsd}${warn ? ' ⚠' : ''}`
-                      : ''}
-                  </Text>
-                );
-              })}
-              {recent.length > 0 && (
-                <Text dimColor>{fit(recent.map(([d, u]) => `${d.slice(5)} $${u.toFixed(2)}`).join(' · '), cols)}</Text>
-              )}
-            </Box>
-          );
-        })()}
-        {(() => {
-          const weeks = (v.weekly?.weeks ?? []).slice(-4).reverse();
-          if (!weeks.some((w) => w.done > 0 || w.usd > 0)) return null;
-          const spark = (a: number[]): string => {
-            const max = Math.max(...a);
-            return a.map((x) => (max > 0 ? '▁▂▃▄▅▆▇█'[Math.min(7, Math.floor((x / max) * 7.999))] : '▁')).join('');
-          };
-          return (
-            <Box flexDirection="column">
-              <Text> </Text>
-              <Text bold>Looking back</Text>
-              {weeks.map((w) => (
-                <Text key={`week:${w.week}`} dimColor>
-                  {fit(
-                    `${w.week.slice(5)} ${w.done} done · ${w.merged} merged · $${w.usd.toFixed(2)} · ${Math.round(w.firstPassRate * 100)}% first pass`,
-                    cols,
-                  )}
-                </Text>
-              ))}
-              {(v.weekly?.costPerProject ?? []).map((p) => (
-                <Text key={`trend:${p.project}`}>
-                  {fit(`${(p.project || 'ad hoc').padEnd(8)} ${spark(p.usd.slice(-12))}`, cols)}
-                </Text>
-              ))}
-            </Box>
-          );
-        })()}
-        {v.heldPrs.length > 0 && (
-          <Box flexDirection="column">
-            <Text> </Text>
-            <Text bold>Held PRs ({v.heldPrs.length})</Text>
-            {v.heldPrs.map((hp) => (
-              <Box key={`held:${hp.task}`} flexDirection="column">
-                <Button key={`held-open:${hp.task}`} plain onPress={() => openItem($, 'task', hp.task)}>
-                  {fit(hp.task, cols)}
-                </Button>
-                <Text dimColor>
-                  {fit(`  CI ${hp.ci || '?'} · ${hp.verdict} · ${hp.why}${hp.pr ? ` · ${hp.pr}` : ''}`, cols)}
-                </Text>
-                {hp.queued ? (
-                  <Text color="green"> merge queued</Text>
-                ) : v.mergeConfirm === hp.task ? (
-                  <Button
-                    key={`merge-confirm:${hp.task}`}
-                    label={`Merge ${hp.task}? Click to confirm`}
-                    onPress={() => mergeHeld($, hp.task)}
-                  />
-                ) : (
-                  <Button
-                    key={`merge:${hp.task}`}
-                    label="MERGE"
-                    onPress={() => {
-                      void update($, view, (s) => ({ ...s, mergeConfirm: hp.task }));
-                      void $.clock.after(CONFIRM_MS, () =>
-                        update($, view, (s) => (s.mergeConfirm === hp.task ? { ...s, mergeConfirm: '' } : s)),
-                      );
-                    }}
-                  />
-                )}
-                {v.mergeNotice[hp.task] ? (
-                  <Text color={hp.queued ? 'green' : 'yellow'}>{fit(v.mergeNotice[hp.task] as string, cols)}</Text>
-                ) : null}
-              </Box>
-            ))}
-          </Box>
-        )}
-        <Text> </Text>
-        <Box flexDirection="column">
-          <Button
-            key="add-toggle"
-            label={form.open ? '▾ Add a task' : '▸ Add a task'}
-            plain
-            onPress={() => update($, addForm, (s) => ({ ...s, open: !s.open }))}
-          />
-          {form.open && (
-            <Box flexDirection="column">
-              <Text dimColor>
-                {fit('Title, description, project (or ad hoc), priority. Overlap and merge: /sf:task:add.', cols)}
-              </Text>
-              <TextInput
-                key="add-title"
-                placeholder="title"
-                value={form.title}
-                onChange={(t: string) => update($, addForm, (s) => ({ ...s, title: t }))}
-                onSubmit={() => submitForm($)}
-              />
-              <TextInput
-                key="add-description"
-                placeholder="description"
-                value={form.description}
-                onChange={(t: string) => update($, addForm, (s) => ({ ...s, description: t }))}
-                onSubmit={() => submitForm($)}
-              />
-              <Button
-                key="add-project"
-                label={`project: ${form.project || 'ad hoc'}`}
-                onPress={() =>
-                  update($, addForm, (s) => ({
-                    ...s,
-                    project: cycle(
-                      ['', ...v.projects.filter((p) => p.id && !isClosed(p.status)).map((p) => p.id)],
-                      s.project,
-                    ),
-                  }))
-                }
-              />
-              {form.project === '' && (
-                <Button
-                  key="add-priority"
-                  label={`priority: ${form.priority || 'default'}`}
-                  onPress={() => update($, addForm, (s) => ({ ...s, priority: cycle(PRIORITIES, s.priority) }))}
-                />
-              )}
-              <Button key="add-submit" label={form.busy ? 'Adding…' : 'Add task'} onPress={() => submitForm($)} />
-              {form.notice !== '' && <Text color={form.failed ? 'red' : 'green'}>{fit(form.notice, cols)}</Text>}
-            </Box>
-          )}
-        </Box>
-        <Text> </Text>
-
-        {v.totals !== '' && <Text dimColor>{fit(v.totals, cols)}</Text>}
-        <Text dimColor>{fit('t = turns, tokens in/out, finished runs only', cols)}</Text>
         <Box>
           {v.running ? (
             <Box>
@@ -1294,31 +798,23 @@ export const register: Register = (on) => {
             <Button key="start" label="Start" onPress={() => act($, 'start')} />
           )}
         </Box>
-
-        {v.logTail.length > 0 && <Text> </Text>}
-        {v.logTail.slice(-4).map((l, i) => {
-          const p = logParts(
-            l,
-            v.rows.map((r) => r.name),
-            localDate(),
-          );
-          const tail = `] ${p.text}`;
-          const head = `[${p.stamp}${p.id ? ' ' : ''}`;
-          const room = Math.max(1, cols - head.length - p.id.length);
-          return (
-            <Box key={`log:${i}`}>
-              <Text dimColor>{head}</Text>
-              {p.id && p.name ? (
-                <Button key={`log:${i}:${p.name}`} plain onPress={() => openItem($, 'task', p.name)}>
-                  {p.id}
-                </Button>
-              ) : (
-                <Text dimColor>{p.id}</Text>
-              )}
-              <Text dimColor>{fit(tail, room)}</Text>
+        <Box>
+          {TABS.map(([t, label]) => (
+            <Box key={`tab-box:${t}`}>
+              <Button
+                key={`tab:${t}`}
+                label={`${t === 'overview' && v.attention.length > 0 ? `${label} (${v.attention.length})` : label}`}
+                plain={t !== tab}
+                onPress={() => update($, view, (s) => ({ ...s, tab: t }))}
+              />
+              <Text> </Text>
             </Box>
-          );
-        })}
+          ))}
+        </Box>
+        <Text> </Text>
+        {tab === 'overview' && <OverviewTab {...ctx} />}
+        {tab === 'projects' && <ProjectsTab {...ctx} />}
+        {tab === 'metrics' && <MetricsTab {...ctx} />}
       </Box>
     );
   });

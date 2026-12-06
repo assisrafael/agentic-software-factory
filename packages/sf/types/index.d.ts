@@ -132,6 +132,8 @@ export type DispatcherView = {
   mergeNotice: Record<string, string>
   showClosed: boolean
   showAllAttention: boolean
+  /** the selected sidebar tab; kept for the session, Overview after a restart */
+  tab: 'overview' | 'projects' | 'metrics'
 }
 
 /** The add-a-task form in the sidebar. */

@@ -5,7 +5,6 @@ import {
   CONFIRM_MS,
   COLOR,
   ICON,
-  LIMIT_LABEL,
   NEXT,
   ATTENTION_GROUPS,
   PRIORITIES,
@@ -13,15 +12,13 @@ import {
   agentsLine,
   cycle,
   fit,
-  hot,
   isClosed,
   localDate,
   logParts,
-  until,
 } from './shared.ts';
 import type { TabCtx } from './shared.ts';
 
-// The Overview tab: agents and counts, plan usage, NEEDS YOU, alerts, the task list, held PRs, the add-a-task form, the log.
+// The Overview tab: agents and counts, NEEDS YOU, alerts, the task list, held PRs, the add-a-task form, the log.
 export function OverviewTab({
   after,
   ui,
@@ -72,28 +69,6 @@ export function OverviewTab({
         {c.done}/{c.total}
       </Text>
       <Text dimColor>{fit(counts, cols)}</Text>
-      <Text> </Text>
-
-      <Box flexDirection="column">
-        {v.limits.length === 0 ? (
-          <Text dimColor>plan usage: no reading yet</Text>
-        ) : (
-          v.limits.map((l) => {
-            const pct = Math.max(0, Math.min(100, l.percentUsed));
-            const lw = Math.max(6, cols - 16);
-            const filled = Math.round((pct * lw) / 100);
-            const reset = l.resetsAt ? until(l.resetsAt, Date.now()) : '';
-            return (
-              <Text>
-                <Text dimColor>{(LIMIT_LABEL[l.kind] ?? l.kind).padEnd(3)}</Text>
-                <Text color={hot(pct)}>{'█'.repeat(filled)}</Text>
-                <Text dimColor>{'░'.repeat(lw - filled)}</Text> {String(Math.round(pct)).padStart(3)}%
-                <Text dimColor>{reset ? ` ↻${reset}` : ''}</Text>
-              </Text>
-            );
-          })
-        )}
-      </Box>
       <Text> </Text>
 
       {v.attention.length > 0 ? (

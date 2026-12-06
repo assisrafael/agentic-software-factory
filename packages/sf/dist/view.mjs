@@ -4077,6 +4077,27 @@ function traceOf(ref, deps = realDeps()) {
 
 // packages/sf/src/view.ts
 var STOP = path23.join(STATE, "stop");
+var USAGE = path23.join(STATE, "usage.json");
+var USAGE_FRESH_MS = 2 * 3600 * 1e3;
+function readUsage2(now = Date.now()) {
+  try {
+    const u = JSON.parse(fs26.readFileSync(USAGE, "utf8"));
+    if (typeof u.at !== "number" || now - u.at > USAGE_FRESH_MS || !Array.isArray(u.limits)) return [];
+    return u.limits.filter((l) => l && typeof l.percentUsed === "number");
+  } catch {
+    return [];
+  }
+}
+function saveUsage(raw) {
+  try {
+    const limits = JSON.parse(raw ?? "[]");
+    if (!Array.isArray(limits) || limits.length === 0) fs26.rmSync(USAGE, { force: true });
+    else fs26.writeFileSync(USAGE, JSON.stringify({ at: Date.now(), limits }));
+    return "ok";
+  } catch (e) {
+    return clean(e.message);
+  }
+}
 var LOG = path23.join(STATE, "dispatcher.log");
 var clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
 var short = (n) => (/^\d+/.exec(n) || [n])[0];
@@ -4442,8 +4463,11 @@ function buildView(now = Date.now()) {
       queued: isReleased(r.name)
     };
   });
+  const usageHold = limitHold();
   return {
     at: now,
+    usageLimits: readUsage2(now),
+    usageHold: usageHold ? hhmm(usageHold.until) : "",
     running,
     paused,
     heartbeatAge,
@@ -4994,6 +5018,7 @@ if (process.argv[1] === fileURLToPath2(import.meta.url)) {
   else if (cmd === "done") console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
   else if (OVERLAY_ACTIONS.includes(cmd))
     console.log(JSON.stringify({ message: taskAction(cmd, process.argv[3]) }));
+  else if (cmd === "usage") console.log(JSON.stringify({ message: saveUsage(process.argv[3]) }));
   else if (cmd === "add-task") {
     let input = {};
     try {
@@ -5010,7 +5035,7 @@ if (process.argv[1] === fileURLToPath2(import.meta.url)) {
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
     console.error(
-      "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>|set-field task|project <name> priority|merge <value>]"
+      "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>|usage <json>|set-field task|project <name> priority|merge <value>]"
     );
     process.exit(2);
   }
@@ -5071,8 +5096,10 @@ export {
   projectActionsOf,
   projectDetail,
   readTail,
+  readUsage2 as readUsage,
   requestStop,
   reviewAlert,
+  saveUsage,
   setField,
   setPaused,
   shortId,

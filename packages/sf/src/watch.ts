@@ -118,6 +118,36 @@ function oneLine(v: ViewData): string {
 
 const DAY_MS = 86400000;
 
+// The plan-usage line of the host status line (a copy of usageLine in hooks/shared.ts), from the reading the sidebar
+// hook stored; '' when there is none and no hold.
+export function usageLine(
+  limits: { kind: string; percentUsed: number; resetsAt: string }[],
+  hold: string,
+  now: number,
+): string {
+  const label: Record<string, string> = { five_hour: '5h', seven_day: '7d' };
+  const parts = limits
+    .filter((l) => label[l.kind])
+    .map((l) => {
+      const pct = Math.max(0, Math.min(100, l.percentUsed));
+      const filled = Math.round(pct / 20);
+      const secs = l.resetsAt ? (Date.parse(l.resetsAt) - now) / 1000 : 0;
+      const reset =
+        !Number.isFinite(secs) || secs <= 0
+          ? ''
+          : secs >= 86400
+            ? `${Math.floor(secs / 86400)}d${Math.floor((secs % 86400) / 3600)}h`
+            : secs < 60
+              ? `${Math.floor(secs)}s`
+              : secs < 3600
+                ? `${Math.floor(secs / 60)}m`
+                : `${Math.floor(secs / 3600)}h${String(Math.floor((secs % 3600) / 60)).padStart(2, '0')}m`;
+      return `${label[l.kind]} ${'█'.repeat(filled)}${'░'.repeat(5 - filled)} ${Math.round(pct)}%${reset ? ` ↻${reset}` : ''}`;
+    });
+  if (hold) parts.push(`⏸ usage hold until ${hold}`);
+  return parts.join(' · ');
+}
+
 /**
  * The sections the sidebar mod also shows, from the view JSON: attention groups, held PRs, notifications, cost and
  * burn, the weekly summary. Each is one header line and a few body lines; empty ones are left out.
@@ -215,6 +245,8 @@ function draw() {
   out.push(
     `${B('factory')} ${dotc(ascii ? '*' : '●')} ${v.paused ? 'paused' : v.running ? 'running' : 'stopped'}${v.heartbeatAge >= 0 ? ` ${D(`hb ${v.heartbeatAge}s`)}` : ''}  ${D(agentsLine(v))}`,
   );
+  const usage = usageLine(v.usageLimits, v.usageHold, Date.now());
+  if (usage) out.push(D(fit(usage, cols)));
   if (msg) out.push(YEL(fit(msg, cols)));
 
   const bw = Math.max(10, cols - 11);

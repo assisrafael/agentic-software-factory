@@ -516,11 +516,25 @@ export const register: Register = (on) => {
       name: 'sf-dispatcher-sidebar',
       description: 'Open the software factory sidebar, or close it when it is open',
     });
+    await $.command.register({
+      name: 'sf-dispatcher-reset',
+      description: 'Reset the software factory sidebar to its first state: Overview tab, add form closed, no overlay',
+    });
     paneOpen = true;
     void $.ui.open({ id: PANE, title: 'factory', columns: WIDTH });
     void poll($);
     $.clock.every(EVERY_MS, () => poll($));
     return next(e);
+  });
+
+  on('command.run', { command: 'sf-dispatcher-reset' }, async ($) => {
+    await closeItem($);
+    await update($, addForm, () => noForm);
+    await update($, view, () => empty);
+    paneOpen = true;
+    await $.ui.open({ id: PANE, title: 'factory', columns: WIDTH });
+    void poll($);
+    return { text: 'Dispatcher pane reset.' };
   });
 
   on('command.run', { command: 'sf-dispatcher-sidebar' }, async ($) => {

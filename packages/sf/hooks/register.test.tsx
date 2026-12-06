@@ -287,6 +287,17 @@ test('sf-dispatcher-sidebar closes the open sidebar and opens it again', async (
   expect(opened.filter((id) => id === 'dispatcher-status')).toHaveLength(2);
 });
 
+test('sf-dispatcher-reset clears the add form, the tab and the overlay', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'add-toggle' });
+  expect(await side.find({ key: 'add-title' })).toBeDefined();
+  await $.command.run({ command: 'sf-dispatcher-reset', args: '' });
+  expect(await side.find({ key: 'add-title' })).toBeUndefined();
+  await side.unmount();
+});
+
 test('an item that disappears is said so, not failed', async ($, on) => {
   let gone = false;
   engine(on, () => (gone ? { error: 'no task "SF-0001-x"' } : DETAIL), []);

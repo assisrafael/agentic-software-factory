@@ -1,7 +1,7 @@
 import type { EngineInterface } from 'claude-code';
 
 import type { DispatcherView, ViewProject } from '../types';
-import { PROJECT_ICON, age, fit, isClosed } from './shared.ts';
+import { PROJECT_ICON, age, colorOf, fit, isClosed, look } from './shared.ts';
 import type { TabCtx } from './shared.ts';
 import { sectionHeader } from './SectionHeader.tsx';
 
@@ -50,19 +50,16 @@ export function ProjectsTab({ ui, v, cols, openItem, setView }: TabCtx) {
                 {line('├', '┼', '┤')}
                 {projs.map((p) => {
                   const pc = p.counts;
-                  const si = PROJECT_ICON[p.status] ?? {
-                    icon: '▸',
-                    color: 'gray',
-                  };
+                  const si = PROJECT_ICON[p.status] ?? { icon: '▸', status: 'todo' };
                   // priority as an icon: critical ▲ red, high ▲ yellow, low ▽ dim, medium blank
                   const prio =
                     p.priority === 'critical'
-                      ? { icon: '▲', color: 'red' }
+                      ? { icon: '▲', status: 'blocked' }
                       : p.priority === 'high'
-                        ? { icon: '▲', color: 'yellow' }
+                        ? { icon: '▲', status: 'waiting' }
                         : p.priority === 'low'
-                          ? { icon: '▽', color: 'gray' }
-                          : { icon: ' ', color: 'gray' };
+                          ? { icon: '▽', status: 'todo' }
+                          : { icon: ' ', status: 'todo' };
                   const parts = isClosed(p.status)
                     ? [`${p.status === 'done' ? 'took' : 'cancelled ·'} ${age(p.workSeconds)}`]
                     : [
@@ -76,11 +73,11 @@ export function ProjectsTab({ ui, v, cols, openItem, setView }: TabCtx) {
                   const cells = (' '.repeat(lpad) + label).padEnd(barw);
                   const row = (
                     <Text>
-                      {bar} <Text color={si.color}>{si.icon}</Text> {(p.id || p.name).padEnd(idw)} {bar}{' '}
-                      <Text color={prio.color}>{prio.icon}</Text> {bar}{' '}
+                      {bar} <Text {...look(si.status)}>{si.icon}</Text> {(p.id || p.name).padEnd(idw)} {bar}{' '}
+                      <Text {...look(prio.status)}>{prio.icon}</Text> {bar}{' '}
                       {barw > 0 ? (
                         <Text>
-                          <Text backgroundColor="green" color="black">
+                          <Text backgroundColor={colorOf('doing')} color="black">
                             {cells.slice(0, filled)}
                           </Text>
                           <Text backgroundColor="gray" color="white">

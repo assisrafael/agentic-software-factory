@@ -18,6 +18,7 @@ import {
   taskAgentAlive,
   readRecord,
   removeRecord,
+  consolidateTaskJournal,
   listRecords,
   event,
   setApprovedLabel,
@@ -145,7 +146,7 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
   const byName = new Map(listTasks().map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
-    const t = byName.get(name);
+    let t = byName.get(name);
     if (!rec || !t) {
       act(() => removeRecord(KIND, name));
       continue;
@@ -162,7 +163,12 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
         }
       });
     }
-    act(() => endRun(KIND, name, rec, { verdict: String(t.fm.review_verdict ?? ''), timed_out: timedOut }));
+    // The run has ended: apply its journal and re-read the task, or a verdict queued after this pass's sweep
+    // would read as empty and the review be marked failed.
+    act(() => consolidateTaskJournal(name, say));
+    t = listTasks().find((x) => x.name === name) ?? t;
+    const cur = t;
+    act(() => endRun(KIND, name, rec, { verdict: String(cur.fm.review_verdict ?? ''), timed_out: timedOut }));
     if (t.fm.status !== 'review') continue; // merged or changed meanwhile: nothing to do
     const verdict = String(t.fm.review_verdict ?? '');
     const noVerdict = verdict === '' || verdict === 'pending'; // a reviewer sets `pending` when it starts

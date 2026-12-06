@@ -9,7 +9,8 @@
     "dev": "pnpm generate && vitepress dev",
     "build": "pnpm generate && vitepress build",
     "preview": "vitepress preview",
-    "check-links": "node scripts/check-links.mjs"
+    "check-links": "node scripts/check-links.mjs",
+    "capture": "node scripts/capture.mjs"
   },
   "devDependencies": {
     "vitepress": "^1.6.4"

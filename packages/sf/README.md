@@ -227,6 +227,27 @@ node dist/metrics.mjs --json      # the same numbers as JSON
 
 Per task: lead time (eligible to done), queue wait, builder and reviewer time, runs, rework rounds, conflicts, turns, tokens (input includes cache reads and writes) and size. The summary adds the first-pass approval rate, averages and token totals. The dispatcher rewrites `.dispatcher/metrics.md` (the report) and `.dispatcher/metrics.tsv` (what the dashboard reads) after every pass, so you can read the report on the host without node: `cat ~/ai-workspace/software-factory-poc/factory-control/.dispatcher/metrics.md`. `metrics.md` also has a **Token budget by project** table: tokens used, the limit and its share. Tasks that ran before metrics existed have no history.
 
+## Sidebar
+
+The `sf` plugin's sidebar mod (`hooks/register.tsx`) shows the factory next to the chat and controls it. Every button runs a `view.mjs` command (see "Actions without the mod" under Dashboard), so each feature below has a command equivalent. Destructive or outward-facing buttons ask first: the first press turns the label into `... Click to confirm`, and an unconfirmed press falls back after 5 s.
+
+- **Dispatcher buttons:** Start, Pause/Resume and Stop, no keys needed. Stop asks to confirm.
+- **Log lines:** `[<time-or-date> <task-id>] <message>`; the task ID opens the task overlay.
+- **Attention list:** NEEDS YOU entries are grouped by the action they need (merge, review, close, do, unblock, resume, dispatcher) with a count badge, and each entry opens its task. It shows 3 entries; a button expands the list.
+- **Held PRs:** approved PRs waiting for a person (`merge: manual`, or a protected path), with CI state, review verdict, why held and whether it is queued. **MERGE** is a two-click button: it runs `view.mjs merge <task>`, i.e. `dispatch.mjs task merge <task>`, which only queues the release; the dispatcher lands the PR on its next pass (it never calls `gh pr merge` from the sidebar). It refuses a task that is not approved at its tip, not held, or has a live agent.
+- **Add a task:** a form (title, description, project or ad hoc, priority) that calls `view.mjs add-task '<json>'`, which runs `task add` without an interview. The answer is the new task ID, or the refusal with the fields kept. JSON keys: `title`, `description` (or `goal`), `details`, `acceptance`, `project` (omit for ad hoc), `overlap`, `merge`, `priority`.
+- **Toasts:** one toast per new notification: a task went blocked, a review finished, a human task became yours. A toast cannot be clicked, so the same task IDs also appear as buttons in the sidebar. Each notification is sent once.
+- **Cost and burn:** per project, dollars spent, the share of `max_usd`, recent days, and a bar that warns near the limit.
+- **Looking back:** the last four weeks with activity (done, merged, dollars, first-pass rate) and, per project, a sparkline of cost over the last 12 days.
+- **Task overlay** (click a task ID or row): status, reason a task is blocked, rework/CI/conflict rounds, retries, tokens and cost, the last run, the last review with its findings, and cost and tokens per run. Further parts:
+  - **Timeline:** the task's Log lines merged with `events.jsonl`, in time order (also `dispatch.mjs history <task>`).
+  - **Dependency view:** for a waiting task, what it waits for: unfinished dependencies, an overlapping task, or a paused project.
+  - **Buttons**, shown only when they apply: RETRY, REVIEW AGAIN, RESOLVE, CANCEL (confirm), MERGE (a held, approved task), PR, LAST RUN, and DONE for a human task (confirm). Retry, review, resolve and cancel refuse while the task has a live agent; the refusal is shown as the message.
+  - **Field controls:** `merge` (`auto`, `manual`) as buttons, each with a confirm click. Runs `view.mjs set-field task <task> merge <value>`, the same as `dispatch.mjs task set <task> merge=<value>`.
+- **Project overlay** (click a project): its goal and tasks, plus the project actions: Approve (a draft), Pause, Resume, Close (confirm), each running what `/sf:project:approve|pause|resume|done` does, refused while an agent of the project is live. Field controls: `priority` (`low`, `medium`, `high`, `critical`) and `merge`. The projects table shows priority as an icon (critical red up-triangle, high yellow, low dim down-triangle).
+
+The terminal dashboard shows the same data: see below.
+
 ## Dashboard
 
 `node dist/watch.mjs [seconds] [--ascii] [--no-color] [--line]` is a live dashboard for a terminal split, and it can control the dispatcher. It is plain Node, and the data and actions live in `view` (TypeScript source, built to `dist/view.mjs`; `node dist/view.mjs json|pause|resume|start|stop`, plus the read-only `task <name or id prefix>` and `project <id or name>`, which print one task file or `project.md` as JSON for the sidebar overlay), which the Claude Code mod uses too. It reads files: the task files, `.dispatcher/` and `config.yml`. Keys: `q` quit, `r` refresh, `d` show or hide finished tasks, `a` toggle ASCII, `p` pause or resume the dispatcher (sets `dispatcher.paused` in `config.yml`; running agents finish, no new ones start, and the dispatcher applies a config change right away), `x` stop it (press twice; writes `.dispatcher/stop`), `s` start it. `s` starts the dispatcher inside the container the dashboard runs in, so quitting the dashboard stops it too (it asks for a second `q`); to keep it running, start it with `claude-box bg` instead. It shows:

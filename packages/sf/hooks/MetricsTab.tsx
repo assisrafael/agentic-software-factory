@@ -41,29 +41,71 @@ export function MetricsTab({ ui, v, cols }: TabCtx) {
         );
       })()}
       {(() => {
-        const weeks = (v.weekly?.weeks ?? []).slice(-4).reverse();
-        if (!weeks.some((w) => w.done > 0 || w.usd > 0)) return null;
-        const spark = (a: number[]): string => {
-          const max = Math.max(...a);
-          return a.map((x) => (max > 0 ? '▁▂▃▄▅▆▇█'[Math.min(7, Math.floor((x / max) * 7.999))] : '▁')).join('');
-        };
+        const wk = v.weekly;
+        if (!wk) return null;
+        const weeks = wk.weeks.slice(-4);
+        const byDay = weeks.length < 3;
+        const rows: {
+          key: string;
+          label: string;
+          done: number;
+          merged?: number;
+          usd: number;
+          rate?: number;
+        }[] = byDay
+          ? (wk.days ?? []).map((d) => ({
+              key: d.day,
+              label: d.day.slice(5),
+              done: d.done,
+              usd: d.usd,
+            }))
+          : weeks
+              .map((w) => ({
+                key: w.week,
+                label: `Week of ${w.week.slice(5)}`,
+                done: w.done,
+                merged: w.merged,
+                usd: w.usd,
+                rate: w.firstPassRate,
+              }))
+              .reverse();
+        if (!rows.some((r) => r.done > 0 || r.usd > 0)) return null;
+        const n = byDay ? rows.length : weeks.length;
+        // one maximum across projects so the bars compare; $0 projects are left out
+        const series = ((byDay ? wk.costPerProjectDay : wk.costPerProject) ?? [])
+          .map((p) => ({ project: p.project, usd: p.usd.slice(-n) }))
+          .map((p) => ({ ...p, total: p.usd.reduce((a, b) => a + b, 0) }))
+          .filter((p) => p.total > 0);
+        const max = Math.max(0, ...series.flatMap((p) => p.usd));
+        const spark = (a: number[]): string =>
+          a
+            .map((x) =>
+              max > 0 ? '▁▂▃▄▅▆▇█'[Math.min(7, Math.max(x > 0 ? 1 : 0, Math.floor((x / max) * 7.999)))] : '▁',
+            )
+            .join('');
         return (
           <Box flexDirection="column">
             <Text> </Text>
             <Text bold>Looking back</Text>
-            {weeks.map((w) => (
-              <Text key={`week:${w.week}`} dimColor>
-                {fit(
-                  `${w.week.slice(5)} ${w.done} done · ${w.merged} merged · $${w.usd.toFixed(2)} · ${Math.round(w.firstPassRate * 100)}% first pass`,
-                  cols,
+            {rows.map((r) => (
+              <Box key={`week:${r.key}`} flexDirection="column">
+                <Text dimColor>
+                  {fit(
+                    `${r.label} ${r.done} done${r.merged != null ? ` · ${r.merged} merged` : ''} · $${r.usd.toFixed(2)}`,
+                    cols,
+                  )}
+                </Text>
+                {r.rate != null && r.done > 0 && (
+                  <Text dimColor>{fit(`  first-pass ${Math.round(r.rate * 100)}%`, cols)}</Text>
                 )}
-              </Text>
+              </Box>
             ))}
-            {(v.weekly?.costPerProject ?? []).map((p) => (
+            {series.map((p) => (
               <Text key={`trend:${p.project}`}>
-                {fit(`${(p.project || 'ad hoc').padEnd(8)} ${spark(p.usd.slice(-12))}`, cols)}
+                {fit(`${(p.project || 'ad hoc').padEnd(8)} $${p.total.toFixed(2)} ${spark(p.usd)}`, cols)}
               </Text>
             ))}
+            {series.length > 0 && <Text dimColor>{fit(`bars: dollars per ${byDay ? 'day' : 'week'}`, cols)}</Text>}
           </Box>
         );
       })()}

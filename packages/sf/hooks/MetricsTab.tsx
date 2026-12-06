@@ -3,6 +3,7 @@ import type { EngineInterface } from 'claude-code';
 import type { DispatcherView, ViewProject } from '../types';
 import { fit } from './shared.ts';
 import type { TabCtx } from './shared.ts';
+import { sectionHeader } from './SectionHeader.tsx';
 
 // The Metrics tab: cost per project, Looking back (weeks and per-project trend), the run totals.
 export function MetricsTab({ ui, v, cols }: TabCtx) {
@@ -19,7 +20,7 @@ export function MetricsTab({ ui, v, cols }: TabCtx) {
         return (
           <Box flexDirection="column">
             <Text> </Text>
-            <Text bold>Cost</Text>
+            {sectionHeader(ui, cols, 'Cost', costs.length)}
             {costs.map((p) => {
               const c = p.cost as NonNullable<ViewProject['cost']>;
               const share = c.share ?? 0;
@@ -86,7 +87,7 @@ export function MetricsTab({ ui, v, cols }: TabCtx) {
         return (
           <Box flexDirection="column">
             <Text> </Text>
-            <Text bold>Looking back</Text>
+            {sectionHeader(ui, cols, 'Looking back', rows.length)}
             {rows.map((r) => (
               <Box key={`week:${r.key}`} flexDirection="column">
                 <Text dimColor>

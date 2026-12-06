@@ -29,7 +29,9 @@ var init_defaults = __esm({
         command_timeout_seconds: 120,
         min_free_mb: 256,
         max_pass_failures: 10,
-        exit_when_idle: false
+        exit_when_idle: false,
+        max_network_calls: 4,
+        max_heavy_commands: 1
       },
       git: { branch_prefix: "task/", worktree_dir: ".worktrees", open_pr: true, draft_pr: false, base_branch: null },
       recovery: {
@@ -220,6 +222,13 @@ function loadConfig(configFile) {
     if (v != null && !EFFORTS.includes(String(v))) {
       cfg.warnings.push(`config: ${sec}.${key2} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
       target[key2] = null;
+    }
+  }
+  for (const k3 of ["max_network_calls", "max_heavy_commands"]) {
+    const n = cfg.dispatcher[k3];
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1) {
+      cfg.warnings.push(`config: dispatcher.${k3} must be a whole number of 1 or more; using ${DEFAULTS.dispatcher[k3]}`);
+      cfg.dispatcher[k3] = DEFAULTS.dispatcher[k3];
     }
   }
   const heal = cfg.recovery.ci_heal;

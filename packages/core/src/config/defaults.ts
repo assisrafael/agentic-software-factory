@@ -13,6 +13,8 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     min_free_mb: 256,
     max_pass_failures: 10,
     exit_when_idle: false,
+    max_network_calls: 4,
+    max_heavy_commands: 1,
   },
   git: { branch_prefix: 'task/', worktree_dir: '.worktrees', open_pr: true, draft_pr: false, base_branch: null },
   recovery: {

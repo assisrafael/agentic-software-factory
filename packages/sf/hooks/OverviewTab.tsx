@@ -30,6 +30,11 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
     cBlocked = cell(c.blocked);
   const cTodo = Math.max(0, bw - cDone - cReview - cDoing - cBlocked);
   const seg = (n: number, color: string, ch: string) => (n > 0 ? <Text color={color}>{ch.repeat(n)}</Text> : null);
+  // Finished share of all non-cancelled tasks (counts.total already leaves cancelled ones out).
+  const pct = c.total > 0 ? Math.round((c.done / c.total) * 100) : 0;
+  const pctLabel = ` ${pct}% done`;
+  const pw = Math.max(1, cols - pctLabel.length);
+  const pFilled = c.total > 0 ? Math.min(pw, Math.round((c.done / c.total) * pw)) : 0;
   const counts = (['doing', 'review', 'blocked', 'todo'] as const)
     .filter((s) => c[s] > 0)
     .map((s) => `${c[s]} ${s}`)
@@ -44,6 +49,11 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
   const shown = [...inProgress, ...upcoming].slice(0, Math.max(room, inProgress.length));
   return (
     <Box flexDirection="column">
+      <Text>
+        <Text color="green">{'█'.repeat(pFilled)}</Text>
+        <Text dimColor>{'░'.repeat(pw - pFilled)}</Text>
+        {pctLabel}
+      </Text>
       <Text dimColor>{fit(agentsLine(v), cols)}</Text>
       <Text>
         {c.total > 0 && seg(cDone, 'green', '█')}

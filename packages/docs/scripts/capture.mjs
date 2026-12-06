@@ -43,6 +43,12 @@ function normalise(text) {
   // timestamps and durations, which change on every run
   t = t.replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?/g, '<timestamp>');
   t = t.replace(/\b\d+(\.\d+)?\s?(ms|s|min|m|h)\s+ago\b/g, '<time> ago');
+  // machine-specific doctor values: account, git identity, tool versions, box size
+  t = t.replace(/^(ok\s+gh auth: ).*$/gm, '$1<account>, fine-grained token');
+  t = t.replace(/^(\w+\s+gh auth env: ).*$/gm, '$1<note about GH_TOKEN>');
+  t = t.replace(/^(ok\s+git identity: ).*$/gm, '$1<name> <email>');
+  t = t.replace(/^(ok\s+(?:node|git|pnpm|gh): ).*$/gm, '$1<version>');
+  t = t.replace(/^(warn\s+box size: ).*$/gm, '$1<memory> and <cpus> for max_parallel_workers');
   t = t.replace(/\bpid[ =:]*\d+/gi, 'pid <pid>');
   t = t.replace(/\/home\/[^\s/]+/g, '/home/user').replace(/\/Users\/[^\s/]+/g, '/Users/user');
   return t.replace(/[ \t]+$/gm, '').replace(/\n*$/, '\n');

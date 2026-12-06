@@ -1,0 +1,3 @@
+$ sf graph
+nodes: 12 project, 278 task, 3 repo, 273 branch, 273 pr, 475 commit, 272 file
+edges: 274 member_of, 273 in_repo, 273 on_branch, 273 has_pr, 273 based_on, 273 reviewed_at, 1194 touches, 462 depends_on

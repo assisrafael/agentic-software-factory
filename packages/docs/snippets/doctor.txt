@@ -1,0 +1,14 @@
+$ sf doctor
+ok    node: <version>
+ok    git: <version>
+ok    pnpm: <version>
+ok    claude_command (claude): found
+ok    gh: <version>
+ok    gh auth: <account>, fine-grained token
+warn  gh auth env: <note about GH_TOKEN>
+ok    git identity: <name> <email>
+ok    factory format: version 1 is current
+ok    config.yml: parses with no warnings
+warn  config keys: config.yml lacks 6 key(s) of config.example.yml (defaults apply): dispatcher.max_network_calls, dispatcher.max_heavy_commands, auditor.model, auditor.effort, auditor.max_minutes, auditor.max_parallel_auditors; run `migrate --add-missing-keys`
+warn  box size: <memory> and <cpus> for max_parallel_workers
+ok    dispatcher: not running

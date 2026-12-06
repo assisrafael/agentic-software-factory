@@ -48,6 +48,7 @@ export default defineConfig({
         items: [
           { text: 'Overview', link: '/concepts/' },
           { text: 'Rules reference', link: '/concepts/rules' },
+          { text: 'The auditor', link: '/concepts/auditor' },
         ],
       },
       {

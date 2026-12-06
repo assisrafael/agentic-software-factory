@@ -32,6 +32,8 @@ const FLAGS: Record<string, string> = {
   sha: 'sha',
   summary: 'summary',
   reason: 'reason',
+  finding: 'finding',
+  state: 'state',
 };
 const TEXT_FIELDS = ['text', 'summary', 'reason', 'evidence', 'fix'];
 const OBSOLETE = ['pr']; // `result --pr` of older prompts: the dispatcher opens and records the PR
@@ -86,7 +88,7 @@ export function runAgentCli(argv: string[], io: CliIo): CliResult {
     if (!field || !(spec.required.includes(field) || spec.optional.includes(field)))
       return refuse(`--${name} is not a flag of ${verb}:\n${usage(role)}`);
     if (value === undefined) return refuse(`--${name} needs a value`);
-    fields[field] = field === 'line' ? Number(value) : value;
+    fields[field] = field === 'line' || field === 'finding' ? Number(value) : value;
   }
   // long text: `--text -` reads stdin; plain words are the text of log-like verbs
   for (const f of TEXT_FIELDS) if (fields[f] === '-') fields[f] = io.stdin().replace(/\s+$/, '');

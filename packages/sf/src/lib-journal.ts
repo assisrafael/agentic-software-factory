@@ -53,6 +53,7 @@ export function consolidateTaskJournal(name: string, say: Say, byName?: Map<stri
         round: typeof r.round === 'number' ? r.round : undefined,
         auditRun: typeof r.audit_run === 'number' ? r.audit_run : undefined,
         lens: typeof r.lens === 'string' ? r.lens : undefined,
+        findings: r.mode === 'findings' ? true : undefined,
       };
   }
   const statusBefore = /^status:\s*(.*)$/m.exec(fs.readFileSync(t.file, 'utf8'))?.[1];

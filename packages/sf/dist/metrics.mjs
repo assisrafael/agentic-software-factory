@@ -1057,7 +1057,7 @@ function locate(o) {
 // packages/sf/src/journal.ts
 var ROLE_VERBS = {
   builder: ["log", "assumption", "decision", "result", "blocked"],
-  reviewer: ["log", "finding", "verdict"],
+  reviewer: ["log", "finding", "validate", "verdict"],
   resolver: ["log", "blocked"],
   planner: ["log", "assumption", "decision"],
   auditor: ["log", "finding", "assumption", "decision", "result", "blocked"]

@@ -33,6 +33,44 @@ export interface DoctorInput {
   maxParallelWorkers?: number;
   memTotalMb?: number | null; // box memory, MB; null = unknown
   cpus?: number | null;
+  /** The `auditor` settings, as loaded (absent = not checked). */
+  auditor?: { model: string | null; effort: string | null; max_minutes: number; max_parallel_auditors: number };
+  /** The audit lenses to look for in `<pluginRoot>/rules/lenses/` (absent = not checked). */
+  auditLenses?: readonly string[];
+  pluginRoot?: string;
+}
+
+const MODEL_ALIAS = /^(sonnet|opus|fable|haiku|best|default|opusplan)(\[\d+[km]\])?$/;
+const MODEL_FULL = /^[a-z][a-z0-9.:/_-]*$/;
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** Warnings about the `auditor` settings: model form, effort and positive limits. */
+export function checkAuditor(a: NonNullable<DoctorInput['auditor']>): Check {
+  const name = 'auditor settings';
+  const bad: string[] = [];
+  if (a.model !== null && !(MODEL_ALIAS.test(a.model) || (a.model.includes('-') && MODEL_FULL.test(a.model))))
+    bad.push(`auditor.model "${a.model}" is neither an alias (sonnet, opus, fable, haiku) nor a full model name`);
+  if (a.effort !== null && !EFFORTS.includes(a.effort))
+    bad.push(`auditor.effort "${a.effort}" is not one of ${EFFORTS.join(', ')}`);
+  for (const k of ['max_minutes', 'max_parallel_auditors'] as const)
+    if (!Number.isInteger(a[k]) || a[k] <= 0) bad.push(`auditor.${k} must be a positive whole number (got ${a[k]})`);
+  if (bad.length) return { name, level: 'warn', message: bad.join('; ') };
+  return {
+    name,
+    level: 'ok',
+    message: `model ${a.model ?? 'default'}, ${a.max_parallel_auditors} parallel, ${a.max_minutes} min`,
+  };
+}
+
+/** One warning per audit lens that has no rules file. */
+export function checkLensFiles(lenses: readonly string[], pluginRoot: string): Check[] {
+  return lenses
+    .filter((l) => !fs.existsSync(path.join(pluginRoot, 'rules', 'lenses', `${l}.md`)))
+    .map((l) => ({
+      name: `audit lens ${l}`,
+      level: 'warn' as Level,
+      message: `no rules file rules/lenses/${l}.md; an audit with this lens cannot run`,
+    }));
 }
 
 interface Out {
@@ -216,6 +254,9 @@ export function doctor(i: DoctorInput): Check[] {
     }
   }
   if (i.maxParallelWorkers != null) checks.push(checkBox(i.maxParallelWorkers, i.memTotalMb ?? null, i.cpus ?? null));
+
+  if (i.auditor) checks.push(checkAuditor(i.auditor));
+  if (i.auditLenses && i.pluginRoot) checks.push(...checkLensFiles(i.auditLenses, i.pluginRoot));
 
   // dispatcher
   const d = i.dispatcher;

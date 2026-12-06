@@ -96,5 +96,5 @@ test('an audit result is the findings summary, then the auditor text', () => {
   const t = fs.readFileSync(taskFile, 'utf8');
   assert.match(t, /## Result\n\nAudit \(security\): 1 finding: 1 high; 1 pending validation\./);
   assert.match(t, /looked at everything/);
-  assert.match(t, /status: done/);
+  assert.match(t, /status: review/);
 });

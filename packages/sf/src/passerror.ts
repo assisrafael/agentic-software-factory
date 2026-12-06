@@ -34,16 +34,16 @@ export interface PassOutcome {
 }
 
 /** Runs one pass, tracking consecutive failures; `failures` is the count before this call. */
-export function guardedPass(
-  run: () => string[],
+export async function guardedPass(
+  run: () => string[] | Promise<string[]>,
   failures: number,
   max: number,
   log: (s: string) => void,
   now: () => string = () => new Date().toISOString(),
   file = ERROR_FILE,
-): PassOutcome {
+): Promise<PassOutcome> {
   try {
-    const lines = run();
+    const lines = await run();
     if (failures > 0 || fs.existsSync(file)) fs.rmSync(file, { force: true });
     return { lines, failures: 0, stop: false };
   } catch (e) {

@@ -64,15 +64,15 @@ const snapshot = (dir: string, out: Record<string, string> = {}): Record<string,
   return out;
 };
 
-test('dry-run and view write nothing (expired breaker, approved PR task)', () => {
+test('dry-run and view write nothing (expired breaker, approved PR task)', async () => {
   const cfg = structuredClone(DEFAULTS) as any;
   const before = snapshot(control);
-  pass(cfg, true);
+  await pass(cfg, true);
   buildView();
   assert.deepEqual(snapshot(control), before);
 });
 
-test('an expired breaker still half-opens: one failure reopens it', () => {
+test('an expired breaker still half-opens: one failure reopens it', async () => {
   const cfg = structuredClone(DEFAULTS) as any;
   breakerFailure(cfg, 'again');
   const b = JSON.parse(fs.readFileSync(path.join(control, '.dispatcher/breaker.json'), 'utf8'));

@@ -14,6 +14,7 @@ import {
   logParts,
 } from './shared.ts';
 import type { TabCtx } from './shared.ts';
+import { sectionHeader } from './SectionHeader.tsx';
 
 // The Overview tab: agents and counts, NEEDS YOU, alerts, the task list, held PRs, the add-a-task form, the log.
 export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, setView }: TabCtx) {
@@ -58,15 +59,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
 
       {v.attention.length > 0 ? (
         <Box flexDirection="column">
-          <Text>
-            <Text bold color="yellow">
-              NEEDS YOU
-            </Text>
-            <Text color="yellow" bold>
-              {' '}
-              [{v.attention.length}]
-            </Text>
-          </Text>
+          {sectionHeader(ui, cols, 'Attention', v.attention.length, 'yellow')}
           {ATTENTION_GROUPS.map(([action, label]) => {
             const items = (v.showAllAttention ? v.attentionItems : v.attentionItems.slice(0, 3)).filter(
               (a) => a.action === action,
@@ -99,7 +92,12 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
             <Button
               key="attention"
               hotkey="a"
-              onPress={() => setView((s) => ({ ...s, showAllAttention: !s.showAllAttention }))}
+              onPress={() =>
+                setView((s) => ({
+                  ...s,
+                  showAllAttention: !s.showAllAttention,
+                }))
+              }
             >
               {v.showAllAttention ? 'a show less' : `a +${v.attention.length - 3} more`}
             </Button>
@@ -123,6 +121,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
       {v.alerts.length > 0 && (
         <Button key="alerts-clear" label="Clear" plain onPress={() => setView((s) => ({ ...s, alerts: [] }))} />
       )}
+      {sectionHeader(ui, cols, 'Tasks', visible.length)}
       <Text dimColor>{fit(`  ${'STAGE'.padEnd(7)} ${'TASK'.padEnd(namew)}${infow >= 8 ? ' STATE' : ''}`, cols)}</Text>
       {shown.map((r) => {
         const wide = infow >= 32 && r.stats !== '' && r.status !== 'blocked' && r.status !== 'todo';
@@ -143,7 +142,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
       {v.heldPrs.length > 0 && (
         <Box flexDirection="column">
           <Text> </Text>
-          <Text bold>Held PRs ({v.heldPrs.length})</Text>
+          {sectionHeader(ui, cols, 'Held PRs', v.heldPrs.length)}
           {v.heldPrs.map((hp) => (
             <Box key={`held:${hp.task}`} flexDirection="column">
               <Button key={`held-open:${hp.task}`} plain onPress={() => openItem('task', hp.task)}>
@@ -182,6 +181,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
       <Text> </Text>
       <Text> </Text>
       {v.logTail.length > 0 && <Text> </Text>}
+      {v.logTail.length > 0 && sectionHeader(ui, cols, 'Log')}
       {v.logTail.slice(-4).map((l, i) => {
         const p = logParts(
           l,

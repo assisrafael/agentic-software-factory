@@ -1271,7 +1271,7 @@ function reviewCounts(rounds) {
 import fs4 from "node:fs";
 import path3 from "node:path";
 var NAME_PART = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-var FORBIDDEN_SECTION = /^##?\s+(Log|Result|Review)\b/im;
+var FORBIDDEN_SECTION = /^##?\s+(Log|Result|Review|Findings)\b/im;
 var LENS = /^[a-z][a-z0-9]{0,31}$/;
 var TASK_NUM = /^[A-Za-z0-9]+-(\d{4})-/;
 function slugify(title) {
@@ -1296,7 +1296,8 @@ function nextTaskNumber(tasksDir2) {
 var oneLine = (s) => typeof s === "string" && s.trim() !== "" && !/[\r\n]/.test(s);
 function section(label, v) {
   if (typeof v !== "string" || !v.trim()) return `${label} is empty`;
-  if (FORBIDDEN_SECTION.test(v)) return `${label} must not contain a "## Log", "## Result" or "## Review" section`;
+  if (FORBIDDEN_SECTION.test(v))
+    return `${label} must not contain a "## Log", "## Result", "## Review" or "## Findings" section`;
   if (/^#{1,2}\s/m.test(v)) return `${label} must not contain "#" or "##" headings (use "###" or lower)`;
   return null;
 }

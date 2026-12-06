@@ -104,7 +104,10 @@ test('every sidebar section is either shown by watch --once or listed as sidebar
   );
   for (const t of titles) {
     if (t in sidebarOnly) continue;
-    assert.ok(t in dataSections, `sidebar section "${t}" is in neither dataSections nor sidebarOnly (test/watch-parity.test.ts)`);
+    assert.ok(
+      t in dataSections,
+      `sidebar section "${t}" is in neither dataSections nor sidebarOnly (test/watch-parity.test.ts)`,
+    );
     assert.match(out, dataSections[t], `watch --once does not show the "${t}" section`);
   }
 });

@@ -110,9 +110,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
         <Box key={`gridrow:${i}`}>
           {line.map((r) => (
             <Button key={`grid:${r.name}`} plain onPress={() => openItem('task', r.name)}>
-              <Text {...look(r.status)}>
-                {'■ '}
-              </Text>
+              <Text {...look(r.status)}>{'■ '}</Text>
             </Button>
           ))}
         </Box>
@@ -120,9 +118,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
       {gridRows.length > 0 && (
         <Text>
           {(['done', 'doing', 'review', 'blocked', 'todo'] as const).map((s) => (
-            <Text {...look(s)}>
-              {`■ ${gridCount(s)} ${s}  `}
-            </Text>
+            <Text {...look(s)}>{`■ ${gridCount(s)} ${s}  `}</Text>
           ))}
         </Text>
       )}
@@ -203,9 +199,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
               {ICON[r.stage] ?? '○'} {r.stage.padEnd(7)}
             </Text>{' '}
             {fit(r.name, namew).padEnd(namew)}{' '}
-            <Text {...look(r.status === 'blocked' ? 'blocked' : 'todo')}>
-              {infow >= 8 ? info : ''}
-            </Text>
+            <Text {...look(r.status === 'blocked' ? 'blocked' : 'todo')}>{infow >= 8 ? info : ''}</Text>
           </Button>
         );
       })}
@@ -243,7 +237,9 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
                 />
               )}
               {v.mergeNotice[hp.task] ? (
-                <Text color={colorOf(hp.queued ? 'doing' : 'waiting')}>{fit(v.mergeNotice[hp.task] as string, cols)}</Text>
+                <Text color={colorOf(hp.queued ? 'doing' : 'waiting')}>
+                  {fit(v.mergeNotice[hp.task] as string, cols)}
+                </Text>
               ) : null}
             </Box>
           ))}

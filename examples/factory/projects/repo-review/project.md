@@ -1,6 +1,6 @@
 ---
 id: RVW
-status: active
+status: done
 priority: high
 merge: auto
 ---
@@ -13,3 +13,4 @@ Fix what the full repository review (2026-12-03) found in the engine, core and r
 ## History
 - 2026-12-03 06:43 status: paused
 - 2026-12-03 13:27 status: active
+- 2026-12-05 01:35 status: done

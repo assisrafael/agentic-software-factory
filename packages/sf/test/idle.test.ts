@@ -24,7 +24,7 @@ const cfg = (exit: boolean) => ({
   dispatcher: { ...DEFAULTS.dispatcher, exit_when_idle: exit },
 });
 
-test('exit_when_idle defaults to false: an idle dispatcher stays up', () => {
+test('exit_when_idle defaults to false: an idle dispatcher stays up', async () => {
   assert.equal(DEFAULTS.dispatcher.exit_when_idle, false);
   assert.equal(
     exitWhenIdle(cfg(false), () => false),
@@ -32,7 +32,7 @@ test('exit_when_idle defaults to false: an idle dispatcher stays up', () => {
   );
 });
 
-test('exit_when_idle: true exits when nothing is open, stays while work is open', () => {
+test('exit_when_idle: true exits when nothing is open, stays while work is open', async () => {
   assert.equal(
     exitWhenIdle(cfg(true), () => false),
     true,
@@ -43,7 +43,7 @@ test('exit_when_idle: true exits when nothing is open, stays while work is open'
   );
 });
 
-test('a pass with no open task makes no git or gh calls', () => {
-  pass(cfg(false), false);
+test('a pass with no open task makes no git or gh calls', async () => {
+  await pass(cfg(false), false);
   assert.equal(fs.existsSync(calls), false, fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8') : '');
 });

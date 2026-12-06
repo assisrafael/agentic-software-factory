@@ -42,7 +42,7 @@ const doneEvents = () =>
     .map((l) => JSON.parse(l))
     .filter((e) => e.type === 'done');
 
-test('merged_by_dispatcher is set by finish()', () => {
+test('merged_by_dispatcher is set by finish()', async () => {
   write('P-0001-a', 'status: review');
   finish(
     listTasks().find((t) => t.name === 'P-0001-a')!,
@@ -54,14 +54,14 @@ test('merged_by_dispatcher is set by finish()', () => {
   assert.ok(doneEvents().some((e) => e.task === 'P-0001-a' && e.via === 'merged_by_dispatcher'));
 });
 
-test('merged_by_person when the PR was merged on GitHub and the dispatcher did not merge it', () => {
+test('merged_by_person when the PR was merged on GitHub and the dispatcher did not merge it', async () => {
   write('P-0002-b', 'status: review\npr: https://github.com/x/y/pull/9');
-  pass(cfg(), false);
+  await pass(cfg(), false);
   assert.equal(String(listTasks().find((t) => t.name === 'P-0002-b')!.fm.status), 'done');
   assert.equal(via('P-0002-b'), 'merged_by_person');
 });
 
-test('delivered: a task without a repo is done by its builder result', () => {
+test('delivered: a task without a repo is done by its builder result', async () => {
   write('P-0003-c', 'status: doing');
   const journal = path.join(root, 'j/c.jsonl');
   fs.mkdirSync(path.dirname(journal), { recursive: true });
@@ -96,7 +96,7 @@ test('delivered: a task without a repo is done by its builder result', () => {
   assert.equal(readTask(file('P-0004-d')).fm.done_via, undefined);
 });
 
-test('check_passed and done_by_hand', () => {
+test('check_passed and done_by_hand', async () => {
   write('P-0005-e', 'status: todo\nassignee: human\ncheck: test -d /');
   collectHumanChecks(cfg(), () => {}, act);
   assert.equal(via('P-0005-e'), 'check_passed');
@@ -105,7 +105,7 @@ test('check_passed and done_by_hand', () => {
   assert.equal(via('P-0006-f'), 'done_by_hand');
 });
 
-test('history merges events and Log lines, oldest first', () => {
+test('history merges events and Log lines, oldest first', async () => {
   const name = 'P-0007-h';
   const at = (h: number, m: number, s = 0) => new Date(2026, 11, 4, h, m, s).getTime();
   const log = (h: number, m: number, msg: string) =>

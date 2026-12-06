@@ -325,8 +325,14 @@ export function writeBeat(covered = false): void {
     /* ignore */
   }
 }
+let beatTimer: ReturnType<typeof setInterval> | undefined;
+/** Turns the heartbeat on: a timer in the dispatcher itself writes it (async commands leave the event loop free). */
 export function enableHeartbeat(): void {
   beatEnabled = true;
+  if (!beatTimer) {
+    beatTimer = setInterval(() => writeBeat(true), HEARTBEAT_INTERVAL_S * 1000);
+    beatTimer.unref();
+  }
 }
 const beatIfDue = (): void => {
   if (beatEnabled && Date.now() - lastBeat >= HEARTBEAT_INTERVAL_S * 1000) writeBeat();

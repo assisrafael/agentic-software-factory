@@ -48,7 +48,7 @@ const cfg = () => {
   return c;
 };
 
-test('lockTask, unlockTask, snapshotTask and consolidateTaskJournal use a given task map without listing tasks', () => {
+test('lockTask, unlockTask, snapshotTask and consolidateTaskJournal use a given task map without listing tasks', async () => {
   const file = path.join(root, 'elsewhere.md');
   fs.writeFileSync(file, '---\nstatus: doing\n---\n# x\n');
   const map = new Map([['ghost', { name: 'ghost', file, fm: {} } as any]]);
@@ -60,7 +60,7 @@ test('lockTask, unlockTask, snapshotTask and consolidateTaskJournal use a given 
   assert.equal(lib.taskMap([{ name: 'a' } as any]).get('a')?.name, 'a');
 });
 
-test('the generated check asks the task worktree, not the main checkout', () => {
+test('the generated check asks the task worktree, not the main checkout', async () => {
   git(repo, 'checkout', '-q', 'task/P-0001-t');
   fs.writeFileSync(path.join(repo, '.gitattributes'), 'out/** linguist-generated=true\n');
   git(repo, 'add', '.');
@@ -76,14 +76,14 @@ test('the generated check asks the task worktree, not the main checkout', () => 
   assert.deepEqual(footprint(task, c), ['src/a.ts'], 'the worktree marks out/** generated');
 });
 
-test('a pass reads `gh pr view` once per review task', () => {
+test('a pass reads `gh pr view` once per review task', async () => {
   const file = path.join(control, 'projects/p/tasks/P-0002-r.md');
   fs.writeFileSync(
     file,
     `---\nstatus: review\nrepo: ${repo}\nbranch: task/P-0001-t\npr: "7"\nreview_verdict: pending\nupdated: 2026-01-01 00:00\n---\n# r\n\n## Goal\nx\n`,
   );
   fs.rmSync(ghLog, { force: true });
-  pass(cfg(), true);
+  await pass(cfg(), true);
   const views = fs
     .readFileSync(ghLog, 'utf8')
     .split('\n')
@@ -92,7 +92,7 @@ test('a pass reads `gh pr view` once per review task', () => {
   fs.rmSync(file);
 });
 
-test('finish removes the task journal and offset', () => {
+test('finish removes the task journal and offset', async () => {
   const file = path.join(control, 'projects/p/tasks/P-0003-f.md');
   fs.writeFileSync(file, '---\nstatus: review\nupdated: 2026-01-01 00:00\n---\n# f\n');
   fs.mkdirSync(lib.JOURNAL, { recursive: true });
@@ -103,14 +103,14 @@ test('finish removes the task journal and offset', () => {
   assert.ok(!fs.existsSync(path.join(lib.JOURNAL, 'P-0003-f.offset')));
 });
 
-test('log paths are written relative to the factory, never absolute', () => {
+test('log paths are written relative to the factory, never absolute', async () => {
   const p = lib.portablePath(path.join(lib.LOGS, 'builders', 'x.log'));
   assert.equal(p, '<factory>/.dispatcher/logs/builders/x.log');
   assert.ok(!p.includes(root));
   assert.ok(!path.isAbsolute(lib.portablePath('/somewhere/else/y.log')));
 });
 
-test('mergeModeOf: task, then project, then config', () => {
+test('mergeModeOf: task, then project, then config', async () => {
   const c = cfg();
   assert.equal(lib.mergeModeOf({ fm: {} } as any, c), c.merge.mode);
   assert.equal(lib.mergeModeOf({ fm: {}, project: { fm: { merge: 'auto' } } } as any, c), 'auto');

@@ -554,7 +554,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   if (cmd === 'dry-run') {
-    const r = pass(loadConfig(), true);
+    const r = await pass(loadConfig(), true);
     console.log(r.length ? r.join('\n') : 'nothing to do');
     return;
   }
@@ -591,7 +591,12 @@ async function main(): Promise<void> {
     let cfg = loadConfig();
     // a new plugin version or dist/: drain (no new agents), then restart onto the new code
     if (updater && updater.step().hold) cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
-    const o = guardedPass(() => pass(cfg, false), failures, cfg.dispatcher.max_pass_failures, log);
+    const o = await guardedPass(
+      () => pass(cfg, false, { shouldStop: () => fs.existsSync(STOP) }),
+      failures,
+      cfg.dispatcher.max_pass_failures,
+      log,
+    );
     failures = o.failures;
     // also runs for `once` and a dispatcher that did not just restart: removing a missing marker is harmless
     if (o.failures === 0) confirmRestart(RESTART_FILE); // the new code got through a pass

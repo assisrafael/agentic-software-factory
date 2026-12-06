@@ -151,7 +151,7 @@ test('an auditor reports every verb and the dispatcher records them as Log, Find
   assert.match(t, /^status: done$/m);
   assert.match(t, /assumption: a thing/);
   assert.match(t, /decision: chose x/);
-  assert.match(t, /## Result\n\ntwo findings\n/);
+  assert.match(t, /## Result\n\nAudit \(security\): 2 findings[^\n]*\n(?:- [^\n]*\n)+\ntwo findings\n/);
   assert.match(
     t,
     /## Findings\n\n### Run 1 \(.*\) - security\n- high `src\/a\.ts:12`\n {2}- evidence: input reaches exec\n {2}- fix: use execFile\n {2}- validation: pending\n- low `README\.md`/,

@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { appendFindingsText, appendReviewText, parseFindings, redact, ts, updateTask } from '@software-factory/core';
+import { findingsSummary } from './findings-view.ts';
 import type { AuditFinding, FindingSeverity, TaskOp } from '@software-factory/core';
 
 export const ROLES = ['builder', 'reviewer', 'resolver', 'planner', 'auditor'] as const;
@@ -298,6 +299,7 @@ export function consolidateJournal(o: ConsolidateOptions): ConsolidateResult {
   const end = buf.lastIndexOf(10) + 1; // a half line at the end is still being written
   if (end <= start) return out;
   const ops: TaskOp[] = [];
+  let auditResult: { summary: string; lens?: string } | null = null;
   const auditFindings = new Map<string, AuditFinding[]>();
   const drop = (why: string): void => {
     out.dropped++;
@@ -341,6 +343,8 @@ export function consolidateJournal(o: ConsolidateOptions): ConsolidateResult {
         });
         auditFindings.set(entry.run, list);
       }
+      if (entry.type === 'result' && run.role === 'auditor')
+        auditResult = { summary: redact(String(entry.summary).trim()), ...(run.lens ? { lens: run.lens } : {}) };
       ops.push(...toOps(entry, run, !!o.hasRepo));
       out.applied++;
     }
@@ -358,6 +362,17 @@ export function consolidateJournal(o: ConsolidateOptions): ConsolidateResult {
         }),
     });
   }
+  // an audit's result is its findings summary (the latest run's), then the auditor's own words
+  const ar = auditResult as { summary: string; lens?: string } | null;
+  if (ar)
+    ops.push({
+      edit: (t) =>
+        setSectionText(
+          t,
+          'Result',
+          [findingsSummary(parseFindings(t).at(-1), ar.lens), ar.summary].filter(Boolean).join('\n\n'),
+        ),
+    });
   if (out.dropped)
     ops.push({
       log: `journal: dropped ${out.dropped} entr${out.dropped === 1 ? 'y' : 'ies'} (${out.reasons.join('; ')})`,

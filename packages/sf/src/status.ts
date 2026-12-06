@@ -8,6 +8,7 @@ import { overlapMode, inflightFootprintsSync } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { queuePosition } from './queue.ts';
 import { blockedLogLine } from './taskshow.ts';
+import { findingsOfFile, statusNote } from './findings-view.ts';
 
 export interface StatusRow {
   task: string;
@@ -18,6 +19,8 @@ export interface StatusRow {
   blocked_reason: string | null;
   blocked_detail: string | null;
   check: string | null;
+  /** audit tasks only: the lens and the finding counts */
+  audit?: { lens: string | null; findings: number; by_severity: Record<string, number>; by_state: Record<string, number> };
 }
 
 export interface StatusOpts {
@@ -75,6 +78,9 @@ export function statusRows(opts: StatusOpts = {}): StatusRow[] {
         ? firstLine(String(t.fm.check))
         : null;
     if (check) note += `  [check: ${check}]`;
+    const fnd = findingsOfFile(t.file);
+    if (fnd) note += `  ${statusNote(fnd.lens ?? (t.fm.audit ? String(t.fm.audit) : null), fnd.counts)}`;
+    else if (t.fm.audit && status !== 'done' && status !== 'cancelled') note += `  [audit ${String(t.fm.audit)}]`;
     rows.push({
       task: t.name,
       project: t.project?.id ?? null,
@@ -84,6 +90,16 @@ export function statusRows(opts: StatusOpts = {}): StatusRow[] {
       blocked_reason: reason,
       blocked_detail: detail,
       check,
+      ...(fnd
+        ? {
+            audit: {
+              lens: fnd.lens ?? (t.fm.audit ? String(t.fm.audit) : null),
+              findings: fnd.counts.total,
+              by_severity: fnd.counts.bySeverity,
+              by_state: fnd.counts.byState,
+            },
+          }
+        : {}),
     });
   }
   return rows;

@@ -1116,17 +1116,17 @@ function parseReview(markdown) {
   const body = sectionBody(markdown);
   const rounds = [];
   const parts = body.split(/^(?=### )/m).filter((p) => p.startsWith("### "));
-  for (const part of parts) {
-    const lines = part.split("\n");
+  for (const part2 of parts) {
+    const lines = part2.split("\n");
     const head = parseHead(lines[0] ?? "");
     if (!head) continue;
     const rest = lines.slice(1);
     let verdict = normVerdict(head[3] ?? "");
     if (!VERDICT.test(verdict)) {
-      const v = /\*\*Verdict: ([a-z_ -]+)\*\*/i.exec(part);
+      const v = /\*\*Verdict: ([a-z_ -]+)\*\*/i.exec(part2);
       verdict = v?.[1] ? normVerdict(v[1]) : "";
     }
-    const src = /^source: (ci|human)\b/m.exec(part)?.[1];
+    const src = /^source: (ci|human)\b/m.exec(part2)?.[1];
     const source = src ?? "reviewer";
     let findings;
     if (source === "ci") findings = ciFindings(rest);
@@ -1181,8 +1181,8 @@ function renderFindingsRun(run2) {
 function parseFindings(markdown) {
   const body = sectionBody2(markdown);
   const runs = [];
-  for (const part of body.split(/^(?=### )/m)) {
-    const lines = part.split("\n");
+  for (const part2 of body.split(/^(?=### )/m)) {
+    const lines = part2.split("\n");
     const head = /^### Run (\d+) \(([^)]*)\)(?: - (.+))?$/.exec((lines[0] ?? "").trimEnd());
     if (!head) continue;
     const run2 = { run: Number(head[1]), date: head[2] ?? "", findings: [] };
@@ -1339,6 +1339,34 @@ function locate(o) {
 // packages/core/src/heartbeat.ts
 var HEARTBEAT_INTERVAL_S = 10;
 
+// packages/sf/src/findings-view.ts
+var SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"];
+var STATE_ORDER = ["pending", "confirmed", "unverified"];
+function countFindings(findings) {
+  const c = { total: findings.length, bySeverity: {}, byState: {} };
+  for (const f of findings) {
+    c.bySeverity[f.severity] = (c.bySeverity[f.severity] ?? 0) + 1;
+    c.byState[f.validation.state] = (c.byState[f.validation.state] ?? 0) + 1;
+  }
+  return c;
+}
+var part = (o, order) => order.filter((k) => o[k]).map((k) => `${o[k]} ${k}`).join(", ");
+function formatCounts(c) {
+  if (!c.total) return "0 findings";
+  const states = STATE_ORDER.filter((k) => c.byState[k]).map((k) => `${c.byState[k]} ${k === "pending" ? "pending validation" : k}`).join(", ");
+  return `${c.total} finding${c.total === 1 ? "" : "s"}: ${part(c.bySeverity, SEVERITY_ORDER)}; ${states}`;
+}
+var where = (f) => f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+function findingsSummary(run2, lens) {
+  const l = run2?.lens ?? lens;
+  const head = `Audit${l ? ` (${l})` : ""}: ${formatCounts(countFindings(run2?.findings ?? []))}.`;
+  if (!run2?.findings.length) return head;
+  const lines = run2.findings.map(
+    (f) => `- ${f.severity} \`${where(f)}\` (${f.validation.state === "pending" ? "pending validation" : f.validation.state})`
+  );
+  return [head, ...lines].join("\n");
+}
+
 // packages/sf/src/journal.ts
 var ROLES = ["builder", "reviewer", "resolver", "planner", "auditor"];
 var isRole = (s) => ROLES.includes(String(s));
@@ -1470,8 +1498,8 @@ function toOps(e, run2, hasRepo) {
     case "decision":
       return [{ log: `decision: ${oneLine2(s("text"))}` }];
     case "finding": {
-      const where = e.file ? ` \`${s("file")}${e.line ? `:${s("line")}` : ""}\`` : "";
-      return [reviewOp(e, run2.round, `- **${s("severity")}**${where} ${oneLine2(s("text"))}`)];
+      const where2 = e.file ? ` \`${s("file")}${e.line ? `:${s("line")}` : ""}\`` : "";
+      return [reviewOp(e, run2.round, `- **${s("severity")}**${where2} ${oneLine2(s("text"))}`)];
     }
     case "audit_finding":
       return [];
@@ -1526,6 +1554,7 @@ function consolidateJournal(o) {
   const end = buf.lastIndexOf(10) + 1;
   if (end <= start) return out;
   const ops = [];
+  let auditResult = null;
   const auditFindings = /* @__PURE__ */ new Map();
   const drop = (why) => {
     out.dropped++;
@@ -1569,6 +1598,8 @@ function consolidateJournal(o) {
         });
         auditFindings.set(entry.run, list);
       }
+      if (entry.type === "result" && run2.role === "auditor")
+        auditResult = { summary: redact(String(entry.summary).trim()), ...run2.lens ? { lens: run2.lens } : {} };
       ops.push(...toOps(entry, run2, !!o.hasRepo));
       out.applied++;
     }
@@ -1584,6 +1615,15 @@ function consolidateJournal(o) {
       })
     });
   }
+  const ar = auditResult;
+  if (ar)
+    ops.push({
+      edit: (t) => setSectionText(
+        t,
+        "Result",
+        [findingsSummary(parseFindings(t).at(-1), ar.lens), ar.summary].filter(Boolean).join("\n\n")
+      )
+    });
   if (out.dropped)
     ops.push({
       log: `journal: dropped ${out.dropped} entr${out.dropped === 1 ? "y" : "ies"} (${out.reasons.join("; ")})`

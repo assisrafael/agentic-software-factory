@@ -10,6 +10,7 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "esbuild": "^0.28.2",
+    "markdownlint-cli2": "^0.18.1",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
@@ -25,6 +26,7 @@
     "format:check": "oxfmt --check packages/*/src packages/*/test packages/sf/hooks packages/sf/build.mjs packages/meta/build.mjs",
     "build:check": "pnpm build && git diff --exit-code packages/sf/dist packages/meta/dist && [ -z \"$(git ls-files --others --exclude-standard packages/meta/dist)\" ]",
     "smoke": "node packages/sf/test/smoke.mjs",
-    "install-test": "node packages/sf/test/install-test.mjs"
+    "install-test": "node packages/sf/test/install-test.mjs",
+    "lint:md": "markdownlint-cli2"
   }
 }

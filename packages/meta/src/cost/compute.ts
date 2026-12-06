@@ -283,6 +283,10 @@ export function buildCostReport(input: {
         rows: costRows(groupBy(runs, (r) => projectOf(r.task))),
       },
       { title: 'Cost per model', columns: costCols('Model'), rows: costRows(groupBy(allRuns, (r) => r.model)) },
+      // Auditor runs are listed as their own role; factories without audits get no extra table.
+      ...(allRuns.some((r) => r.kind === 'auditor')
+        ? [{ title: 'Cost per role', columns: costCols('Role'), rows: costRows(groupBy(allRuns, (r) => r.kind)) }]
+        : []),
     ],
     notes: [
       total.missing

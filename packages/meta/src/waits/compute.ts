@@ -112,8 +112,8 @@ export function waitsOf(passes: Pass[], cmds: Cmd[]): Wait[] {
   return out;
 }
 
-const STARTED = /^(builder|scout|review|resolver|planner)_started$/;
-const FINISHED = /^(builder|scout|reviewer|resolver|planner|worker)_finished$/;
+const STARTED = /^(builder|scout|review|resolver|planner|auditor)_started$/;
+const FINISHED = /^(builder|scout|reviewer|resolver|planner|auditor|worker)_finished$/;
 
 /** A pause between passes longer than this is taken as the dispatcher being stopped, not as a wait. */
 export const STOPPED_MS = 10 * 60_000;

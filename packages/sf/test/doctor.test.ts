@@ -299,3 +299,27 @@ test('withMissingKeys adds the auditor keys to an older config, once', async () 
   );
   assert.equal(two.text, one.text);
 });
+
+test('auditor settings and lens rules files', async () => {
+  const { checkAuditor, checkLensFiles } = await import('../src/doctor.ts');
+  const good = { model: 'opus', effort: 'high', max_minutes: 30, max_parallel_auditors: 1 };
+  assert.equal(checkAuditor(good).level, 'ok');
+  assert.equal(checkAuditor({ ...good, model: 'claude-opus-5-5' }).level, 'ok');
+  assert.equal(checkAuditor({ ...good, model: null }).level, 'ok');
+  assert.match(checkAuditor({ ...good, model: 'Not A Model' }).message, /auditor.model "Not A Model"/);
+  assert.match(checkAuditor({ ...good, effort: 'huge' }).message, /auditor.effort "huge"/);
+  assert.match(checkAuditor({ ...good, max_minutes: 0 }).message, /max_minutes must be a positive/);
+  assert.match(
+    checkAuditor({ ...good, max_parallel_auditors: -1 }).message,
+    /max_parallel_auditors must be a positive/,
+  );
+  assert.equal(checkAuditor({ ...good, max_minutes: 0 }).level, 'warn');
+  const pr = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-lens-'));
+  fs.mkdirSync(path.join(pr, 'rules', 'lenses'), { recursive: true });
+  fs.writeFileSync(path.join(pr, 'rules', 'lenses', 'security.md'), '#\n');
+  assert.deepEqual(checkLensFiles(['security'], pr), []);
+  const w = checkLensFiles(['security', 'perf'], pr);
+  assert.equal(w.length, 1);
+  assert.equal(w[0]!.level, 'warn');
+  assert.match(w[0]!.message, /no rules file rules\/lenses\/perf.md/);
+});

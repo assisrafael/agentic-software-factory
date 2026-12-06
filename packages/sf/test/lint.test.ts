@@ -83,3 +83,20 @@ test('a stale touches entry on a todo task is a warning', async () => {
   assert.equal(mine.length, 1, JSON.stringify(mine));
   assert.match(mine[0]!.message, /"src\/gone.mjs" matches no file/);
 });
+
+test('audit tasks', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-lint-root-'));
+  fs.mkdirSync(path.join(root, 'rules', 'lenses'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'rules', 'lenses', 'security.md'), '# s\n');
+  project('aud', 'id: AUD\nstatus: active');
+  task('aud', 'AUD-0001-ok', 'status: todo\nrepo: .\naudit: security');
+  task('aud', 'AUD-0002-norepo', 'status: todo\naudit: security');
+  task('aud', 'AUD-0003-human', 'status: todo\nassignee: human\naudit: security');
+  task('aud', 'AUD-0004-lens', 'status: todo\nrepo: .\naudit: perf');
+  const f = lint({ control }, root).filter((x) => x.where.startsWith('AUD-'));
+  const msgs = (w: string) => f.filter((x) => x.where === w).map((x) => x.message);
+  assert.deepEqual(msgs('AUD-0001-ok'), []);
+  assert.ok(msgs('AUD-0002-norepo').includes('an audit task needs a repo'));
+  assert.ok(msgs('AUD-0003-human').includes('an audit task cannot be a human task'));
+  assert.ok(msgs('AUD-0004-lens').some((m) => /lens "perf" has no rules file/.test(m)));
+});

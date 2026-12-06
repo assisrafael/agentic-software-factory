@@ -336,3 +336,23 @@ test('buildView carries the weekly trend', async () => {
   assert.ok(v.weekly.weeks.length <= 12);
   assert.ok(Array.isArray(v.weekly.days));
 });
+
+test('notifications: a finished audit fires one notice with its own kind', async () => {
+  const n = createNotifier();
+  n.next([], []);
+  const got = n.next([], [{ type: 'auditor_finished', task: 'AUD-0001-x', t: 5 }]);
+  assert.equal(got.length, 1);
+  assert.equal(got[0]?.kind, 'audit');
+  assert.equal(got[0]?.alert, 'AUD-0001 audit finished');
+});
+
+test('sidebar row: an audit task shows its lens and finding count; others are unchanged', async () => {
+  const { auditNote } = await import('../src/findings-view.ts');
+  write('projects/demo/tasks/DEMO-0090-aud.md', '---\nstatus: doing\naudit: security\n---\n\n# Aud\n');
+  const f = path.join(control, 'projects/demo/tasks/DEMO-0090-aud.md');
+  assert.equal(auditNote(f, 'security'), 'audit security');
+  const v = buildView(Date.now());
+  const row = v.rows.find((r) => r.name === 'DEMO-0090-aud')!;
+  assert.match(row.info, /audit security/);
+  assert.doesNotMatch(v.rows.find((r) => r.name !== 'DEMO-0090-aud')?.info ?? '', /audit/);
+});

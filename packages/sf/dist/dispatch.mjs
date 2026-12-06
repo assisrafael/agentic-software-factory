@@ -17,7 +17,9 @@ var DEFAULTS = {
     command_timeout_seconds: 120,
     min_free_mb: 256,
     max_pass_failures: 10,
-    exit_when_idle: false
+    exit_when_idle: false,
+    max_network_calls: 4,
+    max_heavy_commands: 1
   },
   git: { branch_prefix: "task/", worktree_dir: ".worktrees", open_pr: true, draft_pr: false, base_branch: null },
   recovery: {
@@ -203,6 +205,13 @@ function loadConfig(configFile) {
     if (v != null && !EFFORTS.includes(String(v))) {
       cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
       target[key] = null;
+    }
+  }
+  for (const k4 of ["max_network_calls", "max_heavy_commands"]) {
+    const n = cfg.dispatcher[k4];
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1) {
+      cfg.warnings.push(`config: dispatcher.${k4} must be a whole number of 1 or more; using ${DEFAULTS.dispatcher[k4]}`);
+      cfg.dispatcher[k4] = DEFAULTS.dispatcher[k4];
     }
   }
   const heal = cfg.recovery.ci_heal;

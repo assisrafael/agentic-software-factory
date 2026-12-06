@@ -11,6 +11,8 @@ dispatcher:
   min_free_mb: 256              # new agents are held while /proc/meminfo MemAvailable is below this many MB (running agents are untouched); 0 = off; no /proc/meminfo = no hold
   max_pass_failures: 10         # consecutive scheduling passes that may throw before the dispatcher stops (non-zero exit); until then the error shows under NEEDS YOU, and one good pass clears it
   exit_when_idle: false         # false = the dispatcher keeps running with no open task (an idle pass costs no tokens and makes no git or gh calls) so a task added later starts at once; true = exit when nothing is left to do (one-shot runs: smoke tests, CI)
+  max_network_calls: 4          # network calls (git fetch/push, gh) the dispatcher may run at once; whole number, 1 or more (not used for scheduling yet)
+  max_heavy_commands: 1         # heavy local commands (setup, builds, merges that run hooks) the dispatcher may run at once; whole number, 1 or more (not used for scheduling yet)
 
 git:
   branch_prefix: task/          # branch name = <prefix><task-filename>

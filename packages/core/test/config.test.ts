@@ -112,3 +112,18 @@ test('reviewer.run_checks: modes, legacy booleans, invalid value', () => {
   assert.equal(bad.reviewer.run_checks, 'when_no_ci');
   assert.ok(bad.warnings?.some((w) => w.includes('reviewer.run_checks')));
 });
+
+test('loadConfig: lane caps default to 4 and 1', () => {
+  const cfg = loadConfig(write('dispatcher:\n  paused: false\n'));
+  assert.equal(cfg.dispatcher.max_network_calls, 4);
+  assert.equal(cfg.dispatcher.max_heavy_commands, 1);
+  assert.deepEqual(cfg.warnings, []);
+});
+
+test('loadConfig: lane caps below 1 or not numbers warn naming the key', () => {
+  const cfg = loadConfig(write('dispatcher:\n  max_network_calls: 0\n  max_heavy_commands: lots\n'));
+  assert.equal(cfg.dispatcher.max_network_calls, 4);
+  assert.equal(cfg.dispatcher.max_heavy_commands, 1);
+  assert.ok(cfg.warnings?.some((w) => w.includes('dispatcher.max_network_calls')));
+  assert.ok(cfg.warnings?.some((w) => w.includes('dispatcher.max_heavy_commands')));
+});

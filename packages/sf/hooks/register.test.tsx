@@ -151,7 +151,7 @@ function engine(
     return { value: undefined };
   });
   o('clock.every', () => ({ value: () => {} }));
-  o('command.register', () => ({ value: { command: 'dispatcher-status' } }));
+  o('command.register', () => ({ value: { command: 'sf-dispatcher-status' } }));
   o('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }));
 }
 
@@ -269,6 +269,18 @@ test('an error from the view is shown', async ($, on) => {
   await side.unmount();
 });
 
+test('sf-dispatcher-sidebar closes the open sidebar and opens it again', async ($, on) => {
+  const opened: string[] = [];
+  const closed: string[] = [];
+  engine(on, () => DETAIL, opened, closed);
+  await start($);
+  expect(opened.filter((id) => id === 'dispatcher-status')).toHaveLength(1);
+  await $.command.run({ command: 'sf-dispatcher-sidebar', args: '' });
+  expect(closed).toContain('dispatcher-status');
+  await $.command.run({ command: 'sf-dispatcher-sidebar', args: '' });
+  expect(opened.filter((id) => id === 'dispatcher-status')).toHaveLength(2);
+});
+
 test('an item that disappears is said so, not failed', async ($, on) => {
   let gone = false;
   engine(on, () => (gone ? { error: 'no task "SF-0001-x"' } : DETAIL), []);
@@ -277,7 +289,7 @@ test('an item that disappears is said so, not failed', async ($, on) => {
   await side.press({ key: 'task:SF-0001-x' });
   gone = true;
   // the sidebar's poll, run here by its command
-  await $.command.run({ command: 'dispatcher-status', args: '' });
+  await $.command.run({ command: 'sf-dispatcher-status', args: '' });
   const ui = await $.ui.mount(OVERLAY);
   expect(await ui.find({ type: 'Text', text: /no longer exists/ })).toBeDefined();
   expect((await ui.find({ type: 'Markdown' }))?.props.text).toContain('Ship it.');
@@ -454,14 +466,14 @@ test('the add-a-task form submits its fields, shows a refusal, and clears on suc
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'add-toggle' });
-  expect(await side.find({ type: 'Text', text: /overlap and merge|Overlap and merge/i })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Title, description/ })).toBeDefined();
   // empty title: the refusal is shown and the form stays
   await side.press({ key: 'add-submit' });
   expect(actions).toEqual(['add-task {"title":"","description":""}']);
   expect(await side.find({ type: 'Text', text: /title is required/ })).toBeDefined();
   // fill the fields, pick the first project, submit
-  await (await side.find({ key: 'add-title' }))?.props.onChange('Fix it');
-  await (await side.find({ key: 'add-description' }))?.props.onChange('The goal');
+  await side.input({ key: 'add-title', text: 'Fix it', kind: 'change' });
+  await side.input({ key: 'add-description', text: 'The goal', kind: 'change' });
   await side.press({ key: 'add-project' });
   await side.press({ key: 'add-submit' });
   expect(actions[1]).toBe('add-task {"title":"Fix it","description":"The goal","project":"OPEN"}');
@@ -512,7 +524,7 @@ test('toasts: a new blocked task, finished review and human task each show one t
   const side = await $.ui.mount(SIDEBAR);
   // the command starts a poll without waiting for it
   const poll = async () => {
-    await $.command.run({ command: 'dispatcher-status', args: '' });
+    await $.command.run({ command: 'sf-dispatcher-status', args: '' });
     await new Promise((r) => setTimeout(r, 150));
   };
   await poll(); // the first read only records what exists
@@ -558,7 +570,7 @@ test('alerts: a re-reviewed task shows one entry with the latest verdict and an 
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   const poll = async () => {
-    await $.command.run({ command: 'dispatcher-status', args: '' });
+    await $.command.run({ command: 'sf-dispatcher-status', args: '' });
     await new Promise((r) => setTimeout(r, 150));
   };
   await poll();

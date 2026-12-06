@@ -1826,6 +1826,15 @@ var init_simulate = __esm({
   }
 });
 
+// packages/core/src/eta/estimate.ts
+var init_estimate = __esm({
+  "packages/core/src/eta/estimate.ts"() {
+    "use strict";
+    init_history();
+    init_simulate();
+  }
+});
+
 // packages/core/src/eta/index.ts
 var init_eta = __esm({
   "packages/core/src/eta/index.ts"() {
@@ -1833,6 +1842,7 @@ var init_eta = __esm({
     init_history();
     init_types2();
     init_simulate();
+    init_estimate();
   }
 });
 

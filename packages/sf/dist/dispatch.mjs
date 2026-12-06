@@ -2218,6 +2218,84 @@ function run(cmd, args, opts2 = {}) {
   }
   return timed(kind, () => withHeartbeat(exec));
 }
+function runAsync(cmd, args, opts2 = {}) {
+  const exec = () => new Promise((resolve, reject) => {
+    const timeout = opts2.timeoutMs ?? commandTimeoutMs(opts2.long);
+    const maxBuffer = opts2.maxBuffer ?? 1024 * 1024;
+    const child = spawn(cmd, args, {
+      cwd: opts2.cwd,
+      stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
+      ...opts2.env ? { env: opts2.env } : {}
+    });
+    const out = [];
+    const err = [];
+    let outLen = 0;
+    let errLen = 0;
+    let failure = null;
+    let killed = false;
+    let settled = false;
+    const kill = () => {
+      killed = true;
+      child.kill("SIGKILL");
+    };
+    const timer = setTimeout(() => {
+      failure ??= Object.assign(new Error(`spawnAsync ${cmd} ETIMEDOUT`), {
+        code: "ETIMEDOUT"
+      });
+      kill();
+    }, timeout);
+    const collect = (chunks, len, d) => {
+      chunks.push(d);
+      len += d.length;
+      if (len > maxBuffer && !killed) {
+        failure ??= Object.assign(new Error(`${cmd} stdout maxBuffer length exceeded`), {
+          code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+        });
+        kill();
+      }
+      return len;
+    };
+    child.stdout.on("data", (d) => outLen = collect(out, outLen, d));
+    child.stderr?.on("data", (d) => errLen = collect(err, errLen, d));
+    child.on("error", (e) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(e);
+    });
+    child.on("exit", (status, signal) => {
+      if (failure) finish2(status, signal);
+    });
+    child.on("close", (status, signal) => finish2(status, signal));
+    const finish2 = (status, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const stdout = Buffer.concat(out).toString("utf8");
+      const stderr = Buffer.concat(err).toString("utf8");
+      if (!failure && status === 0) return resolve(stdout);
+      const e = failure ?? new Error(`Command failed: ${cmd} ${args.join(" ")}
+${stderr}`);
+      reject(
+        Object.assign(e, {
+          pid: child.pid,
+          status,
+          signal,
+          killed: killed && !!failure,
+          stdout,
+          stderr: opts2.stderr === "ignore" ? null : stderr
+        })
+      );
+    };
+    if (opts2.input !== void 0) {
+      child.stdin.on("error", () => {
+      });
+      child.stdin.end(opts2.input);
+    }
+  });
+  beatIfDue();
+  return timed(opts2.kind ?? cmdKind(cmd, args), exec);
+}
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
 }
@@ -2969,65 +3047,82 @@ function createUpdater(deps) {
   let waitLogged = false;
   let pendingLogged = false;
   let failedStamp = null;
+  const before = () => {
+    if (restarted) return { hold: true };
+    let now;
+    try {
+      now = deps.read();
+    } catch (e) {
+      deps.log(`self-update: cannot read the plugin version or dist/ (${e.message}); staying on this code`);
+      return { hold: false };
+    }
+    if (now.version === start.version && now.hash === start.hash) return { hold: false };
+    if (deps.restartPending()) {
+      if (!pendingLogged)
+        deps.log("self-update: the last restart is not confirmed yet (restart.json); not restarting again");
+      pendingLogged = true;
+      return { hold: false };
+    }
+    const live4 = deps.liveAgents();
+    if (live4 > 0 && now.recordFormat !== start.recordFormat) {
+      if (!waitLogged)
+        deps.log(
+          `self-update: plugin ${start.version} -> ${now.version}${now.hash === start.hash ? "" : " (dist/ changed)"}; agent record format ${start.recordFormat} -> ${now.recordFormat}; no new agents, waiting for ${live4} running agent(s)`
+        );
+      waitLogged = true;
+      return { hold: true };
+    }
+    if (deps.srcNewer()) {
+      const stamp = deps.srcStamp();
+      if (failedStamp !== null && stamp === failedStamp) return { hold: false };
+      if (!deps.canBuild()) {
+        deps.log("self-update: sources are newer than dist/ but the build tooling is missing; staying on the old code");
+        failedStamp = stamp;
+        return { hold: false };
+      }
+      deps.log("self-update: sources are newer than dist/, running pnpm build");
+      return { stamp, live: live4, now };
+    }
+    return after2(live4, now);
+  };
+  const buildFailed = (p, e) => {
+    deps.log(`self-update: build failed, the old dispatcher keeps running (${e.message.split("\n")[0]})`);
+    failedStamp = p.stamp;
+    waitLogged = false;
+    return { hold: false };
+  };
+  const after2 = (live4, now) => {
+    deps.log(`self-update: restarting onto the new code${live4 > 0 ? ` (${live4} running agent(s) keep going)` : ""}`);
+    try {
+      deps.markRestart({ from: start, to: now });
+    } catch (e) {
+      deps.log(`self-update: cannot write restart.json: ${e instanceof Error ? e.message : e}`);
+    }
+    restarted = true;
+    deps.restart();
+    return { hold: true };
+  };
   return {
     step() {
-      if (restarted) return { hold: true };
-      let now;
+      const r = before();
+      if (!("stamp" in r)) return r;
       try {
-        now = deps.read();
+        deps.build();
       } catch (e) {
-        deps.log(
-          `self-update: cannot read the plugin version or dist/ (${e.message}); staying on this code`
-        );
-        return { hold: false };
+        return buildFailed(r, e);
       }
-      if (now.version === start.version && now.hash === start.hash) return { hold: false };
-      if (deps.restartPending()) {
-        if (!pendingLogged)
-          deps.log("self-update: the last restart is not confirmed yet (restart.json); not restarting again");
-        pendingLogged = true;
-        return { hold: false };
-      }
-      const live4 = deps.liveAgents();
-      if (live4 > 0 && now.recordFormat !== start.recordFormat) {
-        if (!waitLogged)
-          deps.log(
-            `self-update: plugin ${start.version} -> ${now.version}${now.hash === start.hash ? "" : " (dist/ changed)"}; agent record format ${start.recordFormat} -> ${now.recordFormat}; no new agents, waiting for ${live4} running agent(s)`
-          );
-        waitLogged = true;
-        return { hold: true };
-      }
-      if (deps.srcNewer()) {
-        const stamp = deps.srcStamp();
-        if (failedStamp !== null && stamp === failedStamp) return { hold: false };
-        if (!deps.canBuild()) {
-          deps.log(
-            "self-update: sources are newer than dist/ but the build tooling is missing; staying on the old code"
-          );
-          failedStamp = stamp;
-          return { hold: false };
-        }
-        deps.log("self-update: sources are newer than dist/, running pnpm build");
-        try {
-          deps.build();
-        } catch (e) {
-          deps.log(
-            `self-update: build failed, the old dispatcher keeps running (${e.message.split("\n")[0]})`
-          );
-          failedStamp = stamp;
-          waitLogged = false;
-          return { hold: false };
-        }
-      }
-      deps.log(`self-update: restarting onto the new code${live4 > 0 ? ` (${live4} running agent(s) keep going)` : ""}`);
+      return after2(r.live, r.now);
+    },
+    async stepAsync() {
+      const r = before();
+      if (!("stamp" in r)) return r;
       try {
-        deps.markRestart({ from: start, to: now });
+        if (deps.buildAsync) await deps.buildAsync();
+        else deps.build();
       } catch (e) {
-        deps.log(`self-update: cannot write restart.json: ${e instanceof Error ? e.message : e}`);
+        return buildFailed(r, e);
       }
-      restarted = true;
-      deps.restart();
-      return { hold: true };
+      return after2(r.live, r.now);
     }
   };
 }
@@ -3122,6 +3217,10 @@ function realDeps(opts2) {
       const go = () => execFileSync4("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });
       if (opts2.aroundBuild) opts2.aroundBuild(go);
       else go();
+    },
+    buildAsync: async () => {
+      const go = () => runAsync("pnpm", ["build"], { cwd: repoRoot, timeoutMs: 5 * 6e4, kind: "build" });
+      await (opts2.aroundBuildAsync ? opts2.aroundBuildAsync(go) : go());
     },
     liveAgents: opts2.liveAgents,
     log: opts2.log,
@@ -4938,6 +5037,7 @@ var checkRefusal = (command, allow) => {
   const r = parseCheck(command, allow);
   return "refusal" in r ? r.refusal : null;
 };
+var firstLine2 = (s) => String(s ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
 function runCheck(command, timeoutSeconds, allow) {
   const p = parseCheck(command, allow);
   if ("refusal" in p) return { ok: false, line: `check not allowed: ${p.refusal}` };
@@ -4953,8 +5053,7 @@ function runCheck(command, timeoutSeconds, allow) {
       stdio: ["ignore", "pipe", "pipe"]
     })
   );
-  const first = (s) => String(s ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
-  const line2 = first(r.stdout) || first(r.stderr);
+  const line2 = firstLine2(r.stdout) || firstLine2(r.stderr);
   if (r.error)
     return {
       ok: false,
@@ -8314,7 +8413,7 @@ function taskLogs(ref, opts2) {
 
 // packages/sf/src/status.ts
 import fs41 from "node:fs";
-var firstLine2 = (s) => redact(s.split("\n")[0] ?? "").trim();
+var firstLine3 = (s) => redact(s.split("\n")[0] ?? "").trim();
 function statusRows(opts2 = {}) {
   const cfg = loadConfig2();
   const all = listTasks2();
@@ -8346,13 +8445,13 @@ function statusRows(opts2 = {}) {
     let reason = null;
     let detail = null;
     if (status === "blocked") {
-      reason = t.fm.blocked_reason ? firstLine2(String(t.fm.blocked_reason)) : null;
+      reason = t.fm.blocked_reason ? firstLine3(String(t.fm.blocked_reason)) : null;
       const line2 = blockedLogLine(fs41.readFileSync(t.file, "utf8"));
-      detail = t.fm.blocked_detail ? firstLine2(String(t.fm.blocked_detail)) || null : line2 ? firstLine2(line2.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*/, "")) || null : null;
+      detail = t.fm.blocked_detail ? firstLine3(String(t.fm.blocked_detail)) || null : line2 ? firstLine3(line2.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*/, "")) || null : null;
       note = `  ${reason ? `[${reason}] ` : ""}${detail ?? ""}`.replace(/\s+$/, "");
       if (!reason && !detail) note = "";
     }
-    const check = t.fm.assignee === "human" && t.fm.check && status !== "done" && status !== "cancelled" ? firstLine2(String(t.fm.check)) : null;
+    const check = t.fm.assignee === "human" && t.fm.check && status !== "done" && status !== "cancelled" ? firstLine3(String(t.fm.check)) : null;
     if (check) note += `  [check: ${check}]`;
     rows.push({
       task: t.name,

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
+import { runAsync } from './lib.ts';
 
 export interface Snapshot {
   version: string;
@@ -25,6 +26,7 @@ export interface Deps {
   srcStamp(): number; // newest mtime in src/; changes when the sources change
   canBuild(): boolean;
   build(): void; // throws on failure
+  buildAsync?(): Promise<void>; // non-blocking twin of build (rejects on failure)
   liveAgents(): number;
   restart(): void; // re-execute detached and exit
   restartPending(): boolean; // a previous restart is not confirmed yet (restart.json present)
@@ -35,6 +37,8 @@ export interface Deps {
 export interface Updater {
   // Call once per pass, before it. `hold` true = start no new agents this pass.
   step(): { hold: boolean };
+  // Non-blocking twin of step: the build does not freeze the event loop (falls back to build() without buildAsync).
+  stepAsync(): Promise<{ hold: boolean }>;
 }
 
 export function createUpdater(deps: Deps): Updater {
@@ -43,66 +47,86 @@ export function createUpdater(deps: Deps): Updater {
   let waitLogged = false;
   let pendingLogged = false;
   let failedStamp: number | null = null; // source stamp at the last failed or impossible build
+  type Hold = { hold: boolean };
+  type Pending = { stamp: number; live: number; now: Snapshot };
+  // Everything before the build: either the answer, or the build is due.
+  const before = (): Hold | Pending => {
+    if (restarted) return { hold: true };
+    let now: Snapshot;
+    try {
+      now = deps.read();
+    } catch (e) {
+      deps.log(`self-update: cannot read the plugin version or dist/ (${(e as Error).message}); staying on this code`);
+      return { hold: false };
+    }
+    if (now.version === start.version && now.hash === start.hash) return { hold: false };
+    if (deps.restartPending()) {
+      if (!pendingLogged)
+        deps.log('self-update: the last restart is not confirmed yet (restart.json); not restarting again');
+      pendingLogged = true;
+      return { hold: false };
+    }
+    const live = deps.liveAgents();
+    if (live > 0 && now.recordFormat !== start.recordFormat) {
+      if (!waitLogged)
+        deps.log(
+          `self-update: plugin ${start.version} -> ${now.version}${now.hash === start.hash ? '' : ' (dist/ changed)'}; agent record format ${start.recordFormat} -> ${now.recordFormat}; no new agents, waiting for ${live} running agent(s)`,
+        );
+      waitLogged = true;
+      return { hold: true };
+    }
+    if (deps.srcNewer()) {
+      const stamp = deps.srcStamp();
+      // a build failed earlier: try again only when the sources changed since
+      if (failedStamp !== null && stamp === failedStamp) return { hold: false };
+      if (!deps.canBuild()) {
+        deps.log('self-update: sources are newer than dist/ but the build tooling is missing; staying on the old code');
+        failedStamp = stamp;
+        return { hold: false };
+      }
+      deps.log('self-update: sources are newer than dist/, running pnpm build');
+      return { stamp, live, now };
+    }
+    return after(live, now);
+  };
+  const buildFailed = (p: Pending, e: unknown): Hold => {
+    deps.log(`self-update: build failed, the old dispatcher keeps running (${(e as Error).message.split('\n')[0]})`);
+    failedStamp = p.stamp;
+    waitLogged = false;
+    return { hold: false };
+  };
+  const after = (live: number, now: Snapshot): Hold => {
+    deps.log(`self-update: restarting onto the new code${live > 0 ? ` (${live} running agent(s) keep going)` : ''}`);
+    try {
+      deps.markRestart({ from: start, to: now });
+    } catch (e) {
+      deps.log(`self-update: cannot write restart.json: ${e instanceof Error ? e.message : e}`);
+    }
+    restarted = true;
+    deps.restart();
+    return { hold: true };
+  };
   return {
     step() {
-      if (restarted) return { hold: true };
-      let now: Snapshot;
+      const r = before();
+      if (!('stamp' in r)) return r;
       try {
-        now = deps.read();
+        deps.build();
       } catch (e) {
-        deps.log(
-          `self-update: cannot read the plugin version or dist/ (${(e as Error).message}); staying on this code`,
-        );
-        return { hold: false };
+        return buildFailed(r, e);
       }
-      if (now.version === start.version && now.hash === start.hash) return { hold: false };
-      if (deps.restartPending()) {
-        if (!pendingLogged)
-          deps.log('self-update: the last restart is not confirmed yet (restart.json); not restarting again');
-        pendingLogged = true;
-        return { hold: false };
-      }
-      const live = deps.liveAgents();
-      if (live > 0 && now.recordFormat !== start.recordFormat) {
-        if (!waitLogged)
-          deps.log(
-            `self-update: plugin ${start.version} -> ${now.version}${now.hash === start.hash ? '' : ' (dist/ changed)'}; agent record format ${start.recordFormat} -> ${now.recordFormat}; no new agents, waiting for ${live} running agent(s)`,
-          );
-        waitLogged = true;
-        return { hold: true };
-      }
-      if (deps.srcNewer()) {
-        const stamp = deps.srcStamp();
-        // a build failed earlier: try again only when the sources changed since
-        if (failedStamp !== null && stamp === failedStamp) return { hold: false };
-        if (!deps.canBuild()) {
-          deps.log(
-            'self-update: sources are newer than dist/ but the build tooling is missing; staying on the old code',
-          );
-          failedStamp = stamp;
-          return { hold: false };
-        }
-        deps.log('self-update: sources are newer than dist/, running pnpm build');
-        try {
-          deps.build();
-        } catch (e) {
-          deps.log(
-            `self-update: build failed, the old dispatcher keeps running (${(e as Error).message.split('\n')[0]})`,
-          );
-          failedStamp = stamp;
-          waitLogged = false;
-          return { hold: false };
-        }
-      }
-      deps.log(`self-update: restarting onto the new code${live > 0 ? ` (${live} running agent(s) keep going)` : ''}`);
+      return after(r.live, r.now);
+    },
+    async stepAsync() {
+      const r = before();
+      if (!('stamp' in r)) return r;
       try {
-        deps.markRestart({ from: start, to: now });
+        if (deps.buildAsync) await deps.buildAsync();
+        else deps.build();
       } catch (e) {
-        deps.log(`self-update: cannot write restart.json: ${e instanceof Error ? e.message : e}`);
+        return buildFailed(r, e);
       }
-      restarted = true;
-      deps.restart();
-      return { hold: true };
+      return after(r.live, r.now);
     },
   };
 }
@@ -237,6 +261,7 @@ export function realDeps(opts: {
   restartFile: string;
   log: (s: string) => void;
   aroundBuild?: <T>(f: () => T) => T; // keeps the dispatcher heartbeat fresh during the build
+  aroundBuildAsync?: <T>(f: () => Promise<T>) => Promise<T>; // same, for the non-blocking build
 }): Deps {
   const repoRoot = path.resolve(opts.pluginRoot, '..', '..');
   return {
@@ -251,6 +276,10 @@ export function realDeps(opts: {
         execFileSync('pnpm', ['build'], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'], timeout: 5 * 60e3 });
       if (opts.aroundBuild) opts.aroundBuild(go);
       else go();
+    },
+    buildAsync: async () => {
+      const go = () => runAsync('pnpm', ['build'], { cwd: repoRoot, timeoutMs: 5 * 60e3, kind: 'build' });
+      await (opts.aroundBuildAsync ? opts.aroundBuildAsync(go) : go());
     },
     liveAgents: opts.liveAgents,
     log: opts.log,

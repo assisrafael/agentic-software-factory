@@ -45,14 +45,12 @@ export function MetricsTab({ ui, v, cols }: TabCtx) {
         if (!wk) return null;
         const weeks = wk.weeks.slice(-4);
         const byDay = weeks.length < 3;
-        const rows = byDay
+        const rows: { key: string; label: string; done: number; merged?: number; usd: number; rate?: number }[] = byDay
           ? (wk.days ?? []).map((d) => ({
               key: d.day,
               label: d.day.slice(5),
               done: d.done,
-              merged: -1,
               usd: d.usd,
-              rate: -1,
             }))
           : weeks
               .map((w) => ({
@@ -79,12 +77,17 @@ export function MetricsTab({ ui, v, cols }: TabCtx) {
             <Text> </Text>
             <Text bold>Looking back</Text>
             {rows.map((r) => (
-              <Text key={`week:${r.key}`} dimColor>
-                {fit(
-                  `${r.label} ${r.done} done${r.merged >= 0 ? ` · ${r.merged} merged` : ''} · $${r.usd.toFixed(2)}${r.rate >= 0 ? ` · first-pass ${Math.round(r.rate * 100)}%` : ''}`,
-                  cols,
+              <Box key={`week:${r.key}`} flexDirection="column">
+                <Text dimColor>
+                  {fit(
+                    `${r.label} ${r.done} done${r.merged != null ? ` · ${r.merged} merged` : ''} · $${r.usd.toFixed(2)}`,
+                    cols,
+                  )}
+                </Text>
+                {r.rate != null && r.done > 0 && (
+                  <Text dimColor>{fit(`  first-pass ${Math.round(r.rate * 100)}%`, cols)}</Text>
                 )}
-              </Text>
+              </Box>
             ))}
             {series.map((p) => (
               <Text key={`trend:${p.project}`}>

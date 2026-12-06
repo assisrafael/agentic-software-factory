@@ -861,18 +861,19 @@ export function weeklySummary(
     first = Math.min(first, i);
     const w = weeks[i] as WeekSummary;
     const dk = new Date(t).toISOString().slice(0, 10);
+    const d = (e.usage as { cost_usd?: unknown } | undefined)?.cost_usd;
+    const hasCost = typeof d === 'number' && Number.isFinite(d);
     let ds = dayMap.get(dk);
-    if (!ds) dayMap.set(dk, (ds = { day: dk, done: 0, usd: 0 }));
+    if (!ds && (e.type === 'done' || hasCost)) dayMap.set(dk, (ds = { day: dk, done: 0, usd: 0 }));
     if (e.type === 'done') {
       w.done++;
-      ds.done++;
+      if (ds) ds.done++;
       if (e.via === 'merged_by_dispatcher' || e.via === 'merged_by_person') w.merged++;
       if (!reworked.has(e.task)) w.firstPass++;
     }
-    const d = (e.usage as { cost_usd?: unknown } | undefined)?.cost_usd;
     if (typeof d === 'number' && Number.isFinite(d)) {
       w.usd += d;
-      ds.usd += d;
+      if (ds) ds.usd += d;
       const id = owner.get(String(e.task)) ?? '';
       let a = perProject.get(id);
       if (!a) perProject.set(id, (a = starts.map(() => 0)));

@@ -634,7 +634,9 @@ test('looking back with 3+ weeks shows week rows and shared-scale cost bars; $0 
   await side.press({ key: 'tab:metrics' });
   expect(await side.find({ type: 'Text', text: /^Looking back$/ })).toBeDefined();
   const w = await side.find({ type: 'Text', text: /^Week of 11-30 4 done/ });
-  expect(w?.text).toContain('3 merged · $12.50 · first-pass 75%');
+  expect(w?.text).toBe('Week of 11-30 4 done · 3 merged · $12.50');
+  expect(String(w?.text).length).toBeLessThanOrEqual(46);
+  expect(await side.find({ type: 'Text', text: /^ {2}first-pass 75%$/ })).toBeDefined();
   expect((await side.find({ type: 'Text', text: /^BIG +\$8\.00 ▁▁█$/ }))?.text).toBeDefined();
   // shared maximum: SML's $1 is 1/8 of BIG's, not a full bar
   expect((await side.find({ type: 'Text', text: /^SML +\$1\.00 ▂▁▁$/ }))?.text).toBeDefined();

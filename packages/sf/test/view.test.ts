@@ -318,7 +318,6 @@ test('weeklySummary: per week done, merged, cost, first-pass rate and cost per p
     [
       ['2026-12-01', 0, 1.5],
       ['2026-12-02', 1, 0],
-      ['2026-12-03', 0, 0],
       ['2026-12-08', 2, 2],
     ],
   );

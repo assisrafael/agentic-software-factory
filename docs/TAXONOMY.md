@@ -73,6 +73,7 @@ Values the engine reads or writes. Anything outside these lists is free text.
 | Code | Set when |
 |---|---|
 | `dep_cancelled` | A dependency was cancelled (`blocked_dep` names it) |
+| `dep_ci_fix` | Red CI shared with the base or other PRs; waits on a filed fix task (`blocked_dep` names it), retried once when it is done |
 | `builder_failed` | The builder exited without a final status |
 | `builder_timeout` | The builder ran past `workers.max_task_hours` |
 | `no_commits` | The branch has no commits, or a rework added none |

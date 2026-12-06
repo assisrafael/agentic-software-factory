@@ -50,6 +50,11 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `ci_rerun_sha` | task | string |  | dispatcher | merge | The tip whose failed CI jobs were already rerun once. |
 | `ci_rerun_at` | task | number |  | dispatcher | merge | Epoch milliseconds of that rerun. |
 | `ci_heal_reruns` | task | number |  | dispatcher | merge | Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them. |
+| `ci_signature` | task | string |  | dispatcher | ci-heal | On a fix task filed for red CI: the failure signature key it fixes (one open fix task per signature). |
+| `ci_heal_filed_at` | task | number |  | dispatcher | ci-heal | Epoch milliseconds when the fix task was filed; counted against `recovery.ci_heal.daily_limit`. |
+| `ci_heal_fix` | task | string |  | dispatcher | ci-heal | The fix task a blocked task waits on (red CI shared with others); cleared when it is retried. |
+| `ci_heal_key` | task | string |  | dispatcher | ci-heal | The failure signature key behind `ci_heal_fix`. |
+| `ci_heal_retried` | task | string |  | dispatcher | ci-heal | Comma-separated signature keys this task was already retried for after a fix task; each is retried once. |
 | `ci_seen` | task | string |  | dispatcher | merge | The tip for which "no checks configured" was already noted. |
 
 ## Event types
@@ -64,6 +69,9 @@ One JSON line per event in `.dispatcher/events.jsonl`: `{ t, at, type, task, ...
 | `sent_back` | A task went back to the builder (`reason`, `round`). |
 | `ci_verdict` | A task blocked at the CI round limit got a verdict on its red CI (`verdict`, `why`, `signatures`, `base`, `other_prs`, `file_in_diff`, `flipped`); log only. |
 | `ci_heal_rerun` | A red PR with an infra or flaky verdict had its failed jobs re-run without counting a CI round (`verdict`, `why`, `checks`, `rerun`). |
+| `ci_heal_fix_filed` | A fix task was filed for a red-CI failure signature shared with the base or other PRs (`signature`, `for`, `mode`). |
+| `ci_heal_waiting` | A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round. |
+| `ci_heal_retry` | A task waiting on a finished fix task was put back to todo once (`signature`, `fix`). |
 | `builder_started` | A builder started (`round`, `reason`). |
 | `scout_started` | A scout started. |
 | `review_started` | A reviewer started (`round`, `sha`). |

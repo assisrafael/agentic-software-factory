@@ -17,6 +17,7 @@ export function loadConfig(configFile: string): Config {
   }
   const sections = cfg as unknown as Record<string, Record<string, unknown>>;
   let section: string | null = null;
+  let sub: string | null = null; // a nested group such as `recovery.ci_heal`, one level below a section
   for (const raw of text.split('\n')) {
     const line = stripComment(raw).replace(/\s+$/, '');
     if (!line.trim()) continue;
@@ -28,10 +29,26 @@ export function loadConfig(configFile: string): Config {
     const value = m[3] as string;
     if (indent.length === 0 && value === '') {
       section = key;
+      sub = null;
       sections[section] ??= {};
       continue;
     }
-    if (section && indent.length > 0) (sections[section] as Record<string, unknown>)[key] = parseScalar(value);
+    if (section && indent.length > 0 && value === '') {
+      const cur = (sections[section] as Record<string, unknown>)[key];
+      if (cur !== null && typeof cur === 'object' && !Array.isArray(cur)) {
+        sub = key;
+        continue;
+      }
+    }
+    if (section && indent.length > 0) {
+      const sec = sections[section] as Record<string, unknown>;
+      const subPad = sub && typeof sec[sub] === 'object' ? sec[sub] : null;
+      if (subPad && indent.length >= 4) (subPad as Record<string, unknown>)[key] = parseScalar(value);
+      else {
+        sub = null;
+        sec[key] = parseScalar(value);
+      }
+    }
   }
   cfg.warnings = [];
   for (const [sec, key] of [
@@ -44,6 +61,20 @@ export function loadConfig(configFile: string): Config {
     if (v != null && !(EFFORTS as readonly string[]).includes(String(v))) {
       cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(', ')}; ignoring it`);
       target[key] = null;
+    }
+  }
+  const heal = cfg.recovery.ci_heal;
+  if (!['propose', 'auto'].includes(String(heal.mode))) {
+    cfg.warnings.push(`config: recovery.ci_heal.mode is "${heal.mode}", expected propose or auto; using propose`);
+    heal.mode = 'propose';
+  }
+  for (const k of ['daily_limit', 'max_reruns'] as const) {
+    const n = heal[k] as unknown;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) {
+      cfg.warnings.push(
+        `config: recovery.ci_heal.${k} must be a whole number of 0 or more; using ${DEFAULTS.recovery.ci_heal[k]}`,
+      );
+      heal[k] = DEFAULTS.recovery.ci_heal[k];
     }
   }
   const rc = cfg.reviewer.run_checks as unknown;

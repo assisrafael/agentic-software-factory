@@ -114,6 +114,7 @@ export const AGENT_ROLES: Record<string, Role> = {
   reviewers: 'reviewer',
   resolvers: 'resolver',
   planners: 'planner',
+  auditors: 'auditor',
 };
 
 // True while any agent (of any kind) of this task or project runs.

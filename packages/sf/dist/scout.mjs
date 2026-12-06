@@ -797,6 +797,101 @@ var EVENT_SPECS = {
 };
 var EVENT_TYPES = Object.keys(EVENT_SPECS);
 
+// packages/core/src/tasks/findings.ts
+var SEVERITIES = ["critical", "high", "medium", "low", "info"];
+var STATES = ["pending", "confirmed", "unverified"];
+var oneLine = (s) => s.replace(/\s+/g, " ").trim();
+function sectionBody(markdown) {
+  const m = /^## Findings[ \t]*$/m.exec(markdown);
+  if (!m) return "";
+  const rest = markdown.slice(m.index + m[0].length);
+  const end = rest.search(/\n## /);
+  return end === -1 ? rest : rest.slice(0, end);
+}
+function renderFindingsRun(run2) {
+  const head = `### Run ${run2.run} (${run2.date})${run2.lens ? ` - ${run2.lens}` : ""}`;
+  const items = run2.findings.map((f) => {
+    const loc = f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+    const reason = f.validation.reason ? ` - ${oneLine(f.validation.reason)}` : "";
+    return [
+      `- ${f.severity} \`${loc}\``,
+      `  - evidence: ${oneLine(f.evidence)}`,
+      `  - fix: ${oneLine(f.fix)}`,
+      `  - validation: ${f.validation.state}${reason}`
+    ].join("\n");
+  });
+  return [head, ...items].join("\n");
+}
+function parseFindings(markdown) {
+  const body = sectionBody(markdown);
+  const runs = [];
+  for (const part of body.split(/^(?=### )/m)) {
+    const lines = part.split("\n");
+    const head = /^### Run (\d+) \(([^)]*)\)(?: - (.+))?$/.exec((lines[0] ?? "").trimEnd());
+    if (!head) continue;
+    const run2 = { run: Number(head[1]), date: head[2] ?? "", findings: [] };
+    if (head[3]) run2.lens = head[3].trim();
+    let cur = null;
+    const flush = () => {
+      if (cur?.severity && cur.file !== void 0 && cur.validation) {
+        run2.findings.push({
+          severity: cur.severity,
+          file: cur.file,
+          ...cur.line !== void 0 ? { line: cur.line } : {},
+          evidence: cur.evidence ?? "",
+          fix: cur.fix ?? "",
+          validation: cur.validation
+        });
+      }
+      cur = null;
+    };
+    for (const l of lines.slice(1)) {
+      const item = /^- (\w+) `([^`]+)`\s*$/.exec(l);
+      if (item) {
+        flush();
+        if (!SEVERITIES.includes(item[1] ?? "")) continue;
+        const loc = /^(.*?)(?::(\d+))?$/.exec(item[2] ?? "");
+        cur = {
+          severity: item[1],
+          file: loc?.[1] ?? "",
+          ...loc?.[2] ? { line: Number(loc[2]) } : {}
+        };
+        continue;
+      }
+      const field = /^ {2}- (evidence|fix|validation): ?(.*)$/.exec(l);
+      if (!field || !cur) continue;
+      const value = (field[2] ?? "").trim();
+      if (field[1] === "evidence") cur.evidence = value;
+      else if (field[1] === "fix") cur.fix = value;
+      else {
+        const v = /^(\w+)(?: - (.*))?$/.exec(value);
+        if (v && STATES.includes(v[1] ?? ""))
+          cur.validation = { state: v[1], ...v[2] ? { reason: v[2] } : {} };
+      }
+    }
+    flush();
+    runs.push(run2);
+  }
+  return runs;
+}
+function appendFindingsText(text, run2) {
+  const entry = renderFindingsRun(run2);
+  const idx = text.search(/^## Findings[ \t]*$/m);
+  if (idx === -1) return `${text.trimEnd()}
+
+## Findings
+
+${entry}
+`;
+  const rest = text.slice(idx + 1);
+  const m = rest.search(/\n## /);
+  const end = m === -1 ? text.length : idx + 1 + m;
+  return `${text.slice(0, end).trimEnd()}
+
+${entry}
+${text.slice(end)}`;
+}
+
 // packages/core/src/repos/resolve.ts
 import fs3 from "node:fs";
 import path3 from "node:path";
@@ -886,12 +981,13 @@ function locate(o) {
 }
 
 // packages/sf/src/journal.ts
-var ROLES = ["builder", "reviewer", "resolver", "planner"];
+var ROLES = ["builder", "reviewer", "resolver", "planner", "auditor"];
 var isRole = (s) => ROLES.includes(String(s));
 var MAX_LINE_BYTES = 4096;
 var MAX_TEXT = 2e3;
 var MAX_REF = 300;
-var SEVERITIES = ["must-fix", "nit", "info"];
+var SEVERITIES2 = ["must-fix", "nit", "info"];
+var AUDIT_SEVERITIES = ["critical", "high", "medium", "low", "info"];
 var VERDICTS = ["approved", "changes_requested"];
 function blockedDetail(msg) {
   const line = redact(String(msg)).split("\n")[0].replace(/[\x00-\x1f\x7f]/g, "").trim();
@@ -902,6 +998,8 @@ var ENTRY_TYPES = {
   assumption: { required: ["text"], optional: [] },
   decision: { required: ["text"], optional: [] },
   finding: { required: ["severity", "text"], optional: ["file", "line"] },
+  // an auditor's `finding` verb (VERB_TYPE): a structured finding that ends up in the task's `## Findings`
+  audit_finding: { required: ["severity", "file", "evidence", "fix"], optional: ["line"] },
   verdict: { required: ["verdict", "sha"], optional: [] },
   result: { required: ["summary"], optional: [] },
   blocked: { required: ["reason"], optional: [] }
@@ -911,6 +1009,8 @@ var FIELD_KIND = {
   summary: "text",
   reason: "text",
   file: "ref",
+  evidence: "text",
+  fix: "text",
   sha: "ref",
   line: "line",
   severity: "severity",
@@ -922,13 +1022,18 @@ var ROLE_VERBS = {
   builder: ["log", "assumption", "decision", "result", "blocked"],
   reviewer: ["log", "finding", "verdict"],
   resolver: ["log", "blocked"],
-  planner: ["log", "assumption", "decision"]
+  planner: ["log", "assumption", "decision"],
+  auditor: ["log", "finding", "assumption", "decision", "result", "blocked"]
 };
+var VERB_TYPE = { auditor: { finding: "audit_finding" } };
+var entryTypeOf = (role, verb) => VERB_TYPE[role]?.[verb] ?? verb;
+var roleTypes = (role) => ROLE_VERBS[role].map((v) => entryTypeOf(role, v));
 var ROLE_REGISTRY = {
   builder: { journal: ROLE_VERBS.builder, direct: [] },
   reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
   resolver: { journal: ROLE_VERBS.resolver, direct: [] },
-  planner: { journal: ROLE_VERBS.planner, direct: ["task add"] }
+  planner: { journal: ROLE_VERBS.planner, direct: ["task add"] },
+  auditor: { journal: ROLE_VERBS.auditor, direct: [] }
 };
 function validateEntry(e) {
   if (!e || typeof e !== "object" || Array.isArray(e)) return "not an object";
@@ -955,16 +1060,21 @@ function validateEntry(e) {
         if (!Number.isInteger(v) || v < 1 || v > 1e7) return "line is not a positive integer";
         break;
       case "severity":
-        if (!SEVERITIES.includes(v)) return `severity must be ${SEVERITIES.join("|")}`;
+        {
+          const allowed = o.type === "audit_finding" ? AUDIT_SEVERITIES : SEVERITIES2;
+          if (!allowed.includes(v)) return `severity must be ${allowed.join("|")}`;
+        }
         break;
       case "verdict":
         if (!VERDICTS.includes(v)) return `verdict must be ${VERDICTS.join("|")}`;
         break;
     }
   }
+  if (o.type === "audit_finding" && /[`\r\n]/.test(String(o.file)))
+    return "file must not contain a backtick or a line break";
   return null;
 }
-var oneLine = (s) => s.replace(/\s+/g, " ").trim();
+var oneLine2 = (s) => s.replace(/\s+/g, " ").trim();
 function setSectionText(text, heading, body) {
   const idx = text.search(new RegExp(`^## ${heading}[ \\t]*$`, "m"));
   if (idx === -1) return `${text.trimEnd()}
@@ -991,18 +1101,22 @@ function reviewOp(e, round, line) {
   };
 }
 function toOps(e, run2, hasRepo) {
+  if (run2.role === "auditor") hasRepo = false;
   const s = (k) => String(e[k]);
   switch (e.type) {
     case "log":
-      return [{ log: oneLine(s("text")) }];
+      return [{ log: oneLine2(s("text")) }];
     case "assumption":
-      return [{ log: `assumption: ${oneLine(s("text"))}` }];
+      return [{ log: `assumption: ${oneLine2(s("text"))}` }];
     case "decision":
-      return [{ log: `decision: ${oneLine(s("text"))}` }];
+      return [{ log: `decision: ${oneLine2(s("text"))}` }];
     case "finding": {
       const where = e.file ? ` \`${s("file")}${e.line ? `:${s("line")}` : ""}\`` : "";
-      return [reviewOp(e, run2.round, `- **${s("severity")}**${where} ${oneLine(s("text"))}`)];
+      return [reviewOp(e, run2.round, `- **${s("severity")}**${where} ${oneLine2(s("text"))}`)];
     }
+    case "audit_finding":
+      return [];
+    // grouped per run by consolidateJournal
     case "verdict":
       return [
         { set: { review_verdict: s("verdict"), reviewed_sha: s("sha"), updated: ts() } },
@@ -1020,17 +1134,17 @@ function toOps(e, run2, hasRepo) {
         }
       ];
     default:
-      return run2.role === "builder" ? [
+      return run2.role === "builder" || run2.role === "auditor" ? [
         {
           set: {
             status: "blocked",
             blocked_reason: "needs_human",
-            blocked_detail: blockedDetail(`blocked: ${oneLine(s("reason"))}`),
+            blocked_detail: blockedDetail(`blocked: ${oneLine2(s("reason"))}`),
             updated: ts()
           }
         },
-        { log: `blocked: ${oneLine(s("reason"))}` }
-      ] : [{ log: `${run2.role} blocked: ${oneLine(s("reason"))}` }];
+        { log: `blocked: ${oneLine2(s("reason"))}` }
+      ] : [{ log: `${run2.role} blocked: ${oneLine2(s("reason"))}` }];
   }
 }
 function readOffset(file) {
@@ -1053,6 +1167,7 @@ function consolidateJournal(o) {
   const end = buf.lastIndexOf(10) + 1;
   if (end <= start) return out;
   const ops = [];
+  const auditFindings = /* @__PURE__ */ new Map();
   const drop = (why) => {
     out.dropped++;
     if (!out.reasons.includes(why)) out.reasons.push(why);
@@ -1079,13 +1194,36 @@ function consolidateJournal(o) {
     const run2 = o.runs[entry.run];
     if (!run2) drop(`${entry.type} from run ${entry.run}, which the dispatcher did not start for this task`);
     else if (run2.role !== entry.role) drop(`${entry.type} claims role ${entry.role}, the run was a ${run2.role}`);
-    else if (!ROLE_VERBS[run2.role].includes(entry.type)) drop(`${run2.role} may not write ${entry.type}`);
+    else if (!roleTypes(run2.role).includes(entry.type)) drop(`${run2.role} may not write ${entry.type}`);
     else if (entry.type === "verdict" && (!run2.sha || entry.sha !== run2.sha))
       drop(`verdict for ${String(entry.sha).slice(0, 7)}, the reviewer was started on ${(run2.sha ?? "?").slice(0, 7)}`);
     else {
+      if (entry.type === "audit_finding") {
+        const list = auditFindings.get(entry.run) ?? [];
+        list.push({
+          severity: entry.severity,
+          file: String(entry.file),
+          ...entry.line !== void 0 ? { line: Number(entry.line) } : {},
+          evidence: redact(String(entry.evidence)),
+          fix: redact(String(entry.fix)),
+          validation: { state: "pending" }
+        });
+        auditFindings.set(entry.run, list);
+      }
       ops.push(...toOps(entry, run2, !!o.hasRepo));
       out.applied++;
     }
+  }
+  for (const [runId, findings] of auditFindings) {
+    const info = o.runs[runId];
+    ops.push({
+      edit: (t) => appendFindingsText(t, {
+        run: info.auditRun ?? Math.max(0, ...parseFindings(t).map((r) => r.run)) + 1,
+        date: ts(),
+        ...info.lens ? { lens: info.lens } : {},
+        findings
+      })
+    });
   }
   if (out.dropped)
     ops.push({
@@ -1200,7 +1338,8 @@ var AGENT_ROLES = {
   builders: "builder",
   reviewers: "reviewer",
   resolvers: "resolver",
-  planners: "planner"
+  planners: "planner",
+  auditors: "auditor"
 };
 
 // packages/sf/src/lib-tasks.ts
@@ -1304,7 +1443,9 @@ function consolidateTaskJournal(name, say, byName) {
       runs[r.run] = {
         role,
         sha: typeof r.sha === "string" ? r.sha : void 0,
-        round: typeof r.round === "number" ? r.round : void 0
+        round: typeof r.round === "number" ? r.round : void 0,
+        auditRun: typeof r.audit_run === "number" ? r.audit_run : void 0,
+        lens: typeof r.lens === "string" ? r.lens : void 0
       };
   }
   const statusBefore = /^status:\s*(.*)$/m.exec(fs9.readFileSync(t.file, "utf8"))?.[1];
@@ -1394,7 +1535,7 @@ import { EventEmitter } from "node:events";
 var agentExits = new EventEmitter();
 
 // packages/sf/src/agents/run.ts
-var ROLE_CLIS = ["builder", "reviewer", "resolver", "planner"];
+var ROLE_CLIS = ["builder", "reviewer", "resolver", "planner", "auditor"];
 function roleBin() {
   const dir = path13.join(STATE, "bin");
   fs11.mkdirSync(dir, { recursive: true });

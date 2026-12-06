@@ -1057,13 +1057,15 @@ var ROLE_VERBS = {
   builder: ["log", "assumption", "decision", "result", "blocked"],
   reviewer: ["log", "finding", "verdict"],
   resolver: ["log", "blocked"],
-  planner: ["log", "assumption", "decision"]
+  planner: ["log", "assumption", "decision"],
+  auditor: ["log", "finding", "assumption", "decision", "result", "blocked"]
 };
 var ROLE_REGISTRY = {
   builder: { journal: ROLE_VERBS.builder, direct: [] },
   reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
   resolver: { journal: ROLE_VERBS.resolver, direct: [] },
-  planner: { journal: ROLE_VERBS.planner, direct: ["task add"] }
+  planner: { journal: ROLE_VERBS.planner, direct: ["task add"] },
+  auditor: { journal: ROLE_VERBS.auditor, direct: [] }
 };
 
 // packages/sf/src/lib-config.ts

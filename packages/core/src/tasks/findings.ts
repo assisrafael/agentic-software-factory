@@ -61,7 +61,7 @@ export function parseFindings(markdown: string): FindingsRun[] {
   const runs: FindingsRun[] = [];
   for (const part of body.split(/^(?=### )/m)) {
     const lines = part.split('\n');
-    const head = /^### Run (\d+) \(([^)]*)\)(?: - (.+))?\s*$/.exec(lines[0] ?? '');
+    const head = /^### Run (\d+) \(([^)]*)\)(?: - (.+))?$/.exec((lines[0] ?? '').trimEnd());
     if (!head) continue;
     const run: FindingsRun = { run: Number(head[1]), date: head[2] ?? '', findings: [] };
     if (head[3]) run.lens = head[3].trim();

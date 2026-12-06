@@ -21,7 +21,14 @@ import {
   nextReviewRound,
 } from './ci.ts';
 import type { Ci, PrView } from './ci.ts';
-import { classifyRed, describeVerdict, readEvidence, readEvidenceAsync, unreadable } from './ci-heal.ts';
+import {
+  classifyRed,
+  describeVerdict,
+  healWithFixTask,
+  readEvidence,
+  readEvidenceAsync,
+  unreadable,
+} from './ci-heal.ts';
 import type { Classified, RedEvidence } from './ci-heal.ts';
 import { feedbackFor, closeThreads, appendReview } from './feedback.ts';
 import { logNames } from '@software-factory/core';
@@ -554,7 +561,8 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
     say(`${t.name}: CI on PR ${pr} was rerun a moment ago, waiting`);
     return;
   }
-  if (cfg.recovery.ci_heal.enabled && num(t.fm.ci_heal_reruns) < cfg.recovery.ci_heal.max_reruns) {
+  const heal = cfg.recovery.ci_heal;
+  if (heal.enabled && (num(t.fm.ci_heal_reruns) < heal.max_reruns || heal.daily_limit > 0)) {
     let ev: RedEvidence | null = null;
     try {
       ev = readEvidence(repo, pr, baseBranch(repo, cfg), ci.failed);
@@ -564,6 +572,11 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
     const c = classifyOrReal(ci, ev);
     if (healsFree(cfg, t, c) && rerunFailed(repo, ci.failed)) {
       recordHeal(t, cfg, ci, c, pr, say);
+      return;
+    }
+    if (healWithFixTask(cfg, t, c, ev, ci.failed, pr, say)) {
+      const lerr = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+      if (lerr) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${lerr}`);
       return;
     }
   }
@@ -1245,7 +1258,8 @@ async function sendBackRedAsync(t: Task, cfg: Config, ci: Ci, tip: string, say: 
     say(`${t.name}: CI on PR ${pr} was rerun a moment ago, waiting`);
     return;
   }
-  if (cfg.recovery.ci_heal.enabled && num(t.fm.ci_heal_reruns) < cfg.recovery.ci_heal.max_reruns) {
+  const heal = cfg.recovery.ci_heal;
+  if (heal.enabled && (num(t.fm.ci_heal_reruns) < heal.max_reruns || heal.daily_limit > 0)) {
     let ev: RedEvidence | null = null;
     try {
       ev = await readEvidenceAsync(repo, pr, await baseBranchAsync(repo, cfg), ci.failed);
@@ -1255,6 +1269,11 @@ async function sendBackRedAsync(t: Task, cfg: Config, ci: Ci, tip: string, say: 
     const c = classifyOrReal(ci, ev);
     if (healsFree(cfg, t, c) && (await rerunFailedAsync(repo, ci.failed))) {
       recordHeal(t, cfg, ci, c, pr, say);
+      return;
+    }
+    if (healWithFixTask(cfg, t, c, ev, ci.failed, pr, say)) {
+      const lerr = await setApprovedLabelAsync(repo, pr, cfg.merge.pr_label, false);
+      if (lerr) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${lerr}`);
       return;
     }
   }

@@ -409,6 +409,48 @@ export const FIELDS: readonly FieldSpec[] = [
     description: 'Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them.',
   },
   {
+    name: 'ci_signature',
+    scope: T,
+    type: 'string',
+    owner: 'dispatcher',
+    writtenBy: 'ci-heal',
+    description:
+      'On a fix task filed for red CI: the failure signature key it fixes (one open fix task per signature).',
+  },
+  {
+    name: 'ci_heal_filed_at',
+    scope: T,
+    type: 'number',
+    owner: 'dispatcher',
+    writtenBy: 'ci-heal',
+    description: 'Epoch milliseconds when the fix task was filed; counted against `recovery.ci_heal.daily_limit`.',
+  },
+  {
+    name: 'ci_heal_fix',
+    scope: T,
+    type: 'string',
+    owner: 'dispatcher',
+    writtenBy: 'ci-heal',
+    description: 'The fix task a blocked task waits on (red CI shared with others); cleared when it is retried.',
+  },
+  {
+    name: 'ci_heal_key',
+    scope: T,
+    type: 'string',
+    owner: 'dispatcher',
+    writtenBy: 'ci-heal',
+    description: 'The failure signature key behind `ci_heal_fix`.',
+  },
+  {
+    name: 'ci_heal_retried',
+    scope: T,
+    type: 'string',
+    owner: 'dispatcher',
+    writtenBy: 'ci-heal',
+    description:
+      'Comma-separated signature keys this task was already retried for after a fix task; each is retried once.',
+  },
+  {
     name: 'ci_seen',
     scope: T,
     type: 'string',
@@ -433,6 +475,11 @@ export const EVENT_SPECS = {
     'A task blocked at the CI round limit got a verdict on its red CI (`verdict`, `why`, `signatures`, `base`, `other_prs`, `file_in_diff`, `flipped`); log only.',
   ci_heal_rerun:
     'A red PR with an infra or flaky verdict had its failed jobs re-run without counting a CI round (`verdict`, `why`, `checks`, `rerun`).',
+  ci_heal_fix_filed:
+    'A fix task was filed for a red-CI failure signature shared with the base or other PRs (`signature`, `for`, `mode`).',
+  ci_heal_waiting:
+    'A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.',
+  ci_heal_retry: 'A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).',
   builder_started: 'A builder started (`round`, `reason`).',
   scout_started: 'A scout started.',
   review_started: 'A reviewer started (`round`, `sha`).',

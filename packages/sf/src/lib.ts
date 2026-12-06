@@ -233,6 +233,7 @@ export const BLOCKED_REASONS = [
   'merge_attempts',
   'rework_limit',
   'ci_limit',
+  'dep_ci_fix',
   'repo_unusable',
   'start_failed',
   'needs_human',

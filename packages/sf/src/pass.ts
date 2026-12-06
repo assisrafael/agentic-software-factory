@@ -45,6 +45,7 @@ import { needsScout, startScout, collectScouts, liveScouts } from './agents/scou
 import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
 import { isHuman, collectHumanChecksAsync } from './human.ts';
 import { mergeApprovedAsync } from './merge.ts';
+import { releaseWaiting } from './ci-heal.ts';
 import { readViewAsync, startViewCache, stopViewCache } from './ci.ts';
 import { inflightFootprints, writeFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
@@ -290,7 +291,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
           appendLog(t.file, why);
         });
       }
-    } else if (t.fm.status === 'blocked' && t.fm.blocked_dep) {
+    } else if (t.fm.status === 'blocked' && t.fm.blocked_dep && !t.fm.ci_heal_fix) {
       const still = depRefs(t)
         .map((d) => resolveDep(tasks, d))
         .some((d) => d && d.name === t.fm.blocked_dep);
@@ -303,6 +304,8 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       }
     }
   }
+  // Tasks waiting on a CI fix task go back to todo, once, when it is done.
+  releaseWaiting(say, act);
   tasks = listTasks();
 
   // Highest project priority first (critical > high > medium > low), then the filename order.

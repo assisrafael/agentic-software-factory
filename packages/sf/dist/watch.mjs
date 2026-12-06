@@ -995,6 +995,46 @@ var init_fields = __esm({
         description: "Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them."
       },
       {
+        name: "ci_signature",
+        scope: T,
+        type: "string",
+        owner: "dispatcher",
+        writtenBy: "ci-heal",
+        description: "On a fix task filed for red CI: the failure signature key it fixes (one open fix task per signature)."
+      },
+      {
+        name: "ci_heal_filed_at",
+        scope: T,
+        type: "number",
+        owner: "dispatcher",
+        writtenBy: "ci-heal",
+        description: "Epoch milliseconds when the fix task was filed; counted against `recovery.ci_heal.daily_limit`."
+      },
+      {
+        name: "ci_heal_fix",
+        scope: T,
+        type: "string",
+        owner: "dispatcher",
+        writtenBy: "ci-heal",
+        description: "The fix task a blocked task waits on (red CI shared with others); cleared when it is retried."
+      },
+      {
+        name: "ci_heal_key",
+        scope: T,
+        type: "string",
+        owner: "dispatcher",
+        writtenBy: "ci-heal",
+        description: "The failure signature key behind `ci_heal_fix`."
+      },
+      {
+        name: "ci_heal_retried",
+        scope: T,
+        type: "string",
+        owner: "dispatcher",
+        writtenBy: "ci-heal",
+        description: "Comma-separated signature keys this task was already retried for after a fix task; each is retried once."
+      },
+      {
         name: "ci_seen",
         scope: T,
         type: "string",
@@ -1012,6 +1052,9 @@ var init_fields = __esm({
       sent_back: "A task went back to the builder (`reason`, `round`).",
       ci_verdict: "A task blocked at the CI round limit got a verdict on its red CI (`verdict`, `why`, `signatures`, `base`, `other_prs`, `file_in_diff`, `flipped`); log only.",
       ci_heal_rerun: "A red PR with an infra or flaky verdict had its failed jobs re-run without counting a CI round (`verdict`, `why`, `checks`, `rerun`).",
+      ci_heal_fix_filed: "A fix task was filed for a red-CI failure signature shared with the base or other PRs (`signature`, `for`, `mode`).",
+      ci_heal_waiting: "A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.",
+      ci_heal_retry: "A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).",
       builder_started: "A builder started (`round`, `reason`).",
       scout_started: "A scout started.",
       review_started: "A reviewer started (`round`, `sha`).",
@@ -3635,11 +3678,168 @@ var init_ci = __esm({
   }
 });
 
+// packages/sf/src/task-add.ts
+import fs20 from "node:fs";
+import path20 from "node:path";
+function parseDraft(text) {
+  const out = {};
+  let body = text;
+  const fm = /^---\n([\s\S]*?)\n---\n?/.exec(text);
+  if (fm) {
+    body = text.slice(fm[0].length);
+    for (const line2 of fm[1].split("\n")) {
+      const m = /^([a-z_]+):\s*(.*)$/.exec(line2.trim());
+      if (!m) continue;
+      const key3 = m[1].replace(/_/g, "-");
+      if (!DRAFT_KEYS.includes(key3)) throw new Error(`the draft has an unknown frontmatter key "${m[1]}"`);
+      out[key3] = m[2].replace(/\s+#.*$/, "");
+    }
+  }
+  let key2 = null;
+  for (const line2 of body.split("\n")) {
+    const t = /^# (.+)$/.exec(line2);
+    const s = /^## (Goal|Details|Acceptance criteria|Implementation notes)\s*$/.exec(line2);
+    if (t && key2 === null) out.title = t[1].trim();
+    else if (s) {
+      key2 = SECTION_KEYS[s[1]];
+      out[key2] = "";
+    } else if (key2) out[key2] += `${line2}
+`;
+  }
+  return out;
+}
+function taskAdd(args2, control, readStdin) {
+  const v = {};
+  let adhoc = false;
+  for (let i = 0; i < args2.length; i++) {
+    const m = /^--([a-z-]+)(?:=([\s\S]*))?$/.exec(args2[i]);
+    if (!m) throw new Error(`unexpected argument "${args2[i]}"
+${taskAddUsage}`);
+    const name = m[1];
+    if (name === "adhoc") {
+      adhoc = true;
+      continue;
+    }
+    if (!FLAGS.includes(name)) throw new Error(`--${name} is not a flag of task add
+${taskAddUsage}`);
+    const value = m[2] !== void 0 ? m[2] : args2[++i];
+    if (value === void 0) throw new Error(`--${name} needs a value`);
+    v[name] = v[name] !== void 0 && (name === "depends-on" || name === "touches") ? `${v[name]},${value}` : value;
+  }
+  if (adhoc === (v.project !== void 0))
+    throw new Error(`give exactly one of --project and --adhoc
+${taskAddUsage}`);
+  if (v.priority !== void 0 && !adhoc) throw new Error("--priority is only for an ad hoc task");
+  if (v.file !== void 0) {
+    const text2 = v.file === "-" ? readStdin() : fs20.readFileSync(v.file, "utf8");
+    for (const [k3, t] of Object.entries(parseDraft(text2))) if (v[k3] === void 0) v[k3] = t;
+    if (v.priority !== void 0 && !adhoc) throw new Error('the draft key "priority" is only for an ad hoc task');
+  }
+  const input = {
+    title: v.title ?? "",
+    goal: v.goal ?? "",
+    details: v.details ?? "",
+    acceptance: v.acceptance ?? "",
+    ...v.notes !== void 0 ? { notes: v.notes } : {},
+    ...v.repo !== void 0 ? { repo: v.repo } : {},
+    ...v["depends-on"] !== void 0 ? { depends_on: list2(v["depends-on"]) } : {},
+    ...v.touches !== void 0 ? { touches: list2(v.touches) } : {},
+    ...v.assignee !== void 0 ? { assignee: v.assignee } : {},
+    ...v.check !== void 0 ? { check: v.check } : {},
+    ...v.overlap !== void 0 ? { overlap: v.overlap } : {},
+    ...v.merge !== void 0 ? { merge: v.merge } : {}
+  };
+  const ctx2 = { control };
+  if (!adhoc) {
+    const ref = v.project;
+    const p = listProjects(ctx2).find((x) => x.name === ref || x.id === ref);
+    if (!p) throw new Error(`no project "${ref}"`);
+    const r2 = addTask(ctx2, p.name, input);
+    if (!r2.ok) throw new Error(r2.error);
+    return `added ${r2.name}: ${r2.file}`;
+  }
+  if (v.priority !== void 0 && !["low", "medium", "high", "critical"].includes(v.priority))
+    throw new Error("priority is one of low, medium, high, critical");
+  const dir = path20.join(control, "tasks");
+  const title = slugify(input.title);
+  if (!title) throw new Error("title has no letters or digits to build the file name from");
+  let max = 0;
+  if (fs20.existsSync(dir))
+    for (const f of fs20.readdirSync(dir)) {
+      const n = /^T(\d{5,})-.*\.md$/.exec(f);
+      if (n) max = Math.max(max, Number(n[1]));
+    }
+  if (max + 1 > 99999) throw new Error("no ad hoc task numbers left");
+  const slug = `T${String(max + 1).padStart(5, "0")}-${title}`;
+  const stand = {
+    name: "",
+    dir: control,
+    file: "",
+    fm: {},
+    id: "ADHOC",
+    status: "active",
+    priority: "medium",
+    title: ""
+  };
+  const r = validateNewTask(ctx2, stand, input, 1);
+  if (!r.ok) throw new Error(r.error);
+  if (listTasks(ctx2).some((t) => t.name === slug)) throw new Error(`a task named ${slug} exists already`);
+  const text = r.text.replace(/^(---\nstatus: todo\n)/, `$1${v.priority ? `priority: ${v.priority}
+` : ""}`);
+  const file = path20.join(dir, `${slug}.md`);
+  try {
+    createTaskFile(file, text);
+  } catch (e) {
+    if (e.code === "EEXIST") throw new Error(`a task named ${slug} exists already`);
+    throw e;
+  }
+  return `added ${slug}: ${file}`;
+}
+var taskAddUsage, FLAGS, list2, SECTION_KEYS, DRAFT_KEYS;
+var init_task_add = __esm({
+  "packages/sf/src/task-add.ts"() {
+    "use strict";
+    init_src();
+    taskAddUsage = `usage: dispatch.mjs task add (--project <name|ID> | --adhoc) [--priority low|medium|high|critical (ad hoc)]
+  (--file <draft.md|-> | --title <t> --goal <text> --details <text> --acceptance <text>)
+  [--repo <name|.>] [--depends-on a,b] [--touches a,b] [--assignee human] [--check <cmd>]
+  [--overlap serialize|off] [--merge auto|manual]
+  A draft file is "# Title" plus "## Goal", "## Details", "## Acceptance criteria" sections, an optional "## Implementation notes" section and an optional
+  frontmatter (repo, depends_on, touches, assignee, check, overlap, merge, priority (ad hoc); any other key is refused); flags override it.`;
+    FLAGS = [
+      "project",
+      "file",
+      "priority",
+      "title",
+      "repo",
+      "depends-on",
+      "touches",
+      "assignee",
+      "check",
+      "overlap",
+      "merge",
+      "goal",
+      "details",
+      "acceptance",
+      "notes"
+    ];
+    list2 = (v) => v.replace(/^\[|\]$/g, "").split(",").map((x) => x.trim()).filter(Boolean);
+    SECTION_KEYS = {
+      Goal: "goal",
+      Details: "details",
+      "Acceptance criteria": "acceptance",
+      "Implementation notes": "notes"
+    };
+    DRAFT_KEYS = ["status", "repo", "depends-on", "touches", "assignee", "check", "overlap", "merge", "priority"];
+  }
+});
+
 // packages/sf/src/ci-heal.ts
 var init_ci_heal = __esm({
   "packages/sf/src/ci-heal.ts"() {
     "use strict";
     init_lib();
+    init_task_add();
     init_ci();
   }
 });
@@ -3665,7 +3865,7 @@ var init_queue = __esm({
 });
 
 // packages/sf/src/merge.ts
-import fs20 from "node:fs";
+import fs21 from "node:fs";
 function resolveNow(ref, cfg) {
   const tasks = listTasks2();
   const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
@@ -3674,7 +3874,7 @@ function resolveNow(ref, cfg) {
   const repo = repoOf(t);
   const worktree = repo ? worktreeOf(t, cfg) : "";
   if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
-  if (!repo || !branch || !worktree || !fs20.existsSync(worktree))
+  if (!repo || !branch || !worktree || !fs21.existsSync(worktree))
     throw new Error(`${t.name} has no worktree to merge in`);
   if (live2("resolvers", t.name)) throw new Error(`${t.name} already has a resolver running`);
   if (live2("reviewers", t.name)) throw new Error(`${t.name} is being reviewed; wait for the review to finish`);
@@ -3735,15 +3935,15 @@ function resolveNow(ref, cfg) {
 }
 function loadReleases() {
   try {
-    return JSON.parse(fs20.readFileSync(RELEASE_FILE, "utf8")) ?? {};
+    return JSON.parse(fs21.readFileSync(RELEASE_FILE, "utf8")) ?? {};
   } catch {
     return {};
   }
 }
 function saveReleases(all) {
-  fs20.mkdirSync(STATE, { recursive: true });
-  fs20.writeFileSync(`${RELEASE_FILE}.tmp`, JSON.stringify(all));
-  fs20.renameSync(`${RELEASE_FILE}.tmp`, RELEASE_FILE);
+  fs21.mkdirSync(STATE, { recursive: true });
+  fs21.writeFileSync(`${RELEASE_FILE}.tmp`, JSON.stringify(all));
+  fs21.renameSync(`${RELEASE_FILE}.tmp`, RELEASE_FILE);
 }
 function releaseTask(ref, cfg) {
   const t = listTasks2().find((x) => x.name === ref);
@@ -3755,7 +3955,7 @@ function releaseTask(ref, cfg) {
   const liveKinds = ["builders", "reviewers", "resolvers"].filter((k3) => live2(k3, t.name));
   if (liveKinds.length) throw new Error(`${t.name} has a live agent (${liveKinds.join(", ")}); stop it first`);
   if (t.fm.review_verdict !== "approved") throw new Error(`${t.name} is not approved by the reviewer`);
-  if (!fs20.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
+  if (!fs21.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
     throw new Error(`${t.name} has no local branch ${branch}`);
   if (t.fm.reviewed_sha !== git(repo, "rev-parse", branch))
     throw new Error(`${t.name} is not approved at its current tip`);
@@ -3808,7 +4008,7 @@ var init_merge = __esm({
 });
 
 // packages/sf/src/history.ts
-import fs21 from "node:fs";
+import fs22 from "node:fs";
 function describe(e) {
   const files = Array.isArray(e.files) ? ` (${e.files.length} file${e.files.length === 1 ? "" : "s"})` : "";
   switch (e.type) {
@@ -3856,7 +4056,7 @@ function describe(e) {
 function eventsOf(name, file = EVENTS) {
   let lines = [];
   try {
-    lines = fs21.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs22.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return [];
   }
@@ -3908,13 +4108,13 @@ var init_history = __esm({
 });
 
 // packages/sf/src/taskshow.ts
-import fs22 from "node:fs";
-import path20 from "node:path";
+import fs23 from "node:fs";
+import path21 from "node:path";
 function eventsOf2(name, file) {
   const out = [];
   let lines = [];
   try {
-    lines = fs22.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs23.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return out;
   }
@@ -3954,7 +4154,7 @@ function showTask(ref) {
   const cfg = loadConfig2();
   const fm = t.fm;
   const n = (k3) => Number(fm[k3]) || 0;
-  const text = fs22.readFileSync(t.file, "utf8");
+  const text = fs23.readFileSync(t.file, "utf8");
   const prUrl = fm.pr ? String(fm.pr) : null;
   const prStates = readPrStates();
   const ps = prStates[t.name];
@@ -3965,7 +4165,7 @@ function showTask(ref) {
     if (r && isAlive(r)) live3.push({ kind: k3.replace(/s$/, ""), pid: r.pid ?? null });
   }
   const wt = worktreeOf(t, cfg);
-  const exists = fs22.existsSync(wt);
+  const exists = fs23.existsSync(wt);
   let dirty = null;
   if (exists) {
     try {
@@ -3997,7 +4197,7 @@ function showTask(ref) {
 function finalMessage(file) {
   try {
     ensureOut(file);
-    const d = JSON.parse(fs22.readFileSync(file, "utf8"));
+    const d = JSON.parse(fs23.readFileSync(file, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return {
       result: o?.result == null ? null : redact(String(o.result)),
@@ -4011,7 +4211,7 @@ function logsOf(name, opts2 = {}, dir = LOGS) {
   if (opts2.kind && !(opts2.kind in KINDS)) throw new Error("--kind must be builder, review or resolve");
   let files = [];
   try {
-    files = fs22.readdirSync(dir);
+    files = fs23.readdirSync(dir);
   } catch {
   }
   const out = [];
@@ -4022,13 +4222,13 @@ function logsOf(name, opts2 = {}, dir = LOGS) {
     if (files.includes(cur))
       out.push({
         kind,
-        file: path20.join(dir, cur),
+        file: path21.join(dir, cur),
         failed: false,
-        transcripts: transcriptsOf(path20.join(dir, cur)).map((f) => path20.basename(f)),
-        ...finalMessage(path20.join(dir, cur))
+        transcripts: transcriptsOf(path21.join(dir, cur)).map((f) => path21.basename(f)),
+        ...finalMessage(path21.join(dir, cur))
       });
     for (const f of files.filter((x) => failedRe.test(x)).sort())
-      out.push({ kind, file: path20.join(dir, f), failed: true, ...finalMessage(path20.join(dir, f)) });
+      out.push({ kind, file: path21.join(dir, f), failed: true, ...finalMessage(path21.join(dir, f)) });
   }
   return opts2.all ? out : out.filter((e) => !e.failed);
 }
@@ -4036,7 +4236,7 @@ function formatLogs(entries, failedCopies) {
   const o = [];
   for (const e of entries) {
     o.push(
-      `== ${e.kind}: ${path20.basename(e.file)}${e.failed ? " (failed copy)" : ""}${e.is_error ? " (is_error)" : ""}`
+      `== ${e.kind}: ${path21.basename(e.file)}${e.failed ? " (failed copy)" : ""}${e.is_error ? " (is_error)" : ""}`
     );
     o.push(e.result ?? "(no readable result)");
     if (e.transcripts?.length) o.push(`transcript (redacted JSONL): ${e.transcripts[e.transcripts.length - 1]}`);
@@ -4046,7 +4246,7 @@ function formatLogs(entries, failedCopies) {
     o.push("", "failed copies:");
     for (const f of failedCopies)
       o.push(
-        `  ${f.kind}: ${path20.basename(f.file)}${f.result ? ` - ${f.result.replace(/\s+/g, " ").slice(0, 120)}` : ""}`
+        `  ${f.kind}: ${path21.basename(f.file)}${f.result ? ` - ${f.result.replace(/\s+/g, " ").slice(0, 120)}` : ""}`
       );
   }
   return o.join("\n");
@@ -4072,11 +4272,11 @@ var init_taskshow = __esm({
 });
 
 // packages/sf/src/passerror.ts
-import fs23 from "node:fs";
-import path21 from "node:path";
+import fs24 from "node:fs";
+import path22 from "node:path";
 function readPassError(file = ERROR_FILE) {
   try {
-    const e = JSON.parse(fs23.readFileSync(file, "utf8"));
+    const e = JSON.parse(fs24.readFileSync(file, "utf8"));
     return typeof e?.count === "number" ? e : null;
   } catch {
     return null;
@@ -4087,164 +4287,8 @@ var init_passerror = __esm({
   "packages/sf/src/passerror.ts"() {
     "use strict";
     init_lib();
-    ERROR_FILE = path21.join(STATE, "error.json");
+    ERROR_FILE = path22.join(STATE, "error.json");
     passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 1 ? "" : "s"} in a row (last ${e.at}): ${e.message}`;
-  }
-});
-
-// packages/sf/src/task-add.ts
-import fs24 from "node:fs";
-import path22 from "node:path";
-function parseDraft(text) {
-  const out = {};
-  let body = text;
-  const fm = /^---\n([\s\S]*?)\n---\n?/.exec(text);
-  if (fm) {
-    body = text.slice(fm[0].length);
-    for (const line2 of fm[1].split("\n")) {
-      const m = /^([a-z_]+):\s*(.*)$/.exec(line2.trim());
-      if (!m) continue;
-      const key3 = m[1].replace(/_/g, "-");
-      if (!DRAFT_KEYS.includes(key3)) throw new Error(`the draft has an unknown frontmatter key "${m[1]}"`);
-      out[key3] = m[2].replace(/\s+#.*$/, "");
-    }
-  }
-  let key2 = null;
-  for (const line2 of body.split("\n")) {
-    const t = /^# (.+)$/.exec(line2);
-    const s = /^## (Goal|Details|Acceptance criteria|Implementation notes)\s*$/.exec(line2);
-    if (t && key2 === null) out.title = t[1].trim();
-    else if (s) {
-      key2 = SECTION_KEYS[s[1]];
-      out[key2] = "";
-    } else if (key2) out[key2] += `${line2}
-`;
-  }
-  return out;
-}
-function taskAdd(args2, control, readStdin) {
-  const v = {};
-  let adhoc = false;
-  for (let i = 0; i < args2.length; i++) {
-    const m = /^--([a-z-]+)(?:=([\s\S]*))?$/.exec(args2[i]);
-    if (!m) throw new Error(`unexpected argument "${args2[i]}"
-${taskAddUsage}`);
-    const name = m[1];
-    if (name === "adhoc") {
-      adhoc = true;
-      continue;
-    }
-    if (!FLAGS.includes(name)) throw new Error(`--${name} is not a flag of task add
-${taskAddUsage}`);
-    const value = m[2] !== void 0 ? m[2] : args2[++i];
-    if (value === void 0) throw new Error(`--${name} needs a value`);
-    v[name] = v[name] !== void 0 && (name === "depends-on" || name === "touches") ? `${v[name]},${value}` : value;
-  }
-  if (adhoc === (v.project !== void 0))
-    throw new Error(`give exactly one of --project and --adhoc
-${taskAddUsage}`);
-  if (v.priority !== void 0 && !adhoc) throw new Error("--priority is only for an ad hoc task");
-  if (v.file !== void 0) {
-    const text2 = v.file === "-" ? readStdin() : fs24.readFileSync(v.file, "utf8");
-    for (const [k3, t] of Object.entries(parseDraft(text2))) if (v[k3] === void 0) v[k3] = t;
-    if (v.priority !== void 0 && !adhoc) throw new Error('the draft key "priority" is only for an ad hoc task');
-  }
-  const input = {
-    title: v.title ?? "",
-    goal: v.goal ?? "",
-    details: v.details ?? "",
-    acceptance: v.acceptance ?? "",
-    ...v.notes !== void 0 ? { notes: v.notes } : {},
-    ...v.repo !== void 0 ? { repo: v.repo } : {},
-    ...v["depends-on"] !== void 0 ? { depends_on: list2(v["depends-on"]) } : {},
-    ...v.touches !== void 0 ? { touches: list2(v.touches) } : {},
-    ...v.assignee !== void 0 ? { assignee: v.assignee } : {},
-    ...v.check !== void 0 ? { check: v.check } : {},
-    ...v.overlap !== void 0 ? { overlap: v.overlap } : {},
-    ...v.merge !== void 0 ? { merge: v.merge } : {}
-  };
-  const ctx2 = { control };
-  if (!adhoc) {
-    const ref = v.project;
-    const p = listProjects(ctx2).find((x) => x.name === ref || x.id === ref);
-    if (!p) throw new Error(`no project "${ref}"`);
-    const r2 = addTask(ctx2, p.name, input);
-    if (!r2.ok) throw new Error(r2.error);
-    return `added ${r2.name}: ${r2.file}`;
-  }
-  if (v.priority !== void 0 && !["low", "medium", "high", "critical"].includes(v.priority))
-    throw new Error("priority is one of low, medium, high, critical");
-  const dir = path22.join(control, "tasks");
-  const title = slugify(input.title);
-  if (!title) throw new Error("title has no letters or digits to build the file name from");
-  let max = 0;
-  if (fs24.existsSync(dir))
-    for (const f of fs24.readdirSync(dir)) {
-      const n = /^T(\d{5,})-.*\.md$/.exec(f);
-      if (n) max = Math.max(max, Number(n[1]));
-    }
-  if (max + 1 > 99999) throw new Error("no ad hoc task numbers left");
-  const slug = `T${String(max + 1).padStart(5, "0")}-${title}`;
-  const stand = {
-    name: "",
-    dir: control,
-    file: "",
-    fm: {},
-    id: "ADHOC",
-    status: "active",
-    priority: "medium",
-    title: ""
-  };
-  const r = validateNewTask(ctx2, stand, input, 1);
-  if (!r.ok) throw new Error(r.error);
-  if (listTasks(ctx2).some((t) => t.name === slug)) throw new Error(`a task named ${slug} exists already`);
-  const text = r.text.replace(/^(---\nstatus: todo\n)/, `$1${v.priority ? `priority: ${v.priority}
-` : ""}`);
-  const file = path22.join(dir, `${slug}.md`);
-  try {
-    createTaskFile(file, text);
-  } catch (e) {
-    if (e.code === "EEXIST") throw new Error(`a task named ${slug} exists already`);
-    throw e;
-  }
-  return `added ${slug}: ${file}`;
-}
-var taskAddUsage, FLAGS, list2, SECTION_KEYS, DRAFT_KEYS;
-var init_task_add = __esm({
-  "packages/sf/src/task-add.ts"() {
-    "use strict";
-    init_src();
-    taskAddUsage = `usage: dispatch.mjs task add (--project <name|ID> | --adhoc) [--priority low|medium|high|critical (ad hoc)]
-  (--file <draft.md|-> | --title <t> --goal <text> --details <text> --acceptance <text>)
-  [--repo <name|.>] [--depends-on a,b] [--touches a,b] [--assignee human] [--check <cmd>]
-  [--overlap serialize|off] [--merge auto|manual]
-  A draft file is "# Title" plus "## Goal", "## Details", "## Acceptance criteria" sections, an optional "## Implementation notes" section and an optional
-  frontmatter (repo, depends_on, touches, assignee, check, overlap, merge, priority (ad hoc); any other key is refused); flags override it.`;
-    FLAGS = [
-      "project",
-      "file",
-      "priority",
-      "title",
-      "repo",
-      "depends-on",
-      "touches",
-      "assignee",
-      "check",
-      "overlap",
-      "merge",
-      "goal",
-      "details",
-      "acceptance",
-      "notes"
-    ];
-    list2 = (v) => v.replace(/^\[|\]$/g, "").split(",").map((x) => x.trim()).filter(Boolean);
-    SECTION_KEYS = {
-      Goal: "goal",
-      Details: "details",
-      "Acceptance criteria": "acceptance",
-      "Implementation notes": "notes"
-    };
-    DRAFT_KEYS = ["status", "repo", "depends-on", "touches", "assignee", "check", "overlap", "merge", "priority"];
   }
 });
 

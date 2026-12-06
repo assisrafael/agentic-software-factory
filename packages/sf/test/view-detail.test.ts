@@ -26,6 +26,7 @@ w('projects/alpha/tasks/AL-0011-big.md', `---\nstatus: todo\n---\n\n# Big\n\n${'
 w('tasks/ADHOC-0001-x.md', '---\nstatus: todo\n---\n\n# Ad hoc\n');
 process.env.FACTORY_CONTROL = control;
 const { taskDetail, projectDetail, traceText } = await import('../src/view.ts');
+const { repoOf } = await import('../src/lib.ts');
 
 const snapshot = () =>
   fs
@@ -167,4 +168,32 @@ test('taskDetail merges the Log and the task events into one ordered timeline', 
       'log: merged PR',
     ],
   );
+});
+
+test('taskDetail says what a waiting task waits for: dependencies, overlap, paused project', () => {
+  w('projects/alpha/tasks/AL-0040-dep.md', '---\nstatus: todo\ndepends_on: [AL-0002, AL-0010]\n---\n\n# Dep\n');
+  const dep: any = taskDetail('AL-0040');
+  assert.deepEqual(dep.waitsFor, ['dependencies not done: AL-0010']);
+
+  w('projects/alpha/tasks/AL-0041-overlap.md', '---\nstatus: todo\nrepo: .\ntouches: [src/a.ts]\n---\n\n# Overlap\n');
+  fs.mkdirSync(path.join(control, '.dispatcher'), { recursive: true });
+  fs.writeFileSync(
+    path.join(control, '.dispatcher', 'footprints.json'),
+    JSON.stringify({
+      at: Date.now(),
+      inflight: [{ name: 'AL-0099-run', repo: repoOf({ fm: { repo: '.' } } as any), files: ['src/a.ts'] }],
+    }),
+  );
+  const ov: any = taskDetail('AL-0041');
+  assert.ok(
+    ov.waitsFor.some((x: string) => x.startsWith('overlaps AL-0099-run')),
+    JSON.stringify(ov.waitsFor),
+  );
+
+  w('projects/beta/project.md', '---\nid: BE\nstatus: paused\n---\n# Beta\n');
+  w('projects/beta/tasks/BE-0001-p.md', '---\nstatus: todo\n---\n\n# P\n');
+  const pp: any = taskDetail('BE-0001');
+  assert.deepEqual(pp.waitsFor, ['project BE is paused']);
+
+  assert.deepEqual((taskDetail('AL-0002') as any).waitsFor, []);
 });

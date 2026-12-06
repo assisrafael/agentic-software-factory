@@ -4424,6 +4424,7 @@ __export(view_exports, {
   taskAction: () => taskAction,
   taskDetail: () => taskDetail,
   traceText: () => traceText,
+  waitsFor: () => waitsFor,
   weeklySummary: () => weeklySummary
 });
 import fs27 from "node:fs";
@@ -4896,6 +4897,23 @@ function factsOf(t) {
     lastRun
   };
 }
+function waitsFor(t, tasks, cfg) {
+  if (t.fm.status !== "todo") return [];
+  const out = [];
+  const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done");
+  if (unmet.length) out.push(`dependencies not done: ${unmet.map((d) => clean(String(d))).join(", ")}`);
+  const hold = blockedBy(t, readFootprints(), cfg);
+  if (hold) out.push(`overlaps ${clean(hold.by)} on ${clean(hold.on)}`);
+  const p = t.project;
+  if (p && p.status === "paused") {
+    const spent = projectSpend().get(p.id);
+    const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
+    const tokLimit = projectLimit(p, cfg.budget.default_max_tokens);
+    const why = usdLimit != null && (spent?.usd ?? 0) >= usdLimit ? ` (dollar budget reached: ${usd(spent?.usd ?? 0)} of ${usd(usdLimit)})` : tokLimit != null && (spent?.tokens ?? 0) >= tokLimit ? ` (token budget reached: ${spent?.tokens ?? 0} of ${tokLimit})` : "";
+    out.push(`project ${clean(p.id)} is paused${why}`);
+  }
+  return out;
+}
 function detail(kind, name, title, project, file) {
   let text;
   let mtime = 0;
@@ -4941,6 +4959,7 @@ function taskDetail(query) {
   d.records = recordsOf(t.file);
   d.timeline = timelineOf(t.name, t.file);
   d.phase = phaseLabel(phaseOf(t, { tasks, cfg: loadConfig2() }));
+  d.waitsFor = waitsFor(t, tasks, loadConfig2());
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : "";
   d.facts = factsOf(t);

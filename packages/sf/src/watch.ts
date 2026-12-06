@@ -30,11 +30,22 @@ let buildView: View['buildView'],
   agentsLine: View['agentsLine'],
   createNotifier: View['createNotifier'],
   parseEvents: View['parseEvents'],
+  ciHealLine: View['ciHealLine'],
   usd: (n: number) => string,
   readEventLines: () => { lines: string[] };
 try {
-  ({ buildView, setPaused, requestStop, startDispatcher, age, fit, agentsLine, createNotifier, parseEvents } =
-    await import('./view.ts'));
+  ({
+    buildView,
+    setPaused,
+    requestStop,
+    startDispatcher,
+    age,
+    fit,
+    agentsLine,
+    createNotifier,
+    parseEvents,
+    ciHealLine,
+  } = await import('./view.ts'));
   ({ usd } = await import('./budget.ts'));
   ({ readEventLines } = await import('./prune.ts'));
 } catch (e) {
@@ -144,6 +155,17 @@ function sections(v: ViewData, cols: number, max: number): string[] {
     head('NOTIFICATIONS', notices.length);
     for (const n of notices.slice(-max).reverse()) out.push(D(fit(`  ${n.kind}: ${n.message}`, cols)));
     more(notices.length);
+  }
+
+  // Automatic CI actions (verdict, free re-run, filed fix task, waiting, retry), newest first.
+  const heals = events.flatMap((e) => {
+    const l = ciHealLine(e);
+    return l ? [{ at: e.t as number, l }] : [];
+  });
+  if (heals.length) {
+    head('CI HEAL', heals.length);
+    for (const h of heals.slice(-max).reverse()) out.push(D(fit(`  ${age(h.at)} ${h.l}`, cols)));
+    more(heals.length);
   }
 
   const costly = v.projects.filter((p) => p.cost.usd > 0 || p.cost.maxUsd != null);

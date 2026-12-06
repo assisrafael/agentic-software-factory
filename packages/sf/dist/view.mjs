@@ -3377,6 +3377,24 @@ ${delegate("prepare-commit-msg")}`
   await git(wt, "config", "--worktree", "core.hooksPath", dir);
 }
 
+// packages/sf/src/lanes.ts
+var heavyCap = 1;
+var heavyRunning = 0;
+var heavyWaiters = [];
+function setHeavyCap(cfg) {
+  heavyCap = Math.max(1, Number(cfg.dispatcher.max_heavy_commands) | 0 || 1);
+}
+async function runHeavy(fn) {
+  while (heavyRunning >= heavyCap) await new Promise((r) => heavyWaiters.push(r));
+  heavyRunning++;
+  try {
+    return await fn();
+  } finally {
+    heavyRunning--;
+    heavyWaiters.shift()?.();
+  }
+}
+
 // packages/sf/src/agents/resolver.ts
 var KIND = "resolvers";
 async function incoming(repo, base, branch) {
@@ -3697,7 +3715,7 @@ async function resolveNow(ref, cfg) {
   const target = await gitOk(worktree, "rev-parse", "--verify", `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
   const before = await git(worktree, "rev-parse", "HEAD");
   try {
-    await git(worktree, "merge", "--no-edit", target);
+    await heavyGit(cfg, worktree, "merge", "--no-edit", target);
   } catch {
     const files = names(await git(worktree, "diff", "--name-only", "--diff-filter=U"));
     if (!files.length) {
@@ -3733,6 +3751,10 @@ async function resolveNow(ref, cfg) {
     appendLog2(t.file, `pushed ${branch}; the ${cfg.merge.pr_label} label is off until the new tip is approved`);
   }
   return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
+}
+function heavyGit(cfg, dir, ...args) {
+  setHeavyCap(cfg);
+  return runHeavy(() => git(dir, ...args));
 }
 async function protectedHits(t, cfg, repo, branch, base) {
   const globs = [

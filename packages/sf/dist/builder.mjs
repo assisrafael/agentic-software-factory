@@ -1879,6 +1879,26 @@ import path9 from "node:path";
 
 // packages/sf/src/agents/repocmds.ts
 import path8 from "node:path";
+
+// packages/sf/src/lanes.ts
+var heavyCap = 1;
+var heavyRunning = 0;
+var heavyWaiters = [];
+function setHeavyCap(cfg) {
+  heavyCap = Math.max(1, Number(cfg.dispatcher.max_heavy_commands) | 0 || 1);
+}
+async function runHeavy(fn) {
+  while (heavyRunning >= heavyCap) await new Promise((r) => heavyWaiters.push(r));
+  heavyRunning++;
+  try {
+    return await fn();
+  } finally {
+    heavyRunning--;
+    heavyWaiters.shift()?.();
+  }
+}
+
+// packages/sf/src/agents/repocmds.ts
 function repoKey(t) {
   const dir = repoOf(t);
   if (!dir) return void 0;
@@ -1895,22 +1915,26 @@ ${String(x.stdout ?? "")}`.trim().split("\n").filter(Boolean).slice(-3);
 }
 async function runCommand(cmd, cwd, kind = "setup") {
   try {
-    await run("sh", ["-c", cmd], {
-      cwd,
-      timeoutMs: commandTimeoutMs() * CMD_FACTOR,
-      maxBuffer: 16 * 1024 * 1024,
-      kind
-    });
+    await runHeavy(
+      () => run("sh", ["-c", cmd], {
+        cwd,
+        timeoutMs: commandTimeoutMs() * CMD_FACTOR,
+        maxBuffer: 16 * 1024 * 1024,
+        kind
+      })
+    );
   } catch (e) {
     throw commandFailure(cmd, e);
   }
 }
 async function runSetup(t, cfg, wt) {
+  setHeavyCap(cfg);
   const key = repoKey(t);
   const cmd = key === void 0 ? void 0 : cfg.setup[key];
   if (cmd) await runCommand(cmd, wt);
 }
 async function runFixups(t, cfg, dir) {
+  setHeavyCap(cfg);
   const key = repoKey(t);
   const cmds = (key === void 0 ? void 0 : cfg.fixups[key]) ?? [];
   const failures = [];

@@ -3921,11 +3921,36 @@ var init_provenance = __esm({
   }
 });
 
+// packages/sf/src/lanes.ts
+function setHeavyCap(cfg) {
+  heavyCap = Math.max(1, Number(cfg.dispatcher.max_heavy_commands) | 0 || 1);
+}
+async function runHeavy(fn) {
+  while (heavyRunning >= heavyCap) await new Promise((r) => heavyWaiters.push(r));
+  heavyRunning++;
+  try {
+    return await fn();
+  } finally {
+    heavyRunning--;
+    heavyWaiters.shift()?.();
+  }
+}
+var heavyCap, heavyRunning, heavyWaiters;
+var init_lanes = __esm({
+  "packages/sf/src/lanes.ts"() {
+    "use strict";
+    heavyCap = 1;
+    heavyRunning = 0;
+    heavyWaiters = [];
+  }
+});
+
 // packages/sf/src/agents/repocmds.ts
 var init_repocmds = __esm({
   "packages/sf/src/agents/repocmds.ts"() {
     "use strict";
     init_lib();
+    init_lanes();
     init_rules();
   }
 });
@@ -4236,13 +4261,6 @@ var init_ci_heal = __esm({
   }
 });
 
-// packages/sf/src/lanes.ts
-var init_lanes = __esm({
-  "packages/sf/src/lanes.ts"() {
-    "use strict";
-  }
-});
-
 // packages/sf/src/fanout.ts
 var init_fanout = __esm({
   "packages/sf/src/fanout.ts"() {
@@ -4335,7 +4353,7 @@ async function resolveNow(ref, cfg) {
   const target = await gitOk(worktree, "rev-parse", "--verify", `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
   const before = await git(worktree, "rev-parse", "HEAD");
   try {
-    await git(worktree, "merge", "--no-edit", target);
+    await heavyGit(cfg, worktree, "merge", "--no-edit", target);
   } catch {
     const files = names(await git(worktree, "diff", "--name-only", "--diff-filter=U"));
     if (!files.length) {
@@ -4372,6 +4390,10 @@ async function resolveNow(ref, cfg) {
   }
   return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
 }
+function heavyGit(cfg, dir, ...args2) {
+  setHeavyCap(cfg);
+  return runHeavy(() => git(dir, ...args2));
+}
 async function protectedHits(t, cfg, repo, branch, base) {
   const globs = [
     ...cfg.merge.protected_paths ?? [],
@@ -4396,6 +4418,7 @@ var init_merge = __esm({
     init_src();
     init_overlap();
     init_queue();
+    init_lanes();
     init_lib();
     num = (v) => Number(v) || 0;
     names = (out) => out.split("\n").filter(Boolean);

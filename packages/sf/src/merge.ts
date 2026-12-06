@@ -22,6 +22,7 @@ import { globRe, dropGenerated } from './overlap.ts';
 import { computeQueues, carryApproval } from './queue.ts';
 import type { Queues } from './queue.ts';
 import type { Act, Budget, Say, Task } from './lib.ts';
+import { runHeavy, setHeavyCap } from './lanes.ts';
 import {
   STATE,
   ts,
@@ -378,7 +379,7 @@ export async function resolveNow(ref: string | undefined, cfg: Config): Promise<
     : base;
   const before = await git(worktree, 'rev-parse', 'HEAD');
   try {
-    await git(worktree, 'merge', '--no-edit', target);
+    await heavyGit(cfg, worktree, 'merge', '--no-edit', target);
   } catch {
     const files = names(await git(worktree, 'diff', '--name-only', '--diff-filter=U'));
     if (!files.length) {
@@ -427,13 +428,20 @@ export async function pushTip(t: Task, worktree: string, branch: string): Promis
   }
 }
 
+/** A git command that runs repository hooks (merge): one at a time per `dispatcher.max_heavy_commands`, on the heavy lane. */
+function heavyGit(cfg: Config, dir: string, ...args: string[]): Promise<string> {
+  setHeavyCap(cfg);
+  return runHeavy(() => git(dir, ...args));
+}
+
 export async function autoResolveGenerated(t: Task, cfg: Config, target: string, files: string[]): Promise<string> {
+  setHeavyCap(cfg);
   const worktree = worktreeOf(t, cfg);
   if (!files.length || (await dropGenerated(t, cfg, files)).length) return 'not only generated files';
   const restore = async (why: string): Promise<string> => {
     await abortMerge(worktree);
     try {
-      await git(worktree, 'merge', '--no-edit', target);
+      await heavyGit(cfg, worktree, 'merge', '--no-edit', target);
     } catch {
       /* conflicts again, as before */
     }
@@ -442,9 +450,11 @@ export async function autoResolveGenerated(t: Task, cfg: Config, target: string,
   try {
     await git(worktree, 'checkout', '--theirs', '--', ...files);
     await git(worktree, 'add', '--', ...files);
-    await run('sh', ['-c', rebuild.command], { cwd: worktree, timeoutMs: rebuild.timeoutMs, kind: 'rebuild' });
-    await git(worktree, 'add', '-u');
-    await git(worktree, 'commit', '--no-edit');
+    await runHeavy(async () => {
+      await run('sh', ['-c', rebuild.command], { cwd: worktree, timeoutMs: rebuild.timeoutMs, kind: 'rebuild' });
+      await git(worktree, 'add', '-u');
+      await git(worktree, 'commit', '--no-edit'); // the commit's hooks may build again
+    });
     if (await gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'))
       return await restore('merge still in progress');
     return '';
@@ -475,7 +485,7 @@ export async function syncBranch(
   const sensitive = baseChanged.filter((f) => sensitiveRes.some((re) => re.test(f)));
   let autoNote = '';
   try {
-    await git(worktree, 'merge', '--no-edit', target);
+    await heavyGit(cfg, worktree, 'merge', '--no-edit', target);
   } catch {
     const files = names(await git(worktree, 'diff', '--name-only', '--diff-filter=U'));
     if (!files.length) {
@@ -977,7 +987,7 @@ export async function mergeApproved(cfg: Config, say: Say, act: Act, budget: Bud
           say(`${t.name}: PR merged -> done`);
           continue;
         }
-        await git(repo, 'merge', '--ff-only', branch);
+        await heavyGit(cfg, repo, 'merge', '--ff-only', branch);
       } catch (e) {
         const n = num(t.fm.merge_attempts) + 1;
         setFields(t.file, { merge_attempts: n, updated: ts() });

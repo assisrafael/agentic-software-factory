@@ -5,7 +5,7 @@ import type { Row } from './view-types.ts';
 
 export interface Notification {
   key: string;
-  kind: 'blocked' | 'review' | 'human';
+  kind: 'blocked' | 'review' | 'human' | 'audit';
   task: string;
   /** the toast text */
   message: string;
@@ -125,6 +125,16 @@ export function createNotifier() {
             message: `review finished: ${task}`,
             alert: reviewAlert(task, rows.find((r) => r.name === task)?.verdict ?? ''),
             alertKey: `review:${task}`,
+            at: e.t as number,
+          });
+        else if (e.type === 'auditor_finished')
+          found.push({
+            key: `audit:${task}:${e.t}`,
+            kind: 'audit',
+            task,
+            message: `audit finished: ${task}`,
+            alert: `${shortId(task)} audit finished`,
+            alertKey: `audit:${task}`,
             at: e.t as number,
           });
       }

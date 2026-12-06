@@ -3,7 +3,8 @@
 // never through an argument, checks the verb against the role's allow-list, validates the entry and appends
 // it to the journal. It needs no factory folder, so it runs from any worktree.
 
-import { appendEntry, ENTRY_TYPES, isRole, MAX_LINE_BYTES, ROLE_VERBS, validateEntry } from './journal.ts';
+import { redact } from '@software-factory/core';
+import { appendEntry, ENTRY_TYPES, entryTypeOf, isRole, MAX_LINE_BYTES, ROLE_VERBS, validateEntry } from './journal.ts';
 import type { Entry, Role } from './journal.ts';
 
 export { ROLE_VERBS };
@@ -25,12 +26,16 @@ const FLAGS: Record<string, string> = {
   severity: 'severity',
   file: 'file',
   line: 'line',
+  evidence: 'evidence',
+  fix: 'fix',
   verdict: 'verdict',
   sha: 'sha',
   summary: 'summary',
   reason: 'reason',
+  finding: 'finding',
+  state: 'state',
 };
-const TEXT_FIELDS = ['text', 'summary', 'reason'];
+const TEXT_FIELDS = ['text', 'summary', 'reason', 'evidence', 'fix'];
 const OBSOLETE = ['pr']; // `result --pr` of older prompts: the dispatcher opens and records the PR
 const IGNORED = ['task', 'project', 'role', 'run', 'journal']; // the environment decides these
 
@@ -38,7 +43,7 @@ export const usage = (role: string): string =>
   isRole(role)
     ? ROLE_VERBS[role]
         .map((v) => {
-          const s = ENTRY_TYPES[v] as (typeof ENTRY_TYPES)[string];
+          const s = ENTRY_TYPES[entryTypeOf(role, v)] as (typeof ENTRY_TYPES)[string];
           return `  ${v} ${s.required.map((f) => `--${f} <${f}>`).join(' ')}${s.optional.map((f) => ` [--${f} <${f}>]`).join('')}`;
         })
         .join('\n')
@@ -57,7 +62,8 @@ export function runAgentCli(argv: string[], io: CliIo): CliResult {
     return refuse('FACTORY_TASK, FACTORY_RUN and FACTORY_JOURNAL are not set; this is not a dispatched agent');
   if (envRole !== role) return refuse(`this agent is a ${envRole ?? '?'}, not a ${role}`);
 
-  const spec = ENTRY_TYPES[verb] as (typeof ENTRY_TYPES)[string];
+  const type = entryTypeOf(role, verb);
+  const spec = ENTRY_TYPES[type] as (typeof ENTRY_TYPES)[string];
   const fields: Record<string, unknown> = {};
   const plain: string[] = [];
   const notes: string[] = [];
@@ -82,7 +88,7 @@ export function runAgentCli(argv: string[], io: CliIo): CliResult {
     if (!field || !(spec.required.includes(field) || spec.optional.includes(field)))
       return refuse(`--${name} is not a flag of ${verb}:\n${usage(role)}`);
     if (value === undefined) return refuse(`--${name} needs a value`);
-    fields[field] = field === 'line' ? Number(value) : value;
+    fields[field] = field === 'line' || field === 'finding' ? Number(value) : value;
   }
   // long text: `--text -` reads stdin; plain words are the text of log-like verbs
   for (const f of TEXT_FIELDS) if (fields[f] === '-') fields[f] = io.stdin().replace(/\s+$/, '');
@@ -90,9 +96,11 @@ export function runAgentCli(argv: string[], io: CliIo): CliResult {
   if (plain.length && textField && fields[textField] === undefined) fields[textField] = plain.join(' ');
   else if (plain.length) return refuse(`unexpected argument "${plain[0]}"`);
 
-  const entry = { type: verb, ts: (io.now?.() ?? new Date()).toISOString(), run, role, ...fields } as Entry;
+  // secrets never reach the journal: scrub every free-text field here, before it is written
+  for (const f of [...TEXT_FIELDS, 'file']) if (typeof fields[f] === 'string') fields[f] = redact(fields[f] as string);
+  const entry = { type, ts: (io.now?.() ?? new Date()).toISOString(), run, role, ...fields } as Entry;
   const bad = validateEntry(entry);
-  if (bad) return refuse(bad);
+  if (bad) return refuse(bad.replace(type, verb));
   try {
     appendEntry(journal, entry);
   } catch (e) {

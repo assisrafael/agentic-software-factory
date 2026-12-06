@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildCostReport } from '../../src/cost/compute.ts';
 import { readEvents } from '../../src/data/factory/events.ts';
+import type { FactoryEvent } from '../../src/data/factory/events.ts';
 import { readTasks } from '../../src/data/factory/tasks.ts';
 import { toJsonValue } from '../../src/report/json.ts';
 import { renderMarkdown } from '../../src/report/markdown.ts';
@@ -141,4 +142,30 @@ test('cost: no run with a recorded cost makes the total unavailable', () => {
   const r = buildCostReport({ events, tasks: [] });
   assert.equal(metric(r, 'Cost', 'Total cost').value, null);
   assert.match(metric(r, 'Cost', 'Total cost').unavailable!, /no run recorded a cost/);
+});
+
+test('auditor cost is listed as its own role, only when audits ran', () => {
+  const tasks = [{ name: 'AUD-0001-x', status: 'done' }];
+  const ev = (type: string, cost: number): FactoryEvent => ({
+    t: 1000,
+    at: '',
+    type,
+    task: 'AUD-0001-x',
+    wall_ms: 1000,
+    usage: { in: 10, out: 5, cache_read: 0, cache_create: 0, turns: 1, cost_usd: cost, models: ['m'] },
+  });
+  const withAudit = buildCostReport({ events: [ev('builder_finished', 1), ev('auditor_finished', 0.5)], tasks });
+  const tbl = section(withAudit, 'Cost').tables!.find((t) => t.title === 'Cost per role')!;
+  assert.deepEqual(
+    tbl.rows.map((r) => [r[0], r[3]]),
+    [
+      ['auditor', '0.50'],
+      ['builder', '1.00'],
+    ],
+  );
+  const without = buildCostReport({ events: [ev('builder_finished', 1)], tasks });
+  assert.equal(
+    section(without, 'Cost').tables!.some((t) => t.title === 'Cost per role'),
+    false,
+  );
 });

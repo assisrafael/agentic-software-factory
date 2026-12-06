@@ -1,9 +1,29 @@
 // packages/sf/src/sf-reviewer.ts
 import fs2 from "node:fs";
 
-// packages/sf/src/journal.ts
-import fs from "node:fs";
-import path from "node:path";
+// packages/core/src/redact.ts
+var R = "[redacted]";
+var PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+  /\bgithub_pat_[A-Za-z0-9_]{10,}/g,
+  /\bgh[pousr]_[A-Za-z0-9]{10,}/g,
+  /\bsk-ant-[A-Za-z0-9_-]{8,}/g,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g
+];
+function redact(text, env = process.env) {
+  let out = text;
+  for (const [name, value] of Object.entries(env)) {
+    if (value && value.length >= 8 && /(?:_TOKEN|_SECRET|_KEY)$/.test(name)) out = out.split(value).join(R);
+  }
+  for (const re of PATTERNS) out = out.replace(re, R);
+  out = out.replace(
+    /\b(Authorization:?\s*)?\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi,
+    (m, a, s) => a || /^Bearer$/i.test(s) ? `${a ?? ""}${s} ${R}` : m
+  );
+  out = out.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, `$1${R}@`);
+  out = out.replace(/([?&;\s](?:access_token|token|auth|key|password)=)[^\s&#"'`]+/gi, `$1${R}`);
+  return out;
+}
 
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
@@ -476,6 +496,7 @@ var EVENT_SPECS = {
   review_started: "A reviewer started (`round`, `sha`).",
   resolver_started: "A conflict resolver started (`files`, `round`).",
   planner_started: "A project planner started.",
+  auditor_started: "An auditor started (`lens`).",
   conflict: "The PR conflicts with the base (`round`, `files`).",
   synced: "The base branch was merged into the task branch.",
   journal_applied: "Entries of an agent journal were applied (`entries`).",
@@ -486,6 +507,9 @@ var EVENT_SPECS = {
   scout_finished: "A scout run ended, with usage.",
   resolver_finished: "A resolver run ended, with usage.",
   planner_finished: "A planner run ended, with usage.",
+  auditor_finished: "An auditor run ended, with usage (`outcome`, `timed_out`).",
+  auditor_timeout: "An auditor ran past `auditor.max_minutes` and was stopped (`minutes`).",
+  auditor_retry: "An auditor ended on a transient failure and the task was put back for another run (`kind`, `retry`).",
   cmd: "A command the dispatcher ran and waited for (`kind`, `ms`, `ok`, `start`, `pass`; `task` is the task it was for, null when shared). Timing for the wait report.",
   pass: "One scheduling pass ended (`pass`, `start`, `end`, `ms`, `slots_free`, `slots_max`, `max_beat_gap_ms`).",
   worker_finished: "Legacy name of `builder_finished`; still read by metrics."
@@ -493,18 +517,26 @@ var EVENT_SPECS = {
 var EVENT_TYPES = Object.keys(EVENT_SPECS);
 
 // packages/sf/src/journal.ts
-var ROLES = ["builder", "reviewer", "resolver", "planner"];
+import fs from "node:fs";
+import path from "node:path";
+var ROLES = ["builder", "reviewer", "resolver", "planner", "auditor"];
 var isRole = (s) => ROLES.includes(String(s));
 var MAX_LINE_BYTES = 4096;
 var MAX_TEXT = 2e3;
 var MAX_REF = 300;
 var SEVERITIES = ["must-fix", "nit", "info"];
+var AUDIT_SEVERITIES = ["critical", "high", "medium", "low", "info"];
+var VALIDATION_STATES = ["confirmed", "unverified"];
 var VERDICTS = ["approved", "changes_requested"];
 var ENTRY_TYPES = {
   log: { required: ["text"], optional: [] },
   assumption: { required: ["text"], optional: [] },
   decision: { required: ["text"], optional: [] },
   finding: { required: ["severity", "text"], optional: ["file", "line"] },
+  // an auditor's `finding` verb (VERB_TYPE): a structured finding that ends up in the task's `## Findings`
+  audit_finding: { required: ["severity", "file", "evidence", "fix"], optional: ["line"] },
+  // a reviewer's `validate` verb (VERB_TYPE): the state of one audit finding, by its number in `## Findings`
+  finding_validation: { required: ["finding", "state", "reason"], optional: [] },
   verdict: { required: ["verdict", "sha"], optional: [] },
   result: { required: ["summary"], optional: [] },
   blocked: { required: ["reason"], optional: [] }
@@ -514,24 +546,35 @@ var FIELD_KIND = {
   summary: "text",
   reason: "text",
   file: "ref",
+  evidence: "text",
+  fix: "text",
   sha: "ref",
   line: "line",
   severity: "severity",
-  verdict: "verdict"
+  verdict: "verdict",
+  finding: "line",
+  state: "state"
 };
 var ENVELOPE = ["type", "ts", "run", "role"];
 var LEGACY = { result: ["pr"] };
 var ROLE_VERBS = {
   builder: ["log", "assumption", "decision", "result", "blocked"],
-  reviewer: ["log", "finding", "verdict"],
+  reviewer: ["log", "finding", "validate", "verdict"],
   resolver: ["log", "blocked"],
-  planner: ["log", "assumption", "decision"]
+  planner: ["log", "assumption", "decision"],
+  auditor: ["log", "finding", "assumption", "decision", "result", "blocked"]
 };
+var VERB_TYPE = {
+  auditor: { finding: "audit_finding" },
+  reviewer: { validate: "finding_validation" }
+};
+var entryTypeOf = (role, verb) => VERB_TYPE[role]?.[verb] ?? verb;
 var ROLE_REGISTRY = {
   builder: { journal: ROLE_VERBS.builder, direct: [] },
   reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
   resolver: { journal: ROLE_VERBS.resolver, direct: [] },
-  planner: { journal: ROLE_VERBS.planner, direct: ["task add"] }
+  planner: { journal: ROLE_VERBS.planner, direct: ["task add"] },
+  auditor: { journal: ROLE_VERBS.auditor, direct: [] }
 };
 function validateEntry(e) {
   if (!e || typeof e !== "object" || Array.isArray(e)) return "not an object";
@@ -558,13 +601,22 @@ function validateEntry(e) {
         if (!Number.isInteger(v) || v < 1 || v > 1e7) return "line is not a positive integer";
         break;
       case "severity":
-        if (!SEVERITIES.includes(v)) return `severity must be ${SEVERITIES.join("|")}`;
+        {
+          const allowed = o.type === "audit_finding" ? AUDIT_SEVERITIES : SEVERITIES;
+          if (!allowed.includes(v)) return `severity must be ${allowed.join("|")}`;
+        }
+        break;
+      case "state":
+        if (!VALIDATION_STATES.includes(v))
+          return `state must be ${VALIDATION_STATES.join("|")}`;
         break;
       case "verdict":
         if (!VERDICTS.includes(v)) return `verdict must be ${VERDICTS.join("|")}`;
         break;
     }
   }
+  if (o.type === "audit_finding" && /[`\r\n]/.test(String(o.file)))
+    return "file must not contain a backtick or a line break";
   return null;
 }
 function appendEntry(journal, entry) {
@@ -596,16 +648,20 @@ var FLAGS = {
   severity: "severity",
   file: "file",
   line: "line",
+  evidence: "evidence",
+  fix: "fix",
   verdict: "verdict",
   sha: "sha",
   summary: "summary",
-  reason: "reason"
+  reason: "reason",
+  finding: "finding",
+  state: "state"
 };
-var TEXT_FIELDS = ["text", "summary", "reason"];
+var TEXT_FIELDS = ["text", "summary", "reason", "evidence", "fix"];
 var OBSOLETE = ["pr"];
 var IGNORED = ["task", "project", "role", "run", "journal"];
 var usage = (role) => isRole(role) ? ROLE_VERBS[role].map((v) => {
-  const s = ENTRY_TYPES[v];
+  const s = ENTRY_TYPES[entryTypeOf(role, v)];
   return `  ${v} ${s.required.map((f) => `--${f} <${f}>`).join(" ")}${s.optional.map((f) => ` [--${f} <${f}>]`).join("")}`;
 }).join("\n") : `roles: ${Object.keys(ROLE_VERBS).join(", ")}`;
 function runAgentCli(argv, io) {
@@ -622,7 +678,8 @@ ${usage(role)}`);
   if (!task || !run || !journal)
     return refuse("FACTORY_TASK, FACTORY_RUN and FACTORY_JOURNAL are not set; this is not a dispatched agent");
   if (envRole !== role) return refuse(`this agent is a ${envRole ?? "?"}, not a ${role}`);
-  const spec = ENTRY_TYPES[verb];
+  const type = entryTypeOf(role, verb);
+  const spec = ENTRY_TYPES[type];
   const fields = {};
   const plain = [];
   const notes = [];
@@ -648,15 +705,16 @@ ${usage(role)}`);
       return refuse(`--${name} is not a flag of ${verb}:
 ${usage(role)}`);
     if (value === void 0) return refuse(`--${name} needs a value`);
-    fields[field] = field === "line" ? Number(value) : value;
+    fields[field] = field === "line" || field === "finding" ? Number(value) : value;
   }
   for (const f of TEXT_FIELDS) if (fields[f] === "-") fields[f] = io.stdin().replace(/\s+$/, "");
   const textField = TEXT_FIELDS.find((f) => spec.required.includes(f));
   if (plain.length && textField && fields[textField] === void 0) fields[textField] = plain.join(" ");
   else if (plain.length) return refuse(`unexpected argument "${plain[0]}"`);
-  const entry = { type: verb, ts: (io.now?.() ?? /* @__PURE__ */ new Date()).toISOString(), run, role, ...fields };
+  for (const f of [...TEXT_FIELDS, "file"]) if (typeof fields[f] === "string") fields[f] = redact(fields[f]);
+  const entry = { type, ts: (io.now?.() ?? /* @__PURE__ */ new Date()).toISOString(), run, role, ...fields };
   const bad = validateEntry(entry);
-  if (bad) return refuse(bad);
+  if (bad) return refuse(bad.replace(type, verb));
   try {
     appendEntry(journal, entry);
   } catch (e) {

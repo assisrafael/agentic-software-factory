@@ -227,6 +227,7 @@ export async function checkProvenance(t: Task, cfg: Config): Promise<boolean> {
 
 export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act): Promise<void> {
   for (const t of tasks) {
+    if (t.fm.audit) continue; // an audit task is the auditor's (agents/auditor.ts)
     setCmdTask(t.name);
     if (t.fm.status !== 'doing') {
       const w0 = readBuilder(t.name);

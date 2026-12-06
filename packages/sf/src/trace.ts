@@ -4,9 +4,11 @@
 // people who acted. Read-only. A part that cannot be found is listed under `missing`; nothing is invented.
 
 import fs from 'node:fs';
-import { parseReview } from '@software-factory/core';
+import { parseReview, redact } from '@software-factory/core';
 import type { ReviewRound } from '@software-factory/core';
 import { EVENTS, findTask, repoOf } from './lib.ts';
+import { findingsOfText, formatCounts, formatFinding } from './findings-view.ts';
+import type { FindingsRun } from '@software-factory/core';
 import { runSync } from './cli-sync.ts';
 import type { Task } from './lib.ts';
 
@@ -49,6 +51,8 @@ export interface Trace {
   runs: TraceRun[];
   totals: { in: number; out: number; usd: number };
   people: string[];
+  /** audit tasks only: the lens, the counts and every audit run with its findings */
+  audit?: { lens: string | null; counts: string; runs: FindingsRun[] };
   /** What the trace could not find, one phrase each. */
   missing: string[];
 }
@@ -248,7 +252,20 @@ export function traceTask(t: Task, deps: TraceDeps, repoPath: string | undefined
     runs,
     totals,
     people,
+    ...(findingsOfText(text) ? { audit: auditOf(text) } : {}),
     missing,
+  };
+}
+
+function auditOf(text: string): NonNullable<Trace['audit']> {
+  const f = findingsOfText(text)!;
+  return {
+    lens: f.lens,
+    counts: formatCounts(f.counts),
+    runs: f.runs.map((r) => ({
+      ...r,
+      findings: r.findings.map((x) => ({ ...x, evidence: redact(x.evidence), fix: redact(x.fix) })),
+    })),
   };
 }
 
@@ -298,6 +315,15 @@ export function formatTrace(r: Trace): string {
   }
   if (r.runs.length)
     out.push(`  total: ${k(r.totals.in)} in / ${k(r.totals.out)} out, ${'$' + r.totals.usd.toFixed(2)}`);
+  if (r.audit) {
+    out.push('', `audit: ${r.audit.lens ?? '-'}, ${r.audit.counts}`);
+    for (const a of r.audit.runs) {
+      out.push(
+        `  audit run ${a.run} (${a.date})${a.lens ? ` - ${a.lens}` : ''}: ${a.findings.length} finding${a.findings.length === 1 ? '' : 's'}`,
+      );
+      for (const f of a.findings) out.push(...formatFinding(f, '    '));
+    }
+  }
   out.push('', 'people:', ...(r.people.length ? r.people.map((p) => `  - ${p}`) : ['  -']));
   if (r.missing.length) out.push('', `missing: ${r.missing.join('; ')}`);
   return out.join('\n');

@@ -506,6 +506,28 @@ async function logVerdictAsync(t: Task, ci: Ci, read: () => Promise<RedEvidence>
   recordVerdict(t, ci, ev);
 }
 
+// Free re-run of a red PR whose verdict is infra or flaky (`recovery.ci_heal`): the failed jobs run again without counting a
+// CI round, up to `max_reruns` per commit (`ci_heal_reruns`, reset when the tip changes). Real and main-red verdicts, and an
+// unreadable log (verdict real), count as before. The classifier never gives `flaky` to a security check, so a security
+// finding is only ever re-run on an infra verdict.
+function healsFree(cfg: Config, t: Task, c: Classified): boolean {
+  const h = cfg.recovery.ci_heal;
+  return h.enabled && (c.verdict === 'infra' || c.verdict === 'flaky') && num(t.fm.ci_heal_reruns) < h.max_reruns;
+}
+function recordHeal(t: Task, cfg: Config, ci: Ci, c: Classified, pr: string, say: Say): void {
+  const k = num(t.fm.ci_heal_reruns) + 1;
+  setFields(t.file, { ci_heal_reruns: k, ci_rerun_at: Date.now(), updated: ts() });
+  appendLog(
+    t.file,
+    `CI is red on PR ${pr} (${ci.failed.map((f) => f.name).join(', ')}); verdict ${c.verdict} (${c.why}): reran the failed jobs for free (${k} of ${cfg.recovery.ci_heal.max_reruns}), no CI round counted`,
+  );
+  event('ci_heal_rerun', t.name, { verdict: c.verdict, why: c.why, checks: ci.failed.map((f) => f.name), rerun: k });
+  say(`${t.name}: CI red on PR ${pr} (${c.verdict}) -> free rerun ${k} of ${cfg.recovery.ci_heal.max_reruns}`);
+}
+function classifyOrReal(ci: Ci, ev: RedEvidence | null): Classified {
+  return classifyRed(ev ?? unreadable(ci.failed));
+}
+
 // A red PR goes back to the builder (no reviewer). The first red result at a tip reruns the failed jobs once; only a failure
 // that survives the rerun counts as a CI round (`ci.max_rounds`, then `blocked`).
 const RERUN_WAIT_MS = 2 * 60 * 1000;
@@ -517,6 +539,7 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
     setFields(t.file, {
       ci_rerun_sha: tip,
       ci_rerun_at: Date.now(),
+      ci_heal_reruns: 0,
       updated: ts(),
     });
     if (n) {
@@ -530,6 +553,19 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
   } else if (Date.now() - num(t.fm.ci_rerun_at) < RERUN_WAIT_MS) {
     say(`${t.name}: CI on PR ${pr} was rerun a moment ago, waiting`);
     return;
+  }
+  if (cfg.recovery.ci_heal.enabled && num(t.fm.ci_heal_reruns) < cfg.recovery.ci_heal.max_reruns) {
+    let ev: RedEvidence | null = null;
+    try {
+      ev = readEvidence(repo, pr, baseBranch(repo, cfg), ci.failed);
+    } catch {
+      /* unreadable: counts as real */
+    }
+    const c = classifyOrReal(ci, ev);
+    if (healsFree(cfg, t, c) && rerunFailed(repo, ci.failed)) {
+      recordHeal(t, cfg, ci, c, pr, say);
+      return;
+    }
   }
   const round = num(t.fm.ci_round);
   const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
@@ -1194,6 +1230,7 @@ async function sendBackRedAsync(t: Task, cfg: Config, ci: Ci, tip: string, say: 
     setFields(t.file, {
       ci_rerun_sha: tip,
       ci_rerun_at: Date.now(),
+      ci_heal_reruns: 0,
       updated: ts(),
     });
     if (n) {
@@ -1207,6 +1244,19 @@ async function sendBackRedAsync(t: Task, cfg: Config, ci: Ci, tip: string, say: 
   } else if (Date.now() - num(t.fm.ci_rerun_at) < RERUN_WAIT_MS) {
     say(`${t.name}: CI on PR ${pr} was rerun a moment ago, waiting`);
     return;
+  }
+  if (cfg.recovery.ci_heal.enabled && num(t.fm.ci_heal_reruns) < cfg.recovery.ci_heal.max_reruns) {
+    let ev: RedEvidence | null = null;
+    try {
+      ev = await readEvidenceAsync(repo, pr, await baseBranchAsync(repo, cfg), ci.failed);
+    } catch {
+      /* unreadable: counts as real */
+    }
+    const c = classifyOrReal(ci, ev);
+    if (healsFree(cfg, t, c) && (await rerunFailedAsync(repo, ci.failed))) {
+      recordHeal(t, cfg, ci, c, pr, say);
+      return;
+    }
   }
   const round = num(t.fm.ci_round);
   const err = await setApprovedLabelAsync(repo, pr, cfg.merge.pr_label, false);

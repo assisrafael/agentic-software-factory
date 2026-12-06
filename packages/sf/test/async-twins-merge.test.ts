@@ -29,6 +29,11 @@ fs.writeFileSync(
   `#!/bin/sh\n[ -n "$SEQ_LOG" ] && echo "git $(pwd) $*" >> "$SEQ_LOG"\n[ -n "$SLOW" ] && sleep "$SLOW"\nexec ${realGit} "$@"\n`,
   { mode: 0o755 },
 );
+fs.writeFileSync(
+  path.join(bin, 'gh'),
+  `#!/bin/sh\n[ -n "$SLOW_GH" ] && sleep "$SLOW_GH"\n[ "$1 $2" = "pr view" ] && echo "$FAKE_VIEW"\nexit 0\n`,
+  { mode: 0o755 },
+);
 fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
@@ -205,4 +210,60 @@ test('a slow git during a sync keeps the timer firing and the heartbeat fresh', 
   }
   assert.ok(ticks >= 10, `timer fired ${ticks} times`);
   assert.ok(fs.statSync(BEAT).mtimeMs >= start - 1000, 'heartbeat file refreshed');
+});
+
+test('protectedHitsAsync matches protectedHits', async () => {
+  const cfg = cfgFor();
+  cfg.merge.protected_paths = ['a'];
+  const a = mk('clean');
+  const b = mk('clean');
+  const ra = await record(() => merge.protectedHits(a.t, cfg, a.repo, a.t.fm.branch as string, 'main'));
+  const rb = await record(() => merge.protectedHitsAsync(b.t, cfg, b.repo, b.t.fm.branch as string, 'main'));
+  assert.deepEqual(rb.value, ra.value);
+  assert.deepEqual(ra.value, ['a']);
+  assert.deepEqual(
+    rb.seq.map((l) => norm(l, b.repo, b.name)),
+    ra.seq.map((l) => norm(l, a.repo, a.name)),
+  );
+});
+
+test('a slow gh while reading the PR state does not stop a timer', async () => {
+  const cfg = cfgFor();
+  const proj = path.join(control, 'projects/p');
+  fs.mkdirSync(path.join(proj, 'tasks'), { recursive: true });
+  fs.writeFileSync(path.join(proj, 'project.md'), '---\nid: P\nstatus: active\npriority: medium\n---\n# p\n');
+  const b = mk('clean');
+  const file = path.join(proj, 'tasks', `${b.name}.md`);
+  fs.writeFileSync(
+    file,
+    `---\nstatus: review\nrepo: ${b.repo}\nbranch: ${b.t.fm.branch}\npr: 7\nreview_verdict: sent_back\n---\n\n# t\n\n## Log\n`,
+  );
+  const tip = g(b.repo, 'rev-parse', b.t.fm.branch as string);
+  process.env.FAKE_VIEW = JSON.stringify({
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+    headRefOid: tip,
+    isDraft: true,
+    state: 'OPEN',
+    labels: [{ name: cfg.merge.pr_label_hold }],
+    reviews: [],
+    comments: [],
+    statusCheckRollup: [{ __typename: 'CheckRun', name: 'x', status: 'IN_PROGRESS', conclusion: '' }],
+  });
+  process.env.SLOW_GH = '0.4';
+  let ticks = 0;
+  const iv = setInterval(() => ticks++, 50);
+  try {
+    const act: any = (fn: () => void) => fn();
+    act.dry = false;
+    const out: string[] = [];
+    const handled = await merge.prSignalsAsync(cfg, sayTo(out), act, budget());
+    assert.ok(handled.has(b.name), out.join('\n'));
+  } finally {
+    delete process.env.SLOW_GH;
+    delete process.env.FAKE_VIEW;
+    clearInterval(iv);
+    fs.rmSync(file, { force: true });
+  }
+  assert.ok(ticks >= 5, `timer fired ${ticks} times`);
 });

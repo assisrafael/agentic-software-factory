@@ -10,7 +10,16 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { startResolver, startResolverAsync, abortMergeAsync } from './agents/resolver.ts';
-import { classifyChecks, readView, rerunFailed, ciEntry, nextReviewRound } from './ci.ts';
+import {
+  classifyChecks,
+  readView,
+  readViewAsync,
+  rerunFailed,
+  rerunFailedAsync,
+  ciEntry,
+  ciEntryAsync,
+  nextReviewRound,
+} from './ci.ts';
 import type { Ci, PrView } from './ci.ts';
 import { feedbackFor, closeThreads, appendReview } from './feedback.ts';
 import { logNames } from '@software-factory/core';
@@ -38,6 +47,7 @@ import {
   syncBaseFromRemoteAsync,
   pushBranchAsync,
   setApprovedLabelAsync,
+  setHoldStateAsync,
   isAlive,
   readRecord,
   finish,
@@ -1129,5 +1139,375 @@ export async function syncPrAsync(t: Task, cfg: Config, why: string, say: Say, b
   } catch (e) {
     say(`${t.name}: PR pass failed: ${String(errMessage(e)).split('\n')[0]}`);
     appendLogOnce(t.file, `PR pass failed: ${String(errMessage(e)).split('\n')[0]}`);
+  }
+}
+
+// ---- Non-blocking twins of the guards, signals and the merge entry point ---------------------------------------
+// Same decisions, same order of commands as the blocking functions above; every external command is awaited. Task-file
+// writes stay synchronous. `feedbackFor` and `closeThreads` (feedback.ts) are still the blocking ones and are called as
+// before; `recordPrState` is a plain file write and has no twin.
+
+/** Non-blocking twin of `sendBackRed`. */
+async function sendBackRedAsync(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): Promise<void> {
+  const repo = repoOf(t) as string;
+  const pr = String(t.fm.pr);
+  if (t.fm.ci_rerun_sha !== tip) {
+    const n = await rerunFailedAsync(repo, ci.failed);
+    setFields(t.file, {
+      ci_rerun_sha: tip,
+      ci_rerun_at: Date.now(),
+      updated: ts(),
+    });
+    if (n) {
+      appendLog(
+        t.file,
+        `CI is red on PR ${pr} (${ci.failed.map((f) => f.name).join(', ')}); reran the failed jobs once before counting it`,
+      );
+      say(`${t.name}: CI red on PR ${pr} -> rerunning failed jobs`);
+      return;
+    }
+  } else if (Date.now() - num(t.fm.ci_rerun_at) < RERUN_WAIT_MS) {
+    say(`${t.name}: CI on PR ${pr} was rerun a moment ago, waiting`);
+    return;
+  }
+  const round = num(t.fm.ci_round);
+  const err = await setApprovedLabelAsync(repo, pr, cfg.merge.pr_label, false);
+  if (err) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
+  const names = ci.failed.map((f) => f.name).join(', ');
+  if (round >= cfg.ci.max_rounds) {
+    say(`${t.name}: CI red on PR ${pr} after ${round} CI round(s) -> blocked`);
+    const why = `CI is red on PR ${pr} (${names}), but the limit (ci.max_rounds = ${cfg.ci.max_rounds}) is reached; needs a human`;
+    setFields(t.file, {
+      status: 'blocked',
+      blocked_reason: 'ci_limit',
+      blocked_detail: blockedDetail(why),
+      review_verdict: 'changes_requested',
+      updated: ts(),
+    });
+    appendLog(t.file, why);
+    return;
+  }
+  appendReview(t.file, await ciEntryAsync(repo, pr, ci, nextReviewRound(t)));
+  say(`${t.name}: CI red on PR ${pr} -> todo (CI round ${round + 1})`);
+  event('sent_back', t.name, { reason: 'ci', round: round + 1 });
+  setFields(t.file, {
+    status: 'todo',
+    review_verdict: 'sent_back',
+    ci_round: round + 1,
+    rework_reason: 'ci',
+    ci_state: 'red',
+    updated: ts(),
+  });
+  appendLog(
+    t.file,
+    `CI is red on PR ${pr} (${names}); sent back for CI round ${round + 1} of ${cfg.ci.max_rounds}, no review`,
+  );
+}
+
+/** Non-blocking twin of `factoryWrote`. */
+async function factoryWroteAsync(repo: string, branch: string, head: string, task: string): Promise<boolean> {
+  try {
+    if (!(await gitOkAsync(repo, 'cat-file', '-e', `${head}^{commit}`)))
+      await gitAsync(repo, 'fetch', '-q', 'origin', branch);
+    return (await gitAsync(repo, 'log', '-1', '--format=%(trailers:key=Factory-Task,valueonly,separator=%x2c)', head))
+      .split(',')
+      .some((v) => v.trim() === task);
+  } catch {
+    return false;
+  }
+}
+
+/** Non-blocking twin of `pushUnseenTip`. */
+async function pushUnseenTipAsync(t: Task, repo: string, branch: string, tip: string, v: PrView): Promise<PrView> {
+  const head = v.headRefOid;
+  if (!head || head === tip) return v;
+  if (!(await gitOkAsync(repo, 'merge-base', '--is-ancestor', head, tip))) {
+    if (!branch.startsWith('task/') || !(await factoryWroteAsync(repo, branch, head, t.name))) {
+      appendLogOnce(
+        t.file,
+        `PR ${t.fm.pr} head ${head.slice(0, 7)} is not an ancestor of ${branch} (${tip.slice(0, 7)}) and was not written by the factory; not pushed, needs a person: run \`task push ${t.name} --lease\``,
+      );
+      return v;
+    }
+  }
+  if (await pushTipAsync(t, repo, branch)) return v;
+  appendLog(t.file, `pushed ${branch}: GitHub had ${head.slice(0, 7)}, the tip is ${tip.slice(0, 7)}`);
+  try {
+    return await readViewAsync(repo, String(t.fm.pr), true);
+  } catch {
+    return v;
+  }
+}
+
+/** Non-blocking twin of `guardPr`. */
+async function guardPrAsync(t: Task, cfg: Config, repo: string, tip: string, v: PrView, act: Act): Promise<void> {
+  if (v.state && v.state !== 'OPEN') return;
+  const approved = t.fm.status !== 'blocked' && t.fm.review_verdict === 'approved' && t.fm.reviewed_sha === tip;
+  const draftOk = v.isDraft === !approved;
+  const label = cfg.merge.pr_label_hold;
+  const labelOk = !label || !!v.labels?.some((l) => l.name === label) === !approved;
+  if (draftOk && labelOk) return;
+  if (act.dry) return;
+  const errs = await setHoldStateAsync(repo, String(t.fm.pr), label, !approved, v);
+  if (errs.length) appendLogOnce(t.file, `PR ${t.fm.pr} do-not-merge guard: ${errs.join('; ')}`);
+}
+
+/** Non-blocking twin of `guardIdle`. */
+async function guardIdleAsync(cfg: Config, say: Say, act: Act): Promise<void> {
+  for (const t of listTasks()) {
+    setCmdTask(t.name);
+    const { branch, pr } = t.fm as Record<string, string | undefined>;
+    const repo = repoOf(t);
+    if ((t.fm.status !== 'todo' && t.fm.status !== 'blocked') || !repo || !branch || !pr) continue;
+    if (!fs.existsSync(repo) || !(await gitOkAsync(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) continue;
+    try {
+      await guardPrAsync(t, cfg, repo, await gitAsync(repo, 'rev-parse', branch), await readViewAsync(repo, pr), act);
+    } catch (e) {
+      say(`${t.name}: could not read PR ${pr} for the do-not-merge guard: ${String(errMessage(e)).split('\n')[0]}`);
+    }
+  }
+}
+
+/** Non-blocking twin of `prSignals`. */
+export async function prSignalsAsync(
+  cfg: Config,
+  say: Say,
+  act: Act,
+  budget: Budget,
+  queues?: Queues,
+): Promise<Set<string>> {
+  const handled = new Set<string>();
+  for (const t of listTasks()) {
+    setCmdTask(t.name);
+    const { branch, pr } = t.fm as Record<string, string | undefined>;
+    const repo = repoOf(t);
+    if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch || !pr) continue;
+    if (!fs.existsSync(repo) || !(await gitOkAsync(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) continue;
+    if (live('reviewers', t.name) || readRecord('builders', t.name) || live('resolvers', t.name)) continue;
+    let v: PrView;
+    const tip = await gitAsync(repo, 'rev-parse', branch);
+    try {
+      v = await readViewAsync(repo, pr);
+    } catch (e) {
+      say(
+        `${t.name}: could not ask GitHub about PR ${pr}: ${
+          String(errStderr(e) || errMessage(e))
+            .trim()
+            .split('\n')[0]
+        }`,
+      );
+      handled.add(t.name);
+      continue;
+    }
+    if (!act.dry && !cfg.dispatcher.paused) v = await pushUnseenTipAsync(t, repo, branch, tip, v);
+    const approved = t.fm.review_verdict === 'approved' && t.fm.reviewed_sha === tip;
+    await guardPrAsync(t, cfg, repo, tip, v, act);
+    if (approved && !act.dry) recordPrState(t.name, String(v.mergeable ?? ''), t.fm.reviewed_sha);
+    const mark = (state: string): void => {
+      if (t.fm.ci_state !== state && !act.dry) setFields(t.file, { ci_state: state });
+    };
+
+    // 1. conflicts, or behind the base with strict required checks
+    const why =
+      v.mergeable === 'CONFLICTING' ? 'conflicting' : v.mergeStateStatus === 'BEHIND' ? 'behind the base' : '';
+    if (approved && why) {
+      handled.add(t.name);
+      if (cfg.dispatcher.paused) continue;
+      if (queues?.isWaiting(t)) {
+        say(`${t.name}: PR ${pr} is ${why}, queued behind ${queues.headOf(t)}; left alone`);
+        continue;
+      }
+      if (act.dry) say(`${t.name}: PR ${pr} is ${why} -> would merge the base`);
+      else await syncPrAsync(t, cfg, why, say, budget);
+      continue;
+    }
+
+    // 2. CI at the branch's current tip (a result for another commit is ignored: wait for the right one)
+    let ci: Ci = v.headRefOid === tip ? classifyChecks(v.statusCheckRollup) : { state: 'pending', failed: [] };
+    if (ci.state === 'green' && !v.statusCheckRollup?.length && t.fm.ci_seen !== tip) {
+      if (!act.dry) setFields(t.file, { ci_seen: tip });
+      ci = { state: 'pending', failed: [] };
+    }
+    if (ci.state === 'red') {
+      handled.add(t.name);
+      if (act.dry) say(`${t.name}: CI is red on PR ${pr} -> would send back`);
+      else {
+        mark('red');
+        await sendBackRedAsync(t, cfg, ci, tip, say);
+      }
+      continue;
+    }
+    mark(ci.state);
+    if (ci.state === 'pending') {
+      handled.add(t.name);
+      say(`${t.name}: CI on PR ${pr} is ${v.headRefOid === tip ? 'pending' : 'not for the current tip yet'}; waiting`);
+      continue;
+    }
+
+    // 3. human feedback
+    if ((v.reviews?.length || v.comments?.length) && feedbackFor(cfg, t, say, act)) handled.add(t.name);
+  }
+  await guardIdleAsync(cfg, say, act);
+  closeThreads(say, act);
+  return handled;
+}
+
+/** Non-blocking twin of `protectedHits`. */
+export async function protectedHitsAsync(
+  t: Task,
+  cfg: Config,
+  repo: string,
+  branch: string,
+  base: string,
+): Promise<string[]> {
+  const globs = [
+    ...(cfg.merge.protected_paths ?? []),
+    ...asGlobs(t.project?.fm.protected_paths),
+    ...asGlobs(t.fm.protected_paths),
+  ];
+  if (!globs.length) return [];
+  const res = globs.map(globRe);
+  const changed = names(await gitAsync(repo, 'diff', '--name-only', `${base}...${branch}`));
+  return dropGenerated(t, cfg, changed).filter((f) => res.some((r) => r.test(f)));
+}
+
+/** Non-blocking twin of `holdForHuman`. */
+async function holdForHumanAsync(
+  t: Task,
+  cfg: Config,
+  repo: string,
+  branch: string,
+  base: string,
+  say: Say,
+  act: Act,
+): Promise<boolean> {
+  let hits: string[];
+  try {
+    hits = await protectedHitsAsync(t, cfg, repo, branch, base);
+  } catch (e) {
+    say(`${t.name}: could not check the protected paths: ${String(errMessage(e)).split('\n')[0]}`);
+    return true; // cannot tell: do not merge
+  }
+  const was = String(t.fm.human_merge ?? '');
+  const label = cfg.merge.pr_label_human;
+  if (!hits.length) {
+    if (was && !act.dry) {
+      setFields(t.file, { human_merge: '', updated: ts() });
+      if (t.fm.pr) await setApprovedLabelAsync(repo, t.fm.pr as string, label, false);
+    }
+    return false;
+  }
+  const list = logNames(hits);
+  say(`${t.name}: approved, but touches protected path(s) ${list}: a person merges it`);
+  if (act.dry || was === list) return true;
+  const err = t.fm.pr ? await setApprovedLabelAsync(repo, t.fm.pr as string, label, true) : '';
+  setFields(t.file, { human_merge: list, updated: ts() });
+  appendLog(
+    t.file,
+    `touches protected path(s) ${list}; not merged by the dispatcher, a person must merge it${label && t.fm.pr ? ` (PR labeled ${label}${err ? `, but: ${err}` : ''})` : ''}`,
+  );
+  return true;
+}
+
+/** Non-blocking twin of `mergeApproved`. */
+export async function mergeApprovedAsync(cfg: Config, say: Say, act: Act, budget: Budget): Promise<void> {
+  const queues = computeQueues(cfg, !act.dry);
+  announceQueues(queues, say, act);
+  if (!act.dry) pruneReleases();
+  const handled = await prSignalsAsync(cfg, say, act, budget, queues);
+  if (cfg.dispatcher.paused) return;
+  for (const t of listTasks()) {
+    setCmdTask(t.name);
+    if (handled.has(t.name)) continue;
+    if (queues.isWaiting(t)) continue;
+    const { branch } = t.fm as Record<string, string | undefined>;
+    const repo = repoOf(t);
+    const worktree = worktreeOf(t, cfg);
+    if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch) continue;
+    const released = isReleased(t.name);
+    if (mergeModeOf(t, cfg) !== 'auto' && !released) continue;
+    if (t.fm.review_verdict !== 'approved') continue;
+    if (!fs.existsSync(repo) || !(await gitOkAsync(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) continue;
+    const tip = await gitAsync(repo, 'rev-parse', branch);
+    if (t.fm.reviewed_sha !== tip) continue;
+    if (live('reviewers', t.name) || live('builders', t.name) || live('resolvers', t.name)) continue;
+
+    const base = await baseBranchAsync(repo, cfg);
+    if (!released && (await holdForHumanAsync(t, cfg, repo, branch, base, say, act))) continue;
+    if (!t.fm.pr) {
+      const current = await gitAsync(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
+      if (current !== base) {
+        say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} is on ${current}, not ${base}`);
+        continue;
+      }
+      const dirty = await gitAsync(repo, 'status', '--porcelain');
+      if (dirty) {
+        const files = logNames(dirty.split('\n').map((l) => l.trim()));
+        say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files})`);
+        continue;
+      }
+    }
+    if (num(t.fm.merge_attempts) >= cfg.merge.max_attempts) {
+      say(`${t.name}: merge failed ${t.fm.merge_attempts} times -> blocked`);
+      act(() => {
+        const why = `could not fast-forward ${base} after ${t.fm.merge_attempts} attempts; needs a human`;
+        setFields(t.file, {
+          status: 'blocked',
+          blocked_reason: 'merge_attempts',
+          blocked_detail: blockedDetail(why),
+          updated: ts(),
+        });
+        appendLog(t.file, why);
+      });
+      continue;
+    }
+    if (!worktree || !fs.existsSync(worktree)) {
+      say(`${t.name}: approved, but its worktree is missing; merge it by hand`);
+      continue;
+    }
+
+    const needsSync = !(await gitOkAsync(repo, 'merge-base', '--is-ancestor', base, branch));
+    if (needsSync && (await gitAsync(worktree, 'status', '--porcelain'))) {
+      say(`${t.name}: approved, but its worktree has uncommitted changes`);
+      continue;
+    }
+    say(`${t.name}: approved -> ${needsSync ? 'syncing with ' + base + ' and ' : ''}merging into ${base}`);
+    if (act.dry) continue;
+
+    try {
+      if (needsSync) {
+        const r = await syncBranchAsync(t, cfg, base, `synced with ${base}`, say, budget);
+        if (r.result === 'conflict' || r.result === 'rereview') continue;
+        if (t.fm.pr) continue;
+      }
+      const before = await gitAsync(repo, 'rev-parse', base);
+      try {
+        if (t.fm.pr) {
+          await landPrAsync(t, cfg, repo, branch, base);
+          if (released && !act.dry) clearRelease(t.name);
+          say(`${t.name}: PR merged -> done`);
+          continue;
+        }
+        await gitAsync(repo, 'merge', '--ff-only', branch);
+      } catch (e) {
+        const n = num(t.fm.merge_attempts) + 1;
+        setFields(t.file, { merge_attempts: n, updated: ts() });
+        appendLog(
+          t.file,
+          `${t.fm.pr ? 'merging the PR' : `fast-forward of ${base}`} failed (${String(errMessage(e)).split('\n')[0]}; attempt ${n} of ${cfg.merge.max_attempts}); will sync again`,
+        );
+        say(`${t.name}: fast-forward failed (attempt ${n})`);
+        continue;
+      }
+      appendLog(
+        t.file,
+        `merged ${branch} into ${base} (${base} was ${before.slice(0, 7)}, now ${(await gitAsync(repo, 'rev-parse', base)).slice(0, 7)})`,
+      );
+      say(`${t.name}: merged into ${base} -> done`);
+      finish(t, cfg, `${branch} merged into ${base} by the dispatcher`, 'merged_by_dispatcher');
+    } catch (e) {
+      say(`${t.name}: merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
+      appendLogOnce(t.file, `merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
+    }
   }
 }

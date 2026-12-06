@@ -33,6 +33,25 @@ export const until = (iso: string, now: number) => {
   return s >= 86400 ? `${Math.floor(s / 86400)}d${Math.floor((s % 86400) / 3600)}h` : age(s);
 };
 export const hot = (p: number) => (p >= 90 ? 'red' : p >= 70 ? 'yellow' : 'green');
+// The host status line: `5h ███░░ 62% ↻1h20m · 7d ██░░░ 38% ↻3d0h`, then `⏸ usage hold until 14:05 UTC` while the
+// dispatcher holds new agents for the limit. Plain text (a status line takes no colours); '' clears it. A copy of
+// usageLine in src/watch.ts. The spend limit is left out: it is not plan usage.
+export const usageLine = (
+  limits: { kind: string; percentUsed: number; resetsAt: string }[],
+  hold: string,
+  now: number,
+) => {
+  const parts = limits
+    .filter((l) => l.kind === 'five_hour' || l.kind === 'seven_day')
+    .map((l) => {
+      const pct = Math.max(0, Math.min(100, l.percentUsed));
+      const filled = Math.round(pct / 20);
+      const reset = l.resetsAt ? until(l.resetsAt, now) : '';
+      return `${LIMIT_LABEL[l.kind]} ${'█'.repeat(filled)}${'░'.repeat(5 - filled)} ${Math.round(pct)}%${reset ? ` ↻${reset}` : ''}`;
+    });
+  if (hold) parts.push(`⏸ usage hold until ${hold}`);
+  return parts.join(' · ');
+};
 
 export const PROJECT_ICON: Record<string, { icon: string; color: string }> = {
   active: { icon: '▸', color: 'cyan' },

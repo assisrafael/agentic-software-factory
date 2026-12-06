@@ -757,6 +757,7 @@ export const register: Register = (on) => {
       rows: e.viewport?.rows ?? 30,
       openItem: (kind, name) => openItem($, kind, name),
       mergeHeld: (task) => mergeHeld($, task),
+      fillPrompt: (text) => $.prompt.fill({ text }),
       setView: (fn) => update($, view, fn),
     };
     const tab = TABS.some(([t]) => t === v.tab) ? v.tab : 'overview';

@@ -101,12 +101,13 @@ const noItem: TaskViewState = {
   confirmDone: false,
   confirmCancel: false,
   confirmProject: '',
+  confirmField: '',
   actionNotice: '',
   trace: '',
   traceOpen: false,
 };
 // Change the tag when TaskViewState's fields change.
-const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-5' });
+const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-6' });
 
 const noForm: AddFormState = {
   open: false,
@@ -472,6 +473,26 @@ async function projectAction($: EngineInterface, action: string, id: string) {
   await loadItem($);
 }
 
+// Set priority or merge on the open task or project; the engine's refusal (live agent, bad value) comes back as the message.
+async function setField($: EngineInterface, kind: string, name: string, field: string, value: string) {
+  const ran = await runView($, ['set-field', kind, name, field, value], 60000);
+  let message = ran.stderr.trim().slice(0, 300);
+  try {
+    message = JSON.parse(ran.stdout).message;
+  } catch {
+    /* keep stderr */
+  }
+  await update($, taskView, (s) => ({ ...s, confirmField: '', actionNotice: String(message).slice(0, 600) }));
+  await loadItem($);
+}
+
+// The values a person may pick (mirrors PRIORITIES and MERGE_MODES of core: a hooks module cannot import it).
+// Priority is a project field; merge applies to both.
+const FIELD_VALUES: Record<string, string[]> = {
+  priority: ['low', 'medium', 'high', 'critical'],
+  merge: ['auto', 'manual'],
+};
+
 const PROJECT_LABEL: Record<string, string> = { approve: 'Approve', resume: 'Resume', pause: 'Pause', close: 'Close' };
 
 const ACTION_LABEL: Record<string, string> = {
@@ -661,6 +682,37 @@ export const register: Register = (on) => {
             )}
           </Box>
         )}
+        {d &&
+          (d.kind === 'task' || d.kind === 'project') &&
+          (d.kind === 'project' ? ['priority', 'merge'] : ['merge']).map((field) => {
+            const current = d.frontmatter[field] ?? '';
+            return (
+              <Box key={`field-${field}`} flexDirection="row">
+                <Text dimColor>{field}: </Text>
+                {(FIELD_VALUES[field] ?? []).map((v) => {
+                  const id = `${field}:${v}`;
+                  return t.confirmField === id ? (
+                    <Button
+                      key={`field-${id}`}
+                      label={`Set ${field} to ${v}? Click to confirm`}
+                      onPress={() => setField($, d.kind, d.name, field, v)}
+                    />
+                  ) : (
+                    <Button
+                      key={`field-${id}`}
+                      label={v === current ? `[${v}]` : v}
+                      onPress={() => {
+                        void update($, taskView, (s) => ({ ...s, confirmField: id, actionNotice: '' }));
+                        void $.clock.after(CONFIRM_MS, () =>
+                          update($, taskView, (s) => (s.confirmField === id ? { ...s, confirmField: '' } : s)),
+                        );
+                      }}
+                    />
+                  );
+                })}
+              </Box>
+            );
+          })}
         {t.actionNotice !== '' && <Text color="yellow">{t.actionNotice}</Text>}
         {d?.kind === 'task' && d.canDone && (
           <Box flexDirection="column">

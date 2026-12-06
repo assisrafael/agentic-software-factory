@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code';
 import { MetricsTab } from './MetricsTab.tsx';
 import { OverviewTab } from './OverviewTab.tsx';
 import { ProjectsTab } from './ProjectsTab.tsx';
-import { CONFIRM_MS, TABS, age, colorOf, fit, logParts, until, usageLine } from './shared.ts';
+import { CONFIRM_MS, TABS, age, colorOf, fit, logParts, until, usageLine, boxLine } from './shared.ts';
 import type { TabCtx } from './shared.ts';
 import type { DetailView, DispatcherView, TaskViewState, ViewProject, ViewRow } from '../types';
 
@@ -93,7 +93,7 @@ const empty: DispatcherView = {
 };
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-15' });
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-16' });
 
 const noItem: TaskViewState = {
   open: false,
@@ -158,7 +158,7 @@ const noneText = () =>
 // watch.mjs (`view usage`), which has no session of its own.
 let lastUsage = '';
 async function showUsage($: EngineInterface, v: DispatcherView) {
-  const text = usageLine(v.limits, v.usageHold ?? '', Date.now());
+  const text = [usageLine(v.limits, v.usageHold ?? '', Date.now()), boxLine(v.box)].filter(Boolean).join(' · ');
   $.ui.status(text || undefined);
   const stored = JSON.stringify(v.limits);
   if (stored === lastUsage) return;

@@ -196,3 +196,23 @@ export type TabCtx = {
   fillPrompt: (text: string) => unknown;
   setView: (fn: (s: DispatcherView) => DispatcherView) => unknown;
 };
+
+// The box part of the status line: `mem 0.8/2.9 GB · cpu 1.2/3`, '' when unreadable. Yellow when free memory is
+// below the dispatcher's hold threshold (min_free_mb), red below half of it; cpu yellow when the load is above the CPUs.
+const paint = (code: number, t: string) => `\u001b[${code}m${t}\u001b[0m`;
+export const boxLine = (
+  b: { memUsedMb: number; memTotalMb: number; load: number; cpus: number; minFreeMb: number } | null | undefined,
+) => {
+  if (!b || !(b.memTotalMb > 0)) return '';
+  const free = b.memTotalMb - b.memUsedMb;
+  const gb = (mb: number) => (mb / 1024).toFixed(1);
+  const mem = `mem ${gb(b.memUsedMb)}/${gb(b.memTotalMb)} GB`;
+  const memText =
+    b.minFreeMb > 0 && free < b.minFreeMb / 2
+      ? paint(31, mem)
+      : b.minFreeMb > 0 && free < b.minFreeMb
+        ? paint(33, mem)
+        : mem;
+  const cpu = `cpu ${b.load}/${b.cpus}`;
+  return `${memText} · ${b.load > b.cpus ? paint(33, cpu) : cpu}`;
+};

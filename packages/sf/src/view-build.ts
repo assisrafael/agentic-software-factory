@@ -29,6 +29,7 @@ import { restartFailure } from './selfupdate.ts';
 import { isHuman, CHECK_RESULTS, NOT_ALLOWED } from './human.ts';
 import { clean, short, age, readText, readTail, readUsage, recordsOf, LOG } from './view-format.ts';
 import { ciHealAlerts, parseEvents } from './view-notify.ts';
+import { readBox } from './mem.ts';
 import { weeklySummary } from './view-weekly.ts';
 import type { Row, Metric, AttentionAction, AttentionItem } from './view-types.ts';
 
@@ -407,6 +408,7 @@ export function buildView(now = Date.now()) {
     at: now,
     usageLimits: readUsage(now),
     usageHold: usageHold ? hhmm(usageHold.until) : '',
+    box: readBox(cfg.dispatcher.min_free_mb ?? 0),
     running,
     paused,
     heartbeatAge,

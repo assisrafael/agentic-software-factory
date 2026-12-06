@@ -1,5 +1,6 @@
 // Box memory probe for doctor and the dispatcher.
 import fs from 'node:fs';
+import os from 'node:os';
 
 export function memTotalMb(): number | null {
   try {
@@ -8,4 +9,59 @@ export function memTotalMb(): number | null {
   } catch {
     return null;
   }
+}
+
+export type Box = { memUsedMb: number; memTotalMb: number; load: number; cpus: number; minFreeMb: number };
+
+const num = (f: string): number | null => {
+  try {
+    const s = fs.readFileSync(f, 'utf8').trim();
+    return /^\d+$/.test(s) ? Number(s) : null; // 'max' = no limit
+  } catch {
+    return null;
+  }
+};
+
+// Memory used and total in MB for the box the factory runs in: the container's cgroup limit when it has one
+// (v2 files, then v1), else /proc/meminfo (total minus MemAvailable). null when unreadable.
+export function boxMemMb(): { used: number; total: number } | null {
+  const mb = (n: number) => Math.round(n / 1048576);
+  const lim = num('/sys/fs/cgroup/memory.max') ?? num('/sys/fs/cgroup/memory/memory.limit_in_bytes');
+  const cur = num('/sys/fs/cgroup/memory.current') ?? num('/sys/fs/cgroup/memory/memory.usage_in_bytes');
+  try {
+    const mi = fs.readFileSync('/proc/meminfo', 'utf8');
+    const total = mi.match(/^MemTotal:\s+(\d+)\s+kB/m);
+    const avail = mi.match(/^MemAvailable:\s+(\d+)\s+kB/m);
+    const hostTotal = total ? Number(total[1]) * 1024 : null;
+    if (lim !== null && cur !== null && (hostTotal === null || lim < hostTotal))
+      return { used: mb(cur), total: mb(lim) };
+    if (hostTotal !== null && avail) return { used: mb(hostTotal - Number(avail[1]) * 1024), total: mb(hostTotal) };
+  } catch {
+    /* fall through */
+  }
+  return null;
+}
+
+// CPUs available: the cgroup quota (`cpu.max` 'quota period') when set, else the host's count.
+export function boxCpus(cpus = os.cpus().length): number {
+  try {
+    const [q, p] = fs.readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim().split(/\s+/);
+    if (q && q !== 'max' && Number(p) > 0) return Math.max(1, Math.round((Number(q) / Number(p)) * 10) / 10);
+  } catch {
+    /* no quota */
+  }
+  return cpus;
+}
+
+// The box's memory and CPU for the view's `box` field; null when memory cannot be read.
+export function readBox(minFreeMb: number): Box | null {
+  const m = boxMemMb();
+  if (!m) return null;
+  return {
+    memUsedMb: m.used,
+    memTotalMb: m.total,
+    load: Math.round((os.loadavg()[0] ?? 0) * 10) / 10,
+    cpus: boxCpus(),
+    minFreeMb,
+  };
 }

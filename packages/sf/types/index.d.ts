@@ -123,6 +123,8 @@ export type DispatcherView = {
   limits: PlanLimit[]
   /** until when new agents are held for the usage limit ('14:05 UTC'), '' when not; from view.mjs */
   usageHold?: string
+  /** memory and CPU of the box the factory runs in (a container's own limit); absent when unreadable */
+  box?: { memUsedMb: number; memTotalMb: number; load: number; cpus: number; minFreeMb: number } | null
   // The pane's own: a transient message, a stop waiting for its second press, the closed-projects toggle.
   notice: string
   /** one entry per task and kind (newest event only), newest first; `message` has no age, `at` is the event time (ms); the task id opens its overlay */

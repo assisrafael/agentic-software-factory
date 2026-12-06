@@ -15,7 +15,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { HEARTBEAT_FRESH_S, formatProblem, logRecords, parseReview, reviewCounts } from '@software-factory/core';
+import {
+  HEARTBEAT_FRESH_S,
+  fieldSpec,
+  formatProblem,
+  logRecords,
+  parseReview,
+  reviewCounts,
+} from '@software-factory/core';
 import type { LogRecord, ReviewRound } from '@software-factory/core';
 import {
   ROOT,
@@ -36,6 +43,7 @@ import {
   liveAgentCounts,
   AGENT_KINDS,
   findTask,
+  updateTask,
 } from './lib.ts';
 import type { Task, Project } from './lib.ts';
 import type { Config, Priority, TaskPhase } from '@software-factory/core';
@@ -51,6 +59,7 @@ import {
   pauseProject,
   resumeProject,
   doneProject,
+  setTaskFields,
 } from './projects.ts';
 import { resolveNow, releaseTask, isReleased } from './merge.ts';
 import { historyOf } from './history.ts';
@@ -739,6 +748,14 @@ export interface TaskFacts {
   tokens: number;
   cost: number | null;
   lastRun: string;
+  /** the last Review round: its number, verdict and findings; null when the task has no Review section */
+  review: {
+    round: number | null;
+    verdict: string;
+    findings: { severity: string; where: string; text: string }[];
+  } | null;
+  /** one entry per recorded agent run, oldest first (the last 20) */
+  runs: { role: string; tokens: number; cost: number | null }[];
 }
 
 export const OVERLAY_ACTIONS = ['retry', 'review', 'resolve', 'cancel', 'merge', 'pr', 'lastrun'] as const;
@@ -795,6 +812,52 @@ const liveOfProject = (p: Project): string[] => {
   return out;
 };
 
+function lastReviewOf(file: string): TaskFacts['review'] {
+  try {
+    const r = parseReview(fs.readFileSync(file, 'utf8')).at(-1);
+    if (!r) return null;
+    return {
+      round: r.round,
+      verdict: clean(r.verdict),
+      findings: r.findings.slice(0, 30).map((f) => ({
+        severity: f.severity,
+        where: f.file ? clean(f.line ? `${f.file}:${f.line}` : f.file) : '',
+        text: clean(f.text).replace(/\s+/g, ' ').slice(0, 300),
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Tokens and cost of each agent run of a task, from the `*_finished` events (read-only).
+function runsOf(name: string): TaskFacts['runs'] {
+  const out: TaskFacts['runs'] = [];
+  try {
+    for (const l of readEventLines().lines) {
+      let e: { task?: string; type?: string; usage?: { in?: number; out?: number; cost_usd?: number | null } };
+      try {
+        e = JSON.parse(l);
+      } catch {
+        continue;
+      }
+      if (e.task !== name || !e.usage || !String(e.type).endsWith('_finished')) continue;
+      out.push({
+        role: clean(
+          String(e.type)
+            .replace(/_finished$/, '')
+            .replace('worker', 'builder'),
+        ),
+        tokens: (e.usage.in || 0) + (e.usage.out || 0),
+        cost: typeof e.usage.cost_usd === 'number' ? e.usage.cost_usd : null,
+      });
+    }
+  } catch {
+    /* none */
+  }
+  return out.slice(-20);
+}
+
 export function factsOf(t: Task): TaskFacts {
   const fm = t.fm as Record<string, unknown>;
   const n = (k: string): number => Number(fm[k]) || 0;
@@ -819,6 +882,8 @@ export function factsOf(t: Task): TaskFacts {
     tokens: sp?.tokens ?? 0,
     cost: sp && sp.usd > 0 ? sp.usd : null,
     lastRun,
+    review: lastReviewOf(t.file),
+    runs: runsOf(t.name),
   };
 }
 
@@ -1172,5 +1237,46 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>]',
     );
     process.exit(2);
+  }
+}
+
+// Fields the sidebar may change by hand: a choice from a fixed list, never free text.
+export const SET_FIELDS = ['priority', 'merge'] as const;
+
+// Sets `priority` or `merge` on a task (the engine function behind `dispatch task set <task> key=value`) or on a
+// project (same checks, written to project.md). A task with a live agent is refused; the command's own refusals
+// (bad value, field not valid for a task) pass through as the answer.
+export function setField(
+  kind: string | undefined,
+  ref: string | undefined,
+  field: string | undefined,
+  value: unknown,
+): string {
+  if (!SET_FIELDS.includes(field as never))
+    return `cannot set "${clean(field ?? '')}" here: only ${SET_FIELDS.join(' and ')}`;
+  const v = typeof value === 'string' ? value.trim() : '';
+  try {
+    if (kind === 'task') {
+      const t = findTask(String(ref));
+      if (!t) return `no task "${clean(ref ?? '')}"`;
+      const live = liveOf(t);
+      if (live.length) return `${t.name} has a live agent (${live.join(', ')}); wait for it or stop it first`;
+      return clean(setTaskFields(t.name, [`${field}=${v}`]));
+    }
+    if (kind === 'project') {
+      const q = String(ref ?? '').toLowerCase();
+      const p = listProjects().find((x: Project) => x.id.toLowerCase() === q || x.name.toLowerCase() === q);
+      if (!p) return `no project "${clean(ref ?? '')}"`;
+      const live = liveOfProject(p);
+      if (live.length) return `${p.name} has a live agent (${live.join('; ')}); wait for it or stop it first`;
+      const spec = fieldSpec(field as string);
+      if (!spec?.scope.includes('project')) return `unknown project field "${field}"`;
+      if (!spec.values?.includes(v)) return `${field} is one of ${spec.values?.join(', ')} (got "${clean(v)}")`;
+      updateTask(p.file, [{ set: { [field as string]: v } }, { history: `${field}: ${v}` }]);
+      return `${p.name}: set ${field}`;
+    }
+    return `unknown kind "${clean(kind ?? '')}"`;
+  } catch (e) {
+    return clean((e as Error).message);
   }
 }

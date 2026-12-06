@@ -747,7 +747,7 @@ export const register: Register = (on) => {
     const cols = Math.max(24, e.props.bodyColumns ?? WIDTH);
     const dot = v.paused ? 'yellow' : v.running ? 'green' : 'red';
     const ctx: TabCtx = {
-      $,
+      after: (ms, fn) => $.clock.after(ms, fn),
       ui: ui as TabCtx['ui'],
       v,
       form,

@@ -22,7 +22,19 @@ import {
 import type { TabCtx } from './shared.ts';
 
 // The Overview tab: agents and counts, plan usage, NEEDS YOU, alerts, the task list, held PRs, the add-a-task form, the log.
-export function OverviewTab({ $, ui, v, form, cols, rows, openItem, mergeHeld, submitForm, setView, setForm }: TabCtx) {
+export function OverviewTab({
+  after,
+  ui,
+  v,
+  form,
+  cols,
+  rows,
+  openItem,
+  mergeHeld,
+  submitForm,
+  setView,
+  setForm,
+}: TabCtx) {
   const { Box, Text, Button, TextInput } = ui;
   const c = v.counts;
 
@@ -194,7 +206,7 @@ export function OverviewTab({ $, ui, v, form, cols, rows, openItem, mergeHeld, s
                   label="MERGE"
                   onPress={() => {
                     void setView((s) => ({ ...s, mergeConfirm: hp.task }));
-                    void $.clock.after(CONFIRM_MS, () =>
+                    void after(CONFIRM_MS, () =>
                       setView((s) => (s.mergeConfirm === hp.task ? { ...s, mergeConfirm: '' } : s)),
                     );
                   }}

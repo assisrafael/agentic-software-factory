@@ -1,5 +1,3 @@
-import type { EngineInterface } from 'claude-code';
-
 import type { AddFormState, DispatcherView } from '../types';
 
 export const CONFIRM_MS = 5000; // a Stop left unconfirmed falls back to `Stop`
@@ -116,7 +114,8 @@ export const TABS: [Tab, string][] = [
 
 /** What a tab component gets from the sidebar: the engine, the pane's widgets, the view and the actions on it. */
 export type TabCtx = {
-  $: EngineInterface;
+  /** run a callback after a delay on the engine clock */
+  after: (ms: number, fn: () => unknown) => unknown;
   ui: { Box: any; Text: any; Button: any; TextInput: any };
   v: DispatcherView;
   form: AddFormState;

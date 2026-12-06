@@ -136,3 +136,25 @@ test('a flaky verdict heals the same way, and the draft reads from the template'
   assert.match(d.title, /^Fix CI failure ciabc12345/);
   assert.match(d.details, /#5 and #7/);
 });
+
+test('a fix task whose own PR is red is not healed (no self-wait)', () => {
+  const w = waiter('ci_signature: checks::own\n');
+  assert.equal(heal(w), false);
+  assert.equal(get(w).fm.status, 'review');
+  assert.ok(!get(w).fm.blocked_dep);
+});
+
+test('a task blocked for a real reason that still carries ci_heal_fix is not released', () => {
+  const fix = fixes().find((t) => t.fm.status === 'done')!;
+  const w = waiter(`ci_heal_fix: ${fix.name}\nci_heal_key: k\n`);
+  fs.writeFileSync(
+    get(w).file,
+    fs.readFileSync(get(w).file, 'utf8').replace(/^status: review$/m, 'status: blocked\nblocked_reason: ci_limit'),
+  );
+  releaseWaiting(
+    () => {},
+    (f) => f(),
+  );
+  assert.equal(get(w).fm.status, 'blocked');
+  assert.equal(get(w).fm.blocked_reason, 'ci_limit');
+});

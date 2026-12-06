@@ -471,6 +471,7 @@ export function healWithFixTask(
   const h = cfg.recovery.ci_heal;
   if (!h.enabled || h.daily_limit <= 0) return false;
   if (c.verdict !== 'main-red' && c.verdict !== 'flaky') return false;
+  if (t.fm.ci_signature) return false; // a fix task's own red PR goes through the normal CI rounds
   const key = signatureKey(c);
   if (!key) return false;
   const retried = String(t.fm.ci_heal_retried ?? '')
@@ -513,7 +514,7 @@ const RESET = ['rework_round', 'ci_round', 'conflict_round', 'merge_attempts', '
 export function releaseWaiting(say: (m: string) => void, act: (f: () => void) => void): void {
   const tasks = listTasks();
   for (const t of tasks) {
-    if (t.fm.status !== 'blocked' || !t.fm.ci_heal_fix) continue;
+    if (t.fm.status !== 'blocked' || t.fm.blocked_reason !== 'dep_ci_fix' || !t.fm.ci_heal_fix) continue;
     const fix = tasks.find((x) => x.name === t.fm.ci_heal_fix);
     if (!fix || fix.fm.status === 'cancelled') {
       appendLogOnce(
@@ -535,6 +536,7 @@ export function releaseWaiting(say: (m: string) => void, act: (f: () => void) =>
         blocked_reason: '',
         blocked_detail: '',
         blocked_dep: '',
+        retry_after: '',
         ci_heal_fix: '',
         ci_heal_key: '',
         ci_heal_retried: [...retried, key].filter(Boolean).join(','),

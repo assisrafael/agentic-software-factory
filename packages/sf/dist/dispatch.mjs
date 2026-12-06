@@ -5923,6 +5923,7 @@ function healWithFixTask(cfg, t, c, ev, failed, pr, say) {
   const h = cfg.recovery.ci_heal;
   if (!h.enabled || h.daily_limit <= 0) return false;
   if (c.verdict !== "main-red" && c.verdict !== "flaky") return false;
+  if (t.fm.ci_signature) return false;
   const key = signatureKey(c);
   if (!key) return false;
   const retried = String(t.fm.ci_heal_retried ?? "").split(",").map((x) => x.trim());
@@ -5960,7 +5961,7 @@ var RESET = ["rework_round", "ci_round", "conflict_round", "merge_attempts", "re
 function releaseWaiting(say, act) {
   const tasks = listTasks2();
   for (const t of tasks) {
-    if (t.fm.status !== "blocked" || !t.fm.ci_heal_fix) continue;
+    if (t.fm.status !== "blocked" || t.fm.blocked_reason !== "dep_ci_fix" || !t.fm.ci_heal_fix) continue;
     const fix = tasks.find((x) => x.name === t.fm.ci_heal_fix);
     if (!fix || fix.fm.status === "cancelled") {
       appendLogOnce2(
@@ -5979,6 +5980,7 @@ function releaseWaiting(say, act) {
         blocked_reason: "",
         blocked_detail: "",
         blocked_dep: "",
+        retry_after: "",
         ci_heal_fix: "",
         ci_heal_key: "",
         ci_heal_retried: [...retried, key].filter(Boolean).join(","),
@@ -8497,7 +8499,7 @@ async function passBody(cfg, dry, opts2) {
           appendLog2(t.file, why);
         });
       }
-    } else if (t.fm.status === "blocked" && t.fm.blocked_dep && !t.fm.ci_heal_fix) {
+    } else if (t.fm.status === "blocked" && t.fm.blocked_dep && !(t.fm.blocked_reason === "dep_ci_fix" && t.fm.ci_heal_fix)) {
       const still = depRefs(t).map((d) => resolveDep(tasks, d)).some((d) => d && d.name === t.fm.blocked_dep);
       if (!still) {
         say(`${t.name}: no longer depends on ${t.fm.blocked_dep} -> todo`);

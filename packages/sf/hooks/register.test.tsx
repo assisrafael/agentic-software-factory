@@ -508,3 +508,53 @@ test('the looking-back section shows the latest weeks and a cost trend per proje
   expect((await side.find({ type: 'Text', text: /^SBUX +▁█$/ }))?.text).toContain('▁█');
   await side.unmount();
 });
+
+const ITEMS = [
+  {
+    text: 'SF-0001-x approved, held for you: merge it by hand',
+    action: 'merge',
+    kind: 'task',
+    target: 'SF-0001-x',
+    pr: '',
+  },
+  {
+    text: 'SF-0002-y: review failed, read its ## Review and Log',
+    action: 'review',
+    kind: 'task',
+    target: 'SF-0002-y',
+    pr: '',
+  },
+  {
+    text: 'Open complete: close it with /sf:project:done OPEN',
+    action: 'close',
+    kind: 'project',
+    target: 'OPEN',
+    pr: '',
+  },
+  {
+    text: 'SF-0003-z approved, held for you: merge it by hand',
+    action: 'merge',
+    kind: 'task',
+    target: 'SF-0003-z',
+    pr: '',
+  },
+];
+
+test('attention: grouped per action, entry click opens the task, badge counts folded and unfolded', async ($, on) => {
+  const opened: string[] = [];
+  const v = { ...VIEW, attention: ITEMS.map((i) => i.text), attentionItems: ITEMS };
+  engine(on, () => DETAIL, opened, [], v);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  // folded: the first three entries, grouped; the badge still counts all four
+  expect(await side.find({ type: 'Text', text: /\[4\]/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^merge \(1\)/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^review \(1\)/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^close \(1\)/ })).toBeDefined();
+  await side.press({ key: 'attention' });
+  expect(await side.find({ type: 'Text', text: /\[4\]/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^merge \(2\)/ })).toBeDefined();
+  await side.press({ key: 'attn:task:SF-0003-z:SF-0003-z approved, held for you: merge it by hand' });
+  expect(opened).toContain('task-view');
+  await side.unmount();
+});

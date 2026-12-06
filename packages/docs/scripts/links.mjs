@@ -7,6 +7,7 @@ export const REPO_URL = 'https://github.com/assisrafael/agentic-software-factory
 export const PAGES = {
   'README.md': '/getting-started',
   'packages/sf/README.md': '/concepts/rules',
+  'docs/AUDITOR.md': '/concepts/auditor',
   'packages/sf/config.example.yml': '/config',
 };
 

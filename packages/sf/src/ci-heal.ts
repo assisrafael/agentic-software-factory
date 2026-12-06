@@ -551,3 +551,108 @@ export function releaseWaiting(say: (m: string) => void, act: (f: () => void) =>
     });
   }
 }
+
+// ---- Fix task pull requests: diff scan and path limits ------------------------------------------------------------------
+// A fix task is one carrying `ci_signature`. Its diff must fix the failure, not hide it: the scan below is mechanical (no
+// model) and the reviewer rule cites it. Normal tasks are never scanned.
+
+export type ScanFinding = { rule: string; file: string; line: string };
+const TEST_FILE =
+  /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|_test\.(?:go|py)$|(?:^|\/)test_[^/]+\.py$/;
+const SKIP =
+  /\b(?:it|test|describe|suite)\.(?:skip|todo)\b|\b(?:xit|xtest|xdescribe)\s*\(|\.only\s*\(|\bfit\s*\(|\bfdescribe\s*\(|\{\s*(?:skip|todo)\s*:\s*(?:true|['"`])|@pytest\.mark\.skip|\bt\.Skip\w*\(/;
+const CASE =
+  /^\s*(?:it|test)(?:\.(?:skip|only|todo))?\s*\(|^\s*(?:it|test)\.(?:each|concurrent)\b|^\s*(?:async\s+)?def test_|^\s*func Test\w+\(/;
+const ASSERT = /\bassert(?:\.\w+)?\s*\(|\bassert\.\w+\(|\bexpect\s*\(|\bt\.(?:Error|Fatal)\w*\(|^\s*assert\s/;
+const WEAK =
+  /\bassert\.ok\(\s*(?:true|1)\s*\)|\bassert\(\s*(?:true|1)\s*\)|\.toBeTruthy\(|\.toBeDefined\(|expect\(\s*true\s*\)|\.not\.toThrow\(|\.toBeGreaterThanOrEqual\(\s*0\s*\)/;
+const TIMEOUT = /(\btimeout\w*|\bTIMEOUT\w*|\btimeout-minutes|\bsetTimeout)\s*[:=(]?\s*[`'"]?(\d[\d_]*)/i;
+
+type Hunk = { file: string; deleted: boolean; added: string[]; removed: string[] };
+
+function parsePatch(patch: string): Hunk[] {
+  const out: Hunk[] = [];
+  let cur: Hunk | null = null;
+  for (const l of patch.split('\n')) {
+    if (l.startsWith('diff --git ')) {
+      cur = { file: l.match(/ b\/(.+)$/)?.[1] ?? '', deleted: false, added: [], removed: [] };
+      out.push(cur);
+    } else if (!cur) continue;
+    else if (l.startsWith('deleted file mode')) cur.deleted = true;
+    else if (l.startsWith('+++ ') || l.startsWith('--- ')) continue;
+    else if (l.startsWith('+')) cur.added.push(l.slice(1));
+    else if (l.startsWith('-')) cur.removed.push(l.slice(1));
+  }
+  return out;
+}
+
+const timeoutOf = (l: string): number | null => {
+  const m = TIMEOUT.exec(l);
+  return m ? Number(String(m[2]).replace(/_/g, '')) : null;
+};
+
+/** Scans a unified diff (`git diff base...branch`) of a fix pull request; an empty list means clean. */
+export function scanFixDiff(patch: string): ScanFinding[] {
+  const found: ScanFinding[] = [];
+  for (const h of parsePatch(patch)) {
+    const isTest = TEST_FILE.test(h.file);
+    for (const l of h.added) {
+      if (SKIP.test(l)) found.push({ rule: 'skipped or focused test added', file: h.file, line: l.trim() });
+    }
+    if (isTest && h.deleted) {
+      found.push({ rule: 'test file deleted', file: h.file, line: '' });
+      continue;
+    }
+    if (isTest) {
+      const cases = (ls: string[]): number => ls.filter((l) => CASE.test(l)).length;
+      if (cases(h.removed) > cases(h.added)) {
+        found.push({
+          rule: 'test deleted',
+          file: h.file,
+          line: (h.removed.find((l) => CASE.test(l)) ?? '').trim(),
+        });
+      }
+      const count = (ls: string[]): number => ls.filter((l) => ASSERT.test(l)).length;
+      const weak = h.added.find((l) => WEAK.test(l));
+      if (weak) found.push({ rule: 'assertion loosened', file: h.file, line: weak.trim() });
+      else if (cases(h.removed) <= cases(h.added) && count(h.removed) > count(h.added)) {
+        found.push({
+          rule: 'assertion removed',
+          file: h.file,
+          line: (h.removed.find((l) => ASSERT.test(l)) ?? '').trim(),
+        });
+      }
+    }
+    // a raised timeout: a timeout value that is larger on an added line than on the removed line it replaces
+    const before = h.removed.map(timeoutOf).filter((n): n is number => n !== null);
+    for (const l of h.added) {
+      const n = timeoutOf(l);
+      if (n !== null && before.some((b) => n > b)) {
+        found.push({ rule: 'timeout raised', file: h.file, line: l.trim() });
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+const ENGINE_SOURCE = [/^packages\/sf\/src\//, /^packages\/core\/src\//];
+const isTestOnly = (f: string): boolean => TEST_FILE.test(f) || /\.test\.[cm]?[jt]s$/.test(f);
+
+export type FixGate = {
+  /** Reasons the pull request is refused (protected paths, scan findings); empty when it may go on. */
+  refusals: string[];
+  /** True when the diff touches engine or core source: merge mode manual. */
+  manual: boolean;
+};
+
+/** The path limits and the scan for a fix pull request, from its changed files, its patch and the protected hits. */
+export function evaluateFixPr(files: string[], patch: string, protectedHits: string[]): FixGate {
+  const refusals: string[] = [];
+  if (protectedHits.length) refusals.push(`touches protected path(s): ${protectedHits.slice(0, 5).join(', ')}`);
+  for (const f of scanFixDiff(patch).slice(0, 5)) {
+    refusals.push(`${f.rule} in ${f.file}${f.line ? `: ${f.line.slice(0, 80)}` : ''}`);
+  }
+  const manual = files.some((f) => ENGINE_SOURCE.some((r) => r.test(f)) && !isTestOnly(f));
+  return { refusals, manual };
+}

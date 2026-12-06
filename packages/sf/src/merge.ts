@@ -25,11 +25,13 @@ import {
   classifyRed,
   describeVerdict,
   healWithFixTask,
+  evaluateFixPr,
   readEvidence,
   readEvidenceAsync,
   unreadable,
 } from './ci-heal.ts';
 import type { Classified, RedEvidence } from './ci-heal.ts';
+import { breakerFailure } from './agents/run.ts';
 import { feedbackFor, closeThreads, appendReview } from './feedback.ts';
 import { logNames } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
@@ -535,12 +537,82 @@ function classifyOrReal(ci: Ci, ev: RedEvidence | null): Classified {
   return classifyRed(ev ?? unreadable(ci.failed));
 }
 
+// ---- Fix task pull requests: diff scan and path limits (ci-heal.ts has the rules) -----------------------------------
+// Runs once per branch tip for a task carrying `ci_signature`. A refusal blocks the task (needs a person); an engine or core
+// source change sets `ci_heal_manual`, which makes the merge mode manual. Normal tasks are never looked at.
+const wantsFixGate = (t: Task, tip: string): boolean => !!t.fm.ci_signature && t.fm.ci_heal_scan_sha !== tip;
+
+export function applyFixGate(t: Task, g: { refusals: string[]; manual: boolean }, tip: string, say: Say): boolean {
+  if (g.refusals.length) {
+    const why = `fix task pull request refused: ${g.refusals.join('; ')}. Fix only the failure within its scope, or block and say a change outside it is needed`;
+    setFields(t.file, {
+      status: 'blocked',
+      blocked_reason: 'needs_human',
+      blocked_detail: blockedDetail(why),
+      review_verdict: 'changes_requested',
+      ci_heal_scan_sha: tip,
+      updated: ts(),
+    });
+    appendLog(t.file, why);
+    event('ci_heal_fix_refused', t.name, { refusals: g.refusals });
+    say(`${t.name}: ${why}`);
+    return true;
+  }
+  setFields(t.file, { ci_heal_scan_sha: tip, ci_heal_manual: g.manual, updated: ts() });
+  t.fm.ci_heal_manual = g.manual;
+  if (g.manual) appendLog(t.file, 'fix task changes engine or core source: merge mode is manual, a person merges it');
+  return false;
+}
+
+/** True when the task must be skipped this pass: refused (blocked) or not scannable. */
+function gateFixPr(t: Task, cfg: Config, repo: string, branch: string, base: string, tip: string, say: Say): boolean {
+  if (!wantsFixGate(t, tip)) return false;
+  try {
+    const files = names(git(repo, 'diff', '--name-only', `${base}...${branch}`));
+    const patch = git(repo, 'diff', `${base}...${branch}`);
+    return applyFixGate(t, evaluateFixPr(files, patch, protectedHits(t, cfg, repo, branch, base)), tip, say);
+  } catch (e) {
+    // cannot tell: do not merge this pass; ci_heal_scan_sha stays unset so the next pass scans again
+    say(`${t.name}: could not scan the fix pull request, holding it: ${String(errMessage(e)).split('\n')[0]}`);
+    return true;
+  }
+}
+
+async function gateFixPrAsync(
+  t: Task,
+  cfg: Config,
+  repo: string,
+  branch: string,
+  base: string,
+  tip: string,
+  say: Say,
+): Promise<boolean> {
+  if (!wantsFixGate(t, tip)) return false;
+  try {
+    const files = names(await gitAsync(repo, 'diff', '--name-only', `${base}...${branch}`));
+    const patch = await gitAsync(repo, 'diff', `${base}...${branch}`);
+    const hits = await protectedHitsAsync(t, cfg, repo, branch, base);
+    return applyFixGate(t, evaluateFixPr(files, patch, hits), tip, say);
+  } catch (e) {
+    // cannot tell: do not merge this pass; ci_heal_scan_sha stays unset so the next pass scans again
+    say(`${t.name}: could not scan the fix pull request, holding it: ${String(errMessage(e)).split('\n')[0]}`);
+    return true;
+  }
+}
+
+// A fix task's own red pull request opens the circuit breaker (once per CI round count it adds), then goes through the normal rounds.
+export function fixPrRed(t: Task, cfg: Config, ci: Ci): void {
+  if (!t.fm.ci_signature) return;
+  breakerFailure(cfg, `${t.name}: the fix pull request is red (${ci.failed.map((f) => f.name).join(', ')})`);
+}
+
 // A red PR goes back to the builder (no reviewer). The first red result at a tip reruns the failed jobs once; only a failure
 // that survives the rerun counts as a CI round (`ci.max_rounds`, then `blocked`).
 const RERUN_WAIT_MS = 2 * 60 * 1000;
 function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void {
   const repo = repoOf(t) as string;
   const pr = String(t.fm.pr);
+  if (t.fm.ci_rerun_sha !== tip) fixPrRed(t, cfg, ci);
   if (t.fm.ci_rerun_sha !== tip) {
     const n = rerunFailed(repo, ci.failed);
     setFields(t.file, {
@@ -844,6 +916,14 @@ export function mergeApproved(cfg: Config, say: Say, act: Act, budget: Budget): 
     const worktree = worktreeOf(t, cfg);
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch) continue;
     // merge mode: the task's `merge:`, else its project's, else `merge.mode` in config.yml
+    if (
+      t.fm.ci_signature &&
+      t.fm.review_verdict === 'approved' &&
+      fs.existsSync(repo) &&
+      gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)
+    ) {
+      if (gateFixPr(t, cfg, repo, branch, baseBranch(repo, cfg), git(repo, 'rev-parse', branch), say)) continue;
+    }
     const released = isReleased(t.name);
     if (mergeModeOf(t, cfg) !== 'auto' && !released) continue;
     if (t.fm.review_verdict !== 'approved') continue;
@@ -1238,6 +1318,7 @@ export async function syncPrAsync(t: Task, cfg: Config, why: string, say: Say, b
 async function sendBackRedAsync(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): Promise<void> {
   const repo = repoOf(t) as string;
   const pr = String(t.fm.pr);
+  if (t.fm.ci_rerun_sha !== tip) fixPrRed(t, cfg, ci);
   if (t.fm.ci_rerun_sha !== tip) {
     const n = await rerunFailedAsync(repo, ci.failed);
     setFields(t.file, {
@@ -1532,6 +1613,15 @@ export async function mergeApprovedAsync(cfg: Config, say: Say, act: Act, budget
     const repo = repoOf(t);
     const worktree = worktreeOf(t, cfg);
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch) continue;
+    if (
+      t.fm.ci_signature &&
+      t.fm.review_verdict === 'approved' &&
+      fs.existsSync(repo) &&
+      (await gitOkAsync(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))
+    ) {
+      const b = await baseBranchAsync(repo, cfg);
+      if (await gateFixPrAsync(t, cfg, repo, branch, b, await gitAsync(repo, 'rev-parse', branch), say)) continue;
+    }
     const released = isReleased(t.name);
     if (mergeModeOf(t, cfg) !== 'auto' && !released) continue;
     if (t.fm.review_verdict !== 'approved') continue;

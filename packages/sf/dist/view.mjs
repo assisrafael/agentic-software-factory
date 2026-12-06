@@ -1903,8 +1903,8 @@ import fs11 from "node:fs";
 import path10 from "node:path";
 var procStart = (pid, procRoot = "/proc") => {
   try {
-    const stat = fs11.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
-    const n = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    const stat2 = fs11.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    const n = Number(stat2.slice(stat2.lastIndexOf(")") + 2).split(" ")[19]);
     return Number.isFinite(n) ? n : null;
   } catch {
     return null;
@@ -1918,8 +1918,8 @@ var isAlive = (who, procRoot = "/proc") => {
     return false;
   }
   try {
-    const stat = fs11.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
-    if (stat[stat.lastIndexOf(")") + 2] === "Z") return false;
+    const stat2 = fs11.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+    if (stat2[stat2.lastIndexOf(")") + 2] === "Z") return false;
     if (typeof who !== "number" && typeof who.pstart === "number") {
       const now = procStart(pid, procRoot);
       if (now !== null && now !== who.pstart) return false;
@@ -3872,25 +3872,38 @@ var num2 = (f) => {
     return null;
   }
 };
-function boxMemMb() {
-  const mb = (n) => Math.round(n / 1048576);
-  const lim = num2("/sys/fs/cgroup/memory.max") ?? num2("/sys/fs/cgroup/memory/memory.limit_in_bytes");
-  const cur = num2("/sys/fs/cgroup/memory.current") ?? num2("/sys/fs/cgroup/memory/memory.usage_in_bytes");
+var stat = (f, key) => {
   try {
-    const mi = fs29.readFileSync("/proc/meminfo", "utf8");
+    const m = fs29.readFileSync(f, "utf8").match(new RegExp(`^${key}\\s+(\\d+)`, "m"));
+    return m ? Number(m[1]) : null;
+  } catch {
+    return null;
+  }
+};
+function boxMemMb(root = "/sys/fs/cgroup", meminfo = "/proc/meminfo") {
+  const mb = (n) => Math.round(n / 1048576);
+  const lim = num2(`${root}/memory.max`) ?? num2(`${root}/memory/memory.limit_in_bytes`);
+  let cur = num2(`${root}/memory.current`);
+  if (cur !== null) cur -= stat(`${root}/memory.stat`, "inactive_file") ?? 0;
+  else {
+    cur = num2(`${root}/memory/memory.usage_in_bytes`);
+    if (cur !== null) cur -= stat(`${root}/memory/memory.stat`, "total_inactive_file") ?? 0;
+  }
+  try {
+    const mi = fs29.readFileSync(meminfo, "utf8");
     const total = mi.match(/^MemTotal:\s+(\d+)\s+kB/m);
     const avail = mi.match(/^MemAvailable:\s+(\d+)\s+kB/m);
     const hostTotal = total ? Number(total[1]) * 1024 : null;
     if (lim !== null && cur !== null && (hostTotal === null || lim < hostTotal))
-      return { used: mb(cur), total: mb(lim) };
+      return { used: mb(Math.max(0, cur)), total: mb(lim) };
     if (hostTotal !== null && avail) return { used: mb(hostTotal - Number(avail[1]) * 1024), total: mb(hostTotal) };
   } catch {
   }
   return null;
 }
-function boxCpus(cpus = os2.cpus().length) {
+function boxCpus(cpus = os2.cpus().length, file = "/sys/fs/cgroup/cpu.max") {
   try {
-    const [q, p] = fs29.readFileSync("/sys/fs/cgroup/cpu.max", "utf8").trim().split(/\s+/);
+    const [q, p] = fs29.readFileSync(file, "utf8").trim().split(/\s+/);
     if (q && q !== "max" && Number(p) > 0) return Math.max(1, Math.round(Number(q) / Number(p) * 10) / 10);
   } catch {
   }
@@ -3902,6 +3915,7 @@ function readBox(minFreeMb) {
   return {
     memUsedMb: m.used,
     memTotalMb: m.total,
+    // os.loadavg() is the host's load: no per-container load exists, so with a cpu.max quota the ratio is approximate.
     load: Math.round((os2.loadavg()[0] ?? 0) * 10) / 10,
     cpus: boxCpus(),
     minFreeMb

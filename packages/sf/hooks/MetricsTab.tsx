@@ -45,7 +45,14 @@ export function MetricsTab({ ui, v, cols }: TabCtx) {
         if (!wk) return null;
         const weeks = wk.weeks.slice(-4);
         const byDay = weeks.length < 3;
-        const rows: { key: string; label: string; done: number; merged?: number; usd: number; rate?: number }[] = byDay
+        const rows: {
+          key: string;
+          label: string;
+          done: number;
+          merged?: number;
+          usd: number;
+          rate?: number;
+        }[] = byDay
           ? (wk.days ?? []).map((d) => ({
               key: d.day,
               label: d.day.slice(5),
@@ -71,7 +78,11 @@ export function MetricsTab({ ui, v, cols }: TabCtx) {
           .filter((p) => p.total > 0);
         const max = Math.max(0, ...series.flatMap((p) => p.usd));
         const spark = (a: number[]): string =>
-          a.map((x) => (max > 0 ? '▁▂▃▄▅▆▇█'[Math.min(7, Math.floor((x / max) * 7.999))] : '▁')).join('');
+          a
+            .map((x) =>
+              max > 0 ? '▁▂▃▄▅▆▇█'[Math.min(7, Math.max(x > 0 ? 1 : 0, Math.floor((x / max) * 7.999)))] : '▁',
+            )
+            .join('');
         return (
           <Box flexDirection="column">
             <Text> </Text>

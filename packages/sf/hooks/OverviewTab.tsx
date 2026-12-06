@@ -1,38 +1,23 @@
 import type { EngineInterface } from 'claude-code';
 
-import type { AddFormState, DispatcherView, ViewProject } from '../types';
+import type { DispatcherView, ViewProject } from '../types';
 import {
   CONFIRM_MS,
   COLOR,
   ICON,
   NEXT,
   ATTENTION_GROUPS,
-  PRIORITIES,
   age,
   agentsLine,
-  cycle,
   fit,
-  isClosed,
   localDate,
   logParts,
 } from './shared.ts';
 import type { TabCtx } from './shared.ts';
 
 // The Overview tab: agents and counts, NEEDS YOU, alerts, the task list, held PRs, the add-a-task form, the log.
-export function OverviewTab({
-  after,
-  ui,
-  v,
-  form,
-  cols,
-  rows,
-  openItem,
-  mergeHeld,
-  submitForm,
-  setView,
-  setForm,
-}: TabCtx) {
-  const { Box, Text, Button, Input } = ui;
+export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, setView }: TabCtx) {
+  const { Box, Text, Button } = ui;
   const c = v.counts;
 
   // Progress bar: each stage at least one cell when present.
@@ -195,57 +180,6 @@ export function OverviewTab({
         </Box>
       )}
       <Text> </Text>
-      <Box flexDirection="column">
-        <Button
-          key="add-toggle"
-          label={form.open ? '▾ Add a task' : '▸ Add a task'}
-          plain
-          onPress={() => setForm((s) => ({ ...s, open: !s.open }))}
-        />
-        {form.open && (
-          <Box flexDirection="column">
-            <Text dimColor>
-              {fit('Title, description, project (or ad hoc), priority. Overlap and merge: /sf:task:add.', cols)}
-            </Text>
-            <Input
-              key="add-title"
-              placeholder="title"
-              value={form.title}
-              onInput={(t: string) => setForm((s) => ({ ...s, title: t }))}
-              onSubmit={() => submitForm()}
-            />
-            <Input
-              key="add-description"
-              placeholder="description"
-              value={form.description}
-              onInput={(t: string) => setForm((s) => ({ ...s, description: t }))}
-              onSubmit={() => submitForm()}
-            />
-            <Button
-              key="add-project"
-              label={`project: ${form.project || 'ad hoc'}`}
-              onPress={() =>
-                setForm((s) => ({
-                  ...s,
-                  project: cycle(
-                    ['', ...v.projects.filter((p) => p.id && !isClosed(p.status)).map((p) => p.id)],
-                    s.project,
-                  ),
-                }))
-              }
-            />
-            {form.project === '' && (
-              <Button
-                key="add-priority"
-                label={`priority: ${form.priority || 'default'}`}
-                onPress={() => setForm((s) => ({ ...s, priority: cycle(PRIORITIES, s.priority) }))}
-              />
-            )}
-            <Button key="add-submit" label={form.busy ? 'Adding…' : 'Add task'} onPress={() => submitForm()} />
-            {form.notice !== '' && <Text color={form.failed ? 'red' : 'green'}>{fit(form.notice, cols)}</Text>}
-          </Box>
-        )}
-      </Box>
       <Text> </Text>
       {v.logTail.length > 0 && <Text> </Text>}
       {v.logTail.slice(-4).map((l, i) => {

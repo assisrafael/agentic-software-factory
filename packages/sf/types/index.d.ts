@@ -138,21 +138,6 @@ export type DispatcherView = {
   tab: 'overview' | 'projects' | 'metrics'
 }
 
-/** The add-a-task form in the sidebar. */
-export type AddFormState = {
-  open: boolean
-  title: string
-  description: string
-  /** a project id, or '' for an ad hoc task */
-  project: string
-  /** '' = the command's default (ad hoc tasks only) */
-  priority: string
-  busy: boolean
-  /** the last answer: the new task id or the refusal */
-  notice: string
-  failed: boolean
-}
-
 /** The details overlay (pane `task-view`): the task or project the person opened from the sidebar. */
 export type TaskViewState = {
   open: boolean
@@ -181,6 +166,6 @@ export type TaskViewState = {
 
 declare module 'claude-code' {
   interface PluginState {
-    sf: { view: Shaped<DispatcherView>; taskView: Shaped<TaskViewState>; addForm: Shaped<AddFormState> }
+    sf: { view: Shaped<DispatcherView>; taskView: Shaped<TaskViewState> }
   }
 }

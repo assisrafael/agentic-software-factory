@@ -111,12 +111,6 @@ function engine(
       actions.push(cmd[0] as string);
       return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'ok' }), stderr: '' } };
     }
-    if (cmd[0] === 'add-task') {
-      const input = JSON.parse(cmd[1] ?? '{}');
-      actions.push(`add-task ${JSON.stringify(input)}`);
-      const message = input.title ? 'added T00001-x: /f/tasks/T00001-x.md' : 'title is required';
-      return { value: { exitCode: 0, stdout: JSON.stringify({ message }), stderr: '' } };
-    }
     if (cmd[0] === 'merge') {
       actions.push(`merge ${cmd[1]}`);
       if (refuseMerge)
@@ -290,14 +284,14 @@ test('sf-dispatcher-sidebar closes the open sidebar and opens it again', async (
   expect(opened.filter((id) => id === 'dispatcher-status')).toHaveLength(2);
 });
 
-test('sf-dispatcher-reset clears the add form, the tab and the overlay', async ($, on) => {
+test('sf-dispatcher-reset returns the sidebar to the Overview tab', async ($, on) => {
   engine(on, () => DETAIL, []);
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  await side.press({ key: 'add-toggle' });
-  expect(await side.find({ key: 'add-title' })).toBeDefined();
+  await side.press({ key: 'tab:projects' });
+  expect(await side.find({ key: 'closed' })).toBeDefined();
   await $.command.run({ command: 'sf-dispatcher-reset', args: '' });
-  expect(await side.find({ key: 'add-title' })).toBeUndefined();
+  expect(await side.find({ key: 'closed' })).toBeUndefined();
   await side.unmount();
 });
 
@@ -477,28 +471,6 @@ test('the project overlay shows the buttons of its status; one click confirms, t
   expect(actions).toEqual(['project-action pause']);
   expect(await ui.find({ type: 'Text', text: /live agent/ })).toBeDefined();
   await ui.unmount();
-  await side.unmount();
-});
-
-test('the add-a-task form submits its fields, shows a refusal, and clears on success', async ($, on) => {
-  engine(on, () => DETAIL, []);
-  actions.length = 0;
-  await start($);
-  const side = await $.ui.mount(SIDEBAR);
-  await side.press({ key: 'add-toggle' });
-  expect(await side.find({ type: 'Text', text: /^Title, description/ })).toBeDefined();
-  // empty title: the refusal is shown and the form stays
-  await side.press({ key: 'add-submit' });
-  expect(actions).toEqual(['add-task {"title":"","description":""}']);
-  expect(await side.find({ type: 'Text', text: /title is required/ })).toBeDefined();
-  // fill the fields, pick the first project, submit
-  await side.input({ key: 'add-title', text: 'Fix it', kind: 'change' });
-  await side.input({ key: 'add-description', text: 'The goal', kind: 'change' });
-  await side.press({ key: 'add-project' });
-  await side.press({ key: 'add-submit' });
-  expect(actions[1]).toBe('add-task {"title":"Fix it","description":"The goal","project":"OPEN"}');
-  expect(await side.find({ type: 'Text', text: /Added T00001-x/ })).toBeDefined();
-  expect((await side.find({ key: 'add-title' }))?.props.value).toBe('');
   await side.unmount();
 });
 

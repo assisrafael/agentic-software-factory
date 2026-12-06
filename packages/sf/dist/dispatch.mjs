@@ -9246,6 +9246,8 @@ function statusRows(opts2 = {}) {
       reason = t.fm.blocked_reason ? firstLine3(String(t.fm.blocked_reason)) : null;
       const line2 = blockedLogLine(fs41.readFileSync(t.file, "utf8"));
       detail = t.fm.blocked_detail ? firstLine3(String(t.fm.blocked_detail)) || null : line2 ? firstLine3(line2.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*/, "")) || null : null;
+      if (t.fm.blocked_reason === "dep_ci_fix" && t.fm.ci_heal_fix)
+        detail = `waiting on CI fix task ${firstLine3(String(t.fm.ci_heal_fix))}${t.fm.ci_heal_key ? ` (signature ${firstLine3(String(t.fm.ci_heal_key))})` : ""}`;
       note = `  ${reason ? `[${reason}] ` : ""}${detail ?? ""}`.replace(/\s+$/, "");
       if (!reason && !detail) note = "";
     }

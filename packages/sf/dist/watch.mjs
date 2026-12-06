@@ -4759,6 +4759,7 @@ var init_trace = __esm({
 var view_exports = {};
 __export(view_exports, {
   ALERT_TTL_MS: () => ALERT_TTL_MS,
+  CI_HEAL_EVENTS: () => CI_HEAL_EVENTS,
   OVERLAY_ACTIONS: () => OVERLAY_ACTIONS,
   PROJECT_ACTIONS: () => PROJECT_ACTIONS,
   SET_FIELDS: () => SET_FIELDS,
@@ -4768,6 +4769,8 @@ __export(view_exports, {
   age: () => age,
   agentsLine: () => agentsLine,
   buildView: () => buildView,
+  ciHealAlerts: () => ciHealAlerts,
+  ciHealLine: () => ciHealLine,
   clean: () => clean,
   createNotifier: () => createNotifier,
   factsOf: () => factsOf,
@@ -5006,6 +5009,12 @@ function buildView(now = Date.now()) {
       else if (streak === 1) notes.push(`${r.name} approved, merge waiting (retries next pass): ${why}`);
     }
   }
+  for (const a of ciHealAlerts(
+    parseEvents(readEventLines().lines.join("\n")),
+    rows,
+    typeof now === "number" ? now : Date.now()
+  ))
+    addAttention(a.text, "review", a.task);
   const active = rows.filter(
     (r) => r.status === "doing" || r.status === "review" || r.status === "todo" && !r.unmet
   ).length;
@@ -5155,6 +5164,35 @@ function reviewAlert(task, verdict) {
   if (verdict === "changes_requested") return `\u270E ${id} changes requested`;
   if (verdict === "failed") return `\u2717 ${id} review failed`;
   return `${id} review finished`;
+}
+function ciHealLine(e) {
+  const task = shortId(String(e.task));
+  const sig2 = e.signature ? ` (${clean(String(e.signature))})` : "";
+  switch (e.type) {
+    case "ci_verdict":
+      return `CI verdict ${clean(String(e.verdict))} for ${task}: ${clean(String(e.why ?? ""))}`;
+    case "ci_heal_rerun":
+      return `CI re-ran failed jobs of ${task} for free (${clean(String(e.verdict))}, re-run ${Number(e.rerun) || 1})`;
+    case "ci_heal_fix_filed":
+      return `CI fix task filed for ${clean(String(e.for ?? task))}${sig2}, mode ${clean(String(e.mode))}: ${task}`;
+    case "ci_heal_waiting":
+      return `${task} waits on CI fix task ${clean(String(e.fix))}${sig2}`;
+    case "ci_heal_retry":
+      return `${task} retried once after CI fix task ${clean(String(e.fix))} was done${sig2}`;
+    default:
+      return null;
+  }
+}
+function ciHealAlerts(events, rows, now) {
+  const latest = /* @__PURE__ */ new Map();
+  for (const e of events) {
+    if (!CI_HEAL_EVENTS.includes(String(e.type)) || now - e.t > ALERT_TTL_MS) continue;
+    const text = ciHealLine(e);
+    const task = String(e.type === "ci_heal_fix_filed" && e.for ? e.for : e.task);
+    if (!text || movedOn(rows.find((r) => r.name === task)?.status)) continue;
+    latest.set(task, { task, text, at: e.t });
+  }
+  return [...latest.values()].sort((a, b) => a.at - b.at);
 }
 function parseEvents(text) {
   const out = [];
@@ -5615,7 +5653,7 @@ function setField(kind, ref, field, value) {
     return clean(e.message);
   }
 }
-var STOP, LOG, clean, short, KIND2, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, shortId, ALERT_TTL_MS, movedOn, DAY, weekStart, OVERLAY_ACTIONS, FINISHED2, liveOf, PROJECT_ACTIONS, liveOfProject, plainName, SET_FIELDS;
+var STOP, LOG, clean, short, KIND2, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, shortId, ALERT_TTL_MS, movedOn, CI_HEAL_EVENTS, DAY, weekStart, OVERLAY_ACTIONS, FINISHED2, liveOf, PROJECT_ACTIONS, liveOfProject, plainName, SET_FIELDS;
 var init_view = __esm({
   "packages/sf/src/view.ts"() {
     "use strict";
@@ -5684,6 +5722,7 @@ var init_view = __esm({
     shortId = (name) => /^[A-Za-z][A-Za-z0-9]*-\d+/.exec(name)?.[0] ?? name;
     ALERT_TTL_MS = 36e5;
     movedOn = (status) => status === "done" || status === "cancelled" || status === "merged";
+    CI_HEAL_EVENTS = ["ci_verdict", "ci_heal_rerun", "ci_heal_fix_filed", "ci_heal_waiting", "ci_heal_retry"];
     DAY = 864e5;
     weekStart = (t) => {
       const d = Math.floor(t / DAY) * DAY;
@@ -5837,10 +5876,22 @@ var fit2;
 var agentsLine2;
 var createNotifier2;
 var parseEvents2;
+var ciHealLine2;
 var usd2;
 var readEventLines2;
 try {
-  ({ buildView: buildView2, setPaused: setPaused2, requestStop: requestStop2, startDispatcher: startDispatcher2, age: age2, fit: fit2, agentsLine: agentsLine2, createNotifier: createNotifier2, parseEvents: parseEvents2 } = await Promise.resolve().then(() => (init_view(), view_exports)));
+  ({
+    buildView: buildView2,
+    setPaused: setPaused2,
+    requestStop: requestStop2,
+    startDispatcher: startDispatcher2,
+    age: age2,
+    fit: fit2,
+    agentsLine: agentsLine2,
+    createNotifier: createNotifier2,
+    parseEvents: parseEvents2,
+    ciHealLine: ciHealLine2
+  } = await Promise.resolve().then(() => (init_view(), view_exports)));
   ({ usd: usd2 } = await Promise.resolve().then(() => (init_budget(), budget_exports)));
   ({ readEventLines: readEventLines2 } = await Promise.resolve().then(() => (init_prune(), prune_exports)));
 } catch (e) {
@@ -5923,6 +5974,15 @@ function sections(v, cols, max) {
     head("NOTIFICATIONS", notices.length);
     for (const n of notices.slice(-max).reverse()) out.push(D(fit2(`  ${n.kind}: ${n.message}`, cols)));
     more(notices.length);
+  }
+  const heals = events.flatMap((e) => {
+    const l = ciHealLine2(e);
+    return l ? [{ at: e.t, l }] : [];
+  });
+  if (heals.length) {
+    head("CI HEAL", heals.length);
+    for (const h of heals.slice(-max).reverse()) out.push(D(fit2(`  ${age2(h.at)} ${h.l}`, cols)));
+    more(heals.length);
   }
   const costly = v.projects.filter((p) => p.cost.usd > 0 || p.cost.maxUsd != null);
   if (costly.length) {

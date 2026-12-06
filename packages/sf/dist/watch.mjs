@@ -575,7 +575,7 @@ var init_files = __esm({
 });
 
 // packages/core/src/tasks/fields.ts
-var T, P, TP, TASK_STATUSES, REVIEW_VERDICTS, REWORK_REASONS, MERGE_MODES, OVERLAP_MODES, CI_STATES, FIELDS, FIELD_NAMES, EVENT_SPECS, EVENT_TYPES;
+var T, P, TP, TASK_STATUSES, REVIEW_VERDICTS, REWORK_REASONS, MERGE_MODES, OVERLAP_MODES, CI_STATES, FIELDS, FIELD_NAMES, fieldSpec, EVENT_SPECS, EVENT_TYPES;
 var init_fields = __esm({
   "packages/core/src/tasks/fields.ts"() {
     "use strict";
@@ -958,6 +958,7 @@ var init_fields = __esm({
       }
     ];
     FIELD_NAMES = new Set(FIELDS.map((f) => f.name));
+    fieldSpec = (name) => FIELDS.find((f) => f.name === name);
     EVENT_SPECS = {
       eligible: "A task became eligible to start (first time seen).",
       status: "A task changed status (`from`, `to`).",
@@ -3180,6 +3181,51 @@ function retryTask(ref, opts2 = {}) {
   ]);
   return `${t.name} back to todo${opts2.resetRounds ? " (rounds reset)" : ""}`;
 }
+function parseSetValue(key2, raw) {
+  const spec = fieldSpec(key2);
+  if (!spec || !spec.scope.includes("task")) throw new Error(`unknown task field "${key2}"`);
+  if (key2 === "status") throw new Error("status is not set by hand: use task retry, cancel or done");
+  const v = raw.trim();
+  switch (spec.type) {
+    case "number":
+      if (!/^\d+$/.test(v)) throw new Error(`${key2} must be a non-negative integer (got "${raw}")`);
+      return Number(v);
+    case "boolean":
+      if (v !== "true" && v !== "false") throw new Error(`${key2} must be true or false (got "${raw}")`);
+      return v === "true";
+    case "enum":
+      if (spec.values && !spec.values.includes(v))
+        throw new Error(`${key2} is one of ${spec.values.join(", ")} (got "${raw}")`);
+      return v;
+    case "list":
+      return splitList(v.replace(/^\[|\]$/g, "")).map((x) => x.trim());
+    case "timestamp":
+      if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(v)) throw new Error(`${key2} must be YYYY-MM-DD HH:MM (got "${raw}")`);
+      return v;
+    default:
+      if (/[\n\r]/.test(v)) throw new Error(`${key2} must be one line`);
+      return v;
+  }
+}
+function setTaskFields(ref, pairs) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  if (!pairs.length) throw new Error("usage: dispatch.mjs task set <task> key=value...");
+  const fields = {};
+  for (const p of pairs) {
+    const i = p.indexOf("=");
+    if (i < 1) throw new Error(`"${p}" is not key=value`);
+    const key2 = p.slice(0, i);
+    fields[key2] = parseSetValue(key2, p.slice(i + 1));
+  }
+  const live3 = liveAgentsOf(t);
+  if (live3.length) throw new Error(`${t.name} has a live agent (${live3.join(", ")}); stop it first`);
+  updateTask2(t.file, [
+    { set: { ...fields, updated: ts() } },
+    { log: `set by a person: ${Object.keys(fields).join(", ")}` }
+  ]);
+  return `${t.name}: set ${Object.keys(fields).join(", ")}`;
+}
 function requeueReview(ref) {
   const t = findTask2(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
@@ -4401,6 +4447,7 @@ var view_exports = {};
 __export(view_exports, {
   OVERLAY_ACTIONS: () => OVERLAY_ACTIONS,
   PROJECT_ACTIONS: () => PROJECT_ACTIONS,
+  SET_FIELDS: () => SET_FIELDS,
   actionsOf: () => actionsOf,
   addTask: () => addTask2,
   addTaskArgs: () => addTaskArgs,
@@ -4419,6 +4466,7 @@ __export(view_exports, {
   projectDetail: () => projectDetail,
   readTail: () => readTail,
   requestStop: () => requestStop,
+  setField: () => setField,
   setPaused: () => setPaused,
   startDispatcher: () => startDispatcher,
   taskAction: () => taskAction,
@@ -5190,7 +5238,36 @@ function startDispatcher() {
   child.unref();
   return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
 }
-var STOP, LOG, clean, short, KIND2, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, DAY, weekStart, OVERLAY_ACTIONS, FINISHED2, liveOf, PROJECT_ACTIONS, liveOfProject, plainName;
+function setField(kind, ref, field, value) {
+  if (!SET_FIELDS.includes(field))
+    return `cannot set "${clean(field ?? "")}" here: only ${SET_FIELDS.join(" and ")}`;
+  const v = typeof value === "string" ? value.trim() : "";
+  try {
+    if (kind === "task") {
+      const t = findTask2(String(ref));
+      if (!t) return `no task "${clean(ref ?? "")}"`;
+      const live3 = liveOf(t);
+      if (live3.length) return `${t.name} has a live agent (${live3.join(", ")}); wait for it or stop it first`;
+      return clean(setTaskFields(t.name, [`${field}=${v}`]));
+    }
+    if (kind === "project") {
+      const q = String(ref ?? "").toLowerCase();
+      const p = listProjects2().find((x) => x.id.toLowerCase() === q || x.name.toLowerCase() === q);
+      if (!p) return `no project "${clean(ref ?? "")}"`;
+      const live3 = liveOfProject(p);
+      if (live3.length) return `${p.name} has a live agent (${live3.join("; ")}); wait for it or stop it first`;
+      const spec = fieldSpec(field);
+      if (!spec?.scope.includes("project")) return `unknown project field "${field}"`;
+      if (!spec.values?.includes(v)) return `${field} is one of ${spec.values?.join(", ")} (got "${clean(v)}")`;
+      updateTask2(p.file, [{ set: { [field]: v } }, { history: `${field}: ${v}` }]);
+      return `${p.name}: set ${field}`;
+    }
+    return `unknown kind "${clean(kind ?? "")}"`;
+  } catch (e) {
+    return clean(e.message);
+  }
+}
+var STOP, LOG, clean, short, KIND2, agentsLine, age, kf, fit, readText, readTail, mergeMode, MAX_BODY, cleanBody, DAY, weekStart, OVERLAY_ACTIONS, FINISHED2, liveOf, PROJECT_ACTIONS, liveOfProject, plainName, SET_FIELDS;
 var init_view = __esm({
   "packages/sf/src/view.ts"() {
     "use strict";
@@ -5317,6 +5394,7 @@ var init_view = __esm({
         process.exit(2);
       }
     }
+    SET_FIELDS = ["priority", "merge"];
   }
 });
 

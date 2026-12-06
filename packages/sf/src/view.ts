@@ -15,7 +15,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { HEARTBEAT_FRESH_S, formatProblem, logRecords, parseReview, reviewCounts } from '@software-factory/core';
+import {
+  HEARTBEAT_FRESH_S,
+  fieldSpec,
+  formatProblem,
+  logRecords,
+  parseReview,
+  reviewCounts,
+} from '@software-factory/core';
 import type { LogRecord, ReviewRound } from '@software-factory/core';
 import {
   ROOT,
@@ -36,6 +43,7 @@ import {
   liveAgentCounts,
   AGENT_KINDS,
   findTask,
+  updateTask,
 } from './lib.ts';
 import type { Task, Project } from './lib.ts';
 import type { Config, Priority, TaskPhase } from '@software-factory/core';
@@ -51,6 +59,7 @@ import {
   pauseProject,
   resumeProject,
   doneProject,
+  setTaskFields,
 } from './projects.ts';
 import { resolveNow, releaseTask, isReleased } from './merge.ts';
 import { historyOf } from './history.ts';
@@ -1228,5 +1237,46 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>]',
     );
     process.exit(2);
+  }
+}
+
+// Fields the sidebar may change by hand: a choice from a fixed list, never free text.
+export const SET_FIELDS = ['priority', 'merge'] as const;
+
+// Sets `priority` or `merge` on a task (the engine function behind `dispatch task set <task> key=value`) or on a
+// project (same checks, written to project.md). A task with a live agent is refused; the command's own refusals
+// (bad value, field not valid for a task) pass through as the answer.
+export function setField(
+  kind: string | undefined,
+  ref: string | undefined,
+  field: string | undefined,
+  value: unknown,
+): string {
+  if (!SET_FIELDS.includes(field as never))
+    return `cannot set "${clean(field ?? '')}" here: only ${SET_FIELDS.join(' and ')}`;
+  const v = typeof value === 'string' ? value.trim() : '';
+  try {
+    if (kind === 'task') {
+      const t = findTask(String(ref));
+      if (!t) return `no task "${clean(ref ?? '')}"`;
+      const live = liveOf(t);
+      if (live.length) return `${t.name} has a live agent (${live.join(', ')}); wait for it or stop it first`;
+      return clean(setTaskFields(t.name, [`${field}=${v}`]));
+    }
+    if (kind === 'project') {
+      const q = String(ref ?? '').toLowerCase();
+      const p = listProjects().find((x: Project) => x.id.toLowerCase() === q || x.name.toLowerCase() === q);
+      if (!p) return `no project "${clean(ref ?? '')}"`;
+      const live = liveOfProject(p);
+      if (live.length) return `${p.name} has a live agent (${live.join('; ')}); wait for it or stop it first`;
+      const spec = fieldSpec(field as string);
+      if (!spec?.scope.includes('project')) return `unknown project field "${field}"`;
+      if (!spec.values?.includes(v)) return `${field} is one of ${spec.values?.join(', ')} (got "${clean(v)}")`;
+      updateTask(p.file, [{ set: { [field as string]: v } }, { history: `${field}: ${v}` }]);
+      return `${p.name}: set ${field}`;
+    }
+    return `unknown kind "${clean(kind ?? '')}"`;
+  } catch (e) {
+    return clean((e as Error).message);
   }
 }

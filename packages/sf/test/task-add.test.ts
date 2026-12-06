@@ -85,3 +85,30 @@ test('accepts an Implementation notes section, still refuses a Log section', () 
   );
   assert.equal(tasks().length, before);
 });
+
+test('audit task: accepted with a repo, refused without one, as a human task or with a bad lens', () => {
+  const n = tasks().length;
+  assert.match(
+    add(['--project', 'alpha', '--file', '-', '--title', 'Audit sec'], draft('repo: .\naudit: security\n')),
+    /added ALP-\d{4}-audit-sec/,
+  );
+  const f = tasks().find((x) => x.endsWith('audit-sec.md')) as string;
+  assert.match(
+    fs.readFileSync(path.join(control, 'projects', 'alpha', 'tasks', f), 'utf8'),
+    /\nrepo: \.\ndepends_on: \[\]\naudit: security\n/,
+  );
+  assert.throws(
+    () => add(['--project', 'alpha', '--file', '-', '--audit', 'security'], draft()),
+    /audit task needs a repo/,
+  );
+  assert.throws(
+    () => add(['--project', 'alpha', '--file', '-', '--audit', 'security', '--assignee', 'human'], draft()),
+    /audit task cannot be a human task/,
+  );
+  for (const lens of ['Security', 'two words', 'sec-urity', '', '1sec'])
+    assert.throws(
+      () => add(['--project', 'alpha', '--file', '-', '--repo', '.', '--audit', lens], draft()),
+      /simple lowercase word/,
+    );
+  assert.equal(tasks().length, n + 1);
+});

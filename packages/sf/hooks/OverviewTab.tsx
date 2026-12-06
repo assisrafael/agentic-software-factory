@@ -32,7 +32,7 @@ export function OverviewTab({
   setView,
   setForm,
 }: TabCtx) {
-  const { Box, Text, Button, TextInput } = ui;
+  const { Box, Text, Button, Input } = ui;
   const c = v.counts;
 
   // Progress bar: each stage at least one cell when present.
@@ -207,18 +207,18 @@ export function OverviewTab({
             <Text dimColor>
               {fit('Title, description, project (or ad hoc), priority. Overlap and merge: /sf:task:add.', cols)}
             </Text>
-            <TextInput
+            <Input
               key="add-title"
               placeholder="title"
               value={form.title}
-              onChange={(t: string) => setForm((s) => ({ ...s, title: t }))}
+              onInput={(t: string) => setForm((s) => ({ ...s, title: t }))}
               onSubmit={() => submitForm()}
             />
-            <TextInput
+            <Input
               key="add-description"
               placeholder="description"
               value={form.description}
-              onChange={(t: string) => setForm((s) => ({ ...s, description: t }))}
+              onInput={(t: string) => setForm((s) => ({ ...s, description: t }))}
               onSubmit={() => submitForm()}
             />
             <Button

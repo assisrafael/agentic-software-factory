@@ -135,7 +135,7 @@ export const TABS: [Tab, string][] = [
 export type TabCtx = {
   /** run a callback after a delay on the engine clock */
   after: (ms: number, fn: () => unknown) => unknown;
-  ui: { Box: any; Text: any; Button: any; TextInput: any };
+  ui: { Box: any; Text: any; Button: any; Input: any };
   v: DispatcherView;
   form: AddFormState;
   cols: number;

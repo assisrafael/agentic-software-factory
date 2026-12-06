@@ -3,15 +3,28 @@ import type { DispatcherView } from '../types';
 export const CONFIRM_MS = 5000; // a Stop left unconfirmed falls back to `Stop`
 export const NEXT = 5; // tasks listed after the ones in progress
 
-export const COLOR: Record<string, string> = {
-  doing: 'cyan',
-  review: 'yellow',
-  blocked: 'red',
-  done: 'green',
-  todo: 'gray',
-  you: 'magenta',
-  cancelled: 'gray',
+// The one colour table of the sidebar: every tab and the legend take a status's look from here, so a status has the
+// same colour everywhere. Colour is kept for meaning: green running, yellow waiting on a person, red blocked, orange the
+// one next action. Finished work and plain information are dim (no colour). The selected tab and open item are bold.
+export const ORANGE = '#ff8800';
+export type Look = { color?: string; dim?: boolean };
+export const LOOK: Record<string, Look> = {
+  doing: { color: 'green' },
+  review: { color: 'yellow' },
+  you: { color: 'yellow' },
+  waiting: { color: 'yellow' },
+  blocked: { color: 'red' },
+  next: { color: ORANGE },
+  done: { dim: true },
+  todo: { dim: true },
+  cancelled: { dim: true },
 };
+/** Text props for a status: `<Text {...look('blocked')}>`. Unknown statuses are dim. */
+export const look = (status: string) => {
+  const l = LOOK[status] ?? { dim: true };
+  return { ...(l.color ? { color: l.color } : {}), ...(l.dim ? { dimColor: true } : {}) };
+};
+export const colorOf = (status: string) => LOOK[status]?.color;
 export const ICON: Record<string, string> = {
   doing: '●',
   review: '◐',
@@ -33,7 +46,7 @@ export const until = (iso: string, now: number) => {
   // From 24 hours: days and hours (`4d19h`); minutes add nothing at that scale.
   return s >= 86400 ? `${Math.floor(s / 86400)}d${Math.floor((s % 86400) / 3600)}h` : age(s);
 };
-export const hot = (p: number) => (p >= 90 ? 'red' : p >= 70 ? 'yellow' : 'green');
+export const hot = (p: number) => (p >= 90 ? colorOf('blocked') : p >= 70 ? colorOf('waiting') : colorOf('doing'));
 // The host status line: `5h ███░░ 62% ↻1h20m · 7d ██░░░ 38% ↻3d0h`, then `⏸ usage hold until 14:05 UTC` while the
 // dispatcher holds new agents for the limit. Plain text (a status line takes no colours); '' clears it. A copy of
 // usageLine in src/watch.ts. The spend limit is left out: it is not plan usage.
@@ -54,13 +67,13 @@ export const usageLine = (
   return parts.join(' · ');
 };
 
-export const PROJECT_ICON: Record<string, { icon: string; color: string }> = {
-  active: { icon: '▸', color: 'cyan' },
-  paused: { icon: '‖', color: 'yellow' },
-  draft: { icon: '✎', color: 'gray' },
-  planning: { icon: '⟳', color: 'cyan' },
-  done: { icon: '✓', color: 'green' },
-  cancelled: { icon: '✕', color: 'gray' },
+export const PROJECT_ICON: Record<string, { icon: string; status: string }> = {
+  active: { icon: '▸', status: 'doing' },
+  paused: { icon: '‖', status: 'waiting' },
+  draft: { icon: '✎', status: 'todo' },
+  planning: { icon: '⟳', status: 'doing' },
+  done: { icon: '✓', status: 'done' },
+  cancelled: { icon: '✕', status: 'cancelled' },
 };
 // 'agents 2/3 · 1 builder · 1 resolver': running agent processes of every kind against the slot limit.
 export const KIND = {
@@ -141,7 +154,7 @@ export const fit = (t: string, w: number) => (t.length > w ? `${t.slice(0, Math.
 // The parts of the one header every section of every tab uses (rendered by SectionHeader.tsx): the title, a line
 // filling the row and the count at the right edge. The line takes what title and count leave over, so a narrow pane
 // shortens the line, never the count; the whole header is at most `cols` wide, so it never wraps.
-export const SECTION_COLOR = 'cyan';
+export const SECTION_COLOR = undefined; // titles are bold, not coloured
 export const sectionParts = (cols: number, title: string, count?: number | string) => {
   const n = count === undefined ? '' : String(count);
   const tail = n ? n.length + 1 : 0;

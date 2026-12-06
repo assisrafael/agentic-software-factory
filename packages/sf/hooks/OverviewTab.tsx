@@ -3,7 +3,9 @@ import type { EngineInterface } from 'claude-code';
 import type { DispatcherView, ViewProject } from '../types';
 import {
   CONFIRM_MS,
-  COLOR,
+  ORANGE,
+  colorOf,
+  look,
   ICON,
   NEXT,
   ATTENTION_GROUPS,
@@ -30,7 +32,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
     cDoing = cell(c.doing),
     cBlocked = cell(c.blocked);
   const cTodo = Math.max(0, bw - cDone - cReview - cDoing - cBlocked);
-  const seg = (n: number, color: string, ch: string) => (n > 0 ? <Text color={color}>{ch.repeat(n)}</Text> : null);
+  const seg = (n: number, status: string, ch: string) => (n > 0 ? <Text {...look(status)}>{ch.repeat(n)}</Text> : null);
   // Finished share of all non-cancelled tasks (counts.total already leaves cancelled ones out).
   const pct = c.total > 0 ? Math.round((c.done / c.total) * 100) : 0;
   const pctLabel = ` ${pct}% done`;
@@ -55,13 +57,6 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
   const perRow = Math.max(1, Math.floor(cols / 2));
   const gridLines: (typeof gridRows)[] = [];
   for (let i = 0; i < gridRows.length; i += perRow) gridLines.push(gridRows.slice(i, i + perRow));
-  const GRID_COLOR: Record<string, string> = {
-    done: 'green',
-    doing: 'cyan',
-    review: 'blue',
-    blocked: 'red',
-    todo: 'gray',
-  };
   const gridCount = (s: string) => gridRows.filter((r) => r.status === s).length;
   // Next: the first attention item (the list's own order) with the command or button for it.
   const first = v.attentionItems[0];
@@ -71,7 +66,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
       {sectionHeader(ui, cols, 'Next')}
       {first && step ? (
         <Box flexDirection="column">
-          <Text color="yellow">{fit(`! ${first.text}`, cols)}</Text>
+          <Text color={ORANGE}>{fit(`! ${first.text}`, cols)}</Text>
           {step.command !== '' && (
             <Button key="next-command" plain onPress={() => fillPrompt(step.command)}>
               {fit(`  ${step.command}`, cols)}
@@ -95,17 +90,17 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
     <Box flexDirection="column">
       {nextSection}
       <Text>
-        <Text color="green">{'█'.repeat(pFilled)}</Text>
+        <Text {...look('doing')}>{'█'.repeat(pFilled)}</Text>
         <Text dimColor>{'░'.repeat(pw - pFilled)}</Text>
         {pctLabel}
       </Text>
       <Text dimColor>{fit(agentsLine(v), cols)}</Text>
       <Text>
-        {c.total > 0 && seg(cDone, 'green', '█')}
-        {c.total > 0 && seg(cReview, 'yellow', '█')}
-        {c.total > 0 && seg(cDoing, 'cyan', '█')}
-        {c.total > 0 && seg(cBlocked, 'red', '█')}
-        {c.total > 0 && seg(cTodo, 'gray', '░')}
+        {c.total > 0 && seg(cDone, 'done', '█')}
+        {c.total > 0 && seg(cReview, 'review', '█')}
+        {c.total > 0 && seg(cDoing, 'doing', '█')}
+        {c.total > 0 && seg(cBlocked, 'blocked', '█')}
+        {c.total > 0 && seg(cTodo, 'todo', '░')}
         {c.total > 0 ? ' ' : ''}
         {c.done}/{c.total}
       </Text>
@@ -115,7 +110,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
         <Box key={`gridrow:${i}`}>
           {line.map((r) => (
             <Button key={`grid:${r.name}`} plain onPress={() => openItem('task', r.name)}>
-              <Text color={GRID_COLOR[r.status] ?? 'gray'} dimColor={r.status === 'done'}>
+              <Text {...look(r.status)}>
                 {'■ '}
               </Text>
             </Button>
@@ -125,7 +120,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
       {gridRows.length > 0 && (
         <Text>
           {(['done', 'doing', 'review', 'blocked', 'todo'] as const).map((s) => (
-            <Text color={GRID_COLOR[s]} dimColor={s === 'done'}>
+            <Text {...look(s)}>
               {`■ ${gridCount(s)} ${s}  `}
             </Text>
           ))}
@@ -157,7 +152,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
                     </Button>
                   ) : (
                     <Text>
-                      <Text color="yellow">!</Text> {fit(a.text, cols - 2)}
+                      <Text {...look('waiting')}>!</Text> {fit(a.text, cols - 2)}
                     </Text>
                   ),
                 )}
@@ -204,11 +199,11 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
         const info = fit(wide ? `${r.info}${r.info ? ' · ' : ''}${r.stats}` : r.info, infow);
         return (
           <Button key={`task:${r.name}`} plain onPress={() => openItem('task', r.name)}>
-            <Text color={COLOR[r.stage] ?? 'gray'}>
+            <Text {...look(r.stage)}>
               {ICON[r.stage] ?? '○'} {r.stage.padEnd(7)}
             </Text>{' '}
             {fit(r.name, namew).padEnd(namew)}{' '}
-            <Text color={r.status === 'blocked' ? 'red' : undefined} dimColor={r.status !== 'blocked'}>
+            <Text {...look(r.status === 'blocked' ? 'blocked' : 'todo')}>
               {infow >= 8 ? info : ''}
             </Text>
           </Button>
@@ -228,7 +223,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
                 {fit(`  CI ${hp.ci || '?'} · ${hp.verdict} · ${hp.why}${hp.pr ? ` · ${hp.pr}` : ''}`, cols)}
               </Text>
               {hp.queued ? (
-                <Text color="green"> merge queued</Text>
+                <Text {...look('doing')}> merge queued</Text>
               ) : v.mergeConfirm === hp.task ? (
                 <Button
                   key={`merge-confirm:${hp.task}`}
@@ -248,7 +243,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
                 />
               )}
               {v.mergeNotice[hp.task] ? (
-                <Text color={hp.queued ? 'green' : 'yellow'}>{fit(v.mergeNotice[hp.task] as string, cols)}</Text>
+                <Text color={colorOf(hp.queued ? 'doing' : 'waiting')}>{fit(v.mergeNotice[hp.task] as string, cols)}</Text>
               ) : null}
             </Box>
           ))}

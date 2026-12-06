@@ -1095,6 +1095,7 @@ var init_fields = __esm({
       review_started: "A reviewer started (`round`, `sha`).",
       resolver_started: "A conflict resolver started (`files`, `round`).",
       planner_started: "A project planner started.",
+      auditor_started: "An auditor started (`lens`).",
       conflict: "The PR conflicts with the base (`round`, `files`).",
       synced: "The base branch was merged into the task branch.",
       journal_applied: "Entries of an agent journal were applied (`entries`).",
@@ -1105,6 +1106,7 @@ var init_fields = __esm({
       scout_finished: "A scout run ended, with usage.",
       resolver_finished: "A resolver run ended, with usage.",
       planner_finished: "A planner run ended, with usage.",
+      auditor_finished: "An auditor run ended, with usage.",
       cmd: "A command the dispatcher ran and waited for (`kind`, `ms`, `ok`, `start`, `pass`; `task` is the task it was for, null when shared). Timing for the wait report.",
       pass: "One scheduling pass ended (`pass`, `start`, `end`, `ms`, `slots_free`, `slots_max`, `max_beat_gap_ms`).",
       worker_finished: "Legacy name of `builder_finished`; still read by metrics."
@@ -2362,7 +2364,7 @@ var init_lib_procs = __esm({
         return [];
       }
     };
-    AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
+    AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners", "auditors"];
     liveAgentCounts = () => Object.fromEntries(
       AGENT_KINDS.map((k3) => [
         k3,
@@ -2965,11 +2967,16 @@ function* footprintIo(t, cfg, added) {
 function* inflightIo(tasks, cfg) {
   const out = [];
   for (const t of tasks) {
-    if (!((t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo && overlapMode(t, cfg) !== "off"))
+    if (!((t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo && !t.fm.audit && overlapMode(t, cfg) !== "off"))
       continue;
     const added = /* @__PURE__ */ new Set();
     const files = yield* footprintIo(t, cfg, added);
-    out.push({ name: t.name, repo: repoOf(t), files, ...added.size ? { added: [...added] } : {} });
+    out.push({
+      name: t.name,
+      repo: repoOf(t),
+      files,
+      ...added.size ? { added: [...added] } : {}
+    });
   }
   return out;
 }
@@ -3011,7 +3018,11 @@ var init_overlap = __esm({
     asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
     stem = (p) => p.split("*")[0] ?? "";
     isGlob = (p) => p.includes("*");
-    gitOp = (repo, ...args2) => ({ k: "git", repo, args: args2 });
+    gitOp = (repo, ...args2) => ({
+      k: "git",
+      repo,
+      args: args2
+    });
     okOp = (repo, ...args2) => ({ k: "ok", repo, args: args2 });
     baseOp = (repo, cfg) => ({ k: "base", repo, cfg });
     ask = function* (op) {
@@ -3306,7 +3317,8 @@ var init_view_format = __esm({
       reviewers: "reviewer",
       scouts: "scout",
       resolvers: "resolver",
-      planners: "planner"
+      planners: "planner",
+      auditors: "auditor"
     };
     agentsLine = (v) => {
       const a = v.agents ?? { total: 0 };

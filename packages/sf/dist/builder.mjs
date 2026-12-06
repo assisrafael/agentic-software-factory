@@ -1008,6 +1008,7 @@ var EVENT_SPECS = {
   review_started: "A reviewer started (`round`, `sha`).",
   resolver_started: "A conflict resolver started (`files`, `round`).",
   planner_started: "A project planner started.",
+  auditor_started: "An auditor started (`lens`).",
   conflict: "The PR conflicts with the base (`round`, `files`).",
   synced: "The base branch was merged into the task branch.",
   journal_applied: "Entries of an agent journal were applied (`entries`).",
@@ -1018,6 +1019,7 @@ var EVENT_SPECS = {
   scout_finished: "A scout run ended, with usage.",
   resolver_finished: "A resolver run ended, with usage.",
   planner_finished: "A planner run ended, with usage.",
+  auditor_finished: "An auditor run ended, with usage.",
   cmd: "A command the dispatcher ran and waited for (`kind`, `ms`, `ok`, `start`, `pass`; `task` is the task it was for, null when shared). Timing for the wait report.",
   pass: "One scheduling pass ended (`pass`, `start`, `end`, `ms`, `slots_free`, `slots_max`, `max_beat_gap_ms`).",
   worker_finished: "Legacy name of `builder_finished`; still read by metrics."
@@ -2780,6 +2782,7 @@ async function checkProvenance(t, cfg) {
 }
 async function collectBuilders(tasks, cfg, say, act) {
   for (const t of tasks) {
+    if (t.fm.audit) continue;
     setCmdTask(t.name);
     if (t.fm.status !== "doing") {
       const w0 = readBuilder(t.name);

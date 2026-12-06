@@ -1018,6 +1018,7 @@ var EVENT_SPECS = {
   review_started: "A reviewer started (`round`, `sha`).",
   resolver_started: "A conflict resolver started (`files`, `round`).",
   planner_started: "A project planner started.",
+  auditor_started: "An auditor started (`lens`).",
   conflict: "The PR conflicts with the base (`round`, `files`).",
   synced: "The base branch was merged into the task branch.",
   journal_applied: "Entries of an agent journal were applied (`entries`).",
@@ -1028,6 +1029,7 @@ var EVENT_SPECS = {
   scout_finished: "A scout run ended, with usage.",
   resolver_finished: "A resolver run ended, with usage.",
   planner_finished: "A planner run ended, with usage.",
+  auditor_finished: "An auditor run ended, with usage.",
   cmd: "A command the dispatcher ran and waited for (`kind`, `ms`, `ok`, `start`, `pass`; `task` is the task it was for, null when shared). Timing for the wait report.",
   pass: "One scheduling pass ended (`pass`, `start`, `end`, `ms`, `slots_free`, `slots_max`, `max_beat_gap_ms`).",
   worker_finished: "Legacy name of `builder_finished`; still read by metrics."
@@ -2100,7 +2102,7 @@ var listRecords = (kind) => {
     return [];
   }
 };
-var AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners"];
+var AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners", "auditors"];
 var liveAgentCounts = () => Object.fromEntries(
   AGENT_KINDS.map((k3) => [
     k3,
@@ -2537,7 +2539,11 @@ function entriesOverlap(a, b) {
   const y = stem(b);
   return x.startsWith(y) || y.startsWith(x);
 }
-var gitOp = (repo, ...args) => ({ k: "git", repo, args });
+var gitOp = (repo, ...args) => ({
+  k: "git",
+  repo,
+  args
+});
 var okOp = (repo, ...args) => ({ k: "ok", repo, args });
 var baseOp = (repo, cfg) => ({ k: "base", repo, cfg });
 var ask = function* (op) {
@@ -2651,11 +2657,16 @@ var gated = (t) => !t.fm.branch;
 function* inflightIo(tasks, cfg) {
   const out = [];
   for (const t of tasks) {
-    if (!((t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo && overlapMode(t, cfg) !== "off"))
+    if (!((t.fm.status === "doing" || t.fm.status === "review") && t.fm.repo && !t.fm.audit && overlapMode(t, cfg) !== "off"))
       continue;
     const added = /* @__PURE__ */ new Set();
     const files = yield* footprintIo(t, cfg, added);
-    out.push({ name: t.name, repo: repoOf(t), files, ...added.size ? { added: [...added] } : {} });
+    out.push({
+      name: t.name,
+      repo: repoOf(t),
+      files,
+      ...added.size ? { added: [...added] } : {}
+    });
   }
   return out;
 }
@@ -2918,7 +2929,8 @@ var KIND = {
   reviewers: "reviewer",
   scouts: "scout",
   resolvers: "resolver",
-  planners: "planner"
+  planners: "planner",
+  auditors: "auditor"
 };
 var agentsLine = (v) => {
   const a = v.agents ?? { total: 0 };

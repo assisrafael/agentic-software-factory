@@ -48,6 +48,7 @@ const KIND: Record<string, string> = {
   scouts: 'scout',
   resolvers: 'resolver',
   planners: 'planner',
+  auditors: 'auditor',
 };
 export const agentsLine = (v: { agents?: Record<string, number>; maxAgents: string }): string => {
   const a: Record<string, number> = v.agents ?? { total: 0 };

@@ -2,6 +2,16 @@
 
 This repository is the workspace root: the `sf` plugin (`packages/sf/`), the sample factory (`examples/factory/`) and the factory's own improvement project. Its main checkout is **shared with the dispatcher**, which rewrites tracked task files under `examples/factory/` and fast-forwards `main` after it merges PRs. People merge PRs on GitHub at any time. Treat `origin/main` as a moving target.
 
+## Build through the factory, not directly
+
+This repo is the factory improving itself, so changes to it go through its own task flow.
+
+- **By default, do not build.** When asked to change, fix, add or remove anything in this repo (code, docs, rules, CI, config), do not edit files, create a branch or open a PR. Propose a task instead: a short title, the project it belongs in, the scope and the acceptance criteria, as `/sf:task:add` would draft it. Wait for approval, then create it (`/sf:task:add`, or `task add` with a draft) and let the dispatcher run it.
+- **Build directly only when the user says so** ("do it yourself", "build it directly", or the same in other words). That covers the one request it was said for; the next request is back to the default. Having built something directly earlier in the session is not permission to do it again.
+- **What needs no task:** read-only work (answering, investigating, reading logs and files), operating the factory (`/sf:` commands, starting, stopping or restarting the dispatcher, retrying or cancelling tasks, `migrate`, `doctor`), git housekeeping the user asks for (syncing the checkout, deleting merged branches and worktrees), and creating the tasks themselves.
+- **When you do build directly:** work in a worktree from `origin/main`, never commit to `main`, open a PR and let the user merge it. For a stack of dependent PRs use `gh stack`, not hand-made branches (a squash-merge of the lower PR otherwise leaves the upper one in conflict). Run the checks the change touches before the PR, including the mod's own tests for `packages/sf/hooks/` (`claude plugin test` on a copy holding only `.claude-plugin`, `hooks` and `types`; see the Sidebar mod tests step in `.github/workflows/ci.yml`).
+- **Why:** a task gets a reviewer, CI and a record in the project; a direct build skips all three. The sidebar fixes of one session went in directly and shipped a broken render and an invalid command name before anyone ran the mod's tests.
+
 ## Keep knowledge in the repo
 
 This repo must stay portable: everything an agent needs to work here lives in it.

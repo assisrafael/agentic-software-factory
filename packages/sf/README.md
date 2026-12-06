@@ -50,7 +50,7 @@ Builders and reviewers never merge a task into the base branch (a conflict resol
 
 A project groups the tasks that reach one outcome. Layout and fields:
 
-```
+```text
 projects/todo-app-poc/            # folder = the project's name, lowercase kebab-case
   project.md                      # frontmatter: id: TODO, status: active, priority: medium
   tasks/TODO-0001-scaffold.md     # task name = <ID>-<4 digits>-<slug>, so names are unique everywhere
@@ -98,7 +98,7 @@ To refine an existing project, run `/sf:project:plan <id>`: the interview covers
 
 The dispatcher is a plain Node script, `dist/dispatch.mjs` (built from `src/dispatch.ts`; no dependencies, no LLM in the scheduling). Start it with `/sf:dispatcher:start`, or directly:
 
-```
+```sh
 node dist/dispatch.mjs run       # loop until nothing is todo/doing/review
 node dist/dispatch.mjs once      # a single pass
 node dist/dispatch.mjs dry-run   # report what a pass would do, change nothing
@@ -196,6 +196,7 @@ One pass (`prSignals` in `src/merge.ts`, helpers in `src/ci.ts`, human feedback 
 After a clean sync, `merge.rereview` decides whether the new tip needs a review (the `approved` label is removed until then) or the approval carries over. A synced tip with a PR is pushed first; when the approval carries over, the task does **not** land in the same pass: GitHub's required `checks` and strict up-to-date rule apply to the pushed tip, so the PR pass waits for CI on it (`CI on PR ... is not for the current tip yet`) and the merge happens on a later pass once it is green. Recovery: before it waits for CI, the pass pushes a local tip GitHub lacks, approved or not (a sync that was never pushed, a push that failed, a review that stopped on the usage limit), and reads CI for the new head. One policy for a diverged PR head, the same as `pushBranch` (see Builders do not force-push): a PR head that is an ancestor of the tip is pushed plainly; one that is not (rewritten or diverged) is pushed with the lease pinned to that head only when it is a `task/*` branch and the head commit carries the task's `Factory-Task` trailer (the factory wrote it). Any other head is not pushed: the pass logs both commits once and the task is listed under NEEDS YOU with `task push <task> --lease`. A failed push is logged once and retried.
 
 **CI rules.**
+
 - A result counts only when `headRefOid` equals the branch tip; otherwise the task waits for the right one. A PR with no checks at all waits one cycle after each new tip, so checks that have not registered yet are not mistaken for green.
 - `ci_state` (`pending`, `red`, `green`) in the task file is what the reviewer start reads: a task with a PR gets a reviewer only once `ci_state` is `green` (unset, `pending` and `red` all wait; the PR pass sets it for the current tip). Tasks without a PR are reviewed as soon as they reach `review`.
 - The first red result at a tip reruns the failed jobs once (`gh run rerun --failed`) and waits (`ci_rerun_sha`, `ci_rerun_at`). A failure that passes on rerun is infrastructure, not code, and does not count. One that survives counts as a CI round. With `recovery.ci_heal.enabled` (default on), a failure that survives is classified first (see the CI verdict): an **infra** or **flaky** verdict reruns the failed jobs again without counting a CI round, at most `recovery.ci_heal.max_reruns` (default 2) times per commit (`ci_heal_reruns`), each a log line and a `ci_heal_rerun` event naming the verdict; then it counts as before. A real or main-red verdict counts at once, and a security finding is only rerun on an infra verdict. `ci_heal.mode` (`propose` or `auto`, default `propose`) and `ci_heal.daily_limit` (default 3) are read for the later healing steps and do not change the free re-runs.
@@ -232,7 +233,7 @@ Each pass, after the conflict and CI checks above (`src/feedback.ts`), a task in
 
 The dispatcher records every step in `.dispatcher/events.jsonl` (one JSON object per line): when a task becomes eligible, each builder and reviewer start and finish with its wall time, turns and tokens (read from `claude -p --output-format json`), status changes, rework, merge conflicts and base syncs, and on completion the commits, files and lines the task changed. Each agent run's tokens, turns and cost (`usage.cost_usd`, the run's `total_cost_usd`) are recorded; runs from before cost recording have none, and the `meta` cost report shows them as unavailable rather than $0.
 
-```
+```sh
 node dist/metrics.mjs             # per-task table and summary
 node dist/metrics.mjs <task>      # one task's timeline
 node dist/metrics.mjs --json      # the same numbers as JSON

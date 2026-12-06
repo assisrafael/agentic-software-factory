@@ -28,7 +28,7 @@ For an existing project, interview only about the change.
 
 New project: pick a kebab-case name and a 2 to 6 capital-letter id that is unused, then run `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs project draft <name> <ID> [priority]` and fill the `project.md` it creates (keep the frontmatter, add `repos: [/absolute/path, ...]`). Sections, in this order:
 
-```
+```text
 ## Goal            what is true when the project is done (observable)
 ## Non-goals       explicitly out of scope
 ## Milestones      ordered phases; each: outcome and what it depends on (no task-level steps)

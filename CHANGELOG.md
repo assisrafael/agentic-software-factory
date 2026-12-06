@@ -5,6 +5,7 @@
 First release of the `sf` plugin and the monorepo that publishes it.
 
 ### Plugin (`packages/sf`)
+
 - Installable from the repo's marketplace: `/plugin install sf --marketplace assisrafael/agentic-software-factory`; the sidebar mod ships inside the plugin.
 - Commands `/sf:<scope>:<action>`: `factory:init`, `factory:migrate`, `project:*` (new, plan, approve, pause, resume, done, cancel), `task:*` (add, cancel, done, resolve), `dispatcher:*` (start, stop, pause, resume, restart), `doctor` and `status`.
 - Engine and agents (scout, planner, builder, reviewer, resolver) in TypeScript, bundled by esbuild into dependency-free `dist/*.mjs` (committed).
@@ -14,6 +15,7 @@ First release of the `sf` plugin and the monorepo that publishes it.
 - Agents read the plugin's rules plus an optional `RULES.md` in the factory folder.
 
 ### Monorepo
+
 - `packages/core` (`@software-factory/core`): shared parsing, config and location library, bundled into the plugin.
 - `packages/docs`: VitePress docs site generated from the READMEs, commands and config reference, published with GitHub Pages.
 - `examples/factory`: neutral sample factory including the factory's own improvement project.

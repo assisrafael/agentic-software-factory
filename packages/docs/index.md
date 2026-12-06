@@ -26,4 +26,3 @@ features:
 ## Your first step
 
 Install the plugin, scaffold a factory folder and run your first project: [start the Tutorial](/tutorial).
-

@@ -128,6 +128,8 @@ function engine(
       actions.push(`set-field ${cmd.slice(1).join(' ')}`);
       return { value: { exitCode: 0, stdout: JSON.stringify({ message: REFUSAL }), stderr: '' } };
     }
+    if (cmd[0] === 'json' && (view as { state?: string }).state === 'error')
+      return { value: { exitCode: 1, stdout: '', stderr: 'no reading' } };
     const out = cmd[0] === 'json' ? { ...(view as object), heldPrs: [HELD(queued)] } : detail();
     return { value: { exitCode: 0, stdout: JSON.stringify(out), stderr: '' } };
   });
@@ -410,13 +412,25 @@ test('plan usage is the status line: both windows, a hold marker, cleared with n
   await side.unmount();
 });
 
-test('the status line is cleared with no usage reading and carries no hold marker without a hold', async ($, on) => {
-  engine(on, () => DETAIL, []);
+test('the status line is cleared with no factory reading and carries no hold marker without a hold', async ($, on) => {
+  engine(on, () => DETAIL, [], [], { ...VIEW, state: 'error' });
   statuses.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   expect(statuses.length).toBeGreaterThan(0);
   expect(statuses[statuses.length - 1]).toBeUndefined();
+  await side.unmount();
+});
+
+test('the status line leads with the task bar, done/total, agents and counters, then usage', async ($, on) => {
+  engine(on, () => DETAIL, [], [], { ...VIEW, maxAgents: '3' });
+  usageLimits = [{ kind: 'five_hour', percentUsed: 62, resetsAt: '' }];
+  statuses.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const last = statuses[statuses.length - 1] ?? '';
+  expect(last).toMatch(/^\S+ 0\/1 · agents 0\/3 · 1 review · /);
+  expect(last.indexOf('1 review')).toBeLessThan(last.indexOf('5h'));
   await side.unmount();
 });
 
@@ -442,18 +456,17 @@ test('the status line shows box memory and CPU, plain while healthy', async ($, 
   expect(last).not.toContain('\u001b');
 });
 
-test('box memory turns yellow below the hold threshold, red below half; cpu yellow above the CPUs', async ($, on) => {
+test('the status line stays plain text, with the figures, when memory is low or CPU is over', async ($, on) => {
   const last = await boxStatus($, on, BOX(2800, 4));
-  expect(last).toContain('\u001b[33mmem 2.7/2.9 GB'); // free 170 MB < 256
-  expect(last).toContain('\u001b[33mcpu 4/3');
-});
-
-test('box memory is red below half the hold threshold', async ($, on) => {
-  expect(await boxStatus($, on, BOX(2900, 1))).toContain('\u001b[31mmem'); // free 70 MB < 128
+  expect(last).toContain('mem 2.7/2.9 GB');
+  expect(last).toContain('cpu 4/3');
+  expect(last).not.toContain('\u001b');
 });
 
 test('an unreadable box leaves the figures out of the status line', async ($, on) => {
-  expect(await boxStatus($, on, null)).toBe('');
+  const last = await boxStatus($, on, null);
+  expect(last).not.toContain('mem');
+  expect(last).not.toContain('cpu');
 });
 
 test('log lines show [time-or-date task-id] with short PR links and a task button', async ($, on) => {

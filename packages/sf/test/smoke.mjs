@@ -34,13 +34,21 @@ const env = {
 delete env.CLAUDE_PLUGIN_ROOT;
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, env, encoding: 'utf8' }).trim();
 const run = (...a) =>
-  spawnSync(process.execPath, [dispatch, ...a], { cwd: factory, env, encoding: 'utf8', timeout: 60e3 });
+  spawnSync(process.execPath, [dispatch, ...a], {
+    cwd: factory,
+    env,
+    encoding: 'utf8',
+    timeout: 60e3,
+  });
 
 try {
   if (!fs.existsSync(dispatch)) throw new Error(`${dispatch} is missing: run pnpm build first`);
 
   // the sample factory, as is
-  fs.cpSync(sample, factory, { recursive: true, filter: (s) => path.basename(s) !== '.dispatcher' });
+  fs.cpSync(sample, factory, {
+    recursive: true,
+    filter: (s) => path.basename(s) !== '.dispatcher',
+  });
   fs.mkdirSync(path.join(ws, '.repos'));
 
   const dry = run('dry-run');
@@ -92,6 +100,12 @@ try {
     `---\nstatus: todo\nrepo: ${target}\ndepends_on: []\ntouches: []\nupdated: 2026-01-01 00:00\n---\n\n# Smoke\n\n## Goal\nAdd a file.\n\n## Log\n\n`,
   );
 
+  const audit = path.join(proj, 'tasks', 'SMK-0002-audit.md');
+  fs.writeFileSync(
+    audit,
+    `---\nstatus: todo\nrepo: ${target}\naudit: security\ndepends_on: []\ntouches: []\nupdated: 2026-01-01 00:00\n---\n\n# Audit\n\n## Goal\nAudit the target.\n\n## Log\n\n`,
+  );
+
   // the fake agent: commits a file in its cwd (the worktree) and reports through sf-builder
   const fake = path.join(ws, 'fake-claude.mjs');
   fs.writeFileSync(
@@ -99,15 +113,30 @@ try {
     `#!${process.execPath}
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
-process.stdin.resume();
-process.stdin.on('data', () => {});
+let prompt = '';
+process.stdin.on('data', (d) => (prompt += d));
 process.stdin.on('end', () => {
+  const sh = (cmd, ...a) => execFileSync(cmd, a); // sf-* are on PATH, bound by FACTORY_*
+  const done = () => console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }));
+  if (/validate the findings/.test(prompt)) {
+    // the fake reviewer: confirms the first finding, cannot verify the second
+    sh('sf-reviewer', 'validate', '--finding', '1', '--state', 'confirmed', '--reason', 'smoke confirmed');
+    sh('sf-reviewer', 'validate', '--finding', '2', '--state', 'unverified', '--reason', 'smoke unverified');
+    return done();
+  }
+  if (/sf-auditor result/.test(prompt)) {
+    // the fake auditor: reads only, reports two findings and a result
+    for (const n of ['one', 'two'])
+      sh('sf-auditor', 'finding', '--severity', 'high', '--file', 'README.md', '--line', '1', '--evidence', 'smoke ' + n, '--fix', 'fix ' + n);
+    sh('sf-auditor', 'result', '--summary', 'fake audit done');
+    return done();
+  }
   fs.writeFileSync('smoke.txt', 'built by the fake agent\\n');
   execFileSync('git', ['add', 'smoke.txt']);
   execFileSync('git', ['commit', '-q', '-m', 'fake agent work']);
   execFileSync('sf-builder', ['result', '--summary', 'fake agent done']); // on PATH, bound by FACTORY_*
   fs.writeFileSync(${JSON.stringify(path.join(ws, 'fake-ran'))}, process.argv.slice(2).join(' '));
-  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }));
+  done();
 });
 `,
   );
@@ -122,6 +151,7 @@ process.stdin.on('end', () => {
       .replace(/^(\s*scout:)\s*\S+/m, '$1 false'),
   );
 
+  const mainHead = git(target, 'rev-parse', 'main');
   const once = run('once');
   check(once.status === 0, `once exits 0 (got ${once.status}${once.status ? `: ${once.stderr}` : ''})`);
 
@@ -143,6 +173,24 @@ process.stdin.on('end', () => {
     'fake agent commit is on the task branch',
   );
   check(fs.existsSync(path.join(ws, 'fake-ran')), 'the agent command was the fake one');
+
+  // the audit task: auditor -> findings -> reviewer validates -> done
+  const astatus = () => fs.readFileSync(audit, 'utf8').match(/^status: (.*)$/m)?.[1];
+  for (let i = 0; i < 150 && astatus() !== 'done'; i++) {
+    await sleep(200);
+    run('once');
+  }
+  const atext = fs.readFileSync(audit, 'utf8');
+  check(astatus() === 'done', `audit task reached done (is ${astatus()})`);
+  check(/validation: confirmed - smoke confirmed/.test(atext), 'finding 1 is confirmed');
+  check(/validation: unverified - smoke unverified/.test(atext), 'finding 2 is unverified');
+  check(!/validation: pending/.test(atext), 'no finding is left pending');
+  check(!/^(branch|pr):/m.test(atext), 'the audit task has no branch or pull request recorded');
+  check(git(target, 'branch', '--list', 'task/SMK-0002*') === '', 'the audit task made no branch');
+  check(!fs.existsSync(path.join(ws, '.worktrees', 'SMK-0002-audit')), 'the audit worktree is removed');
+  check(git(target, 'rev-parse', 'main') === mainHead, 'the target main is unchanged');
+  check(git(target, 'status', '--porcelain') === '', 'the target working tree is clean');
+  check(status() === 'review', 'the builder task still sits in review');
 } catch (e) {
   check(false, e instanceof Error ? e.message : String(e));
 } finally {

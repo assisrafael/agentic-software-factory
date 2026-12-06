@@ -217,6 +217,14 @@ var FIELDS = [
     description: "`human` marks a step only a person can do."
   },
   {
+    name: "audit",
+    scope: T,
+    type: "string",
+    owner: "human",
+    writtenBy: "person or planner",
+    description: "Marks the task as an audit and names its lens, one lowercase word such as `security`. Needs a `repo`; never a human task."
+  },
+  {
     name: "check",
     scope: T,
     type: "string",
@@ -617,6 +625,7 @@ import fs3 from "node:fs";
 import path3 from "node:path";
 var NAME_PART = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 var FORBIDDEN_SECTION = /^##?\s+(Log|Result|Review)\b/im;
+var LENS = /^[a-z][a-z0-9]{0,31}$/;
 var TASK_NUM = /^[A-Za-z0-9]+-(\d{4})-/;
 function slugify(title) {
   const kebab = title.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
@@ -667,6 +676,12 @@ function validateNewTask(ctx, project, input, number) {
   if (human && input.assignee !== "human") return fail(`assignee can only be "human" (got "${input.assignee}")`);
   if (input.check !== void 0 && !human) return fail("check is only for human tasks (assignee: human)");
   if (input.check !== void 0 && !oneLine(input.check)) return fail("check must be one non-empty line");
+  if (input.audit !== void 0) {
+    if (!LENS.test(input.audit))
+      return fail(`audit lens must be one simple lowercase word such as "security" (got "${input.audit}")`);
+    if (human) return fail("an audit task cannot be a human task");
+    if (input.repo === void 0) return fail("an audit task needs a repo");
+  }
   if (input.repo !== void 0) {
     if (human) return fail("a human task has no repo");
     if (path3.isAbsolute(input.repo) || /^[A-Za-z]:[\\/]/.test(input.repo) || /^[~\\]/.test(input.repo))
@@ -722,6 +737,7 @@ function validateNewTask(ctx, project, input, number) {
     ...human ? ["assignee: human"] : [],
     ...input.repo !== void 0 ? [`repo: ${input.repo}`] : [],
     `depends_on: [${deps.join(", ")}]`,
+    ...input.audit !== void 0 ? [`audit: ${input.audit}`] : [],
     ...input.touches?.length ? [`touches: [${input.touches.map((t) => t.trim()).join(", ")}]`] : [],
     ...input.overlap !== void 0 ? [`overlap: ${input.overlap}`] : [],
     ...input.merge !== void 0 ? [`merge: ${input.merge}`] : [],
@@ -947,7 +963,7 @@ ${usage(role)}`);
 
 // packages/sf/src/planner-cli.ts
 var VERBS = [...ROLE_REGISTRY.planner.direct, ...ROLE_REGISTRY.planner.journal];
-var plannerUsage = `  task add --title <title> [--repo <name|.>] [--depends-on <a,b>] [--touches <a,b>] [--assignee human] [--check <cmd>]
+var plannerUsage = `  task add --title <title> [--repo <name|.>] [--depends-on <a,b>] [--touches <a,b>] [--assignee human] [--check <cmd>] [--audit <lens>]
            --goal <text> --details <text> --acceptance <text>   (one text may be "-": read from stdin;
            or --body - with "## Goal", "## Details" and "## Acceptance criteria" and an optional
            "## Implementation notes" sections on stdin; or --notes <text>)
@@ -961,6 +977,7 @@ var FLAGS2 = [
   "touches",
   "assignee",
   "check",
+  "audit",
   "goal",
   "details",
   "acceptance",
@@ -1041,7 +1058,8 @@ ${plannerUsage}`);
     ...v["depends-on"] !== void 0 ? { depends_on: list(v["depends-on"]) } : {},
     ...v.touches !== void 0 ? { touches: list(v.touches) } : {},
     ...v.assignee !== void 0 ? { assignee: v.assignee } : {},
-    ...v.check !== void 0 ? { check: v.check } : {}
+    ...v.check !== void 0 ? { check: v.check } : {},
+    ...v.audit !== void 0 ? { audit: v.audit } : {}
   };
   let r2;
   try {

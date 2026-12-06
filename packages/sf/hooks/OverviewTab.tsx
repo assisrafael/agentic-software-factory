@@ -47,6 +47,21 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
   const inProgress = visible.filter((r) => r.status === 'doing' || r.status === 'review');
   const upcoming = visible.filter((r) => r.status === 'blocked' || r.status === 'todo').slice(0, NEXT);
   const shown = [...inProgress, ...upcoming].slice(0, Math.max(room, inProgress.length));
+  // Status grid: one block per non-cancelled task, stable order (project, then name = task number).
+  const gridRows = v.rows
+    .filter((r) => r.status !== 'cancelled')
+    .sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
+  const perRow = Math.max(1, Math.floor(cols / 2));
+  const gridLines: (typeof gridRows)[] = [];
+  for (let i = 0; i < gridRows.length; i += perRow) gridLines.push(gridRows.slice(i, i + perRow));
+  const GRID_COLOR: Record<string, string> = {
+    done: 'green',
+    doing: 'cyan',
+    review: 'blue',
+    blocked: 'red',
+    todo: 'gray',
+  };
+  const gridCount = (s: string) => gridRows.filter((r) => r.status === s).length;
   return (
     <Box flexDirection="column">
       <Text>
@@ -65,6 +80,27 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
         {c.done}/{c.total}
       </Text>
       <Text dimColor>{fit(counts, cols)}</Text>
+      <Text> </Text>
+      {gridLines.map((line, i) => (
+        <Box key={`gridrow:${i}`}>
+          {line.map((r) => (
+            <Button key={`grid:${r.name}`} plain onPress={() => openItem('task', r.name)}>
+              <Text color={GRID_COLOR[r.status] ?? 'gray'} dimColor={r.status === 'done'}>
+                {'■ '}
+              </Text>
+            </Button>
+          ))}
+        </Box>
+      ))}
+      {gridRows.length > 0 && (
+        <Text>
+          {(['done', 'doing', 'review', 'blocked', 'todo'] as const).map((s) => (
+            <Text color={GRID_COLOR[s]} dimColor={s === 'done'}>
+              {`■ ${gridCount(s)} ${s}  `}
+            </Text>
+          ))}
+        </Text>
+      )}
       <Text> </Text>
 
       {v.attention.length > 0 ? (

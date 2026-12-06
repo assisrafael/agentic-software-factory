@@ -200,6 +200,32 @@ test('Overview: with no tasks the progress bar is empty and reads 0% done', asyn
   await side.unmount();
 });
 
+test('Overview: the status grid has one block per non-cancelled task in stable order, a legend, and opens the overlay', async ($, on) => {
+  const opened: string[] = [];
+  const row = (name: string, status: string) => ({
+    ...(VIEW.rows as any[])[0],
+    name,
+    project: 'SF',
+    status,
+    stage: status,
+  });
+  const rows = [
+    row('SF-0002-b', 'blocked'),
+    row('SF-0001-x', 'done'),
+    row('SF-0003-c', 'cancelled'),
+    row('SF-0004-d', 'todo'),
+  ];
+  engine(on, () => DETAIL, opened, [], { ...VIEW, rows });
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  for (const n of ['SF-0001-x', 'SF-0002-b', 'SF-0004-d']) expect(await side.find({ key: `grid:${n}` })).toBeDefined();
+  expect(await side.find({ key: 'grid:SF-0003-c' })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /1 blocked/ })).toBeDefined();
+  await side.press({ key: 'grid:SF-0002-b' });
+  expect(opened).toContain('task-view');
+  await side.unmount();
+});
+
 test('[ hide ] in the title row closes the sidebar', async ($, on) => {
   const opened: string[] = [];
   const closed: string[] = [];

@@ -423,6 +423,12 @@ export function buildView(now = Date.now()) {
       else if (streak === 1) notes.push(`${r.name} approved, merge waiting (retries next pass): ${why}`);
     }
   }
+  for (const a of ciHealAlerts(
+    parseEvents(readEventLines().lines.join('\n')),
+    rows,
+    typeof now === 'number' ? now : Date.now(),
+  ))
+    addAttention(a.text, 'review', a.task);
   const active = rows.filter(
     (r) => r.status === 'doing' || r.status === 'review' || (r.status === 'todo' && !r.unmet),
   ).length;
@@ -633,6 +639,46 @@ export function reviewAlert(task: string, verdict: string): string {
 export const ALERT_TTL_MS = 3600000;
 export const movedOn = (status: string | undefined): boolean =>
   status === 'done' || status === 'cancelled' || status === 'merged';
+
+/** The automatic CI heal events (`ci_verdict`, `ci_heal_rerun`, `ci_heal_fix_filed`, `ci_heal_waiting`, `ci_heal_retry`). */
+export const CI_HEAL_EVENTS = ['ci_verdict', 'ci_heal_rerun', 'ci_heal_fix_filed', 'ci_heal_waiting', 'ci_heal_retry'];
+
+/** One display line for a CI heal event, or null for any other event. */
+export function ciHealLine(e: Record<string, unknown>): string | null {
+  const task = shortId(String(e.task));
+  const sig = e.signature ? ` (${clean(String(e.signature))})` : '';
+  switch (e.type) {
+    case 'ci_verdict':
+      return `CI verdict ${clean(String(e.verdict))} for ${task}: ${clean(String(e.why ?? ''))}`;
+    case 'ci_heal_rerun':
+      return `CI re-ran failed jobs of ${task} for free (${clean(String(e.verdict))}, re-run ${Number(e.rerun) || 1})`;
+    case 'ci_heal_fix_filed':
+      return `CI fix task filed for ${clean(String(e.for ?? task))}${sig}, mode ${clean(String(e.mode))}: ${task}`;
+    case 'ci_heal_waiting':
+      return `${task} waits on CI fix task ${clean(String(e.fix))}${sig}`;
+    case 'ci_heal_retry':
+      return `${task} retried once after CI fix task ${clean(String(e.fix))} was done${sig}`;
+    default:
+      return null;
+  }
+}
+
+/** The latest CI heal action of each task within the alert window, unless the task has moved on. Newest last. */
+export function ciHealAlerts(
+  events: Record<string, unknown>[],
+  rows: { name: string; status?: string }[],
+  now: number,
+): { task: string; text: string; at: number }[] {
+  const latest = new Map<string, { task: string; text: string; at: number }>();
+  for (const e of events) {
+    if (!CI_HEAL_EVENTS.includes(String(e.type)) || now - (e.t as number) > ALERT_TTL_MS) continue;
+    const text = ciHealLine(e);
+    const task = String(e.type === 'ci_heal_fix_filed' && e.for ? e.for : e.task);
+    if (!text || movedOn(rows.find((r) => r.name === task)?.status)) continue;
+    latest.set(task, { task, text, at: e.t as number });
+  }
+  return [...latest.values()].sort((a, b) => a.at - b.at);
+}
 
 /** Parsed lines of the event file (`.dispatcher/events.jsonl`); torn or foreign lines are skipped. */
 export function parseEvents(text: string): Record<string, unknown>[] {

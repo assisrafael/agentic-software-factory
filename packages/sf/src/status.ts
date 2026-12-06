@@ -65,6 +65,8 @@ export function statusRows(opts: StatusOpts = {}): StatusRow[] {
         : line
           ? firstLine(line.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*/, '')) || null
           : null;
+      if (t.fm.blocked_reason === 'dep_ci_fix' && t.fm.ci_heal_fix)
+        detail = `waiting on CI fix task ${firstLine(String(t.fm.ci_heal_fix))}${t.fm.ci_heal_key ? ` (signature ${firstLine(String(t.fm.ci_heal_key))})` : ''}`;
       note = `  ${reason ? `[${reason}] ` : ''}${detail ?? ''}`.replace(/\s+$/, '');
       if (!reason && !detail) note = '';
     }

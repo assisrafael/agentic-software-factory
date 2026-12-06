@@ -4349,6 +4349,12 @@ function buildView(now = Date.now()) {
       else if (streak === 1) notes.push(`${r.name} approved, merge waiting (retries next pass): ${why}`);
     }
   }
+  for (const a of ciHealAlerts(
+    parseEvents(readEventLines().lines.join("\n")),
+    rows,
+    typeof now === "number" ? now : Date.now()
+  ))
+    addAttention(a.text, "review", a.task);
   const active = rows.filter(
     (r) => r.status === "doing" || r.status === "review" || r.status === "todo" && !r.unmet
   ).length;
@@ -4504,6 +4510,36 @@ function reviewAlert(task, verdict) {
 }
 var ALERT_TTL_MS = 36e5;
 var movedOn = (status) => status === "done" || status === "cancelled" || status === "merged";
+var CI_HEAL_EVENTS = ["ci_verdict", "ci_heal_rerun", "ci_heal_fix_filed", "ci_heal_waiting", "ci_heal_retry"];
+function ciHealLine(e) {
+  const task = shortId(String(e.task));
+  const sig2 = e.signature ? ` (${clean(String(e.signature))})` : "";
+  switch (e.type) {
+    case "ci_verdict":
+      return `CI verdict ${clean(String(e.verdict))} for ${task}: ${clean(String(e.why ?? ""))}`;
+    case "ci_heal_rerun":
+      return `CI re-ran failed jobs of ${task} for free (${clean(String(e.verdict))}, re-run ${Number(e.rerun) || 1})`;
+    case "ci_heal_fix_filed":
+      return `CI fix task filed for ${clean(String(e.for ?? task))}${sig2}, mode ${clean(String(e.mode))}: ${task}`;
+    case "ci_heal_waiting":
+      return `${task} waits on CI fix task ${clean(String(e.fix))}${sig2}`;
+    case "ci_heal_retry":
+      return `${task} retried once after CI fix task ${clean(String(e.fix))} was done${sig2}`;
+    default:
+      return null;
+  }
+}
+function ciHealAlerts(events, rows, now) {
+  const latest = /* @__PURE__ */ new Map();
+  for (const e of events) {
+    if (!CI_HEAL_EVENTS.includes(String(e.type)) || now - e.t > ALERT_TTL_MS) continue;
+    const text = ciHealLine(e);
+    const task = String(e.type === "ci_heal_fix_filed" && e.for ? e.for : e.task);
+    if (!text || movedOn(rows.find((r) => r.name === task)?.status)) continue;
+    latest.set(task, { task, text, at: e.t });
+  }
+  return [...latest.values()].sort((a, b) => a.at - b.at);
+}
 function parseEvents(text) {
   const out = [];
   for (const l of text.split("\n")) {
@@ -5031,6 +5067,7 @@ function setField(kind, ref, field, value) {
 }
 export {
   ALERT_TTL_MS,
+  CI_HEAL_EVENTS,
   OVERLAY_ACTIONS,
   PROJECT_ACTIONS,
   SET_FIELDS,
@@ -5040,6 +5077,8 @@ export {
   age,
   agentsLine,
   buildView,
+  ciHealAlerts,
+  ciHealLine,
   clean,
   createNotifier,
   factsOf,

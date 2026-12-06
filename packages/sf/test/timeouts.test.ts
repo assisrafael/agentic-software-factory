@@ -20,12 +20,12 @@ const { run, git, commandTimeoutMs, setApprovedLabel, LONG_FACTOR } = await impo
 const { pass } = await import('../src/pass.ts');
 const { loadConfig } = await import('../src/lib.ts');
 
-test('the timeout comes from config, longer for long calls', () => {
+test('the timeout comes from config, longer for long calls', async () => {
   assert.equal(commandTimeoutMs(), 1000);
   assert.equal(commandTimeoutMs(true), 1000 * LONG_FACTOR);
 });
 
-test('a hung git or gh call throws after the timeout', () => {
+test('a hung git or gh call throws after the timeout', async () => {
   for (const f of [() => run('gh', ['pr', 'view']), () => git(root, 'status')]) {
     const t0 = Date.now();
     assert.throws(f);
@@ -33,14 +33,14 @@ test('a hung git or gh call throws after the timeout', () => {
   }
 });
 
-test('a caught call reports the failure instead of hanging', () => {
+test('a caught call reports the failure instead of hanging', async () => {
   const t0 = Date.now();
   const err = setApprovedLabel(root, 1, 'approved', false);
   assert.ok(err !== '', 'failure reported');
   assert.ok(Date.now() - t0 < 10_000);
 });
 
-test('a pass with a hung gh returns and leaves the task in review', () => {
+test('a pass with a hung gh returns and leaves the task in review', async () => {
   const dir = path.join(control, 'projects', 'p', 'tasks');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(
@@ -52,12 +52,12 @@ test('a pass with a hung gh returns and leaves the task in review', () => {
   c.reviewer.enabled = false;
   c.scheduler.scout = false;
   const t0 = Date.now();
-  pass(c, true);
+  await pass(c, true);
   assert.ok(Date.now() - t0 < 10_000, 'pass returned promptly');
   assert.match(fs.readFileSync(path.join(dir, 'P-0001-a.md'), 'utf8'), /status: review/);
 });
 
-test('no engine source runs git or gh without a timeout', () => {
+test('no engine source runs git or gh without a timeout', async () => {
   const src = path.join(import.meta.dirname, '..', 'src');
   const files = fs
     .readdirSync(src, { recursive: true, encoding: 'utf8' })

@@ -13,14 +13,14 @@ const { DEFAULTS } = await import('@software-factory/core');
 
 test('default max_pass_failures is 10', () => assert.equal(DEFAULTS.dispatcher.max_pass_failures, 10));
 
-test('failing passes write error.json, show under NEEDS YOU, stop at the limit; a good pass clears it', () => {
+test('failing passes write error.json, show under NEEDS YOU, stop at the limit; a good pass clears it', async () => {
   const logs: string[] = [];
   const boom = () => {
     throw new Error('boom');
   };
   let failures = 0;
   for (let i = 1; i <= 2; i++) {
-    const o = guardedPass(
+    const o = await guardedPass(
       boom,
       failures,
       3,
@@ -33,7 +33,7 @@ test('failing passes write error.json, show under NEEDS YOU, stop at the limit; 
   }
   const v = buildView(structuredClone(DEFAULTS) as never) as { attention: string[] };
   assert.match(v.attention[0]!, /failed 2 times in a row.*boom/);
-  const good = guardedPass(
+  const good = await guardedPass(
     () => ['ok'],
     failures,
     3,
@@ -42,10 +42,10 @@ test('failing passes write error.json, show under NEEDS YOU, stop at the limit; 
   assert.deepEqual(good, { lines: ['ok'], failures: 0, stop: false });
   assert.equal(fs.existsSync(ERROR_FILE), false);
   failures = 0;
-  let o = guardedPass(boom, failures, 3, (s) => logs.push(s));
-  o = guardedPass(boom, o.failures, 3, (s) => logs.push(s));
+  let o = await guardedPass(boom, failures, 3, (s) => logs.push(s));
+  o = await guardedPass(boom, o.failures, 3, (s) => logs.push(s));
   assert.equal(o.stop, false);
-  o = guardedPass(boom, o.failures, 3, (s) => logs.push(s));
+  o = await guardedPass(boom, o.failures, 3, (s) => logs.push(s));
   assert.equal(o.stop, true);
   assert.match(logs.at(-1)!, /stopping: 3 consecutive failed passes/);
   assert.match(passErrorLine(readPassError()!), /3 times/);

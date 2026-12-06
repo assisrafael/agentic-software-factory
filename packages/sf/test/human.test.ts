@@ -42,13 +42,13 @@ const status = (name: string) => String(listTasks().find((t) => t.name === name)
 const act = Object.assign((f: () => void) => f(), { dry: false });
 const checks = path.join(control, '.dispatcher/human-checks.json');
 
-test('a human task starts no agent, takes no slot and its dependents wait', () => {
+test('a human task starts no agent, takes no slot and its dependents wait', async () => {
   write('P-0001-token', 'status: todo\nassignee: human\ntouches: [src/]');
   write('P-0002-after', 'status: todo\ndepends_on: [P-0001]');
   write('P-0003-free', `status: todo\nrepo: ${root}\ntouches: [src/]\noverlap: off`);
   const c = cfg();
   c.dispatcher.max_parallel_workers = 1;
-  const out = pass(c, true);
+  const out = await pass(c, true);
   assert.ok(!out.some((l) => l.startsWith('P-0001-token') && /scout|builder/.test(l)), out.join('\n'));
   assert.ok(!out.some((l) => l.startsWith('P-0002-after') && /starting|would start/.test(l)));
   assert.ok(
@@ -60,7 +60,7 @@ test('a human task starts no agent, takes no slot and its dependents wait', () =
   for (const n of ['P-0001-token', 'P-0002-after', 'P-0003-free']) fs.rmSync(path.join(tasksDir, `${n}.md`));
 });
 
-test('a passing check completes the task, failing or timed-out ones do not', () => {
+test('a passing check completes the task, failing or timed-out ones do not', async () => {
   const c = cfg();
   c.human.check_timeout_seconds = 1;
   write('P-0010-ok', 'status: todo\nassignee: human\ncheck: echo all good');
@@ -90,7 +90,7 @@ test('a passing check completes the task, failing or timed-out ones do not', () 
   assert.equal(status('P-0011-fail'), 'done');
 });
 
-test('a check runs in the factory folder without inherited secrets', () => {
+test('a check runs in the factory folder without inherited secrets', async () => {
   process.env.SF_TEST_SECRET = 'hunter2';
   write('P-0021-cwd', 'status: todo\nassignee: human\ncheck: test -f projects/p/project.md');
   collectHumanChecks(cfg(), () => {}, act);
@@ -100,7 +100,7 @@ test('a check runs in the factory folder without inherited secrets', () => {
   delete process.env.SF_TEST_SECRET;
 });
 
-test('task done closes a human task and refuses an agent task or a finished one', () => {
+test('task done closes a human task and refuses an agent task or a finished one', async () => {
   write('P-0030-human', 'status: todo\nassignee: human');
   write('P-0031-agent', 'status: todo');
   assert.match(doneHumanTask('P-0030-human'), /done/);
@@ -115,12 +115,12 @@ test('task done closes a human task and refuses an agent task or a finished one'
   assert.equal(status('P-0032-cli'), 'done');
 });
 
-test('project done refuses while a human task is open', () => {
+test('project done refuses while a human task is open', async () => {
   write('P-0040-open', 'status: todo\nassignee: human');
   assert.throws(() => doneProject('p'), /P-0040-open/);
 });
 
-test('metrics list human tasks but leave them out of agent figures', () => {
+test('metrics list human tasks but leave them out of agent figures', async () => {
   for (const f of fs.readdirSync(tasksDir)) fs.rmSync(path.join(tasksDir, f));
   write('P-0050-agent', 'status: done');
   write('P-0051-human', 'status: done\nassignee: human');
@@ -156,9 +156,9 @@ test('metrics list human tasks but leave them out of agent figures', () => {
   assert.match(render(m), /P-0051-human \| P \| done \(human\)/);
 });
 
-test('a todo task whose repo is missing becomes blocked with the fix in the Log', () => {
+test('a todo task whose repo is missing becomes blocked with the fix in the Log', async () => {
   write('P-0009-missing', 'status: todo\nrepo: nonexistent');
-  const out = pass(cfg(), false);
+  const out = await pass(cfg(), false);
   assert.ok(
     out.some((l) => l.startsWith('P-0009-missing') && l.includes('-> blocked') && l.includes('nonexistent')),
     out.join('\n'),
@@ -168,7 +168,7 @@ test('a todo task whose repo is missing becomes blocked with the fix in the Log'
   fs.rmSync(path.join(tasksDir, 'P-0009-missing.md'));
 });
 
-test('a check does not run while its project is paused, and runs once it is active', () => {
+test('a check does not run while its project is paused, and runs once it is active', async () => {
   const pm = path.join(control, 'projects/p/project.md');
   const active = fs.readFileSync(pm, 'utf8');
   fs.writeFileSync(pm, active.replace('status: active', 'status: paused'));
@@ -185,7 +185,7 @@ test('a check does not run while its project is paused, and runs once it is acti
   assert.equal(status('P-0040-paused'), 'done');
 });
 
-test('sidebar DONE: view action and the data behind the button', () => {
+test('sidebar DONE: view action and the data behind the button', async () => {
   const file = (n: string) => path.join(tasksDir, `${n}.md`);
   write('P-0060-dep', 'status: todo');
   write('P-0061-human', 'status: todo\nassignee: human\ndepends_on: [P-0060]\ncheck: test -n ""');
@@ -221,7 +221,7 @@ test('sidebar DONE: view action and the data behind the button', () => {
   assert.equal(d('P-0061-human').canDone, false);
 });
 
-test('checkRefusal: allowed probes pass, writes, chains and substitutions are refused', () => {
+test('checkRefusal: allowed probes pass, writes, chains and substitutions are refused', async () => {
   const allow = DEFAULTS.human.check_allow;
   for (const ok of [
     'gh api repos/o/r/pages',
@@ -294,7 +294,7 @@ test('checkRefusal: allowed probes pass, writes, chains and substitutions are re
     assert.notEqual(checkRefusal(bad, allow), null, bad);
 });
 
-test('a refused check never runs, is logged once and shows in NEEDS YOU', () => {
+test('a refused check never runs, is logged once and shows in NEEDS YOU', async () => {
   for (const f of fs.readdirSync(tasksDir)) fs.rmSync(path.join(tasksDir, f));
   const marker = path.join(root, 'refused.ran');
   write('P-0070-rm', `status: todo\nassignee: human\ncheck: touch ${marker}; rm -f ${marker}`);

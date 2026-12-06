@@ -88,6 +88,8 @@ const toasts: string[] = [];
 const statuses: (string | undefined)[] = [];
 let eventsText = '';
 let REFUSAL = 'Open has a live agent';
+// What the engine's session.usage answers; a test sets it before start().
+let usageLimits: { kind: string; percentUsed: number; resetsAt: string }[] = [];
 
 // The engine's side of the mod: env lookups, view.mjs answers, panes.
 function engine(
@@ -98,6 +100,7 @@ function engine(
   view: unknown = VIEW,
 ) {
   const o = on as (name: string, fn: (...a: any[]) => unknown) => void;
+  usageLimits = [];
   o('process.run', (_: unknown, e: { argv: string[] }) => {
     const a = e.argv;
     if (a[0] === 'printenv')
@@ -133,7 +136,7 @@ function engine(
     return { value: { exitCode: 0, stdout: JSON.stringify(out), stderr: '' } };
   });
   o('fs.exists', () => ({ value: true }));
-  o('session.usage', () => ({ value: { rateLimits: [] } }));
+  o('session.usage', () => ({ value: { rateLimits: usageLimits } }));
   o('ui.open', (_: unknown, e: { id: string }) => {
     opened.push(e.id);
     return { value: { isPlaced: true } };
@@ -322,7 +325,7 @@ test('plan-usage reset countdowns switch to days from 24 hours', async ($, on) =
     { kind: 'five_hour', percentUsed: 10, resetsAt: at(4 * H + 52 * 60_000 + 30_000) },
     { kind: 'seven_day', percentUsed: 20, resetsAt: at(24 * H + 30_000) },
   ];
-  (on as (n: string, f: () => unknown) => void)('session.usage', () => ({ value: { rateLimits: limits } }));
+  usageLimits = limits;
   statuses.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
@@ -339,7 +342,7 @@ test('plan usage is the status line: both windows, a hold marker, cleared with n
     { kind: 'seven_day', percentUsed: 38, resetsAt: at(72 * H + 30_000) },
   ];
   engine(on, () => DETAIL, [], [], { ...VIEW, usageHold: '14:05 UTC' });
-  (on as (n: string, f: () => unknown) => void)('session.usage', () => ({ value: { rateLimits: limits } }));
+  usageLimits = limits;
   statuses.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
@@ -651,7 +654,8 @@ test('the looking-back section shows the latest weeks and a cost trend per proje
   await side.press({ key: 'tab:metrics' });
   expect(await side.find({ type: 'Text', text: /^Looking back$/ })).toBeDefined();
   const w = await side.find({ type: 'Text', text: /^11-30 4 done/ });
-  expect(w?.text).toContain('3 merged · $12.50 · 75% first pass');
+  // the 46-column pane cuts the line after the cost
+  expect(w?.text).toContain('4 done · 3 merged · $12.50');
   expect((await side.find({ type: 'Text', text: /^SBUX +▁█$/ }))?.text).toContain('▁█');
   await side.unmount();
 });

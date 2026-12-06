@@ -216,7 +216,10 @@ async function showUsage($: EngineInterface, v: DispatcherView) {
   }
 }
 
-async function poll($: EngineInterface) {
+// A poll can outlive its module (a reload, a test's end): reading state then is refused. Nobody awaits a
+// refresh for its result, so that refusal ends the poll quietly instead of becoming an unhandled rejection.
+const poll = ($: EngineInterface) => pollOnce($).catch(() => undefined);
+async function pollOnce($: EngineInterface) {
   const keep = await read($, view);
   let next: DispatcherView = {
     ...empty,

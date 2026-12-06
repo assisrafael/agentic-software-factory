@@ -39,7 +39,9 @@ export function formatCounts(c: FindingCounts): string {
 }
 
 /** The lens and the findings of every run of a task file's text; null when the task has no findings runs. */
-export function findingsOfText(text: string): { lens: string | null; runs: FindingsRun[]; counts: FindingCounts } | null {
+export function findingsOfText(
+  text: string,
+): { lens: string | null; runs: FindingsRun[]; counts: FindingCounts } | null {
   const runs = parseFindings(text);
   if (!runs.length) return null;
   const lens = [...runs].reverse().find((r) => r.lens)?.lens ?? null;
@@ -78,7 +80,8 @@ export function findingsSummary(run: FindingsRun | undefined, lens?: string): st
   const head = `Audit${l ? ` (${l})` : ''}: ${formatCounts(countFindings(run?.findings ?? []))}.`;
   if (!run?.findings.length) return head;
   const lines = run.findings.map(
-    (f) => `- ${f.severity} \`${where(f)}\` (${f.validation.state === 'pending' ? 'pending validation' : f.validation.state})`,
+    (f) =>
+      `- ${f.severity} \`${where(f)}\` (${f.validation.state === 'pending' ? 'pending validation' : f.validation.state})`,
   );
   return [head, ...lines].join('\n');
 }

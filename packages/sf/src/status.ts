@@ -20,7 +20,12 @@ export interface StatusRow {
   blocked_detail: string | null;
   check: string | null;
   /** audit tasks only: the lens and the finding counts */
-  audit?: { lens: string | null; findings: number; by_severity: Record<string, number>; by_state: Record<string, number> };
+  audit?: {
+    lens: string | null;
+    findings: number;
+    by_severity: Record<string, number>;
+    by_state: Record<string, number>;
+  };
 }
 
 export interface StatusOpts {

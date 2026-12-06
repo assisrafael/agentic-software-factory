@@ -318,7 +318,9 @@ export function formatTrace(r: Trace): string {
   if (r.audit) {
     out.push('', `audit: ${r.audit.lens ?? '-'}, ${r.audit.counts}`);
     for (const a of r.audit.runs) {
-      out.push(`  audit run ${a.run} (${a.date})${a.lens ? ` - ${a.lens}` : ''}: ${a.findings.length} finding${a.findings.length === 1 ? '' : 's'}`);
+      out.push(
+        `  audit run ${a.run} (${a.date})${a.lens ? ` - ${a.lens}` : ''}: ${a.findings.length} finding${a.findings.length === 1 ? '' : 's'}`,
+      );
       for (const f of a.findings) out.push(...formatFinding(f, '    '));
     }
   }

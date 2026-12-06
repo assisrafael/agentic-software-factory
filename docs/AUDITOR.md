@@ -1,0 +1,50 @@
+# Auditor design note
+
+How audit tasks, lenses, findings and the auditor settings fit together. The later tasks of the `auditor-agent` project build exactly this; if one needs to differ, change this note first. This note is design only: it describes what will be built, and no code changes come with it.
+
+## Audit tasks
+
+A task is declared as an audit task with a new frontmatter field `audit: <lens>` (for example `audit: security`) on a task that has a `repo:`. The field is refused on human tasks and on tasks without a `repo:`, and it is validated against the lenses that exist (an unknown lens is an error in `/sf:lint`).
+
+An audit task is run by an **auditor**, a new role next to scout, builder, reviewer, resolver and planner, instead of a builder. The auditor works read-only in a worktree of the task's repo. It never changes code, never commits and never opens a pull request. It records what it finds with `sf-auditor` (`finding`, `log`, `assumption`, `decision`, `result`, `blocked`), the way a builder reports with `sf-builder`.
+
+## Lenses
+
+A lens is a rules file: it tells the auditor what to look for and what counts as evidence. The shared auditor rules (`rules/auditor.md`) apply to every audit; the lens file (`rules/lenses/<lens>.md`) adds the subject. A lens is available when its file exists, so adding a lens means adding one rules file (and listing it in the lens documentation), with no engine change. Only the `security` lens ships with this project; the mechanism is generic.
+
+## Findings
+
+Findings live on the task file, in a `## Findings` section placed like `## Review`, parsed by a module that follows `packages/core/src/tasks/review.ts`. They travel with the task and need no other store. The auditor writes them through `sf-auditor finding`; it never edits the task file.
+
+Each finding has:
+
+| Field | Meaning |
+|---|---|
+| severity | how serious the problem is (`critical`, `high`, `medium`, `low`, `info`) |
+| file and line | where in the audited repo |
+| evidence | what in the code shows the problem (a quote or a short trace) |
+| recommended fix | what to change, in words |
+| validation | the reviewer's state, `confirmed` or `unverified`, with a reason |
+
+A new finding starts without validation. The reviewer then checks each finding against the code and sets its state and reason, reusing its existing flow and limits; a finding counts only once confirmed. The audit task's result is the findings summary.
+
+## Report only
+
+Findings are only recorded. **Fix tasks are never created automatically, and none is proposed automatically.** Turning a finding into a fix task stays a manual step (`/sf:task:add`).
+
+## Settings
+
+An `auditor:` section in `config.yml`, next to `reviewer:` and `scheduler:`, with defaults in `packages/sf/config.example.yml`. There is no per-task model or effort field.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `model` | `opus` | auditor model (same forms as `workers.model`) |
+| `effort` | `high` | auditor effort |
+| `max_minutes` | 60 | an auditor that runs longer is stopped |
+| `max_parallel_auditors` | 1 | auditors running at once (also limited by `dispatcher.max_parallel_workers`) |
+
+Builders keep the factory defaults (`sonnet`, `medium`): building the feature does not need opus, auditing does. The two numeric defaults are a starting point and may be tuned in the implementing task.
+
+## Migration
+
+The new keys are optional: when the `auditor:` section is missing, the defaults above apply, so an existing factory keeps working untouched. `/sf:factory:migrate` adds the section with its defaults (`--dry-run` shows the change) and writes the new format version; `/sf:doctor` and `/sf:lint` know the field and the section. Tasks without `audit:` behave as before.

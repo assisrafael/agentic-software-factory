@@ -14,6 +14,7 @@ import {
   logParts,
 } from './shared.ts';
 import type { TabCtx } from './shared.ts';
+import { sectionHeader } from './SectionHeader.tsx';
 
 // The Overview tab: agents and counts, NEEDS YOU, alerts, the task list, held PRs, the add-a-task form, the log.
 export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, setView }: TabCtx) {
@@ -29,6 +30,11 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
     cBlocked = cell(c.blocked);
   const cTodo = Math.max(0, bw - cDone - cReview - cDoing - cBlocked);
   const seg = (n: number, color: string, ch: string) => (n > 0 ? <Text color={color}>{ch.repeat(n)}</Text> : null);
+  // Finished share of all non-cancelled tasks (counts.total already leaves cancelled ones out).
+  const pct = c.total > 0 ? Math.round((c.done / c.total) * 100) : 0;
+  const pctLabel = ` ${pct}% done`;
+  const pw = Math.max(1, cols - pctLabel.length);
+  const pFilled = c.total > 0 ? Math.min(pw, Math.round((c.done / c.total) * pw)) : 0;
   const counts = (['doing', 'review', 'blocked', 'todo'] as const)
     .filter((s) => c[s] > 0)
     .map((s) => `${c[s]} ${s}`)
@@ -41,8 +47,28 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
   const inProgress = visible.filter((r) => r.status === 'doing' || r.status === 'review');
   const upcoming = visible.filter((r) => r.status === 'blocked' || r.status === 'todo').slice(0, NEXT);
   const shown = [...inProgress, ...upcoming].slice(0, Math.max(room, inProgress.length));
+  // Status grid: one block per non-cancelled task, stable order (project, then name = task number).
+  const gridRows = v.rows
+    .filter((r) => r.status !== 'cancelled')
+    .sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
+  const perRow = Math.max(1, Math.floor(cols / 2));
+  const gridLines: (typeof gridRows)[] = [];
+  for (let i = 0; i < gridRows.length; i += perRow) gridLines.push(gridRows.slice(i, i + perRow));
+  const GRID_COLOR: Record<string, string> = {
+    done: 'green',
+    doing: 'cyan',
+    review: 'blue',
+    blocked: 'red',
+    todo: 'gray',
+  };
+  const gridCount = (s: string) => gridRows.filter((r) => r.status === s).length;
   return (
     <Box flexDirection="column">
+      <Text>
+        <Text color="green">{'█'.repeat(pFilled)}</Text>
+        <Text dimColor>{'░'.repeat(pw - pFilled)}</Text>
+        {pctLabel}
+      </Text>
       <Text dimColor>{fit(agentsLine(v), cols)}</Text>
       <Text>
         {c.total > 0 && seg(cDone, 'green', '█')}
@@ -55,18 +81,31 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
       </Text>
       <Text dimColor>{fit(counts, cols)}</Text>
       <Text> </Text>
+      {gridLines.map((line, i) => (
+        <Box key={`gridrow:${i}`}>
+          {line.map((r) => (
+            <Button key={`grid:${r.name}`} plain onPress={() => openItem('task', r.name)}>
+              <Text color={GRID_COLOR[r.status] ?? 'gray'} dimColor={r.status === 'done'}>
+                {'■ '}
+              </Text>
+            </Button>
+          ))}
+        </Box>
+      ))}
+      {gridRows.length > 0 && (
+        <Text>
+          {(['done', 'doing', 'review', 'blocked', 'todo'] as const).map((s) => (
+            <Text color={GRID_COLOR[s]} dimColor={s === 'done'}>
+              {`■ ${gridCount(s)} ${s}  `}
+            </Text>
+          ))}
+        </Text>
+      )}
+      <Text> </Text>
 
       {v.attention.length > 0 ? (
         <Box flexDirection="column">
-          <Text>
-            <Text bold color="yellow">
-              NEEDS YOU
-            </Text>
-            <Text color="yellow" bold>
-              {' '}
-              [{v.attention.length}]
-            </Text>
-          </Text>
+          {sectionHeader(ui, cols, 'Attention', v.attention.length, 'yellow')}
           {ATTENTION_GROUPS.map(([action, label]) => {
             const items = (v.showAllAttention ? v.attentionItems : v.attentionItems.slice(0, 3)).filter(
               (a) => a.action === action,
@@ -99,7 +138,12 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
             <Button
               key="attention"
               hotkey="a"
-              onPress={() => setView((s) => ({ ...s, showAllAttention: !s.showAllAttention }))}
+              onPress={() =>
+                setView((s) => ({
+                  ...s,
+                  showAllAttention: !s.showAllAttention,
+                }))
+              }
             >
               {v.showAllAttention ? 'a show less' : `a +${v.attention.length - 3} more`}
             </Button>
@@ -123,6 +167,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
       {v.alerts.length > 0 && (
         <Button key="alerts-clear" label="Clear" plain onPress={() => setView((s) => ({ ...s, alerts: [] }))} />
       )}
+      {sectionHeader(ui, cols, 'Tasks', visible.length)}
       <Text dimColor>{fit(`  ${'STAGE'.padEnd(7)} ${'TASK'.padEnd(namew)}${infow >= 8 ? ' STATE' : ''}`, cols)}</Text>
       {shown.map((r) => {
         const wide = infow >= 32 && r.stats !== '' && r.status !== 'blocked' && r.status !== 'todo';
@@ -143,7 +188,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
       {v.heldPrs.length > 0 && (
         <Box flexDirection="column">
           <Text> </Text>
-          <Text bold>Held PRs ({v.heldPrs.length})</Text>
+          {sectionHeader(ui, cols, 'Held PRs', v.heldPrs.length)}
           {v.heldPrs.map((hp) => (
             <Box key={`held:${hp.task}`} flexDirection="column">
               <Button key={`held-open:${hp.task}`} plain onPress={() => openItem('task', hp.task)}>
@@ -182,6 +227,7 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
       <Text> </Text>
       <Text> </Text>
       {v.logTail.length > 0 && <Text> </Text>}
+      {v.logTail.length > 0 && sectionHeader(ui, cols, 'Log')}
       {v.logTail.slice(-4).map((l, i) => {
         const p = logParts(
           l,

@@ -3,6 +3,7 @@ import type { EngineInterface } from 'claude-code';
 import type { DispatcherView, ViewProject } from '../types';
 import { PROJECT_ICON, age, fit, isClosed } from './shared.ts';
 import type { TabCtx } from './shared.ts';
+import { sectionHeader } from './SectionHeader.tsx';
 
 // The Projects tab: the projects table with progress and the closed-projects toggle.
 export function ProjectsTab({ ui, v, cols, openItem, setView }: TabCtx) {
@@ -13,6 +14,7 @@ export function ProjectsTab({ ui, v, cols, openItem, setView }: TabCtx) {
     <Box flexDirection="column">
       {projs.length > 0 && (
         <Box flexDirection="column">
+          {sectionHeader(ui, cols, 'Projects', projs.length)}
           {(() => {
             // A bordered table spanning the pane: status icon + ID | P (priority icon) | progress bar + done/total | STATE (activity;
             // the status is the icon). The progress bar is dropped when STATE would get too narrow.
@@ -48,7 +50,10 @@ export function ProjectsTab({ ui, v, cols, openItem, setView }: TabCtx) {
                 {line('├', '┼', '┤')}
                 {projs.map((p) => {
                   const pc = p.counts;
-                  const si = PROJECT_ICON[p.status] ?? { icon: '▸', color: 'gray' };
+                  const si = PROJECT_ICON[p.status] ?? {
+                    icon: '▸',
+                    color: 'gray',
+                  };
                   // priority as an icon: critical ▲ red, high ▲ yellow, low ▽ dim, medium blank
                   const prio =
                     p.priority === 'critical'

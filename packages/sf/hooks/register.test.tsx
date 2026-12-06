@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing';
+import { sectionParts } from './shared.ts';
 
 const OVERLAY = {
   plugin: 'sf',
@@ -178,6 +179,62 @@ test('a click on a task row opens the overlay with the fetched content, the X cl
   await ui.press({ key: 'close' });
   expect(closed).toContain('task-view');
   await ui.unmount();
+  await side.unmount();
+});
+
+test('Overview: a progress bar shows done out of non-cancelled tasks as a rounded percentage', async ($, on) => {
+  const counts = { total: 3, doing: 0, review: 1, blocked: 0, todo: 1, done: 1, cancelled: 4 };
+  engine(on, () => DETAIL, [], [], { ...VIEW, counts });
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(await side.find({ type: 'Text', text: /33% done/ })).toBeDefined();
+  await side.unmount();
+});
+
+test('Overview: with no tasks the progress bar is empty and reads 0% done', async ($, on) => {
+  const counts = { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 };
+  engine(on, () => DETAIL, [], [], { ...VIEW, counts, rows: [], projects: [] });
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(await side.find({ type: 'Text', text: /0% done/ })).toBeDefined();
+  await side.unmount();
+});
+
+test('Overview: the status grid has one block per non-cancelled task in stable order, a legend, and opens the overlay', async ($, on) => {
+  const opened: string[] = [];
+  const row = (name: string, status: string) => ({
+    ...(VIEW.rows as any[])[0],
+    name,
+    project: 'SF',
+    status,
+    stage: status,
+  });
+  const rows = [
+    row('SF-0002-b', 'blocked'),
+    row('SF-0001-x', 'done'),
+    row('SF-0003-c', 'cancelled'),
+    row('SF-0004-d', 'todo'),
+  ];
+  engine(on, () => DETAIL, opened, [], { ...VIEW, rows });
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  for (const n of ['SF-0001-x', 'SF-0002-b', 'SF-0004-d']) expect(await side.find({ key: `grid:${n}` })).toBeDefined();
+  expect(await side.find({ key: 'grid:SF-0003-c' })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /1 blocked/ })).toBeDefined();
+  await side.press({ key: 'grid:SF-0002-b' });
+  expect(opened).toContain('task-view');
+  await side.unmount();
+});
+
+test('[ hide ] in the title row closes the sidebar', async ($, on) => {
+  const opened: string[] = [];
+  const closed: string[] = [];
+  engine(on, () => DETAIL, opened, closed);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(await side.find({ type: 'Text', text: /running/ })).toBeDefined();
+  await side.press({ key: 'hide' });
+  expect(closed).toContain('dispatcher-status');
   await side.unmount();
 });
 
@@ -600,7 +657,7 @@ test('the cost section shows dollars per project, recent days and a bar against 
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'tab:metrics' });
-  expect(await side.find({ type: 'Text', text: /^Cost$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Cost ─+ \d+$/ })).toBeDefined();
   const calm = await side.find({ type: 'Text', text: /^CALM +\$/ });
   expect(calm?.text).toContain('$2.00');
   expect(calm?.text).toContain('20% of $10');
@@ -636,7 +693,7 @@ test('looking back with 3+ weeks shows week rows and shared-scale cost bars; $0 
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'tab:metrics' });
-  expect(await side.find({ type: 'Text', text: /^Looking back$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Looking back ─+ \d+$/ })).toBeDefined();
   const w = await side.find({ type: 'Text', text: /^Week of 11-30 4 done/ });
   expect(w?.text).toBe('Week of 11-30 4 done · 3 merged · $12.50');
   expect(String(w?.text).length).toBeLessThanOrEqual(46);
@@ -708,12 +765,12 @@ test('attention: grouped per action, entry click opens the task, badge counts fo
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   // folded: the first three entries, grouped; the badge still counts all four
-  expect(await side.find({ type: 'Text', text: /\[4\]/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Attention ─+ 4$/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^merge \(1\)/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^review \(1\)/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^close \(1\)/ })).toBeDefined();
   await side.press({ key: 'attention' });
-  expect(await side.find({ type: 'Text', text: /\[4\]/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Attention ─+ 4$/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^merge \(2\)/ })).toBeDefined();
   await side.press({ key: 'attn:task:SF-0003-z:SF-0003-z approved, held for you: merge it by hand' });
   expect(opened).toContain('task-view');
@@ -766,15 +823,32 @@ test('tabs: Overview is first, one tab shows only its sections, the count stays 
   expect(await labels(side)).toContain('Projects');
   expect(await labels(side)).toContain('Metrics');
   expect(await side.find({ key: 'closed' })).toBeUndefined();
-  expect(await side.find({ type: 'Text', text: /^Cost$/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /^Cost ─+ \d+$/ })).toBeUndefined();
   await side.press({ key: 'tab:projects' });
   expect(await side.find({ key: 'closed' })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /NEEDS YOU/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /^Attention ─+ \d+$/ })).toBeUndefined();
   expect(await labels(side)).toContain('Overview (3)');
   await side.press({ key: 'tab:metrics' });
   expect(await side.find({ key: 'closed' })).toBeUndefined();
   expect(await labels(side)).toContain('Overview (3)');
   await side.press({ key: 'tab:overview' });
-  expect(await side.find({ type: 'Text', text: /NEEDS YOU/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Attention ─+ \d+$/ })).toBeDefined();
   await side.unmount();
+});
+
+test('section header keeps the count at every supported width', () => {
+  for (const cols of [24, 30, 60]) {
+    for (const [title, count] of [
+      ['Attention', 12],
+      ['Held PRs', 3],
+      ['Looking back', 4],
+      ['Log', undefined],
+    ] as const) {
+      const p = sectionParts(cols, title, count);
+      const width = p.title.length + 1 + p.line.length + (p.count ? 1 + p.count.length : 0);
+      expect(width).toBeLessThanOrEqual(cols);
+      expect(p.count).toBe(count === undefined ? '' : String(count));
+      expect(p.line.length).toBeGreaterThan(0);
+    }
+  }
 });

@@ -963,6 +963,7 @@ var init_fields = __esm({
       status: "A task changed status (`from`, `to`).",
       done: "A task finished (`why`, `via`, plus merge stats).",
       sent_back: "A task went back to the builder (`reason`, `round`).",
+      ci_verdict: "A task blocked at the CI round limit got a verdict on its red CI (`verdict`, `why`, `signatures`, `base`, `other_prs`, `file_in_diff`, `flipped`); log only.",
       builder_started: "A builder started (`round`, `reason`).",
       scout_started: "A scout started.",
       review_started: "A reviewer started (`round`, `sha`).",
@@ -3540,6 +3541,15 @@ var init_ci = __esm({
   }
 });
 
+// packages/sf/src/ci-heal.ts
+var init_ci_heal = __esm({
+  "packages/sf/src/ci-heal.ts"() {
+    "use strict";
+    init_lib();
+    init_ci();
+  }
+});
+
 // packages/sf/src/feedback.ts
 var init_feedback = __esm({
   "packages/sf/src/feedback.ts"() {
@@ -3683,6 +3693,7 @@ var init_merge = __esm({
     "use strict";
     init_resolver();
     init_ci();
+    init_ci_heal();
     init_feedback();
     init_src();
     init_overlap();

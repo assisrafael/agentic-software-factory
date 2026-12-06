@@ -269,6 +269,18 @@ test('an error from the view is shown', async ($, on) => {
   await side.unmount();
 });
 
+test('sf:dispatcher:sidebar closes the open sidebar and opens it again', async ($, on) => {
+  const opened: string[] = [];
+  const closed: string[] = [];
+  engine(on, () => DETAIL, opened, closed);
+  await start($);
+  expect(opened.filter((id) => id === 'dispatcher-status')).toHaveLength(1);
+  await $.command.run({ command: 'sf:dispatcher:sidebar', args: '' });
+  expect(closed).toContain('dispatcher-status');
+  await $.command.run({ command: 'sf:dispatcher:sidebar', args: '' });
+  expect(opened.filter((id) => id === 'dispatcher-status')).toHaveLength(2);
+});
+
 test('an item that disappears is said so, not failed', async ($, on) => {
   let gone = false;
   engine(on, () => (gone ? { error: 'no task "SF-0001-x"' } : DETAIL), []);

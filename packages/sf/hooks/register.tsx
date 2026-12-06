@@ -507,12 +507,20 @@ async function mergeHeld($: EngineInterface, task: string) {
   await poll($);
 }
 
+// Whether the sidebar is open: set when the mod opens it, cleared when it closes (by the toggle or by the person).
+let paneOpen = false;
+
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'dispatcher-status',
       description: 'Show the software factory dispatcher and its tasks in a sidebar',
     });
+    await $.command.register({
+      name: 'sf:dispatcher:sidebar',
+      description: 'Open the software factory sidebar, or close it when it is open',
+    });
+    paneOpen = true;
     void $.ui.open({ id: PANE, title: 'factory', columns: WIDTH });
     void poll($);
     $.clock.every(EVERY_MS, () => poll($));
@@ -520,6 +528,19 @@ export const register: Register = (on) => {
   });
 
   on('command.run', { command: 'dispatcher-status' }, async ($) => {
+    paneOpen = true;
+    await $.ui.open({ id: PANE, title: 'factory', columns: WIDTH });
+    void poll($);
+    return { text: 'Dispatcher pane opened.' };
+  });
+
+  on('command.run', { command: 'sf:dispatcher:sidebar' }, async ($) => {
+    if (paneOpen) {
+      paneOpen = false;
+      await $.ui.close({ id: PANE });
+      return { text: 'Dispatcher pane closed.' };
+    }
+    paneOpen = true;
     await $.ui.open({ id: PANE, title: 'factory', columns: WIDTH });
     void poll($);
     return { text: 'Dispatcher pane opened.' };
@@ -527,6 +548,7 @@ export const register: Register = (on) => {
 
   // The person's close (Escape) forgets the item too.
   on('ui.close', async ($, e, next) => {
+    if (e.id === PANE) paneOpen = false;
     if (e.id === OVERLAY) await update($, taskView, () => noItem);
     return next(e);
   });

@@ -101,3 +101,26 @@ test('the README holds no second copy of a rule', () => {
     assert.ok(!readme.toLowerCase().includes(m.toLowerCase()), `README repeats: ${m}`);
   }
 });
+
+test('the auditor rules and each lens exist and the auditor prompt lines load them', async () => {
+  const { auditorRulesLines, AUDIT_LENSES } = await import('../src/agents/rules.ts');
+  assert.ok(fs.existsSync(path.join(ROOT, 'rules', 'auditor.md')));
+  for (const lens of AUDIT_LENSES) {
+    const file = path.join(ROOT, 'rules', 'lenses', `${lens}.md`);
+    assert.ok(fs.existsSync(file), lens);
+    const text = auditorRulesLines(lens).join('\n');
+    assert.ok(text.includes(file), lens);
+    assert.ok(text.includes(path.join(ROOT, 'rules', 'auditor.md')), lens);
+    assert.ok(text.includes(path.join(ROOT, 'rules', 'common.md')), lens);
+  }
+  assert.match(rule('auditor'), /read-only/);
+  assert.match(rule('lenses/security'), /Injection/);
+});
+
+test('an unknown lens is refused with a clear reason', async () => {
+  const { auditorRulesLines, unknownLensReason } = await import('../src/agents/rules.ts');
+  assert.equal(unknownLensReason('security'), null);
+  assert.match(unknownLensReason('performance') as string, /unknown audit lens "performance".*security/);
+  assert.throws(() => auditorRulesLines('performance'), /unknown audit lens "performance"/);
+  assert.throws(() => auditorRulesLines('../x'), /unknown audit lens/);
+});

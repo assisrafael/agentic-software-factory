@@ -11,8 +11,30 @@ export const rulesFile = (control: string = CONTROL) => path.join(control, 'RULE
 export const RULE_ROLES = ['scout', 'builder', 'reviewer', 'resolver', 'planner'] as const;
 export type RuleRole = (typeof RULE_ROLES)[number];
 
+/** The audit lenses that have a rules file in `rules/lenses/`. */
+export const AUDIT_LENSES = ['security'] as const;
+
+/** Why a lens cannot be audited, or null when it can. */
+export function unknownLensReason(lens: string): string | null {
+  if ((AUDIT_LENSES as readonly string[]).includes(lens)) return null;
+  return `unknown audit lens "${lens}": the known lenses are ${AUDIT_LENSES.join(', ')}`;
+}
+
+/** Prompt lines for an auditor: the shared rules, the auditor's own and the task's lens. Throws on an unknown lens (report it, do not run). */
+export function auditorRulesLines(lens: string, control: string = CONTROL, root: string = ROOT): string[] {
+  const reason = unknownLensReason(lens);
+  if (reason) throw new Error(reason);
+  const lines = rulesLines('auditor', control, root);
+  lines.splice(
+    1,
+    0,
+    `This is a ${lens} audit: also read ${path.join(root, 'rules', 'lenses', `${lens}.md`)}, the checklist of what to look for.`,
+  );
+  return lines;
+}
+
 /** Prompt lines telling an agent which rules to read: the shared and the role's file (not the whole README). */
-export function rulesLines(role: RuleRole, control: string = CONTROL, root: string = ROOT): string[] {
+export function rulesLines(role: RuleRole | 'auditor', control: string = CONTROL, root: string = ROOT): string[] {
   const lines = [
     `Read ${path.join(root, 'rules', 'common.md')} (rules for every agent), ${path.join(root, 'rules', `${role}.md`)} (your role's rules) and ${path.join(root, 'CLAUDE.md')} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`,
   ];

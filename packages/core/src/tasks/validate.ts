@@ -23,6 +23,8 @@ export interface NewTaskInput {
   /** `human` for a step only a person can do (no repo; optional `check`). */
   assignee?: string;
   check?: string;
+  /** The lens of an audit task: one lowercase word (for example `security`). Needs a repo; not for human tasks. */
+  audit?: string;
   /** `serialize` or `off`; only the human `task add` sets it, the planner CLI never does. */
   overlap?: string;
   /** `auto` or `manual`; same as `overlap`. */
@@ -33,6 +35,8 @@ export type NewTask = { ok: true; name: string; file: string; text: string } | {
 
 const NAME_PART = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const FORBIDDEN_SECTION = /^##?\s+(Log|Result|Review)\b/im;
+/** A lens name is a simple word: lowercase letters and digits, starting with a letter, at most 32 characters. */
+const LENS = /^[a-z][a-z0-9]{0,31}$/;
 const TASK_NUM = /^[A-Za-z0-9]+-(\d{4})-/;
 
 /** Lowercase kebab-case of a title, at most 48 characters; empty when nothing usable is left. */
@@ -100,6 +104,12 @@ export function validateNewTask(ctx: FactoryContext, project: Project, input: Ne
   if (human && input.assignee !== 'human') return fail(`assignee can only be "human" (got "${input.assignee}")`);
   if (input.check !== undefined && !human) return fail('check is only for human tasks (assignee: human)');
   if (input.check !== undefined && !oneLine(input.check)) return fail('check must be one non-empty line');
+  if (input.audit !== undefined) {
+    if (!LENS.test(input.audit))
+      return fail(`audit lens must be one simple lowercase word such as "security" (got "${input.audit}")`);
+    if (human) return fail('an audit task cannot be a human task');
+    if (input.repo === undefined) return fail('an audit task needs a repo');
+  }
   if (input.repo !== undefined) {
     if (human) return fail('a human task has no repo');
     if (path.isAbsolute(input.repo) || /^[A-Za-z]:[\\/]/.test(input.repo) || /^[~\\]/.test(input.repo))
@@ -163,6 +173,7 @@ export function validateNewTask(ctx: FactoryContext, project: Project, input: Ne
     ...(human ? ['assignee: human'] : []),
     ...(input.repo !== undefined ? [`repo: ${input.repo}`] : []),
     `depends_on: [${deps.join(', ')}]`,
+    ...(input.audit !== undefined ? [`audit: ${input.audit}`] : []),
     ...(input.touches?.length ? [`touches: [${input.touches.map((t) => t.trim()).join(', ')}]`] : []),
     ...(input.overlap !== undefined ? [`overlap: ${input.overlap}`] : []),
     ...(input.merge !== undefined ? [`merge: ${input.merge}`] : []),

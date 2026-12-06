@@ -20,7 +20,14 @@ var DEFAULTS = {
     exit_when_idle: false
   },
   git: { branch_prefix: "task/", worktree_dir: ".worktrees", open_pr: true, draft_pr: false, base_branch: null },
-  recovery: { enabled: true, max_retries: 3, backoff_minutes: 10, breaker_failures: 3, breaker_minutes: 30 },
+  recovery: {
+    enabled: true,
+    max_retries: 3,
+    backoff_minutes: 10,
+    breaker_failures: 3,
+    breaker_minutes: 30,
+    ci_heal: { enabled: true, mode: "propose", daily_limit: 3, max_reruns: 2 }
+  },
   merge: {
     mode: "auto",
     rereview: "overlap",
@@ -152,6 +159,7 @@ function loadConfig(configFile) {
   }
   const sections = cfg;
   let section4 = null;
+  let sub = null;
   for (const raw of text2.split("\n")) {
     const line2 = stripComment(raw).replace(/\s+$/, "");
     if (!line2.trim()) continue;
@@ -163,10 +171,26 @@ function loadConfig(configFile) {
     const value = m[3];
     if (indent.length === 0 && value === "") {
       section4 = key;
+      sub = null;
       sections[section4] ??= {};
       continue;
     }
-    if (section4 && indent.length > 0) sections[section4][key] = parseScalar(value);
+    if (section4 && indent.length > 0 && value === "") {
+      const cur = sections[section4][key];
+      if (cur !== null && typeof cur === "object" && !Array.isArray(cur)) {
+        sub = key;
+        continue;
+      }
+    }
+    if (section4 && indent.length > 0) {
+      const sec = sections[section4];
+      const subPad = sub && typeof sec[sub] === "object" ? sec[sub] : null;
+      if (subPad && indent.length >= 4) subPad[key] = parseScalar(value);
+      else {
+        sub = null;
+        sec[key] = parseScalar(value);
+      }
+    }
   }
   cfg.warnings = [];
   for (const [sec, key] of [
@@ -179,6 +203,20 @@ function loadConfig(configFile) {
     if (v != null && !EFFORTS.includes(String(v))) {
       cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
       target[key] = null;
+    }
+  }
+  const heal = cfg.recovery.ci_heal;
+  if (!["propose", "auto"].includes(String(heal.mode))) {
+    cfg.warnings.push(`config: recovery.ci_heal.mode is "${heal.mode}", expected propose or auto; using propose`);
+    heal.mode = "propose";
+  }
+  for (const k4 of ["daily_limit", "max_reruns"]) {
+    const n = heal[k4];
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 0) {
+      cfg.warnings.push(
+        `config: recovery.ci_heal.${k4} must be a whole number of 0 or more; using ${DEFAULTS.recovery.ci_heal[k4]}`
+      );
+      heal[k4] = DEFAULTS.recovery.ci_heal[k4];
     }
   }
   const rc = cfg.reviewer.run_checks;
@@ -898,6 +936,14 @@ var FIELDS = [
     description: "Epoch milliseconds of that rerun."
   },
   {
+    name: "ci_heal_reruns",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them."
+  },
+  {
     name: "ci_seen",
     scope: T,
     type: "string",
@@ -914,6 +960,7 @@ var EVENT_SPECS = {
   done: "A task finished (`why`, `via`, plus merge stats).",
   sent_back: "A task went back to the builder (`reason`, `round`).",
   ci_verdict: "A task blocked at the CI round limit got a verdict on its red CI (`verdict`, `why`, `signatures`, `base`, `other_prs`, `file_in_diff`, `flipped`); log only.",
+  ci_heal_rerun: "A red PR with an infra or flaky verdict had its failed jobs re-run without counting a CI round (`verdict`, `why`, `checks`, `rerun`).",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
   review_started: "A reviewer started (`round`, `sha`).",
@@ -6120,6 +6167,23 @@ function logVerdict(t, ci, read) {
   }
   recordVerdict(t, ci, ev);
 }
+function healsFree(cfg, t, c) {
+  const h = cfg.recovery.ci_heal;
+  return h.enabled && (c.verdict === "infra" || c.verdict === "flaky") && num3(t.fm.ci_heal_reruns) < h.max_reruns;
+}
+function recordHeal(t, cfg, ci, c, pr, say) {
+  const k4 = num3(t.fm.ci_heal_reruns) + 1;
+  setFields2(t.file, { ci_heal_reruns: k4, ci_rerun_at: Date.now(), updated: ts() });
+  appendLog2(
+    t.file,
+    `CI is red on PR ${pr} (${ci.failed.map((f) => f.name).join(", ")}); verdict ${c.verdict} (${c.why}): reran the failed jobs for free (${k4} of ${cfg.recovery.ci_heal.max_reruns}), no CI round counted`
+  );
+  event("ci_heal_rerun", t.name, { verdict: c.verdict, why: c.why, checks: ci.failed.map((f) => f.name), rerun: k4 });
+  say(`${t.name}: CI red on PR ${pr} (${c.verdict}) -> free rerun ${k4} of ${cfg.recovery.ci_heal.max_reruns}`);
+}
+function classifyOrReal(ci, ev) {
+  return classifyRed(ev ?? unreadable(ci.failed));
+}
 var RERUN_WAIT_MS = 2 * 60 * 1e3;
 function sendBackRed(t, cfg, ci, tip, say) {
   const repo = repoOf(t);
@@ -6129,6 +6193,7 @@ function sendBackRed(t, cfg, ci, tip, say) {
     setFields2(t.file, {
       ci_rerun_sha: tip,
       ci_rerun_at: Date.now(),
+      ci_heal_reruns: 0,
       updated: ts()
     });
     if (n) {
@@ -6142,6 +6207,18 @@ function sendBackRed(t, cfg, ci, tip, say) {
   } else if (Date.now() - num3(t.fm.ci_rerun_at) < RERUN_WAIT_MS) {
     say(`${t.name}: CI on PR ${pr} was rerun a moment ago, waiting`);
     return;
+  }
+  if (cfg.recovery.ci_heal.enabled && num3(t.fm.ci_heal_reruns) < cfg.recovery.ci_heal.max_reruns) {
+    let ev = null;
+    try {
+      ev = readEvidence(repo, pr, baseBranch(repo, cfg), ci.failed);
+    } catch {
+    }
+    const c = classifyOrReal(ci, ev);
+    if (healsFree(cfg, t, c) && rerunFailed(repo, ci.failed)) {
+      recordHeal(t, cfg, ci, c, pr, say);
+      return;
+    }
   }
   const round = num3(t.fm.ci_round);
   const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);

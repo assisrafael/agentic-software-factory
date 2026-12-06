@@ -401,6 +401,14 @@ export const FIELDS: readonly FieldSpec[] = [
     description: 'Epoch milliseconds of that rerun.',
   },
   {
+    name: 'ci_heal_reruns',
+    scope: T,
+    type: 'number',
+    owner: 'dispatcher',
+    writtenBy: 'merge',
+    description: 'Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them.',
+  },
+  {
     name: 'ci_seen',
     scope: T,
     type: 'string',
@@ -423,6 +431,8 @@ export const EVENT_SPECS = {
   sent_back: 'A task went back to the builder (`reason`, `round`).',
   ci_verdict:
     'A task blocked at the CI round limit got a verdict on its red CI (`verdict`, `why`, `signatures`, `base`, `other_prs`, `file_in_diff`, `flipped`); log only.',
+  ci_heal_rerun:
+    'A red PR with an infra or flaky verdict had its failed jobs re-run without counting a CI round (`verdict`, `why`, `checks`, `rerun`).',
   builder_started: 'A builder started (`round`, `reason`).',
   scout_started: 'A scout started.',
   review_started: 'A reviewer started (`round`, `sha`).',

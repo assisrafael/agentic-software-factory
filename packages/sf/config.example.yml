@@ -76,6 +76,11 @@ recovery:
   backoff_minutes: 10           # wait before retry n is n x this; a usage limit instead holds all new agents until the reset
   breaker_failures: 3           # this many retryable failures in a row, across tasks, with no agent run finishing fine, open the circuit breaker
   breaker_minutes: 30           # an open breaker holds all new agents this long; then one more failure reopens it, a good run resets it
+  ci_heal:                      # red CI whose failure is infra or flaky (a CI verdict from facts, no model)
+    enabled: true               # false = a red PR behaves as before: one rerun, then it counts as a CI round
+    mode: propose               # propose | auto: how later healing steps act (this setting does not change the free re-runs)
+    daily_limit: 3              # healing actions per day (used by the later healing steps)
+    max_reruns: 2               # free re-runs of the failed jobs per commit for an infra or flaky verdict; they do not count a CI round
 
 ci:
   max_rounds: 3                 # red-CI rework rounds (a red PR goes back to the builder) before the task is `blocked`; a failure that passes on one rerun does not count

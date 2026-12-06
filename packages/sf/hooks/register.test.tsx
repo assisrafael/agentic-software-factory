@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing';
-import { sectionParts } from './shared.ts';
+import { sectionParts, statusLine, taskBar } from './shared.ts';
 
 const OVERLAY = {
   plugin: 'sf',
@@ -928,4 +928,61 @@ test('Next: with nothing needing the person it says so', async ($, on) => {
   const side = await $.ui.mount(SIDEBAR);
   expect(await side.find({ type: 'Text', text: 'Nothing needs you' })).toBeDefined();
   await side.unmount();
+});
+
+const SL_VIEW = {
+  counts: { total: 10, doing: 2, review: 1, blocked: 1, todo: 3, done: 3, cancelled: 0 },
+  agents: { total: 2, builders: 2, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
+  maxAgents: '3',
+  attention: ['a', 'b'],
+  limits: [{ kind: 'five_hour', percentUsed: 62, resetsAt: '' }],
+  usageHold: '',
+  box: { memUsedMb: 800, memTotalMb: 2900, load: 1.2, cpus: 3, minFreeMb: 256 },
+} as never;
+
+test('status line: the bar has one symbol per stage and marks blocked', () => {
+  const bar = taskBar({ done: 3, review: 1, doing: 2, blocked: 1, todo: 3 }, 20);
+  expect(bar).toHaveLength(20);
+  for (const s of ['█', '▓', '▒', '░', '✗']) expect(bar).toContain(s);
+});
+
+test('status line: bar, done/total, agents, counters, usage, then memory/CPU, in that order', () => {
+  const t = statusLine(SL_VIEW, 0);
+  const at = ['3/10', 'agents 2/3', '2 working', '1 review', '! 2 need you', '5h', 'mem 0.8/2.8 GB', 'cpu 1.2/3'].map(
+    (s) => t.indexOf(s),
+  );
+  expect(at.every((i) => i >= 0)).toBe(true);
+  expect([...at].sort((a, b) => a - b)).toEqual(at);
+  expect(t.indexOf('█')).toBeLessThan(at[0]);
+  expect(t).not.toMatch(/\u001b/);
+});
+
+test('status line: no tasks leaves no bar and keeps the rest', () => {
+  const t = statusLine(
+    {
+      ...(SL_VIEW as object),
+      counts: { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 },
+    } as never,
+    0,
+  );
+  expect(t).toMatch(/^0\/0 · agents 2\/3/);
+  expect(t.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
+  expect(t).toContain('cpu 1.2/3');
+});
+
+test('status line: a narrow width shrinks the bar to a few cells, then to numbers, keeping usage and machine', () => {
+  const full = statusLine(SL_VIEW, 0);
+  const short = statusLine(SL_VIEW, 0, full.length - 1);
+  expect(short.split(' · ')[0].match(/[█▓▒░✗]/g)?.length).toBe(5);
+  const none = statusLine(SL_VIEW, 0, 20);
+  expect(none.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
+  expect(none.startsWith('3/10 · agents 2/3')).toBe(true);
+  for (const t of [short, none]) expect(t).toContain('5h');
+  for (const t of [short, none]) expect(t).toContain('cpu 1.2/3');
+});
+
+test('status line: the usage hold marker still shows', () => {
+  expect(statusLine({ ...(SL_VIEW as object), usageHold: '14:05 UTC' } as never, 0)).toContain(
+    '⏸ usage hold until 14:05 UTC',
+  );
 });

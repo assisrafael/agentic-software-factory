@@ -13,6 +13,7 @@ import { classifyChecks, readView, rerunFailed, ciEntry, nextReviewRound } from 
 import type { Ci, PrView } from './ci.ts';
 import { classifyRed, describeVerdict, healWithFixTask, evaluateFixPr, readEvidence, unreadable } from './ci-heal.ts';
 import type { Classified, RedEvidence } from './ci-heal.ts';
+import { fanOut } from './fanout.ts';
 import { breakerFailure } from './agents/run.ts';
 import { feedbackFor, closeThreads, appendReview } from './feedback.ts';
 import { logNames } from '@software-factory/core';
@@ -694,17 +695,37 @@ async function guardPr(t: Task, cfg: Config, repo: string, tip: string, v: PrVie
 }
 
 async function guardIdle(cfg: Config, say: Say, act: Act): Promise<void> {
-  for (const t of listTasks()) {
-    setCmdTask(t.name);
+  const idle = listTasks().filter((t) => {
     const { branch, pr } = t.fm as Record<string, string | undefined>;
-    const repo = repoOf(t);
-    if ((t.fm.status !== 'todo' && t.fm.status !== 'blocked') || !repo || !branch || !pr) continue;
-    if (!fs.existsSync(repo) || !(await gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) continue;
-    try {
-      await guardPr(t, cfg, repo, await git(repo, 'rev-parse', branch), await readView(repo, pr), act);
-    } catch (e) {
-      say(`${t.name}: could not read PR ${pr} for the do-not-merge guard: ${String(errMessage(e)).split('\n')[0]}`);
-    }
+    return (t.fm.status === 'todo' || t.fm.status === 'blocked') && repoOf(t) && branch && pr;
+  });
+  // Reads of different tasks run together on the network lane; the results are applied in task order.
+  const read = fanOut(
+    cfg,
+    idle,
+    (t) => t.name,
+    async (t) => {
+      const { branch, pr } = t.fm as Record<string, string | undefined>;
+      const repo = repoOf(t) as string;
+      if (!fs.existsSync(repo) || !(await gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) return null;
+      try {
+        await guardPr(
+          t,
+          cfg,
+          repo,
+          await git(repo, 'rev-parse', branch as string),
+          await readView(repo, pr as string),
+          act,
+        );
+      } catch (e) {
+        return `${t.name}: could not read PR ${pr} for the do-not-merge guard: ${String(errMessage(e)).split('\n')[0]}`;
+      }
+      return null;
+    },
+  );
+  for (let i = 0; i < idle.length; i++) {
+    const msg = await read(i);
+    if (msg) say(msg);
   }
 }
 
@@ -716,31 +737,54 @@ export async function prSignals(
   queues?: Queues,
 ): Promise<Set<string>> {
   const handled = new Set<string>();
-  for (const t of listTasks()) {
-    setCmdTask(t.name);
+  const candidates = listTasks().filter((t) => {
     const { branch, pr } = t.fm as Record<string, string | undefined>;
-    const repo = repoOf(t);
-    if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch || !pr) continue;
-    if (!fs.existsSync(repo) || !(await gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) continue;
-    if (live('reviewers', t.name) || readRecord('builders', t.name) || live('resolvers', t.name)) continue;
-    let v: PrView;
-    const tip = await git(repo, 'rev-parse', branch);
-    try {
-      v = await readView(repo, pr);
-    } catch (e) {
-      say(
-        `${t.name}: could not ask GitHub about PR ${pr}: ${
-          String(errStderr(e) || errMessage(e))
-            .trim()
-            .split('\n')[0]
-        }`,
-      );
+    return t.fm.status === 'review' && runnable(t) && repoOf(t) && branch && pr;
+  });
+  // Per-task reads and the updates that follow them (PR view, tip push, do-not-merge guard) have no order between
+  // tasks: they run together on the network lane. Task-file decisions below stay serial, in task order.
+  type Read = { tip: string; v: PrView } | { error: string } | null;
+  const read = fanOut(
+    cfg,
+    candidates,
+    (t) => t.name,
+    async (t): Promise<Read> => {
+      const { branch, pr } = t.fm as Record<string, string | undefined>;
+      const repo = repoOf(t) as string;
+      if (!fs.existsSync(repo) || !(await gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) return null;
+      if (live('reviewers', t.name) || readRecord('builders', t.name) || live('resolvers', t.name)) return null;
+      let v: PrView;
+      const tip = await git(repo, 'rev-parse', branch as string);
+      try {
+        v = await readView(repo, pr as string);
+      } catch (e) {
+        return {
+          error: `${t.name}: could not ask GitHub about PR ${pr}: ${
+            String(errStderr(e) || errMessage(e))
+              .trim()
+              .split('\n')[0]
+          }`,
+        };
+      }
+      if (!act.dry && !cfg.dispatcher.paused) v = await pushUnseenTip(t, repo, branch as string, tip, v);
+      await guardPr(t, cfg, repo, tip, v, act);
+      return { tip, v };
+    },
+  );
+  for (let i = 0; i < candidates.length; i++) {
+    const t = candidates[i] as Task;
+    setCmdTask(t.name);
+    const { pr } = t.fm as Record<string, string | undefined>;
+    const repo = repoOf(t) as string;
+    const r = await read(i);
+    if (!r) continue;
+    if ('error' in r) {
+      say(r.error);
       handled.add(t.name);
       continue;
     }
-    if (!act.dry && !cfg.dispatcher.paused) v = await pushUnseenTip(t, repo, branch, tip, v);
+    const { tip, v } = r;
     const approved = t.fm.review_verdict === 'approved' && t.fm.reviewed_sha === tip;
-    await guardPr(t, cfg, repo, tip, v, act);
     if (approved && !act.dry) recordPrState(t.name, String(v.mergeable ?? ''), t.fm.reviewed_sha);
     const mark = (state: string): void => {
       if (t.fm.ci_state !== state && !act.dry) setFields(t.file, { ci_state: state });

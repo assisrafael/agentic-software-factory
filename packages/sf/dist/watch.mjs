@@ -2044,6 +2044,7 @@ var init_journal = __esm({
 });
 
 // packages/sf/src/lib.ts
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs11 from "node:fs";
 import path10 from "node:path";
 import { spawn } from "node:child_process";
@@ -2134,7 +2135,7 @@ function timed(kind, fn) {
   const start = Date.now();
   const record = (ok) => {
     if (beatEnabled)
-      event("cmd", cmdTask, {
+      event("cmd", cmdTaskStore.getStore() ?? cmdTask, {
         kind,
         start,
         ms: Date.now() - start,
@@ -2340,7 +2341,7 @@ function unlockTask(name, byName) {
   const f = taskFile(name, byName);
   if (f && !(fs11.statSync(f).mode & 128)) fs11.chmodSync(f, 420);
 }
-var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, mergeModeOf, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, updateTask2, errMessage, errStderr, LONG_FACTOR, timeoutCache, beatEnabled, lastBeat, maxBeatGap, beatIfDue, cmdTask, passId, gitOk, procStart, isAlive, recordFile, readRecord, removeRecord, listRecords, AGENT_KINDS, liveAgentCounts, taskMap, AGENT_ROLES, journalFile, taskAgentAlive, taskFile;
+var LOC, ROOT, WORKSPACE, CONTROL, TASKS_DIR, PROJECTS_DIR, CONFIG_FILE, STATE, BUILDERS, LOGS, LOCK, BEAT, EVENTS, ELIGIBLE, JOURNAL, METRICS_MD, mergeModeOf, loadConfig2, ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, updateTask2, errMessage, errStderr, LONG_FACTOR, timeoutCache, beatEnabled, lastBeat, maxBeatGap, beatIfDue, cmdTask, passId, cmdTaskStore, gitOk, procStart, isAlive, recordFile, readRecord, removeRecord, listRecords, AGENT_KINDS, liveAgentCounts, taskMap, AGENT_ROLES, journalFile, taskAgentAlive, taskFile;
 var init_lib = __esm({
   "packages/sf/src/lib.ts"() {
     "use strict";
@@ -2426,6 +2427,7 @@ var init_lib = __esm({
     };
     cmdTask = null;
     passId = null;
+    cmdTaskStore = new AsyncLocalStorage();
     gitOk = async (repo, ...args2) => {
       try {
         await git(repo, ...args2);
@@ -4234,6 +4236,22 @@ var init_ci_heal = __esm({
   }
 });
 
+// packages/sf/src/lanes.ts
+var init_lanes = __esm({
+  "packages/sf/src/lanes.ts"() {
+    "use strict";
+  }
+});
+
+// packages/sf/src/fanout.ts
+var init_fanout = __esm({
+  "packages/sf/src/fanout.ts"() {
+    "use strict";
+    init_lanes();
+    init_lib();
+  }
+});
+
 // packages/sf/src/feedback.ts
 var init_feedback = __esm({
   "packages/sf/src/feedback.ts"() {
@@ -4372,6 +4390,7 @@ var init_merge = __esm({
     init_resolver();
     init_ci();
     init_ci_heal();
+    init_fanout();
     init_run();
     init_feedback();
     init_src();

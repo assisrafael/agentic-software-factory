@@ -1811,6 +1811,7 @@ var HEARTBEAT_FRESH_S = 90;
 var HEARTBEAT_INTERVAL_S = 10;
 
 // packages/sf/src/lib.ts
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs11 from "node:fs";
 import path10 from "node:path";
 import { spawn } from "node:child_process";
@@ -2237,6 +2238,10 @@ var passEligible = [];
 function setCmdTask(name) {
   cmdTask = name;
 }
+var cmdTaskStore = new AsyncLocalStorage();
+function withCmdTask(name, fn) {
+  return cmdTaskStore.run(name, fn);
+}
 function beginPass() {
   passId = passStart = Date.now();
   passSlots = null;
@@ -2276,7 +2281,7 @@ function timed(kind, fn) {
   const start = Date.now();
   const record = (ok) => {
     if (beatEnabled)
-      event("cmd", cmdTask, {
+      event("cmd", cmdTaskStore.getStore() ?? cmdTask, {
         kind,
         start,
         ms: Date.now() - start,
@@ -2778,6 +2783,113 @@ function logOnce(lines, previous) {
 
 // packages/sf/src/pass.ts
 import fs36 from "node:fs";
+
+// packages/sf/src/lanes.ts
+var LaneScheduler = class {
+  caps;
+  queue = [];
+  running = { network: 0, heavy: 0 };
+  busyTasks = /* @__PURE__ */ new Set();
+  stopped = false;
+  idleWaiters = [];
+  constructor(caps) {
+    this.caps = { network: Math.max(1, caps.network | 0), heavy: Math.max(1, caps.heavy | 0) };
+  }
+  /** Queue a unit. The promise settles with the unit's result or rejects with its failure; other units are unaffected. */
+  submit(lane, task, fn) {
+    return new Promise((resolve, reject) => {
+      this.queue.push({ lane, task, fn, resolve, reject });
+      this.pump();
+    });
+  }
+  /** Stop request: running units finish, queued units start no more and stay unsettled (see `dropQueued`). */
+  stop() {
+    this.stopped = true;
+  }
+  get isStopped() {
+    return this.stopped;
+  }
+  /** Reject every unit still queued (call after stop when the caller must not wait on them). Returns how many. */
+  dropQueued(reason = "scheduler stopped") {
+    const dropped = this.queue.splice(0);
+    for (const p of dropped) p.reject(new Error(reason));
+    this.notifyIdle();
+    return dropped.length;
+  }
+  /** Counts, for status and tests. */
+  stats() {
+    return { running: { ...this.running }, queued: this.queue.length };
+  }
+  /** Resolves when nothing is running and nothing can start (queue empty, or stopped). */
+  idle() {
+    if (this.isIdle()) return Promise.resolve();
+    return new Promise((r) => this.idleWaiters.push(r));
+  }
+  isIdle() {
+    const none = this.running.network + this.running.heavy === 0;
+    return none && (this.queue.length === 0 || this.stopped);
+  }
+  notifyIdle() {
+    if (!this.isIdle()) return;
+    for (const w of this.idleWaiters.splice(0)) w();
+  }
+  pump() {
+    if (!this.stopped) {
+      const blocked = /* @__PURE__ */ new Set();
+      for (let i = 0; i < this.queue.length; ) {
+        const p = this.queue[i];
+        if (blocked.has(p.task) || this.running[p.lane] >= this.caps[p.lane] || this.busyTasks.has(p.task)) {
+          blocked.add(p.task);
+          i++;
+          continue;
+        }
+        this.queue.splice(i, 1);
+        this.start(p);
+      }
+    }
+    this.notifyIdle();
+  }
+  start(p) {
+    this.running[p.lane]++;
+    this.busyTasks.add(p.task);
+    let run2;
+    try {
+      run2 = Promise.resolve(p.fn());
+    } catch (e) {
+      run2 = Promise.reject(e);
+    }
+    const settle = () => {
+      this.running[p.lane]--;
+      this.busyTasks.delete(p.task);
+      this.pump();
+    };
+    run2.then(p.resolve, p.reject).then(settle).catch(() => {
+    });
+  }
+};
+
+// packages/sf/src/fanout.ts
+function fanOut(cfg, items, taskOf, fn) {
+  const cap = Number(cfg.dispatcher.max_network_calls) || 1;
+  if (cap <= 1 || items.length < 2) {
+    const memo = /* @__PURE__ */ new Map();
+    return (i) => {
+      let p = memo.get(i);
+      if (!p) {
+        p = withCmdTask(taskOf(items[i]), () => fn(items[i]));
+        memo.set(i, p);
+      }
+      return p;
+    };
+  }
+  const lanes = new LaneScheduler({ network: cap, heavy: 1 });
+  const results = items.map(
+    (item) => lanes.submit("network", taskOf(item), () => withCmdTask(taskOf(item), () => fn(item)))
+  );
+  for (const p of results) p.catch(() => {
+  });
+  return (i) => results[i];
+}
 
 // packages/sf/src/agents/builder.ts
 import fs18 from "node:fs";
@@ -6884,42 +6996,81 @@ async function guardPr(t, cfg, repo, tip, v, act) {
   if (errs.length) appendLogOnce2(t.file, `PR ${t.fm.pr} do-not-merge guard: ${errs.join("; ")}`);
 }
 async function guardIdle(cfg, say, act) {
-  for (const t of listTasks2()) {
-    setCmdTask(t.name);
+  const idle = listTasks2().filter((t) => {
     const { branch, pr } = t.fm;
-    const repo = repoOf(t);
-    if (t.fm.status !== "todo" && t.fm.status !== "blocked" || !repo || !branch || !pr) continue;
-    if (!fs29.existsSync(repo) || !await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
-    try {
-      await guardPr(t, cfg, repo, await git(repo, "rev-parse", branch), await readView(repo, pr), act);
-    } catch (e) {
-      say(`${t.name}: could not read PR ${pr} for the do-not-merge guard: ${String(errMessage3(e)).split("\n")[0]}`);
+    return (t.fm.status === "todo" || t.fm.status === "blocked") && repoOf(t) && branch && pr;
+  });
+  const read = fanOut(
+    cfg,
+    idle,
+    (t) => t.name,
+    async (t) => {
+      const { branch, pr } = t.fm;
+      const repo = repoOf(t);
+      if (!fs29.existsSync(repo) || !await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) return null;
+      try {
+        await guardPr(
+          t,
+          cfg,
+          repo,
+          await git(repo, "rev-parse", branch),
+          await readView(repo, pr),
+          act
+        );
+      } catch (e) {
+        return `${t.name}: could not read PR ${pr} for the do-not-merge guard: ${String(errMessage3(e)).split("\n")[0]}`;
+      }
+      return null;
     }
+  );
+  for (let i = 0; i < idle.length; i++) {
+    const msg = await read(i);
+    if (msg) say(msg);
   }
 }
 async function prSignals(cfg, say, act, budget, queues) {
   const handled = /* @__PURE__ */ new Set();
-  for (const t of listTasks2()) {
-    setCmdTask(t.name);
+  const candidates = listTasks2().filter((t) => {
     const { branch, pr } = t.fm;
+    return t.fm.status === "review" && runnable(t) && repoOf(t) && branch && pr;
+  });
+  const read = fanOut(
+    cfg,
+    candidates,
+    (t) => t.name,
+    async (t) => {
+      const { branch, pr } = t.fm;
+      const repo = repoOf(t);
+      if (!fs29.existsSync(repo) || !await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) return null;
+      if (live2("reviewers", t.name) || readRecord("builders", t.name) || live2("resolvers", t.name)) return null;
+      let v;
+      const tip = await git(repo, "rev-parse", branch);
+      try {
+        v = await readView(repo, pr);
+      } catch (e) {
+        return {
+          error: `${t.name}: could not ask GitHub about PR ${pr}: ${String(errStderr2(e) || errMessage3(e)).trim().split("\n")[0]}`
+        };
+      }
+      if (!act.dry && !cfg.dispatcher.paused) v = await pushUnseenTip(t, repo, branch, tip, v);
+      await guardPr(t, cfg, repo, tip, v, act);
+      return { tip, v };
+    }
+  );
+  for (let i = 0; i < candidates.length; i++) {
+    const t = candidates[i];
+    setCmdTask(t.name);
+    const { pr } = t.fm;
     const repo = repoOf(t);
-    if (t.fm.status !== "review" || !runnable(t) || !repo || !branch || !pr) continue;
-    if (!fs29.existsSync(repo) || !await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
-    if (live2("reviewers", t.name) || readRecord("builders", t.name) || live2("resolvers", t.name)) continue;
-    let v;
-    const tip = await git(repo, "rev-parse", branch);
-    try {
-      v = await readView(repo, pr);
-    } catch (e) {
-      say(
-        `${t.name}: could not ask GitHub about PR ${pr}: ${String(errStderr2(e) || errMessage3(e)).trim().split("\n")[0]}`
-      );
+    const r = await read(i);
+    if (!r) continue;
+    if ("error" in r) {
+      say(r.error);
       handled.add(t.name);
       continue;
     }
-    if (!act.dry && !cfg.dispatcher.paused) v = await pushUnseenTip(t, repo, branch, tip, v);
+    const { tip, v } = r;
     const approved = t.fm.review_verdict === "approved" && t.fm.reviewed_sha === tip;
-    await guardPr(t, cfg, repo, tip, v, act);
     if (approved && !act.dry) recordPrState(t.name, String(v.mergeable ?? ""), t.fm.reviewed_sha);
     const mark = (state) => {
       if (t.fm.ci_state !== state && !act.dry) setFields2(t.file, { ci_state: state });
@@ -8326,21 +8477,30 @@ async function passBody(cfg, dry, opts2) {
   if (stopped()) return report;
   tasks = listTasks2();
   setCmdTask(null);
-  for (const t of tasks) {
-    if (t.fm.status !== "review") continue;
+  const inReview = tasks.filter((t) => t.fm.status === "review");
+  const readState = fanOut(
+    cfg,
+    inReview,
+    (t) => t.name,
+    async (t) => {
+      if (!t.fm.pr) return null;
+      const prRepo = repoOf(t);
+      try {
+        if (prRepo && fs36.existsSync(prRepo)) return (await readView(prRepo, t.fm.pr)).state ?? null;
+        return (await run("gh", ["pr", "view", String(t.fm.pr), "--json", "state", "-q", ".state"], {
+          stderr: "ignore"
+        })).trim();
+      } catch {
+        return null;
+      }
+    }
+  );
+  for (let i = 0; i < inReview.length; i++) {
+    const t = inReview[i];
     if (stopped()) return report;
     setCmdTask(t.name);
     if (t.fm.pr) {
-      let state = null;
-      const prRepo = repoOf(t);
-      try {
-        if (prRepo && fs36.existsSync(prRepo)) state = (await readView(prRepo, t.fm.pr)).state ?? null;
-        else
-          state = (await run("gh", ["pr", "view", String(t.fm.pr), "--json", "state", "-q", ".state"], {
-            stderr: "ignore"
-          })).trim();
-      } catch {
-      }
+      const state = await readState(i);
       if (state === "MERGED") {
         say(`${t.name}: PR merged -> done`);
         if (!dry) {

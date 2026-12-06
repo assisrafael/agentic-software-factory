@@ -2,6 +2,7 @@
 import fs9 from "node:fs";
 
 // packages/sf/src/lib.ts
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs6 from "node:fs";
 import path6 from "node:path";
 import { createHash } from "node:crypto";
@@ -1200,6 +1201,7 @@ function appendLog2(file, msg) {
   refreshSnapshot(file);
 }
 var errMessage = (e) => e instanceof Error ? e.message : String(e);
+var cmdTaskStore = new AsyncLocalStorage();
 var procStart = (pid, procRoot = "/proc") => {
   try {
     const stat = fs6.readFileSync(`${procRoot}/${pid}/stat`, "utf8");

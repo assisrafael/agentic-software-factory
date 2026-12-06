@@ -2,6 +2,7 @@
 import fs5 from "node:fs";
 
 // packages/sf/src/lib.ts
+import { AsyncLocalStorage } from "node:async_hooks";
 import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -1084,6 +1085,7 @@ var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
 var listTasks2 = () => listTasks(ctx);
 var SNAPSHOTS = path3.join(STATE, "snapshots");
+var cmdTaskStore = new AsyncLocalStorage();
 
 // packages/sf/src/prune.ts
 import fs4 from "node:fs";

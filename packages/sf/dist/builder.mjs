@@ -3,6 +3,7 @@ import fs12 from "node:fs";
 import path13 from "node:path";
 
 // packages/sf/src/lib.ts
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs7 from "node:fs";
 import path6 from "node:path";
 import { spawn } from "node:child_process";
@@ -1480,6 +1481,7 @@ var passId = null;
 function setCmdTask(name) {
   cmdTask = name;
 }
+var cmdTaskStore = new AsyncLocalStorage();
 function cmdKind(cmd, args) {
   if (cmd !== "git" && cmd !== "gh") return cmd;
   const a = args[0] === "-C" ? args.slice(2) : args;
@@ -1489,7 +1491,7 @@ function timed(kind, fn) {
   const start = Date.now();
   const record = (ok) => {
     if (beatEnabled)
-      event("cmd", cmdTask, {
+      event("cmd", cmdTaskStore.getStore() ?? cmdTask, {
         kind,
         start,
         ms: Date.now() - start,

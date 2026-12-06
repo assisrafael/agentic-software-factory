@@ -1,6 +1,7 @@
 // Shared helpers for the software factory dispatcher: paths, config, events, task files, git
 // and the run records of agent processes. No dependencies.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -348,6 +349,11 @@ let passEligible: string[] = [];
 export function setCmdTask(name: string | null): void {
   cmdTask = name;
 }
+const cmdTaskStore = new AsyncLocalStorage<string | null>();
+/** Runs `fn` with its commands attributed to `name`, whatever else runs at the same time. */
+export function withCmdTask<T>(name: string | null, fn: () => T): T {
+  return cmdTaskStore.run(name, fn);
+}
 export function beginPass(): void {
   passId = passStart = Date.now();
   passSlots = null;
@@ -393,7 +399,7 @@ export function timed<T>(kind: string, fn: () => T): T {
   // only the live dispatcher records (not dry runs or CLI commands, which must not write events)
   const record = (ok: boolean) => {
     if (beatEnabled)
-      event('cmd', cmdTask, {
+      event('cmd', cmdTaskStore.getStore() ?? cmdTask, {
         kind,
         start,
         ms: Date.now() - start,

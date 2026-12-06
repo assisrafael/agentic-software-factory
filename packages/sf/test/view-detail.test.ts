@@ -197,3 +197,38 @@ test('taskDetail says what a waiting task waits for: dependencies, overlap, paus
 
   assert.deepEqual((taskDetail('AL-0002') as any).waitsFor, []);
 });
+
+test('facts carry the last review findings and the cost and tokens of each run', () => {
+  w(
+    'projects/alpha/tasks/AL-0050-facts.md',
+    '---\nstatus: review\n---\n\n# Facts\n\n## Review\n\n### Round 1 (2026-12-05) - changes_requested\n\n- must-fix `src/a.ts:3`: old problem\n\n### Round 2 (2026-12-06) - changes_requested\n\n- must-fix `src/b.ts:7`: broken thing\n- nit: rename it\n',
+  );
+  const ev = (o: object) => JSON.stringify(o);
+  fs.mkdirSync(path.join(control, '.dispatcher'), { recursive: true });
+  fs.writeFileSync(
+    path.join(control, '.dispatcher', 'events.jsonl'),
+    [
+      ev({ t: 1, task: 'AL-0050-facts', type: 'builder_finished', usage: { in: 100, out: 50, cost_usd: 0.5 } }),
+      ev({ t: 2, task: 'AL-0050-facts', type: 'reviewer_finished', usage: { in: 10, out: 5 } }),
+      ev({ t: 3, task: 'AL-0050-facts', type: 'builder_started' }),
+      ev({ t: 4, task: 'OTHER', type: 'builder_finished', usage: { in: 1, out: 1 } }),
+    ].join('\n') + '\n',
+  );
+  const d: any = taskDetail('AL-0050');
+  assert.equal(d.facts.review.round, 2);
+  assert.equal(d.facts.review.verdict, 'changes_requested');
+  assert.deepEqual(
+    d.facts.review.findings.map((f: any) => `${f.severity} ${f.where}: ${f.text}`),
+    ['must-fix src/b.ts:7: broken thing', 'nit : rename it'],
+  );
+  assert.deepEqual(d.facts.runs, [
+    { role: 'builder', tokens: 150, cost: 0.5 },
+    { role: 'reviewer', tokens: 15, cost: null },
+  ]);
+});
+
+test('facts degrade quietly without a Review section or runs', () => {
+  const d: any = taskDetail('AL-0010');
+  assert.equal(d.facts.review, null);
+  assert.deepEqual(d.facts.runs, []);
+});

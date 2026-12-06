@@ -201,6 +201,54 @@ test('the overlay renders what a waiting task waits for', async ($, on) => {
   await side.unmount();
 });
 
+test('the overlay renders the last review findings and the runs', async ($, on) => {
+  const facts = {
+    reason: '',
+    detail: '',
+    rounds: { rework: 1, ci: 0, conflict: 0 },
+    retries: 0,
+    tokens: 165,
+    cost: 0.5,
+    lastRun: '',
+    review: {
+      round: 2,
+      verdict: 'changes_requested',
+      findings: [{ severity: 'must-fix', where: 'src/b.ts:7', text: 'broken thing' }],
+    },
+    runs: [{ role: 'builder', tokens: 150, cost: 0.5 }],
+  };
+  engine(on, () => ({ ...DETAIL, facts }), [], []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'task:SF-0001-x' });
+  const ui = await $.ui.mount(OVERLAY);
+  expect(await ui.find({ type: 'Text', text: /Last review \(round 2\) - changes_requested/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'must-fix src/b.ts:7: broken thing' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /builder · tokens 150 · cost \$0\.50/ })).toBeDefined();
+  await ui.unmount();
+  await side.unmount();
+});
+
+test('the overlay tolerates facts without review or runs', async ($, on) => {
+  const facts = {
+    reason: '',
+    detail: '',
+    rounds: { rework: 0, ci: 0, conflict: 0 },
+    retries: 0,
+    tokens: 0,
+    cost: null,
+    lastRun: '',
+  };
+  engine(on, () => ({ ...DETAIL, facts }), [], []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'task:SF-0001-x' });
+  const ui = await $.ui.mount(OVERLAY);
+  expect(await ui.find({ type: 'Text', text: /rounds rework 0/ })).toBeDefined();
+  await ui.unmount();
+  await side.unmount();
+});
+
 test('an error from the view is shown', async ($, on) => {
   engine(on, () => ({ error: 'no task "SF-0001-x"' }), []);
   await start($);

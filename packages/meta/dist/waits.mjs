@@ -125,8 +125,8 @@ function waitsOf(passes, cmds) {
   }
   return out;
 }
-var STARTED = /^(builder|scout|review|resolver|planner)_started$/;
-var FINISHED = /^(builder|scout|reviewer|resolver|planner|worker)_finished$/;
+var STARTED = /^(builder|scout|review|resolver|planner|auditor)_started$/;
+var FINISHED = /^(builder|scout|reviewer|resolver|planner|auditor|worker)_finished$/;
 var STOPPED_MS = 10 * 6e4;
 var qualifies = (p) => (p.eligible ?? 0) > 0 && (p.slotsFree ?? 0) > 0;
 function handoffsOf(events, passes) {

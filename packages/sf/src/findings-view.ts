@@ -61,6 +61,15 @@ export function statusNote(lens: string | null, counts: FindingCounts): string {
   return `[audit${lens ? ` ${lens}` : ''}: ${formatCounts(counts)}]`;
 }
 
+/** The sidebar mark of an audit task: `audit security: 3 findings (2 pending)`; `audit security` before any finding. */
+export function auditNote(file: string, lens: string): string {
+  const f = findingsOfFile(file);
+  const l = f?.lens ?? lens;
+  if (!f) return `audit ${l}`;
+  const pending = f.counts.byState.pending ?? 0;
+  return `audit ${l}: ${f.counts.total} finding${f.counts.total === 1 ? '' : 's'}${pending ? ` (${pending} pending)` : ''}`;
+}
+
 const where = (f: AuditFinding): string => (f.line !== undefined ? `${f.file}:${f.line}` : f.file);
 
 /** One finding with all its fields, as lines (the task view and the trace). */

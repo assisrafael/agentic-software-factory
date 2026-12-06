@@ -6730,8 +6730,8 @@ async function gateFixPrAsync(t, cfg, repo, branch, base, tip, say) {
     const hits = await protectedHitsAsync(t, cfg, repo, branch, base);
     return applyFixGate(t, evaluateFixPr(files, patch, hits), tip, say);
   } catch (e) {
-    say(`${t.name}: could not scan the fix pull request: ${String(errMessage3(e)).split("\n")[0]}`);
-    return false;
+    say(`${t.name}: could not scan the fix pull request, holding it: ${String(errMessage3(e)).split("\n")[0]}`);
+    return true;
   }
 }
 function fixPrRed(t, cfg, ci) {

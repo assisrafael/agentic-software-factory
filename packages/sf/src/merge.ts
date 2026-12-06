@@ -542,7 +542,7 @@ function classifyOrReal(ci: Ci, ev: RedEvidence | null): Classified {
 // source change sets `ci_heal_manual`, which makes the merge mode manual. Normal tasks are never looked at.
 const wantsFixGate = (t: Task, tip: string): boolean => !!t.fm.ci_signature && t.fm.ci_heal_scan_sha !== tip;
 
-function applyFixGate(t: Task, g: { refusals: string[]; manual: boolean }, tip: string, say: Say): boolean {
+export function applyFixGate(t: Task, g: { refusals: string[]; manual: boolean }, tip: string, say: Say): boolean {
   if (g.refusals.length) {
     const why = `fix task pull request refused: ${g.refusals.join('; ')}. Fix only the failure within its scope, or block and say a change outside it is needed`;
     setFields(t.file, {
@@ -564,7 +564,7 @@ function applyFixGate(t: Task, g: { refusals: string[]; manual: boolean }, tip: 
   return false;
 }
 
-/** True when the fix task was refused (blocked). */
+/** True when the task must be skipped this pass: refused (blocked) or not scannable. */
 function gateFixPr(t: Task, cfg: Config, repo: string, branch: string, base: string, tip: string, say: Say): boolean {
   if (!wantsFixGate(t, tip)) return false;
   try {
@@ -572,8 +572,9 @@ function gateFixPr(t: Task, cfg: Config, repo: string, branch: string, base: str
     const patch = git(repo, 'diff', `${base}...${branch}`);
     return applyFixGate(t, evaluateFixPr(files, patch, protectedHits(t, cfg, repo, branch, base)), tip, say);
   } catch (e) {
-    say(`${t.name}: could not scan the fix pull request: ${String(errMessage(e)).split('\n')[0]}`);
-    return false;
+    // cannot tell: do not merge this pass; ci_heal_scan_sha stays unset so the next pass scans again
+    say(`${t.name}: could not scan the fix pull request, holding it: ${String(errMessage(e)).split('\n')[0]}`);
+    return true;
   }
 }
 
@@ -593,13 +594,14 @@ async function gateFixPrAsync(
     const hits = await protectedHitsAsync(t, cfg, repo, branch, base);
     return applyFixGate(t, evaluateFixPr(files, patch, hits), tip, say);
   } catch (e) {
-    say(`${t.name}: could not scan the fix pull request: ${String(errMessage(e)).split('\n')[0]}`);
-    return false;
+    // cannot tell: do not merge this pass; ci_heal_scan_sha stays unset so the next pass scans again
+    say(`${t.name}: could not scan the fix pull request, holding it: ${String(errMessage(e)).split('\n')[0]}`);
+    return true;
   }
 }
 
 // A fix task's own red pull request opens the circuit breaker (once per CI round count it adds), then goes through the normal rounds.
-function fixPrRed(t: Task, cfg: Config, ci: Ci): void {
+export function fixPrRed(t: Task, cfg: Config, ci: Ci): void {
   if (!t.fm.ci_signature) return;
   breakerFailure(cfg, `${t.name}: the fix pull request is red (${ci.failed.map((f) => f.name).join(', ')})`);
 }

@@ -32,7 +32,7 @@ Each builder handles exactly one task. Read the task's Goal, Details and accepta
 
 A fix task repairs one CI failure and nothing else. After you commit, the dispatcher scans the branch's diff and refuses it (the task blocks for a person) when it:
 - adds a skipped or focused test (`skip`, `todo`, `only`, `xit`, `xdescribe`), deletes a test or a test file, removes an assertion or replaces it with a weaker one, or raises a timeout;
-- touches a protected merge path (`merge.protected_paths`, the lockfile, `package.json`, the CI workflows).
+- touches a protected merge path (`merge.protected_paths`, by default `.github/**`, the lockfile, `package.json`).
 
 A change to engine or core source (`packages/sf/src/`, `packages/core/src/`) is allowed but its merge becomes manual: a person merges it. A test-only fix follows the project's merge mode.
 

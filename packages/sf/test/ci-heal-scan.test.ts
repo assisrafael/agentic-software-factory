@@ -59,11 +59,37 @@ test('manual merge mode for a flagged fix task, project mode otherwise', () => {
   assert.equal(mergeModeOf({ fm: { ci_heal_manual: true } } as any, cfg), 'manual');
 });
 
-test('a red fix PR opens the breaker', () => {
+const { fixPrRed, applyFixGate } = await import('../src/merge.ts');
+const { readTask } = await import('../src/lib.ts');
+
+const mkTask = (name: string, fm: string): any => {
+  const f = path.join(control, 'tasks', `${name}.md`);
+  fs.writeFileSync(f, `---\n${fm}\n---\n\n# ${name}\n`);
+  return readTask(f);
+};
+
+test('a red fix PR opens the breaker; a non-fix task leaves it untouched', () => {
   const cfg = structuredClone(DEFAULTS) as any;
   cfg.recovery.enabled = true;
   cfg.recovery.breaker_failures = 1;
+  const ci = { failed: [{ name: 'checks' }] } as any;
+  fixPrRed(mkTask('P-1-plain', 'status: review'), cfg, ci);
   assert.equal(hold(cfg), null);
-  breakerFailure(cfg, 'x');
+  fixPrRed(mkTask('P-2-fix', 'status: review\nci_signature: abc'), cfg, ci);
   assert.ok(hold(cfg));
+});
+
+test('applyFixGate: refusal blocks the task, a source change sets ci_heal_manual', () => {
+  const say = () => {};
+  const a = mkTask('P-3-refused', 'status: review\nci_signature: abc');
+  assert.equal(applyFixGate(a, { refusals: ['protected path package.json'], manual: false }, 'tip1', say), true);
+  let t = readTask(a.file) as any;
+  assert.equal(t.fm.status, 'blocked');
+  assert.equal(t.fm.ci_heal_scan_sha, 'tip1');
+  const b = mkTask('P-4-manual', 'status: review\nci_signature: abc');
+  assert.equal(applyFixGate(b, { refusals: [], manual: true }, 'tip2', say), false);
+  t = readTask(b.file) as any;
+  assert.equal(t.fm.status, 'review');
+  assert.equal(t.fm.ci_heal_manual, true);
+  assert.equal(t.fm.ci_heal_scan_sha, 'tip2');
 });

@@ -33,6 +33,12 @@ function describe(e: Ev): string {
       return `conflict with the base, round ${e.round}${files}`;
     case 'synced':
       return 'base merged into the task branch';
+    case 'auditor_started':
+      return `auditor started${e.lens ? ` (${e.lens})` : ''}`;
+    case 'auditor_timeout':
+      return `auditor stopped after ${e.minutes} min`;
+    case 'auditor_retry':
+      return `auditor retried after a ${e.kind} failure (retry ${e.retry})`;
     case 'review_started':
       return `review started (round ${e.round})`;
     case 'builder_started':
@@ -46,6 +52,7 @@ function describe(e: Ev): string {
     case 'reviewer_finished':
     case 'scout_finished':
     case 'resolver_finished':
+    case 'auditor_finished':
     case 'planner_finished': {
       const role = e.type.replace(/_finished$/, '').replace('worker', 'builder');
       const u = (e.usage ?? null) as null | {

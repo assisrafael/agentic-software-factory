@@ -1055,7 +1055,9 @@ var EVENT_SPECS = {
   scout_finished: "A scout run ended, with usage.",
   resolver_finished: "A resolver run ended, with usage.",
   planner_finished: "A planner run ended, with usage.",
-  auditor_finished: "An auditor run ended, with usage.",
+  auditor_finished: "An auditor run ended, with usage (`outcome`, `timed_out`).",
+  auditor_timeout: "An auditor ran past `auditor.max_minutes` and was stopped (`minutes`).",
+  auditor_retry: "An auditor ended on a transient failure and the task was put back for another run (`kind`, `retry`).",
   cmd: "A command the dispatcher ran and waited for (`kind`, `ms`, `ok`, `start`, `pass`; `task` is the task it was for, null when shared). Timing for the wait report.",
   pass: "One scheduling pass ended (`pass`, `start`, `end`, `ms`, `slots_free`, `slots_max`, `max_beat_gap_ms`).",
   worker_finished: "Legacy name of `builder_finished`; still read by metrics."
@@ -4498,32 +4500,107 @@ async function releaseWorktree(t, cfg) {
     appendLog2(t.file, `could not remove the audit worktree <worktree>: ${String(e.message).split("\n")[0]}`);
   }
 }
+function auditorExitDecision(cls, cfg, t) {
+  return retryable(cls) && retriesLeft(cfg, t) ? "retry" : "blocked";
+}
 async function collectAuditors(tasks, cfg, say, act) {
-  for (const t of tasks) {
-    const rec = readAuditor(t.name);
-    if (!rec || isAlive(rec)) continue;
-    setCmdTask(t.name);
-    let pending;
-    const noResult = t.fm.status === "doing";
-    if (noResult) {
-      const cls = rec.out ? classifyRun(rec.out) : { kind: "crash", message: "no output" };
-      const why = `auditor exited without reporting a result (${cls.kind}: ${cls.message || "no message"}; log: ${portablePath(rec.log)})`;
-      say(`${t.name}: auditor exited without finishing -> blocked`);
+  for (const t0 of tasks) {
+    const rec = readAuditor(t0.name);
+    if (!rec) continue;
+    let timedOut = false;
+    if (isAlive(rec)) {
+      if (Date.now() - rec.started <= cfg.auditor.max_minutes * 6e4) continue;
+      timedOut = true;
       act(() => {
-        setFields2(t.file, {
-          status: "blocked",
-          blocked_reason: "needs_human",
-          blocked_detail: blockedDetail(why),
-          updated: ts()
-        });
-        appendLog2(t.file, why);
+        try {
+          process.kill(-rec.pid, "SIGTERM");
+        } catch {
+        }
       });
     }
+    setCmdTask(t0.name);
+    act(() => consolidateTaskJournal(t0.name, say));
+    const t = listTasks2().find((x) => x.name === t0.name) ?? t0;
+    const noResult = t.fm.status === "doing";
+    let outcome = noResult ? "no_result" : String(t.fm.status);
+    if (noResult) {
+      const limit = !timedOut && rec.out ? readLimit(rec.out) : null;
+      const cls = rec.out ? classifyRun(rec.out) : { kind: "crash", message: "no output" };
+      if (timedOut) {
+        const why = `auditor stopped after exceeding auditor.max_minutes (${cfg.auditor.max_minutes} min)`;
+        say(`${t.name}: auditor exceeded ${cfg.auditor.max_minutes} min, stopped -> blocked`);
+        act(() => {
+          event("auditor_timeout", t.name, {
+            minutes: cfg.auditor.max_minutes
+          });
+          setFields2(t.file, {
+            status: "blocked",
+            blocked_reason: "auditor_timeout",
+            blocked_detail: blockedDetail(why),
+            updated: ts()
+          });
+          appendLog2(t.file, why);
+        });
+        outcome = "timeout";
+      } else if (limit) {
+        say(`${t.name}: auditor hit the usage limit -> todo, audited again after the reset`);
+        act(() => {
+          const until = holdForLimit(limit);
+          setFields2(t.file, { status: "todo", updated: ts() });
+          appendLog2(
+            t.file,
+            `auditor hit the usage limit (${limit}); back to todo, new agents wait until ${hhmm(until)}`
+          );
+        });
+        outcome = "limit";
+      } else if (auditorExitDecision(cls, cfg, t) === "retry") {
+        const n = (Number(t.fm.retries) || 0) + 1;
+        say(`${t.name}: auditor ended on a ${cls.kind} failure -> todo, retry ${n} of ${cfg.recovery.max_retries}`);
+        act(() => {
+          breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
+          event("auditor_retry", t.name, { kind: cls.kind, retry: n });
+          setFields2(t.file, {
+            status: "todo",
+            retries: n,
+            retry_after: Date.now() + backoffMs(cfg, n),
+            updated: ts()
+          });
+          appendLog2(
+            t.file,
+            `auditor ended on a ${cls.kind} failure (${cls.message}); back to todo, retry ${n} of ${cfg.recovery.max_retries}`
+          );
+        });
+        outcome = cls.kind;
+      } else {
+        const tries = Number(t.fm.retries) || 0;
+        const why = `auditor exited without reporting a result (${cls.kind}: ${cls.message || "no message"}${retryable(cls) ? `; ${tries} of ${cfg.recovery.max_retries} retries used` : ""}; log: ${portablePath(rec.log)})`;
+        say(`${t.name}: auditor exited without finishing -> blocked`);
+        act(() => {
+          if (retryable(cls))
+            setFields2(t.file, {
+              status: "blocked",
+              blocked_reason: "auditor_failed",
+              blocked_detail: blockedDetail(why),
+              updated: ts()
+            });
+          else
+            setFields2(t.file, {
+              status: "blocked",
+              blocked_reason: "needs_human",
+              blocked_detail: blockedDetail(why),
+              updated: ts()
+            });
+          appendLog2(t.file, why);
+        });
+      }
+    }
+    let pending;
     act(() => {
       pending = (async () => {
         await releaseWorktree(t, cfg);
         endRun(KIND, t.name, rec, {
-          outcome: noResult ? "no_result" : t.fm.status
+          outcome,
+          ...timedOut ? { timed_out: true } : {}
         });
       })();
     });
@@ -7984,6 +8061,7 @@ function compute() {
     const all = (type) => ev.filter((e) => e.type === type);
     const builders = [...all("worker_finished"), ...all("builder_finished")];
     const reviewers = all("reviewer_finished");
+    const auditors = all("auditor_finished");
     const usage = (list3) => list3.map((e) => e.usage).filter((u) => !!u);
     const tok = (list3) => ({
       usd: sum(usage(list3).map((u) => u.cost_usd)),
@@ -8018,6 +8096,8 @@ function compute() {
       blocked: all("status").filter((e) => e.to === "blocked").length,
       builder: tok(builders),
       reviewer: tok(reviewers),
+      auditor: tok(auditors),
+      audit_runs: auditors.length,
       commits: done?.commits ?? null,
       files: done?.files ?? null,
       added: done?.added ?? null,
@@ -8044,12 +8124,15 @@ function compute() {
     must_fix: total((r) => r.must_fix),
     nits: total((r) => r.nits),
     review_yield: total((r) => r.review_rounds) > 0 ? total((r) => r.rounds_with_must_fix) / total((r) => r.review_rounds) : null,
-    tokens_in: total((r) => r.builder.in + r.reviewer.in),
-    tokens_out: total((r) => r.builder.out + r.reviewer.out),
-    turns: total((r) => r.builder.turns + r.reviewer.turns),
-    cost_usd: total((r) => r.builder.usd + r.reviewer.usd),
+    tokens_in: total((r) => r.builder.in + r.reviewer.in + r.auditor.in),
+    tokens_out: total((r) => r.builder.out + r.reviewer.out + r.auditor.out),
+    turns: total((r) => r.builder.turns + r.reviewer.turns + r.auditor.turns),
+    cost_usd: total((r) => r.builder.usd + r.reviewer.usd + r.auditor.usd),
     builder_cost_usd: total((r) => r.builder.usd),
     reviewer_cost_usd: total((r) => r.reviewer.usd),
+    auditor_cost_usd: total((r) => r.auditor.usd),
+    auditor_tokens_in: total((r) => r.auditor.in),
+    auditor_tokens_out: total((r) => r.auditor.out),
     builder_tokens_in: total((r) => r.builder.in),
     builder_tokens_out: total((r) => r.builder.out),
     reviewer_tokens_in: total((r) => r.reviewer.in),
@@ -8073,7 +8156,7 @@ function render({ rows: rows2, summary: s }, budgets = []) {
   out.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const r of rows2) {
     out.push(
-      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${usd(r.builder.usd + r.reviewer.usd)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
+      `| ${r.task} | ${r.project} | ${r.status}${r.human ? " (human)" : ""} | ${dur(r.lead_ms)} | ${dur(r.queue_ms)} | ${dur(r.work_ms)} | ${dur(r.review_ms)} | ${r.builder_runs}/${r.review_runs} | ${r.rework} | ${r.conflicts} | ${r.must_fix} | ${r.nits} | ${r.assumptions} | ${r.decisions} | ${r.builder.turns + r.reviewer.turns + r.auditor.turns} | ${kfmt(r.builder.in)}/${kfmt(r.builder.out)} | ${kfmt(r.reviewer.in)}/${kfmt(r.reviewer.out)} | ${usd(r.builder.usd + r.reviewer.usd + r.auditor.usd)} | ${r.commits ?? "-"} | ${r.files ?? "-"} | ${r.added == null ? "-" : `+${r.added}/-${r.removed}`} |`
     );
   }
   const projects = [...new Set(rows2.map((r) => r.project))].sort();
@@ -8088,10 +8171,10 @@ function render({ rows: rows2, summary: s }, budgets = []) {
     for (const pr of projects) {
       const rs = rows2.filter((r) => r.project === pr);
       const n = (st) => rs.filter((r) => r.status === st).length;
-      const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in));
-      const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out));
+      const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in + r.auditor.in));
+      const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out + r.auditor.out));
       out.push(
-        `| ${pr === "-" ? "(ad hoc)" : pr} | ${rs.length} | ${n("done")} | ${n("doing") + n("review")} | ${n("todo")} | ${n("blocked")} | ${n("cancelled")} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} | ${usd(sum(rs.map((r) => r.builder.usd + r.reviewer.usd)))} |`
+        `| ${pr === "-" ? "(ad hoc)" : pr} | ${rs.length} | ${n("done")} | ${n("doing") + n("review")} | ${n("todo")} | ${n("blocked")} | ${n("cancelled")} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} | ${usd(sum(rs.map((r) => r.builder.usd + r.reviewer.usd + r.auditor.usd)))} |`
       );
     }
   }
@@ -8125,10 +8208,10 @@ function render({ rows: rows2, summary: s }, budgets = []) {
   );
   out.push(`- Rework rounds ${s.rework_rounds}, merge conflicts ${s.conflicts}`);
   out.push(
-    `- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out (input includes cache reads and writes) \xB7 ${s.turns} turns`
+    `- Tokens: builders ${kfmt(s.builder_tokens_in)} in / ${kfmt(s.builder_tokens_out)} out, reviewers ${kfmt(s.reviewer_tokens_in)} in / ${kfmt(s.reviewer_tokens_out)} out, auditors ${kfmt(s.auditor_tokens_in)} in / ${kfmt(s.auditor_tokens_out)} out (input includes cache reads and writes) \xB7 ${s.turns} turns`
   );
   out.push(
-    `- Cost: ${usd(s.cost_usd)} (builders ${usd(s.builder_cost_usd)}, reviewers ${usd(s.reviewer_cost_usd)}), from the \`total_cost_usd\` of each run`
+    `- Cost: ${usd(s.cost_usd)} (builders ${usd(s.builder_cost_usd)}, reviewers ${usd(s.reviewer_cost_usd)}, auditors ${usd(s.auditor_cost_usd)}), from the \`total_cost_usd\` of each run`
   );
   out.push(`- Lines changed in done tasks: +${s.lines_added} / -${s.lines_removed}`);
   return out.join("\n") + "\n";
@@ -8140,15 +8223,15 @@ function renderTsv({ rows: rows2 }) {
       r.status,
       r.work_ms,
       r.review_ms,
-      r.builder.turns + r.reviewer.turns,
-      r.builder.in + r.reviewer.in,
-      r.builder.out + r.reviewer.out,
+      r.builder.turns + r.reviewer.turns + r.auditor.turns,
+      r.builder.in + r.reviewer.in + r.auditor.in,
+      r.builder.out + r.reviewer.out + r.auditor.out,
       r.builder_runs,
       r.review_runs,
       r.rework,
       r.conflicts,
       r.lead_ms ?? "",
-      (r.builder.usd + r.reviewer.usd).toFixed(4)
+      (r.builder.usd + r.reviewer.usd + r.auditor.usd).toFixed(4)
     ].join("	")
   ).join("\n") + "\n";
 }
@@ -9239,6 +9322,12 @@ function describe(e) {
       return `conflict with the base, round ${e.round}${files}`;
     case "synced":
       return "base merged into the task branch";
+    case "auditor_started":
+      return `auditor started${e.lens ? ` (${e.lens})` : ""}`;
+    case "auditor_timeout":
+      return `auditor stopped after ${e.minutes} min`;
+    case "auditor_retry":
+      return `auditor retried after a ${e.kind} failure (retry ${e.retry})`;
     case "review_started":
       return `review started (round ${e.round})`;
     case "builder_started":
@@ -9252,6 +9341,7 @@ function describe(e) {
     case "reviewer_finished":
     case "scout_finished":
     case "resolver_finished":
+    case "auditor_finished":
     case "planner_finished": {
       const role = e.type.replace(/_finished$/, "").replace("worker", "builder");
       const u = e.usage ?? null;

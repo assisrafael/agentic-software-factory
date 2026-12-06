@@ -1029,7 +1029,9 @@ var EVENT_SPECS = {
   scout_finished: "A scout run ended, with usage.",
   resolver_finished: "A resolver run ended, with usage.",
   planner_finished: "A planner run ended, with usage.",
-  auditor_finished: "An auditor run ended, with usage.",
+  auditor_finished: "An auditor run ended, with usage (`outcome`, `timed_out`).",
+  auditor_timeout: "An auditor ran past `auditor.max_minutes` and was stopped (`minutes`).",
+  auditor_retry: "An auditor ended on a transient failure and the task was put back for another run (`kind`, `retry`).",
   cmd: "A command the dispatcher ran and waited for (`kind`, `ms`, `ok`, `start`, `pass`; `task` is the task it was for, null when shared). Timing for the wait report.",
   pass: "One scheduling pass ended (`pass`, `start`, `end`, `ms`, `slots_free`, `slots_max`, `max_beat_gap_ms`).",
   worker_finished: "Legacy name of `builder_finished`; still read by metrics."
@@ -2822,6 +2824,12 @@ function describe(e) {
       return `conflict with the base, round ${e.round}${files}`;
     case "synced":
       return "base merged into the task branch";
+    case "auditor_started":
+      return `auditor started${e.lens ? ` (${e.lens})` : ""}`;
+    case "auditor_timeout":
+      return `auditor stopped after ${e.minutes} min`;
+    case "auditor_retry":
+      return `auditor retried after a ${e.kind} failure (retry ${e.retry})`;
     case "review_started":
       return `review started (round ${e.round})`;
     case "builder_started":
@@ -2835,6 +2843,7 @@ function describe(e) {
     case "reviewer_finished":
     case "scout_finished":
     case "resolver_finished":
+    case "auditor_finished":
     case "planner_finished": {
       const role = e.type.replace(/_finished$/, "").replace("worker", "builder");
       const u = e.usage ?? null;

@@ -608,22 +608,59 @@ test('the cost section shows dollars per project, recent days and a bar against 
   await side.unmount();
 });
 
-test('the looking-back section shows the latest weeks and a cost trend per project', async ($, on) => {
+const WEEK = (week: string, done: number, merged: number, usd: number, rate: number) => ({
+  week,
+  done,
+  merged,
+  usd,
+  firstPass: 0,
+  firstPassRate: rate,
+});
+
+test('looking back with 3+ weeks shows week rows and shared-scale cost bars; $0 projects are left out', async ($, on) => {
   const weekly = {
-    weeks: [
-      { week: '2026-11-23', done: 0, merged: 0, usd: 0, firstPass: 0, firstPassRate: 0 },
-      { week: '2026-11-30', done: 4, merged: 3, usd: 12.5, firstPass: 3, firstPassRate: 0.75 },
+    weeks: [WEEK('2026-11-16', 1, 1, 1, 1), WEEK('2026-11-23', 0, 0, 0, 0), WEEK('2026-11-30', 4, 3, 12.5, 0.75)],
+    costPerProject: [
+      { project: 'BIG', usd: [0, 0, 8] },
+      { project: 'SML', usd: [1, 0, 0] },
+      { project: 'ZERO', usd: [0, 0, 0] },
     ],
-    costPerProject: [{ project: 'SBUX', usd: [0, 12.5] }],
+    days: [],
+    costPerProjectDay: [],
   };
   engine(on, () => DETAIL, [], [], { ...VIEW, weekly });
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'tab:metrics' });
   expect(await side.find({ type: 'Text', text: /^Looking back$/ })).toBeDefined();
-  const w = await side.find({ type: 'Text', text: /^11-30 4 done/ });
-  expect(w?.text).toContain('3 merged · $12.50 · 75% first pass');
-  expect((await side.find({ type: 'Text', text: /^SBUX +▁█$/ }))?.text).toContain('▁█');
+  const w = await side.find({ type: 'Text', text: /^Week of 11-30 4 done/ });
+  expect(w?.text).toContain('3 merged · $12.50 · first-pass 75%');
+  expect((await side.find({ type: 'Text', text: /^BIG +\$8\.00 ▁▁█$/ }))?.text).toBeDefined();
+  // shared maximum: SML's $1 is 1/8 of BIG's, not a full bar
+  expect((await side.find({ type: 'Text', text: /^SML +\$1\.00 ▂▁▁$/ }))?.text).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^ZERO/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /dollars per week/ })).toBeDefined();
+  await side.unmount();
+});
+
+test('looking back with fewer than 3 weeks shows one row per day', async ($, on) => {
+  const weekly = {
+    weeks: [WEEK('2026-11-30', 4, 3, 12.5, 0.75)],
+    costPerProject: [{ project: 'SBUX', usd: [12.5] }],
+    days: [
+      { day: '2026-12-01', done: 1, usd: 2.5 },
+      { day: '2026-12-02', done: 3, usd: 10 },
+    ],
+    costPerProjectDay: [{ project: 'SBUX', usd: [2.5, 10] }],
+  };
+  engine(on, () => DETAIL, [], [], { ...VIEW, weekly });
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'tab:metrics' });
+  expect(await side.find({ type: 'Text', text: /^12-02 3 done · \$10\.00$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Week of/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /^SBUX +\$12\.50 ▂█$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /dollars per day/ })).toBeDefined();
   await side.unmount();
 });
 

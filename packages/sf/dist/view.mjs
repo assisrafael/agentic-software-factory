@@ -4780,29 +4780,49 @@ function weeklySummary(events, owner, now, count = 12) {
   }));
   const reworked = new Set(events.filter((e) => e.type === "sent_back" && e.reason !== "conflict").map((e) => e.task));
   const perProject = /* @__PURE__ */ new Map();
+  const dayMap = /* @__PURE__ */ new Map();
+  const perProjectDay = /* @__PURE__ */ new Map();
+  let first = Infinity;
   for (const e of events) {
     const t = e.t;
     const i = idx(t);
     if (i < 0) continue;
+    first = Math.min(first, i);
     const w = weeks[i];
+    const dk = new Date(t).toISOString().slice(0, 10);
+    let ds = dayMap.get(dk);
+    if (!ds) dayMap.set(dk, ds = { day: dk, done: 0, usd: 0 });
     if (e.type === "done") {
       w.done++;
+      ds.done++;
       if (e.via === "merged_by_dispatcher" || e.via === "merged_by_person") w.merged++;
       if (!reworked.has(e.task)) w.firstPass++;
     }
     const d = e.usage?.cost_usd;
     if (typeof d === "number" && Number.isFinite(d)) {
       w.usd += d;
+      ds.usd += d;
       const id = owner.get(String(e.task)) ?? "";
       let a = perProject.get(id);
       if (!a) perProject.set(id, a = starts.map(() => 0));
       a[i] = (a[i] ?? 0) + d;
+      let m = perProjectDay.get(id);
+      if (!m) perProjectDay.set(id, m = /* @__PURE__ */ new Map());
+      m.set(dk, (m.get(dk) ?? 0) + d);
     }
   }
   for (const w of weeks) w.firstPassRate = w.done ? w.firstPass / w.done : 0;
+  const from = Number.isFinite(first) ? first : weeks.length;
+  const days = [...dayMap.values()].sort((a, b) => a.day.localeCompare(b.day)).slice(-14);
+  const sorted = (m) => [...m].sort(([a], [b]) => a.localeCompare(b));
   return {
-    weeks,
-    costPerProject: [...perProject].sort(([a], [b]) => a.localeCompare(b)).map(([project, usd2]) => ({ project, usd: usd2 }))
+    weeks: weeks.slice(from),
+    costPerProject: sorted(perProject).map(([project, usd2]) => ({ project, usd: usd2.slice(from) })),
+    days,
+    costPerProjectDay: sorted(perProjectDay).map(([project, m]) => ({
+      project,
+      usd: days.map((d) => m.get(d.day) ?? 0)
+    }))
   };
 }
 var OVERLAY_ACTIONS = ["retry", "review", "resolve", "cancel", "merge", "pr", "lastrun"];

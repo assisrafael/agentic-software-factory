@@ -302,23 +302,38 @@ test('weeklySummary: per week done, merged, cost, first-pass rate and cost per p
     ev('2020-01-01T00:00:00Z', 'done', 'OLD', { via: 'merged_by_person' }),
   ];
   const r = weeklySummary(events, owner, now, 3);
+  // the leading empty week (11-23) is dropped
   assert.deepEqual(
     r.weeks.map((w) => w.week),
-    ['2026-11-23', '2026-11-30', '2026-12-07'],
+    ['2026-11-30', '2026-12-07'],
   );
-  assert.deepEqual(r.weeks[0], { week: '2026-11-23', done: 0, merged: 0, usd: 0, firstPass: 0, firstPassRate: 0 });
-  assert.deepEqual(r.weeks[1], { week: '2026-11-30', done: 1, merged: 1, usd: 1.5, firstPass: 1, firstPassRate: 1 });
-  assert.deepEqual(r.weeks[2], { week: '2026-12-07', done: 2, merged: 1, usd: 2, firstPass: 1, firstPassRate: 0.5 });
+  assert.deepEqual(r.weeks[0], { week: '2026-11-30', done: 1, merged: 1, usd: 1.5, firstPass: 1, firstPassRate: 1 });
+  assert.deepEqual(r.weeks[1], { week: '2026-12-07', done: 2, merged: 1, usd: 2, firstPass: 1, firstPassRate: 0.5 });
   assert.deepEqual(r.costPerProject, [
-    { project: 'A', usd: [0, 1.5, 0] },
-    { project: 'B', usd: [0, 0, 2] },
+    { project: 'A', usd: [1.5, 0] },
+    { project: 'B', usd: [0, 2] },
+  ]);
+  assert.deepEqual(
+    r.days.map((d) => [d.day, d.done, d.usd]),
+    [
+      ['2026-12-01', 0, 1.5],
+      ['2026-12-02', 1, 0],
+      ['2026-12-03', 0, 0],
+      ['2026-12-08', 2, 2],
+    ],
+  );
+  assert.deepEqual(r.costPerProjectDay, [
+    { project: 'A', usd: [1.5, 0, 0, 0] },
+    { project: 'B', usd: [0, 0, 0, 2] },
   ]);
   const empty = weeklySummary([], new Map(), now, 2);
   assert.deepEqual(empty.costPerProject, []);
-  assert.ok(empty.weeks.every((w) => w.done + w.merged + w.usd + w.firstPassRate === 0));
+  assert.deepEqual(empty.weeks, []);
+  assert.deepEqual(empty.days, []);
 });
 
 test('buildView carries the weekly trend', async () => {
   const v = buildView(Date.now());
-  assert.equal(v.weekly.weeks.length, 12);
+  assert.ok(v.weekly.weeks.length <= 12);
+  assert.ok(Array.isArray(v.weekly.days));
 });

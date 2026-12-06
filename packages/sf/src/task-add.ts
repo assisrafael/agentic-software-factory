@@ -8,10 +8,10 @@ import type { NewTaskInput } from '@software-factory/core';
 
 export const taskAddUsage = `usage: dispatch.mjs task add (--project <name|ID> | --adhoc) [--priority low|medium|high|critical (ad hoc)]
   (--file <draft.md|-> | --title <t> --goal <text> --details <text> --acceptance <text>)
-  [--repo <name|.>] [--depends-on a,b] [--touches a,b] [--assignee human] [--check <cmd>]
+  [--repo <name|.>] [--depends-on a,b] [--touches a,b] [--assignee human] [--check <cmd>] [--audit <lens>]
   [--overlap serialize|off] [--merge auto|manual]
   A draft file is "# Title" plus "## Goal", "## Details", "## Acceptance criteria" sections, an optional "## Implementation notes" section and an optional
-  frontmatter (repo, depends_on, touches, assignee, check, overlap, merge, priority (ad hoc); any other key is refused); flags override it.`;
+  frontmatter (repo, depends_on, touches, assignee, check, audit, overlap, merge, priority (ad hoc); any other key is refused); flags override it.`;
 
 const FLAGS = [
   'project',
@@ -23,6 +23,7 @@ const FLAGS = [
   'touches',
   'assignee',
   'check',
+  'audit',
   'overlap',
   'merge',
   'goal',
@@ -43,7 +44,18 @@ const SECTION_KEYS: Record<string, string> = {
   'Acceptance criteria': 'acceptance',
   'Implementation notes': 'notes',
 };
-const DRAFT_KEYS = ['status', 'repo', 'depends-on', 'touches', 'assignee', 'check', 'overlap', 'merge', 'priority'];
+const DRAFT_KEYS = [
+  'status',
+  'repo',
+  'depends-on',
+  'touches',
+  'assignee',
+  'check',
+  'audit',
+  'overlap',
+  'merge',
+  'priority',
+];
 
 function parseDraft(text: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -108,6 +120,7 @@ export function taskAdd(args: string[], control: string, readStdin: () => string
     ...(v.touches !== undefined ? { touches: list(v.touches) } : {}),
     ...(v.assignee !== undefined ? { assignee: v.assignee } : {}),
     ...(v.check !== undefined ? { check: v.check } : {}),
+    ...(v.audit !== undefined ? { audit: v.audit } : {}),
     ...(v.overlap !== undefined ? { overlap: v.overlap } : {}),
     ...(v.merge !== undefined ? { merge: v.merge } : {}),
   };

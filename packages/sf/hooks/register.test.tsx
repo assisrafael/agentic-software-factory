@@ -151,7 +151,7 @@ function engine(
     return { value: undefined };
   });
   o('clock.every', () => ({ value: () => {} }));
-  o('command.register', () => ({ value: { command: 'sf:dispatcher:status' } }));
+  o('command.register', () => ({ value: { command: 'sf-dispatcher-status' } }));
   o('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }));
 }
 
@@ -269,15 +269,15 @@ test('an error from the view is shown', async ($, on) => {
   await side.unmount();
 });
 
-test('sf:dispatcher:sidebar closes the open sidebar and opens it again', async ($, on) => {
+test('sf-dispatcher-sidebar closes the open sidebar and opens it again', async ($, on) => {
   const opened: string[] = [];
   const closed: string[] = [];
   engine(on, () => DETAIL, opened, closed);
   await start($);
   expect(opened.filter((id) => id === 'dispatcher-status')).toHaveLength(1);
-  await $.command.run({ command: 'sf:dispatcher:sidebar', args: '' });
+  await $.command.run({ command: 'sf-dispatcher-sidebar', args: '' });
   expect(closed).toContain('dispatcher-status');
-  await $.command.run({ command: 'sf:dispatcher:sidebar', args: '' });
+  await $.command.run({ command: 'sf-dispatcher-sidebar', args: '' });
   expect(opened.filter((id) => id === 'dispatcher-status')).toHaveLength(2);
 });
 
@@ -289,7 +289,7 @@ test('an item that disappears is said so, not failed', async ($, on) => {
   await side.press({ key: 'task:SF-0001-x' });
   gone = true;
   // the sidebar's poll, run here by its command
-  await $.command.run({ command: 'sf:dispatcher:status', args: '' });
+  await $.command.run({ command: 'sf-dispatcher-status', args: '' });
   const ui = await $.ui.mount(OVERLAY);
   expect(await ui.find({ type: 'Text', text: /no longer exists/ })).toBeDefined();
   expect((await ui.find({ type: 'Markdown' }))?.props.text).toContain('Ship it.');
@@ -524,7 +524,7 @@ test('toasts: a new blocked task, finished review and human task each show one t
   const side = await $.ui.mount(SIDEBAR);
   // the command starts a poll without waiting for it
   const poll = async () => {
-    await $.command.run({ command: 'sf:dispatcher:status', args: '' });
+    await $.command.run({ command: 'sf-dispatcher-status', args: '' });
     await new Promise((r) => setTimeout(r, 150));
   };
   await poll(); // the first read only records what exists
@@ -570,7 +570,7 @@ test('alerts: a re-reviewed task shows one entry with the latest verdict and an 
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   const poll = async () => {
-    await $.command.run({ command: 'sf:dispatcher:status', args: '' });
+    await $.command.run({ command: 'sf-dispatcher-status', args: '' });
     await new Promise((r) => setTimeout(r, 150));
   };
   await poll();

@@ -86,7 +86,7 @@ interface ClaudeResult {
 // The folder put on an agent's PATH: one small launcher per role CLI (`sf-builder`, ...), so the prompt can say
 // `sf-builder log ...` and the command pattern can be allowed for that role alone. Written to the factory's
 // state folder, never to the (read-only) plugin folder.
-export const ROLE_CLIS = ['builder', 'reviewer', 'resolver', 'planner'] as const;
+export const ROLE_CLIS = ['builder', 'reviewer', 'resolver', 'planner', 'auditor'] as const;
 export function roleBin(): string {
   const dir = path.join(STATE, 'bin');
   fs.mkdirSync(dir, { recursive: true });

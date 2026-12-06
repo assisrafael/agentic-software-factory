@@ -56,6 +56,7 @@ import { currentGraph, graphDot, graphSummary } from './graph.ts';
 import { addMissingKeys } from './add-missing-keys.ts';
 import { memTotalMb } from './mem.ts';
 import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
+import { AUDIT_LENSES } from './agents/rules.ts';
 import { cloneRepo, HEARTBEAT_FRESH_S } from '@software-factory/core';
 import { createUpdater, realDeps, confirmRestart, restartFailure } from './selfupdate.ts';
 
@@ -289,6 +290,9 @@ async function main(): Promise<void> {
       maxParallelWorkers: cfg?.dispatcher.max_parallel_workers,
       memTotalMb: memTotalMb(),
       cpus: os.cpus().length || null,
+      auditor: cfg?.auditor,
+      auditLenses: AUDIT_LENSES,
+      pluginRoot: ROOT,
       control: CONTROL,
       workspace: WORKSPACE,
       dispatcher: {

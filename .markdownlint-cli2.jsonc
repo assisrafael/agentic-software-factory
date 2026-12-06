@@ -1,0 +1,36 @@
+{
+  // Source markdown people write: root files, docs, package READMEs/guides,
+  // and the plugin's rules, commands and templates.
+  "globs": [
+    "*.md",
+    "docs/**/*.md",
+    "packages/*/*.md",
+    "packages/sf/rules/**/*.md",
+    "packages/sf/commands/**/*.md",
+    "packages/sf/templates/**/*.md"
+  ],
+  "ignores": [
+    // Generated docs pages
+    "packages/docs/getting-started.md",
+    "packages/docs/concepts.md",
+    "packages/docs/commands.md",
+    "packages/docs/config.md",
+    // Dependencies, build output, clones, worktrees, stores
+    "**/node_modules/**",
+    "**/dist/**",
+    ".repos/**",
+    ".worktrees/**",
+    ".pnpm-store/**"
+  ],
+  "config": {
+    "default": true,
+    // MD013: the repo writes one line per paragraph, so line length is not limited.
+    "MD013": false,
+    // MD033: docs and rules use inline HTML (for example the task-file marker comment).
+    "MD033": false,
+    // MD041: command and template files start with front matter or a non-heading line.
+    "MD041": false,
+    // MD024: changelog and task templates repeat headings such as "Added" or "Log" under different parents.
+    "MD024": { "siblings_only": true }
+  }
+}

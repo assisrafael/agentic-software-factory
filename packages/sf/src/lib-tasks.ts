@@ -90,6 +90,8 @@ export const BLOCKED_REASONS = [
   'dep_cancelled',
   'builder_failed',
   'builder_timeout',
+  'auditor_timeout',
+  'auditor_failed',
   'no_commits',
   'branch_gone',
   'pr_closed',

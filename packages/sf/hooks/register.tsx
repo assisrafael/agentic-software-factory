@@ -570,6 +570,16 @@ export const register: Register = (on) => {
             {d.facts.lastRun !== '' && <Text dimColor>last run {d.facts.lastRun}</Text>}
           </Box>
         )}
+        {d?.kind === 'task' && d.waitsFor && d.waitsFor.length > 0 && (
+          <Box flexDirection="column">
+            <Text bold>Waiting for</Text>
+            {d.waitsFor.map((w, i) => (
+              <Text key={i} color="yellow">
+                {w}
+              </Text>
+            ))}
+          </Box>
+        )}
         {d?.kind === 'task' && d.actions && d.actions.length > 0 && (
           <Box flexDirection="row">
             {d.actions.map((a) =>

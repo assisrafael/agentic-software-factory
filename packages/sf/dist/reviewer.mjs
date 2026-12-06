@@ -906,6 +906,22 @@ var FIELDS = [
     description: "On a fix task filed for red CI: the failure signature key it fixes (one open fix task per signature)."
   },
   {
+    name: "ci_heal_manual",
+    scope: T,
+    type: "boolean",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "On a fix task whose pull request changes engine or core source: merge mode is manual."
+  },
+  {
+    name: "ci_heal_scan_sha",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "On a fix task: the branch tip whose diff was last scanned (scan and path limits)."
+  },
+  {
     name: "ci_heal_filed_at",
     scope: T,
     type: "number",
@@ -955,6 +971,7 @@ var EVENT_SPECS = {
   ci_verdict: "A task blocked at the CI round limit got a verdict on its red CI (`verdict`, `why`, `signatures`, `base`, `other_prs`, `file_in_diff`, `flipped`); log only.",
   ci_heal_rerun: "A red PR with an infra or flaky verdict had its failed jobs re-run without counting a CI round (`verdict`, `why`, `checks`, `rerun`).",
   ci_heal_fix_filed: "A fix task was filed for a red-CI failure signature shared with the base or other PRs (`signature`, `for`, `mode`).",
+  ci_heal_fix_refused: "A fix task's pull request was refused by the diff scan or the path limits (`refusals`).",
   ci_heal_waiting: "A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.",
   ci_heal_retry: "A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).",
   builder_started: "A builder started (`round`, `reason`).",
@@ -1458,7 +1475,10 @@ var portablePath = (p) => {
   const rel = path6.relative(CONTROL, p);
   return rel && !rel.startsWith("..") && !path6.isAbsolute(rel) ? `<factory>/${rel}` : path6.basename(p);
 };
-var mergeModeOf = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
+var mergeModeOf = (t, cfg) => (
+  // a fix task whose pull request changes engine or core source is merged by a person (`ci_heal_manual`, set by the gate)
+  t.fm.ci_heal_manual ? "manual" : String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode)
+);
 var loadConfig2 = () => loadConfig(CONFIG_FILE);
 function event(type, task, data = {}) {
   try {

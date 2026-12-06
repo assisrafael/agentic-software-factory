@@ -15,8 +15,12 @@ import {
   appendLogOnce,
   git,
   gitOk,
+  gitAsync,
+  gitOkAsync,
   baseBranch,
+  baseBranchAsync,
   startPoint,
+  startPointAsync,
   isAlive,
   readRecord,
   repoOf,
@@ -26,10 +30,10 @@ import {
   setCmdTask,
 } from '../lib.ts';
 import { rulesLines, provenanceLine, provenanceTrailers } from './rules.ts';
-import { fixBranchProvenance } from './provenance.ts';
-import { publishTask } from './publish.ts';
-import { runSetup } from './repocmds.ts';
-import { installTrailerHook } from './trailerhook.ts';
+import { fixBranchProvenance, fixBranchProvenanceAsync } from './provenance.ts';
+import { publishTask, publishTaskAsync } from './publish.ts';
+import { runSetup, runSetupAsync } from './repocmds.ts';
+import { installTrailerHook, installTrailerHookAsync } from './trailerhook.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import {
@@ -199,6 +203,82 @@ export function startBuilder(task: TaskWithResume, cfg: Config): void {
   });
 }
 
+/** Non-blocking twin of `startBuilder`: the same commands in the same order, the same records. */
+export async function startBuilderAsync(task: TaskWithResume, cfg: Config): Promise<void> {
+  const name = task.name;
+  const resuming = !!task.fm.resume;
+  const fields: Record<string, string | number> = {
+    status: 'doing',
+    started: ts(),
+    updated: ts(),
+    ...(resuming ? { resume: '' } : {}),
+  };
+  let cwd = ROOT;
+  let wt: string | null = null;
+  let warn: string | undefined;
+  const repo = repoOf(task);
+  if (repo) {
+    if (!fs.existsSync(repo) || !(await gitOkAsync(repo, 'rev-parse', '--git-dir')))
+      throw new Error(`repo is not a git repository: ${String(task.fm.repo)}`);
+    const base = await baseBranchAsync(repo, cfg);
+    const plan = worktreePlan(WORKSPACE, cfg, name);
+    const branch = plan.branch;
+    wt = plan.wt;
+    const branchExists = await gitOkAsync(repo, 'rev-parse', '--verify', `refs/heads/${branch}`);
+    let from = base;
+    if (!fs.existsSync(wt)) {
+      fs.mkdirSync(path.dirname(wt), { recursive: true });
+      if (branchExists) await gitAsync(repo, 'worktree', 'add', wt, branch);
+      else {
+        const sp = await startPointAsync(repo, cfg, base);
+        from = sp.ref;
+        warn = sp.warn;
+        await gitAsync(repo, 'worktree', 'add', '-b', branch, wt, from);
+      }
+      await installTrailerHookAsync(wt, provenanceTrailers('builder', name, cfg.workers.model, cfg.workers.effort));
+      try {
+        await runSetupAsync(task, cfg, wt); // the repo's `setup:` command, once per new worktree
+      } catch (e) {
+        // undo the worktree (and the branch just made) so the next start runs setup again
+        await gitOkAsync(repo, 'worktree', 'remove', '--force', wt);
+        if (!branchExists) await gitOkAsync(repo, 'branch', '-D', branch);
+        throw new Error(`setup failed: ${(e as Error).message}`);
+      }
+    } else
+      await installTrailerHookAsync(wt, provenanceTrailers('builder', name, cfg.workers.model, cfg.workers.effort)); // refresh on resume
+    fields.branch = branch;
+    if (!branchExists || !task.fm.base_sha) fields.base_sha = await gitAsync(repo, 'rev-parse', from);
+    cwd = wt;
+    task.fm = { ...task.fm, ...fields }; // for the prompt
+  }
+  task.resuming = resuming;
+  setFields(task.file, fields);
+  if (warn) appendLog(task.file, `dispatcher: ${warn}`);
+  appendLog(task.file, `dispatcher ${resuming ? 'resumed' : 'started'} builder${wt ? ' in <worktree>' : ''}`);
+
+  spawnClaude({
+    kind: 'builders',
+    name,
+    cwd,
+    cfg,
+    model: cfg.workers.model,
+    effort: cfg.workers.effort,
+    prompt: workerPrompt(task, cfg, wt),
+    addDirs: repo ? [ROOT, CONTROL, repo] : [ROOT, CONTROL],
+    logName: `${name}.log`,
+    onError: (e: Error) => {
+      const why = `builder failed to start: ${e.message}`;
+      setFields(task.file, {
+        status: 'blocked',
+        blocked_reason: 'start_failed',
+        blocked_detail: blockedDetail(why),
+        updated: ts(),
+      });
+      appendLog(task.file, why);
+    },
+  });
+}
+
 // Safety net: commits of a finished builder or resolver whose trailers are split across blocks, or that lack
 // `Factory-Task`, are rewritten while still unpushed; a pushed one blocks the task with one Log line.
 export function checkProvenance(t: Task, cfg: Config): boolean {
@@ -207,6 +287,33 @@ export function checkProvenance(t: Task, cfg: Config): boolean {
   if (!dir || !branch || !base) return true;
   try {
     const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
+    if (r.rewritten.length)
+      appendLog(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(', ')} (message only)`);
+    if (r.pushedBad.length) {
+      const why = `commits ${r.pushedBad.join(', ')} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`;
+      appendLogOnce(t.file, why);
+      if (t.fm.status !== 'done' && t.fm.status !== 'blocked')
+        setFields(t.file, {
+          status: 'blocked',
+          blocked_reason: 'needs_human',
+          blocked_detail: blockedDetail(why),
+          updated: ts(),
+        });
+      return false;
+    }
+  } catch (e) {
+    appendLogOnce(t.file, `provenance check failed: ${String((e as Error).message).split('\n')[0]}`);
+  }
+  return true;
+}
+
+/** Non-blocking twin of `checkProvenance`. */
+export async function checkProvenanceAsync(t: Task, cfg: Config): Promise<boolean> {
+  const { branch, base_sha: base } = t.fm as Record<string, string | undefined>;
+  const dir = repoOf(t);
+  if (!dir || !branch || !base) return true;
+  try {
+    const r = await fixBranchProvenanceAsync(dir, branch, base, t.name, await baseBranchAsync(dir, cfg));
     if (r.rewritten.length)
       appendLog(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(', ')} (message only)`);
     if (r.pushedBad.length) {
@@ -359,6 +466,151 @@ export function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act):
       }
     }
   }
+}
+
+/** Non-blocking twin of `collectBuilders`: publishing a finished builder's branch no longer blocks the dispatcher. */
+export async function collectBuildersAsync(tasks: Task[], cfg: Config, say: Say, act: Act): Promise<void> {
+  for (const t of tasks) {
+    setCmdTask(t.name);
+    if (t.fm.status !== 'doing') {
+      const w0 = readBuilder(t.name);
+      if (w0 && !isAlive(w0)) {
+        let pending: Promise<void> | undefined;
+        act(() => {
+          // the engine publishes what the builder committed: normalise, push, open or update the PR, record `pr`.
+          // A failure is logged and retried next pass: the finished builder's record stays until it succeeds.
+          pending = (async () => {
+            if ((await checkProvenanceAsync(t, cfg)) && t.fm.status === 'review' && !(await publishTaskAsync(t, cfg)))
+              return;
+            endRun('builders', t.name, w0, { outcome: t.fm.status });
+            if (Number(t.fm.retries) > 0 && t.fm.status === 'review') setFields(t.file, { retries: 0 });
+            if (t.fm.nudged && t.fm.status === 'review') setFields(t.file, { nudged: '' });
+          })();
+        });
+        await pending;
+      }
+      continue;
+    }
+    const w = readBuilder(t.name);
+    if (w) {
+      if (isAlive(w)) {
+        if (Date.now() - w.started > cfg.workers.max_task_hours * 3600e3) {
+          say(`${t.name}: builder exceeded ${cfg.workers.max_task_hours}h, stopping it`);
+          act(() => {
+            try {
+              process.kill(-w.pid, 'SIGTERM');
+            } catch {
+              /* gone */
+            }
+            const why = `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`;
+            setFields(t.file, {
+              status: 'blocked',
+              blocked_reason: 'builder_timeout',
+              blocked_detail: blockedDetail(why),
+              updated: ts(),
+            });
+            appendLog(t.file, why);
+            endRun('builders', t.name, w, { outcome: 'timeout' });
+          });
+        }
+        continue;
+      }
+      const limit = w.out ? readLimit(w.out) : null;
+      if (limit) {
+        say(`${t.name}: builder hit the usage limit -> todo, retried after the reset`);
+        act(() => {
+          const until = holdForLimit(limit);
+          setFields(t.file, { status: 'todo', updated: ts() });
+          appendLog(
+            t.file,
+            `builder hit the usage limit (${limit}); back to todo, new agents wait until ${hhmm(until)}`,
+          );
+          endRun('builders', t.name, w, { outcome: 'limit' });
+        });
+        continue;
+      }
+      const cls: RunClass = w.out ? classifyRun(w.out) : ({ kind: 'crash', message: 'no output' } satisfies RunClass);
+      if (builderExitDecision(cls, cfg, t) === 'retry') {
+        const n = (Number(t.fm.retries) || 0) + 1;
+        say(`${t.name}: builder ended on a ${cls.kind} failure -> todo, retry ${n} of ${cfg.recovery.max_retries}`);
+        act(() => {
+          breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
+          setFields(t.file, { status: 'todo', retries: n, retry_after: Date.now() + backoffMs(cfg, n), updated: ts() });
+          appendLog(
+            t.file,
+            `builder ended on a ${cls.kind} failure (${cls.message}); back to todo, retry ${n} of ${cfg.recovery.max_retries}`,
+          );
+          endRun('builders', t.name, w, { outcome: cls.kind });
+        });
+        continue;
+      }
+      const session = cls.kind === 'ok' && !t.fm.nudged && w.out ? readSessionId(w.out) : null;
+      if (session && w.cwd) {
+        // ended ok but reported neither `result` nor `blocked`: resume the same session once with a nudge
+        say(`${t.name}: builder ended without reporting -> resumed once with a nudge`);
+        act(() => {
+          setFields(t.file, { nudged: true, updated: ts() });
+          appendLog(t.file, 'builder ended ok without calling `sf-builder result` or `blocked`; resumed it once');
+          endRun('builders', t.name, w, { outcome: 'no_result_resumed' });
+          spawnClaude({
+            kind: 'builders',
+            name: t.name,
+            cwd: w.cwd as string,
+            cfg,
+            model: cfg.workers.model,
+            effort: cfg.workers.effort,
+            prompt:
+              'You ended without reporting. Call `sf-builder result --summary "<what you did, how you checked it>"` if the work is done, or `sf-builder blocked --reason "<why>"` if progress is impossible. Do nothing else.',
+            addDirs: repoOf(t) ? [ROOT, CONTROL, repoOf(t) as string] : [ROOT, CONTROL],
+            logName: `${t.name}.log`,
+            resumeSession: session,
+            onError: (e: Error) => {
+              const why = `builder failed to resume: ${e.message}`;
+              setFields(t.file, {
+                status: 'blocked',
+                blocked_reason: 'start_failed',
+                blocked_detail: blockedDetail(why),
+                updated: ts(),
+              });
+              appendLog(t.file, why);
+            },
+          });
+        });
+        continue;
+      }
+      say(
+        `${t.name}: builder exited without finishing -> blocked (${cls.kind}: ${cls.message || 'no message'}; log: ${portablePath(w.log)})`,
+      );
+      act(() => {
+        breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || 'no message'}`);
+        const why = `builder exited without setting a final status (${cls.kind}: ${cls.message || 'no message'}; log: ${portablePath(w.log)})`;
+        setFields(t.file, {
+          status: 'blocked',
+          blocked_reason: 'builder_failed',
+          blocked_detail: blockedDetail(why),
+          updated: ts(),
+        });
+        appendLog(t.file, why);
+        endRun('builders', t.name, w, { outcome: 'no_result' });
+      });
+    } else {
+      // doing, but no worker record: stale if untouched for too long
+      const stamp = Date.parse(String(t.fm.updated ?? t.fm.started ?? '').replace(' ', 'T'));
+      const age = Number.isNaN(stamp) ? Infinity : Date.now() - stamp;
+      if (age > cfg.dispatcher.stale_doing_hours * 3600e3) {
+        say(`${t.name}: stale doing with no builder -> todo`);
+        act(() => {
+          setFields(t.file, { status: 'todo', updated: ts() });
+          appendLog(t.file, 'no builder found for a stale doing task, back to todo');
+        });
+      }
+    }
+  }
+}
+
+/** Non-blocking twin of `recoverFailures`: it only reads local files, so it runs the same code. */
+export async function recoverFailuresAsync(tasks: Task[], cfg: Config, say: Say, act: Act): Promise<void> {
+  recoverFailures(tasks, cfg, say, act);
 }
 
 // Recovery for failures a person would only have to undo: a task `blocked`, or a review `failed`,

@@ -1439,6 +1439,89 @@ function run(cmd, args, opts2 = {}) {
   }
   return timed(kind, () => withHeartbeat(exec));
 }
+function runAsync(cmd, args, opts2 = {}) {
+  const exec = () => new Promise((resolve, reject) => {
+    const timeout = opts2.timeoutMs ?? commandTimeoutMs(opts2.long);
+    const maxBuffer = opts2.maxBuffer ?? 1024 * 1024;
+    const child = spawn(cmd, args, {
+      cwd: opts2.cwd,
+      stdio: [opts2.input === void 0 ? "ignore" : "pipe", "pipe", opts2.stderr ?? "pipe"],
+      ...opts2.env ? { env: opts2.env } : {}
+    });
+    const out = [];
+    const err = [];
+    let outLen = 0;
+    let errLen = 0;
+    let failure = null;
+    let killed = false;
+    let settled = false;
+    const kill = () => {
+      killed = true;
+      child.kill("SIGKILL");
+    };
+    const timer = setTimeout(() => {
+      failure ??= Object.assign(new Error(`spawnAsync ${cmd} ETIMEDOUT`), {
+        code: "ETIMEDOUT"
+      });
+      kill();
+    }, timeout);
+    const collect = (chunks, len, d) => {
+      chunks.push(d);
+      len += d.length;
+      if (len > maxBuffer && !killed) {
+        failure ??= Object.assign(new Error(`${cmd} stdout maxBuffer length exceeded`), {
+          code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+        });
+        kill();
+      }
+      return len;
+    };
+    child.stdout.on("data", (d) => outLen = collect(out, outLen, d));
+    child.stderr?.on("data", (d) => errLen = collect(err, errLen, d));
+    child.on("error", (e) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(e);
+    });
+    child.on("exit", (status, signal) => {
+      if (failure) finish(status, signal);
+    });
+    child.on("close", (status, signal) => finish(status, signal));
+    const finish = (status, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const stdout = Buffer.concat(out).toString("utf8");
+      const stderr = Buffer.concat(err).toString("utf8");
+      if (!failure && status === 0) return resolve(stdout);
+      const e = failure ?? new Error(`Command failed: ${cmd} ${args.join(" ")}
+${stderr}`);
+      reject(
+        Object.assign(e, {
+          pid: child.pid,
+          status,
+          signal,
+          killed: killed && !!failure,
+          stdout,
+          stderr: opts2.stderr === "ignore" ? null : stderr
+        })
+      );
+    };
+    if (opts2.input !== void 0) {
+      child.stdin.on("error", () => {
+      });
+      child.stdin.end(opts2.input);
+    }
+  });
+  beatIfDue();
+  return timed(opts2.kind ?? cmdKind(cmd, args), exec);
+}
+function gitAsync(repo, ...args) {
+  return runAsync("git", ["-C", repo, ...args], {
+    long: args[0] === "push"
+  }).then((o) => o.trim());
+}
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
 }
@@ -1454,9 +1537,29 @@ function pushBranch(repo, branch, opts2 = {}) {
     return git(repo, "push", `--force-with-lease=refs/heads/${branch}:${remote}`, "origin", branch);
   }
 }
+async function pushBranchAsync(repo, branch, opts2 = {}) {
+  try {
+    return await gitAsync(repo, "push", "origin", branch);
+  } catch (e) {
+    const msg = `${e?.stderr ?? ""}${e instanceof Error ? e.message : ""}`;
+    if (opts2.lease === false || !branch.startsWith("task/") || !/non-fast-forward|fetch first|\[rejected\]/.test(msg))
+      throw e;
+    const remote = (await gitAsync(repo, "ls-remote", "origin", `refs/heads/${branch}`)).split(/\s/)[0];
+    if (!remote) throw e;
+    return await gitAsync(repo, "push", `--force-with-lease=refs/heads/${branch}:${remote}`, "origin", branch);
+  }
+}
 var gitOk = (repo, ...args) => {
   try {
     git(repo, ...args);
+    return true;
+  } catch {
+    return false;
+  }
+};
+var gitOkAsync = async (repo, ...args) => {
+  try {
+    await gitAsync(repo, ...args);
     return true;
   } catch {
     return false;
@@ -1475,6 +1578,19 @@ function startPoint(repo, cfg, base) {
     return { ref: remote };
   return { ref: base, ...warn ? { warn } : {} };
 }
+async function startPointAsync(repo, cfg, base) {
+  if (!await gitOkAsync(repo, "remote", "get-url", "origin")) return { ref: base };
+  let warn;
+  try {
+    await gitAsync(repo, "fetch", "origin", base);
+  } catch (e) {
+    warn = `could not fetch origin/${base} (${String(errMessage(e)).split("\n")[0]}); started from local ${base}`;
+  }
+  const remote = `refs/remotes/origin/${base}`;
+  if (!warn && await gitOkAsync(repo, "rev-parse", "--verify", remote) && await gitAsync(repo, "rev-parse", remote) !== await gitAsync(repo, "rev-parse", base) && await gitOkAsync(repo, "merge-base", "--is-ancestor", base, remote))
+    return { ref: remote };
+  return { ref: base, ...warn ? { warn } : {} };
+}
 function baseBranch(repo, cfg) {
   if (cfg.git.base_branch) return cfg.git.base_branch;
   try {
@@ -1483,6 +1599,15 @@ function baseBranch(repo, cfg) {
   }
   for (const b of ["main", "master"]) if (gitOk(repo, "rev-parse", "--verify", `refs/heads/${b}`)) return b;
   return git(repo, "rev-parse", "--abbrev-ref", "HEAD");
+}
+async function baseBranchAsync(repo, cfg) {
+  if (cfg.git.base_branch) return cfg.git.base_branch;
+  try {
+    return (await gitAsync(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")).replace(/^origin\//, "");
+  } catch {
+  }
+  for (const b of ["main", "master"]) if (await gitOkAsync(repo, "rev-parse", "--verify", `refs/heads/${b}`)) return b;
+  return gitAsync(repo, "rev-parse", "--abbrev-ref", "HEAD");
 }
 var procStart = (pid, procRoot = "/proc") => {
   try {
@@ -1710,6 +1835,62 @@ function fixBranchProvenance(repo, branch, base, task, baseBranch2) {
 function commitTree(args, message, env) {
   return run("git", args, { input: message, env }).trim();
 }
+async function fixBranchProvenanceAsync(repo, branch, base, task, baseBranch2) {
+  const out = { rewritten: [], pushedBad: [] };
+  if (!await gitOkAsync(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) return out;
+  const not = [];
+  if (baseBranch2) {
+    for (const r of [baseBranch2, `origin/${baseBranch2}`])
+      if (await gitOkAsync(repo, "rev-parse", "--verify", `${r}^{commit}`)) not.push(r);
+  }
+  const range = [
+    "rev-list",
+    "--reverse",
+    "--topo-order",
+    `${base}..${branch}`,
+    ...not.length ? ["--not", ...not] : []
+  ];
+  const shas = (await gitAsync(repo, ...range)).split("\n").filter(Boolean);
+  const map = /* @__PURE__ */ new Map();
+  for (const sha of shas) {
+    const parents = (await gitAsync(repo, "rev-list", "--parents", "-n", "1", sha)).split(" ").slice(1);
+    const newParents = parents.map((p) => map.get(p) ?? p);
+    const isMerge = parents.length > 1;
+    const message = await gitAsync(repo, "log", "-1", "--format=%B", sha);
+    let next = message;
+    if (!isMerge && !taskOk(message, task)) {
+      if (await gitAsync(repo, "branch", "-r", "--contains", sha) !== "") {
+        out.pushedBad.push(sha.slice(0, 7));
+      } else {
+        const fixed = normaliseTrailers(
+          message,
+          task
+        );
+        if (fixed.changed && taskOk(fixed.message, task)) next = fixed.message;
+      }
+    }
+    if (next === message && newParents.every((p, i) => p === parents[i])) continue;
+    const fmt = (f) => gitAsync(repo, "log", "-1", `--format=${f}`, sha);
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: await fmt("%an"),
+      GIT_AUTHOR_EMAIL: await fmt("%ae"),
+      GIT_AUTHOR_DATE: await fmt("%aI"),
+      GIT_COMMITTER_NAME: await fmt("%cn"),
+      GIT_COMMITTER_EMAIL: await fmt("%ce"),
+      GIT_COMMITTER_DATE: await fmt("%cI")
+    };
+    const tree = await gitAsync(repo, "rev-parse", `${sha}^{tree}`);
+    const args = ["-C", repo, "commit-tree", tree, ...newParents.flatMap((p) => ["-p", p])];
+    const created = (await runAsync("git", args, { input: next, env })).trim();
+    map.set(sha, created);
+    if (next !== message) out.rewritten.push(sha.slice(0, 7));
+  }
+  const tip = await gitAsync(repo, "rev-parse", branch);
+  const newTip = map.get(tip);
+  if (newTip) await gitAsync(repo, "update-ref", `refs/heads/${branch}`, newTip, tip);
+  return out;
+}
 
 // packages/sf/src/agents/publish.ts
 import fs9 from "node:fs";
@@ -1751,6 +1932,18 @@ ${String(x.stdout ?? "")}`.trim().split("\n").filter(Boolean).slice(-3);
   const msg = !sync && x.code === "ETIMEDOUT" ? "spawnSync sh ETIMEDOUT" : String(x.message ?? e).split("\n")[0];
   return new Error(`\`${cmd}\` failed: ${out.join(" | ") || msg}`);
 }
+async function runCommandAsync(cmd, cwd, kind = "setup") {
+  try {
+    await runAsync("sh", ["-c", cmd], {
+      cwd,
+      timeoutMs: commandTimeoutMs() * CMD_FACTOR,
+      maxBuffer: 16 * 1024 * 1024,
+      kind
+    });
+  } catch (e) {
+    throw commandFailure(cmd, e, false);
+  }
+}
 function runSetup(t, cfg, wt) {
   const key = repoKey(t);
   const cmd = key === void 0 ? void 0 : cfg.setup[key];
@@ -1773,6 +1966,46 @@ function runFixups(t, cfg, dir) {
     const [tr, ag] = provenanceTrailers("builder", t.name, cfg.workers.model, cfg.workers.effort);
     git(dir, "add", "-A");
     git(
+      dir,
+      "-c",
+      "user.name=software-factory",
+      "-c",
+      "user.email=factory@localhost",
+      "commit",
+      "-q",
+      "-m",
+      "chore: fixups",
+      "--trailer",
+      tr,
+      "--trailer",
+      ag
+    );
+    committed = true;
+  }
+  return { failures, committed };
+}
+async function runSetupAsync(t, cfg, wt) {
+  const key = repoKey(t);
+  const cmd = key === void 0 ? void 0 : cfg.setup[key];
+  if (cmd) await runCommandAsync(cmd, wt);
+}
+async function runFixupsAsync(t, cfg, dir) {
+  const key = repoKey(t);
+  const cmds = (key === void 0 ? void 0 : cfg.fixups[key]) ?? [];
+  const failures = [];
+  if (!cmds.length || dir === repoOf(t)) return { failures, committed: false };
+  for (const cmd of cmds) {
+    try {
+      await runCommandAsync(cmd, dir, "fixup");
+    } catch (e) {
+      failures.push(e.message);
+    }
+  }
+  let committed = false;
+  if (await gitAsync(dir, "status", "--porcelain")) {
+    const [tr, ag] = provenanceTrailers("builder", t.name, cfg.workers.model, cfg.workers.effort);
+    await gitAsync(dir, "add", "-A");
+    await gitAsync(
       dir,
       "-c",
       "user.name=software-factory",
@@ -1890,6 +2123,85 @@ function publishTask(t, cfg) {
     return false;
   }
 }
+async function beforePushAsync(t, cfg, dir) {
+  const { failures, committed } = await runFixupsAsync(t, cfg, dir);
+  if (committed) appendLog2(t.file, "dispatcher committed the fixups changes as `chore: fixups`");
+  for (const f of failures) appendLogOnce2(t.file, `fixup failed (pushing anyway): ${f}`);
+}
+async function verifyPrAsync(repo, pr, branch, base) {
+  let v;
+  try {
+    v = JSON.parse(
+      await runAsync("gh", ["pr", "view", pr, "--json", "headRefName,baseRefName,isCrossRepository"], { cwd: repo })
+    );
+  } catch (e) {
+    return `could not read PR ${pr}: ${firstLine(e)}`;
+  }
+  if (v.isCrossRepository) return `PR ${pr} comes from another repository`;
+  if (v.headRefName !== branch) return `PR ${pr} is from branch ${String(v.headRefName)}, not ${branch}`;
+  if (v.baseRefName !== base) return `PR ${pr} targets ${String(v.baseRefName)}, not ${base}`;
+  return null;
+}
+async function publishTaskAsync(t, cfg) {
+  const repo = repoOf(t);
+  const branch = String(t.fm.branch ?? "");
+  if (!repo || !branch || !cfg.git.open_pr) return true;
+  const wt = worktreeOf(t, cfg);
+  const dir = fs9.existsSync(wt) ? wt : repo;
+  let step = "push";
+  try {
+    if (!await gitOkAsync(dir, "rev-parse", "--verify", `refs/heads/${branch}`))
+      throw new Error(`no local branch ${branch}`);
+    await beforePushAsync(t, cfg, dir);
+    await pushBranchAsync(dir, branch);
+    const base = await baseBranchAsync(repo, cfg);
+    const gh = async (...a) => (await runAsync("gh", a, { cwd: repo, long: true })).trim();
+    const { title, body } = prText(t, repo);
+    step = "pull request";
+    let pr = t.fm.pr ? String(t.fm.pr) : "";
+    if (!pr) {
+      try {
+        pr = await gh("pr", "view", branch, "--json", "url", "-q", ".url");
+      } catch {
+      }
+    }
+    if (pr) {
+      const bad = await verifyPrAsync(repo, pr, branch, base);
+      if (bad) {
+        appendLogOnce2(t.file, `dispatcher refused to use ${bad}`);
+        return true;
+      }
+      await gh("pr", "edit", pr, "--title", title, "--body", body);
+    } else {
+      pr = (await gh(
+        "pr",
+        "create",
+        "--head",
+        branch,
+        "--base",
+        base,
+        "--title",
+        title,
+        "--body",
+        body,
+        ...cfg.git.draft_pr ? ["--draft"] : []
+      )).split("\n").pop();
+      const bad = await verifyPrAsync(repo, pr, branch, base);
+      if (bad) {
+        appendLogOnce2(t.file, `dispatcher created ${pr} but refused to record it: ${bad}`);
+        return true;
+      }
+    }
+    if (String(t.fm.pr ?? "") !== pr) {
+      setFields2(t.file, { pr, updated: ts() });
+      appendLog2(t.file, `dispatcher pushed ${branch} and recorded the pull request ${pr}`);
+    }
+    return true;
+  } catch (e) {
+    appendLogOnce2(t.file, `dispatcher could not ${step} for ${branch} (will retry): ${firstLine(e)}`);
+    return false;
+  }
+}
 
 // packages/sf/src/agents/trailerhook.ts
 import fs10 from "node:fs";
@@ -1937,6 +2249,47 @@ ${delegate("prepare-commit-msg")}`
   }
   git(wt, "config", "extensions.worktreeConfig", "true");
   git(wt, "config", "--worktree", "core.hooksPath", dir);
+}
+async function installTrailerHookAsync(wt, trailers) {
+  const gitDir = path10.resolve(wt, await gitAsync(wt, "rev-parse", "--absolute-git-dir"));
+  const dir = path10.join(gitDir, HOOKS);
+  fs10.mkdirSync(dir, { recursive: true });
+  const origFile = path10.join(dir, ORIG);
+  let orig;
+  if (fs10.existsSync(origFile)) orig = fs10.readFileSync(origFile, "utf8").trim();
+  else {
+    const configured = await gitOkAsync(wt, "config", "--get", "core.hooksPath") ? await gitAsync(wt, "config", "--get", "core.hooksPath") : "";
+    orig = path10.resolve(wt, configured || await gitAsync(wt, "rev-parse", "--git-path", "hooks"));
+    fs10.writeFileSync(origFile, `${orig}
+`);
+  }
+  const write = (name, body) => {
+    const f = path10.join(dir, name);
+    fs10.writeFileSync(f, `#!/bin/sh
+${body}
+`);
+    fs10.chmodSync(f, 493);
+  };
+  const delegate = (name) => {
+    const o = path10.join(orig, name);
+    return fs10.existsSync(o) ? `[ -x ${sq(o)} ] && exec ${sq(o)} "$@"
+exit 0` : "exit 0";
+  };
+  const args = trailers.map((t) => `--trailer ${sq(t)}`).join(" ");
+  write(
+    "prepare-commit-msg",
+    `git interpret-trailers --in-place --if-exists doNothing ${args} "$1" || exit 1
+${delegate("prepare-commit-msg")}`
+  );
+  if (fs10.existsSync(orig)) {
+    for (const name of fs10.readdirSync(orig)) {
+      if (name === "prepare-commit-msg" || name.endsWith(".sample")) continue;
+      if (!fs10.statSync(path10.join(orig, name)).isFile()) continue;
+      write(name, delegate(name));
+    }
+  }
+  await gitAsync(wt, "config", "extensions.worktreeConfig", "true");
+  await gitAsync(wt, "config", "--worktree", "core.hooksPath", dir);
 }
 
 // packages/sf/src/agents/run.ts
@@ -2405,12 +2758,109 @@ function startBuilder(task, cfg) {
     }
   });
 }
+async function startBuilderAsync(task, cfg) {
+  const name = task.name;
+  const resuming = !!task.fm.resume;
+  const fields = {
+    status: "doing",
+    started: ts(),
+    updated: ts(),
+    ...resuming ? { resume: "" } : {}
+  };
+  let cwd = ROOT;
+  let wt = null;
+  let warn;
+  const repo = repoOf(task);
+  if (repo) {
+    if (!fs12.existsSync(repo) || !await gitOkAsync(repo, "rev-parse", "--git-dir"))
+      throw new Error(`repo is not a git repository: ${String(task.fm.repo)}`);
+    const base = await baseBranchAsync(repo, cfg);
+    const plan = worktreePlan(WORKSPACE, cfg, name);
+    const branch = plan.branch;
+    wt = plan.wt;
+    const branchExists = await gitOkAsync(repo, "rev-parse", "--verify", `refs/heads/${branch}`);
+    let from = base;
+    if (!fs12.existsSync(wt)) {
+      fs12.mkdirSync(path13.dirname(wt), { recursive: true });
+      if (branchExists) await gitAsync(repo, "worktree", "add", wt, branch);
+      else {
+        const sp = await startPointAsync(repo, cfg, base);
+        from = sp.ref;
+        warn = sp.warn;
+        await gitAsync(repo, "worktree", "add", "-b", branch, wt, from);
+      }
+      await installTrailerHookAsync(wt, provenanceTrailers("builder", name, cfg.workers.model, cfg.workers.effort));
+      try {
+        await runSetupAsync(task, cfg, wt);
+      } catch (e) {
+        await gitOkAsync(repo, "worktree", "remove", "--force", wt);
+        if (!branchExists) await gitOkAsync(repo, "branch", "-D", branch);
+        throw new Error(`setup failed: ${e.message}`);
+      }
+    } else
+      await installTrailerHookAsync(wt, provenanceTrailers("builder", name, cfg.workers.model, cfg.workers.effort));
+    fields.branch = branch;
+    if (!branchExists || !task.fm.base_sha) fields.base_sha = await gitAsync(repo, "rev-parse", from);
+    cwd = wt;
+    task.fm = { ...task.fm, ...fields };
+  }
+  task.resuming = resuming;
+  setFields2(task.file, fields);
+  if (warn) appendLog2(task.file, `dispatcher: ${warn}`);
+  appendLog2(task.file, `dispatcher ${resuming ? "resumed" : "started"} builder${wt ? " in <worktree>" : ""}`);
+  spawnClaude({
+    kind: "builders",
+    name,
+    cwd,
+    cfg,
+    model: cfg.workers.model,
+    effort: cfg.workers.effort,
+    prompt: workerPrompt(task, cfg, wt),
+    addDirs: repo ? [ROOT, CONTROL, repo] : [ROOT, CONTROL],
+    logName: `${name}.log`,
+    onError: (e) => {
+      const why = `builder failed to start: ${e.message}`;
+      setFields2(task.file, {
+        status: "blocked",
+        blocked_reason: "start_failed",
+        blocked_detail: blockedDetail(why),
+        updated: ts()
+      });
+      appendLog2(task.file, why);
+    }
+  });
+}
 function checkProvenance(t, cfg) {
   const { branch, base_sha: base } = t.fm;
   const dir = repoOf(t);
   if (!dir || !branch || !base) return true;
   try {
     const r = fixBranchProvenance(dir, branch, base, t.name, baseBranch(dir, cfg));
+    if (r.rewritten.length)
+      appendLog2(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(", ")} (message only)`);
+    if (r.pushedBad.length) {
+      const why = `commits ${r.pushedBad.join(", ")} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`;
+      appendLogOnce2(t.file, why);
+      if (t.fm.status !== "done" && t.fm.status !== "blocked")
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "needs_human",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+      return false;
+    }
+  } catch (e) {
+    appendLogOnce2(t.file, `provenance check failed: ${String(e.message).split("\n")[0]}`);
+  }
+  return true;
+}
+async function checkProvenanceAsync(t, cfg) {
+  const { branch, base_sha: base } = t.fm;
+  const dir = repoOf(t);
+  if (!dir || !branch || !base) return true;
+  try {
+    const r = await fixBranchProvenanceAsync(dir, branch, base, t.name, await baseBranchAsync(dir, cfg));
     if (r.rewritten.length)
       appendLog2(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(", ")} (message only)`);
     if (r.pushedBad.length) {
@@ -2556,6 +3006,141 @@ function collectBuilders(tasks, cfg, say, act) {
     }
   }
 }
+async function collectBuildersAsync(tasks, cfg, say, act) {
+  for (const t of tasks) {
+    setCmdTask(t.name);
+    if (t.fm.status !== "doing") {
+      const w0 = readBuilder(t.name);
+      if (w0 && !isAlive(w0)) {
+        let pending;
+        act(() => {
+          pending = (async () => {
+            if (await checkProvenanceAsync(t, cfg) && t.fm.status === "review" && !await publishTaskAsync(t, cfg))
+              return;
+            endRun("builders", t.name, w0, { outcome: t.fm.status });
+            if (Number(t.fm.retries) > 0 && t.fm.status === "review") setFields2(t.file, { retries: 0 });
+            if (t.fm.nudged && t.fm.status === "review") setFields2(t.file, { nudged: "" });
+          })();
+        });
+        await pending;
+      }
+      continue;
+    }
+    const w = readBuilder(t.name);
+    if (w) {
+      if (isAlive(w)) {
+        if (Date.now() - w.started > cfg.workers.max_task_hours * 36e5) {
+          say(`${t.name}: builder exceeded ${cfg.workers.max_task_hours}h, stopping it`);
+          act(() => {
+            try {
+              process.kill(-w.pid, "SIGTERM");
+            } catch {
+            }
+            const why = `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`;
+            setFields2(t.file, {
+              status: "blocked",
+              blocked_reason: "builder_timeout",
+              blocked_detail: blockedDetail(why),
+              updated: ts()
+            });
+            appendLog2(t.file, why);
+            endRun("builders", t.name, w, { outcome: "timeout" });
+          });
+        }
+        continue;
+      }
+      const limit = w.out ? readLimit(w.out) : null;
+      if (limit) {
+        say(`${t.name}: builder hit the usage limit -> todo, retried after the reset`);
+        act(() => {
+          const until = holdForLimit(limit);
+          setFields2(t.file, { status: "todo", updated: ts() });
+          appendLog2(
+            t.file,
+            `builder hit the usage limit (${limit}); back to todo, new agents wait until ${hhmm(until)}`
+          );
+          endRun("builders", t.name, w, { outcome: "limit" });
+        });
+        continue;
+      }
+      const cls = w.out ? classifyRun(w.out) : { kind: "crash", message: "no output" };
+      if (builderExitDecision(cls, cfg, t) === "retry") {
+        const n = (Number(t.fm.retries) || 0) + 1;
+        say(`${t.name}: builder ended on a ${cls.kind} failure -> todo, retry ${n} of ${cfg.recovery.max_retries}`);
+        act(() => {
+          breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
+          setFields2(t.file, { status: "todo", retries: n, retry_after: Date.now() + backoffMs(cfg, n), updated: ts() });
+          appendLog2(
+            t.file,
+            `builder ended on a ${cls.kind} failure (${cls.message}); back to todo, retry ${n} of ${cfg.recovery.max_retries}`
+          );
+          endRun("builders", t.name, w, { outcome: cls.kind });
+        });
+        continue;
+      }
+      const session = cls.kind === "ok" && !t.fm.nudged && w.out ? readSessionId(w.out) : null;
+      if (session && w.cwd) {
+        say(`${t.name}: builder ended without reporting -> resumed once with a nudge`);
+        act(() => {
+          setFields2(t.file, { nudged: true, updated: ts() });
+          appendLog2(t.file, "builder ended ok without calling `sf-builder result` or `blocked`; resumed it once");
+          endRun("builders", t.name, w, { outcome: "no_result_resumed" });
+          spawnClaude({
+            kind: "builders",
+            name: t.name,
+            cwd: w.cwd,
+            cfg,
+            model: cfg.workers.model,
+            effort: cfg.workers.effort,
+            prompt: 'You ended without reporting. Call `sf-builder result --summary "<what you did, how you checked it>"` if the work is done, or `sf-builder blocked --reason "<why>"` if progress is impossible. Do nothing else.',
+            addDirs: repoOf(t) ? [ROOT, CONTROL, repoOf(t)] : [ROOT, CONTROL],
+            logName: `${t.name}.log`,
+            resumeSession: session,
+            onError: (e) => {
+              const why = `builder failed to resume: ${e.message}`;
+              setFields2(t.file, {
+                status: "blocked",
+                blocked_reason: "start_failed",
+                blocked_detail: blockedDetail(why),
+                updated: ts()
+              });
+              appendLog2(t.file, why);
+            }
+          });
+        });
+        continue;
+      }
+      say(
+        `${t.name}: builder exited without finishing -> blocked (${cls.kind}: ${cls.message || "no message"}; log: ${portablePath(w.log)})`
+      );
+      act(() => {
+        breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || "no message"}`);
+        const why = `builder exited without setting a final status (${cls.kind}: ${cls.message || "no message"}; log: ${portablePath(w.log)})`;
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "builder_failed",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+        appendLog2(t.file, why);
+        endRun("builders", t.name, w, { outcome: "no_result" });
+      });
+    } else {
+      const stamp = Date.parse(String(t.fm.updated ?? t.fm.started ?? "").replace(" ", "T"));
+      const age = Number.isNaN(stamp) ? Infinity : Date.now() - stamp;
+      if (age > cfg.dispatcher.stale_doing_hours * 36e5) {
+        say(`${t.name}: stale doing with no builder -> todo`);
+        act(() => {
+          setFields2(t.file, { status: "todo", updated: ts() });
+          appendLog2(t.file, "no builder found for a stale doing task, back to todo");
+        });
+      }
+    }
+  }
+}
+async function recoverFailuresAsync(tasks, cfg, say, act) {
+  recoverFailures(tasks, cfg, say, act);
+}
 function recoverFailures(tasks, cfg, say, act) {
   if (!cfg.recovery.enabled) return;
   const ranAt = (file) => {
@@ -2620,10 +3205,14 @@ function recoverFailures(tasks, cfg, say, act) {
 export {
   builderExitDecision,
   checkProvenance,
+  checkProvenanceAsync,
   collectBuilders,
+  collectBuildersAsync,
   readBuilder,
   recoverFailures,
+  recoverFailuresAsync,
   startBuilder,
+  startBuilderAsync,
   workerPrompt,
   worktreePlan
 };

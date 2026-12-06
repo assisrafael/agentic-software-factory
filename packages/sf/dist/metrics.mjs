@@ -1,11 +1,6 @@
 // packages/sf/src/metrics.ts
 import fs5 from "node:fs";
 
-// packages/sf/src/lib.ts
-import { AsyncLocalStorage } from "node:async_hooks";
-import path3 from "node:path";
-import { fileURLToPath } from "node:url";
-
 // packages/core/src/config/defaults.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 var DEFAULTS = {
@@ -1062,7 +1057,9 @@ var ROLE_REGISTRY = {
   planner: { journal: ROLE_VERBS.planner, direct: ["task add"] }
 };
 
-// packages/sf/src/lib.ts
+// packages/sf/src/lib-config.ts
+import path3 from "node:path";
+import { fileURLToPath } from "node:url";
 var LOC = locate({ bundleDir: path3.dirname(fileURLToPath(import.meta.url)) });
 var ROOT = LOC.pluginRoot;
 var WORKSPACE = LOC.workspaceRoot ?? path3.dirname(LOC.factory);
@@ -1081,15 +1078,21 @@ var ELIGIBLE = path3.join(STATE, "eligible.json");
 var JOURNAL = path3.join(STATE, "journal");
 var METRICS_MD = path3.join(STATE, "metrics.md");
 var loadConfig2 = () => loadConfig(CONFIG_FILE);
+
+// packages/sf/src/lib-tasks.ts
+import path4 from "node:path";
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
 var listTasks2 = () => listTasks(ctx);
-var SNAPSHOTS = path3.join(STATE, "snapshots");
+var SNAPSHOTS = path4.join(STATE, "snapshots");
+
+// packages/sf/src/lib-run.ts
+import { AsyncLocalStorage } from "node:async_hooks";
 var cmdTaskStore = new AsyncLocalStorage();
 
 // packages/sf/src/prune.ts
 import fs4 from "node:fs";
-import path4 from "node:path";
+import path5 from "node:path";
 import zlib from "node:zlib";
 var ARCHIVE = /^events-\d{4}-\d{2}-\d{2}(-\d+)?\.jsonl\.gz$/;
 var archives = () => {
@@ -1105,7 +1108,7 @@ function readEventLines() {
   for (const f of archives()) {
     try {
       lines.push(
-        ...zlib.gunzipSync(fs4.readFileSync(path4.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
+        ...zlib.gunzipSync(fs4.readFileSync(path5.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
       );
     } catch {
       skipped.push(f);
@@ -1119,10 +1122,10 @@ function readEventLines() {
 }
 
 // packages/sf/src/human.ts
-import path5 from "node:path";
+import path6 from "node:path";
 var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
-var CHECKS = path5.join(STATE, "human-checks.json");
-var CHECK_RESULTS = path5.join(STATE, "human-check-results.json");
+var CHECKS = path6.join(STATE, "human-checks.json");
+var CHECK_RESULTS = path6.join(STATE, "human-check-results.json");
 var META = new Set(";&|<>(){}$`*?~\\!#");
 
 // packages/sf/src/budget.ts

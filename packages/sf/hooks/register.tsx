@@ -467,6 +467,12 @@ async function mergeHeld($: EngineInterface, task: string) {
 // Whether the sidebar is open: set when the mod opens it, cleared when it closes (by the toggle or by the person).
 let paneOpen = false;
 
+// Hide the sidebar from its title row; the toggle command opens it again.
+async function hidePane($: EngineInterface) {
+  paneOpen = false;
+  await $.ui.close({ id: PANE });
+}
+
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -757,11 +763,16 @@ export const register: Register = (on) => {
 
     return (
       <Box flexDirection="column">
-        <Text>
-          <Text bold>factory </Text>
-          <Text color={dot}>● {v.paused ? 'paused' : v.running ? 'running' : 'stopped'}</Text>
-          {v.heartbeatAge >= 0 && <Text dimColor> hb {v.heartbeatAge}s</Text>}
-        </Text>
+        <Box>
+          <Box flexGrow={1}>
+            <Text>
+              <Text bold>{FACTORY.split('/').filter(Boolean).pop() ?? 'factory'} </Text>
+              <Text color={dot}>● {v.paused ? 'paused' : v.running ? 'running' : 'stopped'}</Text>
+              {v.heartbeatAge >= 0 && <Text dimColor> hb {v.heartbeatAge}s</Text>}
+            </Text>
+          </Box>
+          <Button key="hide" label="[ hide ]" plain onPress={() => hidePane($)} />
+        </Box>
         {v.notice !== '' && <Text color="yellow">{fit(v.notice, cols)}</Text>}
         {v.stale !== '' && (
           <Text color="yellow" dimColor>

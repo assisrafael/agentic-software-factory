@@ -182,6 +182,18 @@ test('a click on a task row opens the overlay with the fetched content, the X cl
   await side.unmount();
 });
 
+test('[ hide ] in the title row closes the sidebar', async ($, on) => {
+  const opened: string[] = [];
+  const closed: string[] = [];
+  engine(on, () => DETAIL, opened, closed);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(await side.find({ type: 'Text', text: /running/ })).toBeDefined();
+  await side.press({ key: 'hide' });
+  expect(closed).toContain('dispatcher-status');
+  await side.unmount();
+});
+
 test('the overlay renders the task timeline, oldest first', async ($, on) => {
   const at = new Date(2026, 11, 5, 21, 0).getTime();
   const timeline = [

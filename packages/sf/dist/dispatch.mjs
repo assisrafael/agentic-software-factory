@@ -4468,7 +4468,7 @@ async function collectReviews(cfg, say, act) {
   const byName = new Map(listTasks2().map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
-    const t = byName.get(name);
+    let t = byName.get(name);
     if (!rec || !t) {
       act(() => removeRecord(KIND, name));
       continue;
@@ -4484,7 +4484,10 @@ async function collectReviews(cfg, say, act) {
         }
       });
     }
-    act(() => endRun(KIND, name, rec, { verdict: String(t.fm.review_verdict ?? ""), timed_out: timedOut }));
+    act(() => consolidateTaskJournal(name, say));
+    t = listTasks2().find((x) => x.name === name) ?? t;
+    const cur = t;
+    act(() => endRun(KIND, name, rec, { verdict: String(cur.fm.review_verdict ?? ""), timed_out: timedOut }));
     if (t.fm.status !== "review") continue;
     const verdict = String(t.fm.review_verdict ?? "");
     const noVerdict = verdict === "" || verdict === "pending";

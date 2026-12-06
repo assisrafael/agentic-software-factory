@@ -1,6 +1,6 @@
 ---
 id: SF
-status: active
+status: done
 priority: high
 merge: manual               # the engine is not tested yet; switch to auto once the smoke test exists
 repos: [https://github.com/assisrafael/agentic-software-factory]
@@ -90,3 +90,4 @@ The monorepo root is the workspace folder itself (the clone in `.repos/agentic-s
 - 2026-12-02 09:13 planner started
 - 2026-12-02 09:15 planner wrote 34 task(s) (SF-0001-typescript-toolchain .. SF-0034-release-v0-1-0); project paused: inspect the tasks, then `project resume SF`
 - 2026-12-02 09:18 status: active
+- 2026-12-05 01:35 status: done

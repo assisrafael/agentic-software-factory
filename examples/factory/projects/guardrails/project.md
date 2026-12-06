@@ -1,6 +1,6 @@
 ---
 id: GOV
-status: active
+status: done
 priority: medium
 merge: auto
 ---
@@ -13,3 +13,4 @@ Close the gaps listed in docs/GUARDRAILS.md: protect sensitive paths, keep agent
 ## History
 - 2026-12-03 06:43 status: paused
 - 2026-12-03 13:27 status: active
+- 2026-12-05 01:35 status: done

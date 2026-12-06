@@ -1,6 +1,6 @@
 ---
 id: KGR
-status: active
+status: done
 priority: low
 merge: auto
 ---
@@ -13,3 +13,4 @@ Close the gaps listed in docs/TAXONOMY.md, docs/ONTOLOGY.md and docs/KNOWLEDGE-G
 ## History
 - 2026-12-03 06:43 status: paused
 - 2026-12-03 13:27 status: active
+- 2026-12-05 01:35 status: done

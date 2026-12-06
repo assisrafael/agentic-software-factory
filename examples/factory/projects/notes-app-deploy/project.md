@@ -1,6 +1,6 @@
 ---
 id: NAPD
-status: active
+status: done
 priority: medium
 repos: [notes-app]
 ---
@@ -45,3 +45,4 @@ The notes app is a pure SPA, so it is hosted on GitHub Pages and users can test 
 - 2026-12-02 09:15 planner started
 - 2026-12-02 09:16 planner wrote 5 task(s) (NAPD-0001-configurable-base-path .. NAPD-0005-readme-deployment-docs); project paused: inspect the tasks, then `project resume NAPD`
 - 2026-12-02 09:17 status: active
+- 2026-12-05 01:35 status: done

@@ -1336,9 +1336,9 @@ var GITHUB_URL = /^(?:https?:\/\/(?:www\.)?github\.com\/|git@github\.com:|ssh:\/
 function repoPathFor(ref, workspaceRoot) {
   const value = ref.trim();
   if (!value) return null;
-  const gh3 = GITHUB_URL.exec(value);
-  if (gh3) {
-    const name = gh3[2];
+  const gh2 = GITHUB_URL.exec(value);
+  if (gh2) {
+    const name = gh2[2];
     if (!name || name === "." || name === "..") return null;
     return { path: path4.join(workspaceRoot, ".repos", name), kind: "url", name, url: value };
   }
@@ -2099,8 +2099,13 @@ function writeBeat(covered = false) {
   } catch {
   }
 }
+var beatTimer;
 function enableHeartbeat() {
   beatEnabled = true;
+  if (!beatTimer) {
+    beatTimer = setInterval(() => writeBeat(true), HEARTBEAT_INTERVAL_S * 1e3);
+    beatTimer.unref();
+  }
 }
 var beatIfDue = () => {
   if (beatEnabled && Date.now() - lastBeat >= HEARTBEAT_INTERVAL_S * 1e3) writeBeat();
@@ -2297,6 +2302,11 @@ ${stderr}`);
   beatIfDue();
   return timed(opts2.kind ?? cmdKind(cmd, args), exec);
 }
+function gitAsync(repo, ...args) {
+  return runAsync("git", ["-C", repo, ...args], {
+    long: args[0] === "push"
+  }).then((o) => o.trim());
+}
 function git(repo, ...args) {
   return run("git", ["-C", repo, ...args], { long: args[0] === "push" }).trim();
 }
@@ -2312,46 +2322,82 @@ function pushBranch(repo, branch, opts2 = {}) {
     return git(repo, "push", `--force-with-lease=refs/heads/${branch}:${remote}`, "origin", branch);
   }
 }
+async function pushBranchAsync(repo, branch, opts2 = {}) {
+  try {
+    return await gitAsync(repo, "push", "origin", branch);
+  } catch (e) {
+    const msg = `${e?.stderr ?? ""}${e instanceof Error ? e.message : ""}`;
+    if (opts2.lease === false || !branch.startsWith("task/") || !/non-fast-forward|fetch first|\[rejected\]/.test(msg))
+      throw e;
+    const remote = (await gitAsync(repo, "ls-remote", "origin", `refs/heads/${branch}`)).split(/\s/)[0];
+    if (!remote) throw e;
+    return await gitAsync(repo, "push", `--force-with-lease=refs/heads/${branch}:${remote}`, "origin", branch);
+  }
+}
 function setApprovedLabel(repo, pr, label, on = true) {
   if (!label || !pr) return "";
-  const gh3 = (...a) => run("gh", a, { cwd: repo }).trim();
+  const gh2 = (...a) => run("gh", a, { cwd: repo }).trim();
   try {
     if (on) {
       try {
-        gh3("label", "create", label, "--color", "0E8A16", "--description", "Approved by the factory reviewer");
+        gh2("label", "create", label, "--color", "0E8A16", "--description", "Approved by the factory reviewer");
       } catch {
       }
-      gh3("pr", "edit", String(pr), "--add-label", label);
-    } else gh3("pr", "edit", String(pr), "--remove-label", label);
+      gh2("pr", "edit", String(pr), "--add-label", label);
+    } else gh2("pr", "edit", String(pr), "--remove-label", label);
     return "";
   } catch (e) {
     return String(errStderr(e) || errMessage(e)).split("\n")[0];
   }
 }
-function setHoldState(repo, pr, label, hold, seen) {
+async function setApprovedLabelAsync(repo, pr, label, on = true) {
+  if (!label || !pr) return "";
+  const gh2 = async (...a) => (await runAsync("gh", a, { cwd: repo })).trim();
+  try {
+    if (on) {
+      try {
+        await gh2("label", "create", label, "--color", "0E8A16", "--description", "Approved by the factory reviewer");
+      } catch {
+      }
+      await gh2("pr", "edit", String(pr), "--add-label", label);
+    } else await gh2("pr", "edit", String(pr), "--remove-label", label);
+    return "";
+  } catch (e) {
+    return String(errStderr(e) || errMessage(e)).split("\n")[0];
+  }
+}
+async function setHoldStateAsync(repo, pr, label, hold, seen) {
   const errs = [];
-  const gh3 = (...a) => run("gh", a, { cwd: repo }).trim();
-  const attempt = (what, f) => {
+  const gh2 = async (...a) => (await runAsync("gh", a, { cwd: repo })).trim();
+  const attempt = async (what, f) => {
     try {
-      f();
+      await f();
     } catch (e) {
       errs.push(`${what}: ${String(errStderr(e) || errMessage(e)).split("\n")[0]}`);
     }
   };
   const isDraft = seen.isDraft === true;
   const hasLabel = !!label && !!seen.labels?.some((l) => l.name === label);
-  if (hold && !isDraft) attempt("could not convert to draft", () => gh3("pr", "ready", String(pr), "--undo"));
-  if (!hold && isDraft) attempt("could not mark ready", () => gh3("pr", "ready", String(pr)));
+  if (hold && !isDraft) await attempt("could not convert to draft", () => gh2("pr", "ready", String(pr), "--undo"));
+  if (!hold && isDraft) await attempt("could not mark ready", () => gh2("pr", "ready", String(pr)));
   if (label && hold && !hasLabel)
-    attempt(`could not add the ${label} label`, () => {
+    await attempt(`could not add the ${label} label`, async () => {
       try {
-        gh3("label", "create", label, "--color", "B60205", "--description", "The factory will not merge this PR yet");
+        await gh2(
+          "label",
+          "create",
+          label,
+          "--color",
+          "B60205",
+          "--description",
+          "The factory will not merge this PR yet"
+        );
       } catch {
       }
-      gh3("pr", "edit", String(pr), "--add-label", label);
+      await gh2("pr", "edit", String(pr), "--add-label", label);
     });
   if (label && !hold && hasLabel)
-    attempt(`could not remove the ${label} label`, () => gh3("pr", "edit", String(pr), "--remove-label", label));
+    await attempt(`could not remove the ${label} label`, () => gh2("pr", "edit", String(pr), "--remove-label", label));
   return errs;
 }
 var gitOk = (repo, ...args) => {
@@ -2362,27 +2408,35 @@ var gitOk = (repo, ...args) => {
     return false;
   }
 };
-function syncBaseFromRemote(repo, cfg) {
+var gitOkAsync = async (repo, ...args) => {
   try {
-    const base = baseBranch(repo, cfg);
-    git(repo, "fetch", "origin", base);
-    if (git(repo, "rev-parse", "--abbrev-ref", "HEAD") !== base) return `${repo} is not on ${base}`;
-    git(repo, "merge", "--ff-only", `origin/${base}`);
+    await gitAsync(repo, ...args);
+    return true;
+  } catch {
+    return false;
+  }
+};
+async function syncBaseFromRemoteAsync(repo, cfg) {
+  try {
+    const base = await baseBranchAsync(repo, cfg);
+    await gitAsync(repo, "fetch", "origin", base);
+    if (await gitAsync(repo, "rev-parse", "--abbrev-ref", "HEAD") !== base) return `${repo} is not on ${base}`;
+    await gitAsync(repo, "merge", "--ff-only", `origin/${base}`);
     return null;
   } catch (e) {
     return String(errMessage(e)).split("\n")[0];
   }
 }
-function startPoint(repo, cfg, base) {
-  if (!gitOk(repo, "remote", "get-url", "origin")) return { ref: base };
+async function startPointAsync(repo, cfg, base) {
+  if (!await gitOkAsync(repo, "remote", "get-url", "origin")) return { ref: base };
   let warn;
   try {
-    git(repo, "fetch", "origin", base);
+    await gitAsync(repo, "fetch", "origin", base);
   } catch (e) {
     warn = `could not fetch origin/${base} (${String(errMessage(e)).split("\n")[0]}); started from local ${base}`;
   }
   const remote = `refs/remotes/origin/${base}`;
-  if (!warn && gitOk(repo, "rev-parse", "--verify", remote) && git(repo, "rev-parse", remote) !== git(repo, "rev-parse", base) && gitOk(repo, "merge-base", "--is-ancestor", base, remote))
+  if (!warn && await gitOkAsync(repo, "rev-parse", "--verify", remote) && await gitAsync(repo, "rev-parse", remote) !== await gitAsync(repo, "rev-parse", base) && await gitOkAsync(repo, "merge-base", "--is-ancestor", base, remote))
     return { ref: remote };
   return { ref: base, ...warn ? { warn } : {} };
 }
@@ -2394,6 +2448,15 @@ function baseBranch(repo, cfg) {
   }
   for (const b of ["main", "master"]) if (gitOk(repo, "rev-parse", "--verify", `refs/heads/${b}`)) return b;
   return git(repo, "rev-parse", "--abbrev-ref", "HEAD");
+}
+async function baseBranchAsync(repo, cfg) {
+  if (cfg.git.base_branch) return cfg.git.base_branch;
+  try {
+    return (await gitAsync(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")).replace(/^origin\//, "");
+  } catch {
+  }
+  for (const b of ["main", "master"]) if (await gitOkAsync(repo, "rev-parse", "--verify", `refs/heads/${b}`)) return b;
+  return gitAsync(repo, "rev-parse", "--abbrev-ref", "HEAD");
 }
 function finish(t, cfg, why, via) {
   let stats = {};
@@ -2801,6 +2864,62 @@ function fixBranchProvenance(repo, branch, base, task, baseBranch2) {
 function commitTree(args, message, env) {
   return run("git", args, { input: message, env }).trim();
 }
+async function fixBranchProvenanceAsync(repo, branch, base, task, baseBranch2) {
+  const out = { rewritten: [], pushedBad: [] };
+  if (!await gitOkAsync(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) return out;
+  const not = [];
+  if (baseBranch2) {
+    for (const r of [baseBranch2, `origin/${baseBranch2}`])
+      if (await gitOkAsync(repo, "rev-parse", "--verify", `${r}^{commit}`)) not.push(r);
+  }
+  const range = [
+    "rev-list",
+    "--reverse",
+    "--topo-order",
+    `${base}..${branch}`,
+    ...not.length ? ["--not", ...not] : []
+  ];
+  const shas = (await gitAsync(repo, ...range)).split("\n").filter(Boolean);
+  const map = /* @__PURE__ */ new Map();
+  for (const sha of shas) {
+    const parents = (await gitAsync(repo, "rev-list", "--parents", "-n", "1", sha)).split(" ").slice(1);
+    const newParents = parents.map((p) => map.get(p) ?? p);
+    const isMerge = parents.length > 1;
+    const message = await gitAsync(repo, "log", "-1", "--format=%B", sha);
+    let next = message;
+    if (!isMerge && !taskOk(message, task)) {
+      if (await gitAsync(repo, "branch", "-r", "--contains", sha) !== "") {
+        out.pushedBad.push(sha.slice(0, 7));
+      } else {
+        const fixed = normaliseTrailers(
+          message,
+          task
+        );
+        if (fixed.changed && taskOk(fixed.message, task)) next = fixed.message;
+      }
+    }
+    if (next === message && newParents.every((p, i) => p === parents[i])) continue;
+    const fmt = (f) => gitAsync(repo, "log", "-1", `--format=${f}`, sha);
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: await fmt("%an"),
+      GIT_AUTHOR_EMAIL: await fmt("%ae"),
+      GIT_AUTHOR_DATE: await fmt("%aI"),
+      GIT_COMMITTER_NAME: await fmt("%cn"),
+      GIT_COMMITTER_EMAIL: await fmt("%ce"),
+      GIT_COMMITTER_DATE: await fmt("%cI")
+    };
+    const tree = await gitAsync(repo, "rev-parse", `${sha}^{tree}`);
+    const args = ["-C", repo, "commit-tree", tree, ...newParents.flatMap((p) => ["-p", p])];
+    const created = (await runAsync("git", args, { input: next, env })).trim();
+    map.set(sha, created);
+    if (next !== message) out.rewritten.push(sha.slice(0, 7));
+  }
+  const tip = await gitAsync(repo, "rev-parse", branch);
+  const newTip = map.get(tip);
+  if (newTip) await gitAsync(repo, "update-ref", `refs/heads/${branch}`, newTip, tip);
+  return out;
+}
 
 // packages/sf/src/agents/publish.ts
 import fs13 from "node:fs";
@@ -2808,7 +2927,6 @@ import path13 from "node:path";
 
 // packages/sf/src/agents/repocmds.ts
 import path12 from "node:path";
-import { execFileSync as execFileSync3 } from "node:child_process";
 function repoKey(t) {
   const dir = repoOf(t);
   if (!dir) return void 0;
@@ -2816,25 +2934,6 @@ function repoKey(t) {
   return abs2 === path12.resolve(WORKSPACE) ? "." : path12.basename(abs2);
 }
 var CMD_FACTOR = 10;
-function runCommand(cmd, cwd, kind = "setup") {
-  try {
-    timed(
-      kind,
-      () => withHeartbeat(
-        () => execFileSync3("sh", ["-c", cmd], {
-          cwd,
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "pipe"],
-          timeout: commandTimeoutMs() * CMD_FACTOR,
-          killSignal: "SIGKILL",
-          maxBuffer: 16 * 1024 * 1024
-        })
-      )
-    );
-  } catch (e) {
-    throw commandFailure(cmd, e);
-  }
-}
 function commandFailure(cmd, e, sync = true) {
   const x = e;
   const out = `${String(x.stderr ?? "")}
@@ -2842,28 +2941,40 @@ ${String(x.stdout ?? "")}`.trim().split("\n").filter(Boolean).slice(-3);
   const msg = !sync && x.code === "ETIMEDOUT" ? "spawnSync sh ETIMEDOUT" : String(x.message ?? e).split("\n")[0];
   return new Error(`\`${cmd}\` failed: ${out.join(" | ") || msg}`);
 }
-function runSetup(t, cfg, wt) {
+async function runCommandAsync(cmd, cwd, kind = "setup") {
+  try {
+    await runAsync("sh", ["-c", cmd], {
+      cwd,
+      timeoutMs: commandTimeoutMs() * CMD_FACTOR,
+      maxBuffer: 16 * 1024 * 1024,
+      kind
+    });
+  } catch (e) {
+    throw commandFailure(cmd, e, false);
+  }
+}
+async function runSetupAsync(t, cfg, wt) {
   const key = repoKey(t);
   const cmd = key === void 0 ? void 0 : cfg.setup[key];
-  if (cmd) runCommand(cmd, wt);
+  if (cmd) await runCommandAsync(cmd, wt);
 }
-function runFixups(t, cfg, dir) {
+async function runFixupsAsync(t, cfg, dir) {
   const key = repoKey(t);
   const cmds = (key === void 0 ? void 0 : cfg.fixups[key]) ?? [];
   const failures = [];
   if (!cmds.length || dir === repoOf(t)) return { failures, committed: false };
   for (const cmd of cmds) {
     try {
-      runCommand(cmd, dir, "fixup");
+      await runCommandAsync(cmd, dir, "fixup");
     } catch (e) {
       failures.push(e.message);
     }
   }
   let committed = false;
-  if (git(dir, "status", "--porcelain")) {
+  if (await gitAsync(dir, "status", "--porcelain")) {
     const [tr, ag] = provenanceTrailers("builder", t.name, cfg.workers.model, cfg.workers.effort);
-    git(dir, "add", "-A");
-    git(
+    await gitAsync(dir, "add", "-A");
+    await gitAsync(
       dir,
       "-c",
       "user.name=software-factory",
@@ -2885,11 +2996,6 @@ function runFixups(t, cfg, dir) {
 
 // packages/sf/src/agents/publish.ts
 var firstLine = (e) => String(e?.stderr || (e instanceof Error ? e.message : e)).split("\n")[0];
-function beforePush(t, cfg, dir) {
-  const { failures, committed } = runFixups(t, cfg, dir);
-  if (committed) appendLog2(t.file, "dispatcher committed the fixups changes as `chore: fixups`");
-  for (const f of failures) appendLogOnce2(t.file, `fixup failed (pushing anyway): ${f}`);
-}
 var section2 = (text2, heading) => {
   const m = new RegExp(`^## ${heading}[ \\t]*\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, "m").exec(text2);
   return (m?.[1] ?? "").trim();
@@ -2910,10 +3016,17 @@ function prText(t, repo) {
   ].join("\n");
   return { title, body: redact(body) };
 }
-function verifyPr(repo, pr, branch, base) {
+async function beforePushAsync(t, cfg, dir) {
+  const { failures, committed } = await runFixupsAsync(t, cfg, dir);
+  if (committed) appendLog2(t.file, "dispatcher committed the fixups changes as `chore: fixups`");
+  for (const f of failures) appendLogOnce2(t.file, `fixup failed (pushing anyway): ${f}`);
+}
+async function verifyPrAsync(repo, pr, branch, base) {
   let v;
   try {
-    v = JSON.parse(run("gh", ["pr", "view", pr, "--json", "headRefName,baseRefName,isCrossRepository"], { cwd: repo }));
+    v = JSON.parse(
+      await runAsync("gh", ["pr", "view", pr, "--json", "headRefName,baseRefName,isCrossRepository"], { cwd: repo })
+    );
   } catch (e) {
     return `could not read PR ${pr}: ${firstLine(e)}`;
   }
@@ -2922,7 +3035,7 @@ function verifyPr(repo, pr, branch, base) {
   if (v.baseRefName !== base) return `PR ${pr} targets ${String(v.baseRefName)}, not ${base}`;
   return null;
 }
-function publishTask(t, cfg) {
+async function publishTaskAsync(t, cfg) {
   const repo = repoOf(t);
   const branch = String(t.fm.branch ?? "");
   if (!repo || !branch || !cfg.git.open_pr) return true;
@@ -2930,29 +3043,30 @@ function publishTask(t, cfg) {
   const dir = fs13.existsSync(wt) ? wt : repo;
   let step = "push";
   try {
-    if (!gitOk(dir, "rev-parse", "--verify", `refs/heads/${branch}`)) throw new Error(`no local branch ${branch}`);
-    beforePush(t, cfg, dir);
-    pushBranch(dir, branch);
-    const base = baseBranch(repo, cfg);
-    const gh3 = (...a) => run("gh", a, { cwd: repo, long: true }).trim();
+    if (!await gitOkAsync(dir, "rev-parse", "--verify", `refs/heads/${branch}`))
+      throw new Error(`no local branch ${branch}`);
+    await beforePushAsync(t, cfg, dir);
+    await pushBranchAsync(dir, branch);
+    const base = await baseBranchAsync(repo, cfg);
+    const gh2 = async (...a) => (await runAsync("gh", a, { cwd: repo, long: true })).trim();
     const { title, body } = prText(t, repo);
     step = "pull request";
     let pr = t.fm.pr ? String(t.fm.pr) : "";
     if (!pr) {
       try {
-        pr = gh3("pr", "view", branch, "--json", "url", "-q", ".url");
+        pr = await gh2("pr", "view", branch, "--json", "url", "-q", ".url");
       } catch {
       }
     }
     if (pr) {
-      const bad = verifyPr(repo, pr, branch, base);
+      const bad = await verifyPrAsync(repo, pr, branch, base);
       if (bad) {
         appendLogOnce2(t.file, `dispatcher refused to use ${bad}`);
         return true;
       }
-      gh3("pr", "edit", pr, "--title", title, "--body", body);
+      await gh2("pr", "edit", pr, "--title", title, "--body", body);
     } else {
-      pr = gh3(
+      pr = (await gh2(
         "pr",
         "create",
         "--head",
@@ -2964,8 +3078,8 @@ function publishTask(t, cfg) {
         "--body",
         body,
         ...cfg.git.draft_pr ? ["--draft"] : []
-      ).split("\n").pop();
-      const bad = verifyPr(repo, pr, branch, base);
+      )).split("\n").pop();
+      const bad = await verifyPrAsync(repo, pr, branch, base);
       if (bad) {
         appendLogOnce2(t.file, `dispatcher created ${pr} but refused to record it: ${bad}`);
         return true;
@@ -3029,6 +3143,47 @@ ${delegate("prepare-commit-msg")}`
   git(wt, "config", "extensions.worktreeConfig", "true");
   git(wt, "config", "--worktree", "core.hooksPath", dir);
 }
+async function installTrailerHookAsync(wt, trailers) {
+  const gitDir = path14.resolve(wt, await gitAsync(wt, "rev-parse", "--absolute-git-dir"));
+  const dir = path14.join(gitDir, HOOKS);
+  fs14.mkdirSync(dir, { recursive: true });
+  const origFile = path14.join(dir, ORIG);
+  let orig;
+  if (fs14.existsSync(origFile)) orig = fs14.readFileSync(origFile, "utf8").trim();
+  else {
+    const configured = await gitOkAsync(wt, "config", "--get", "core.hooksPath") ? await gitAsync(wt, "config", "--get", "core.hooksPath") : "";
+    orig = path14.resolve(wt, configured || await gitAsync(wt, "rev-parse", "--git-path", "hooks"));
+    fs14.writeFileSync(origFile, `${orig}
+`);
+  }
+  const write = (name, body) => {
+    const f = path14.join(dir, name);
+    fs14.writeFileSync(f, `#!/bin/sh
+${body}
+`);
+    fs14.chmodSync(f, 493);
+  };
+  const delegate = (name) => {
+    const o = path14.join(orig, name);
+    return fs14.existsSync(o) ? `[ -x ${sq(o)} ] && exec ${sq(o)} "$@"
+exit 0` : "exit 0";
+  };
+  const args = trailers.map((t) => `--trailer ${sq(t)}`).join(" ");
+  write(
+    "prepare-commit-msg",
+    `git interpret-trailers --in-place --if-exists doNothing ${args} "$1" || exit 1
+${delegate("prepare-commit-msg")}`
+  );
+  if (fs14.existsSync(orig)) {
+    for (const name of fs14.readdirSync(orig)) {
+      if (name === "prepare-commit-msg" || name.endsWith(".sample")) continue;
+      if (!fs14.statSync(path14.join(orig, name)).isFile()) continue;
+      write(name, delegate(name));
+    }
+  }
+  await gitAsync(wt, "config", "extensions.worktreeConfig", "true");
+  await gitAsync(wt, "config", "--worktree", "core.hooksPath", dir);
+}
 
 // packages/sf/src/agents/run.ts
 import fs17 from "node:fs";
@@ -3040,7 +3195,7 @@ import { randomUUID } from "node:crypto";
 import fs15 from "node:fs";
 import path15 from "node:path";
 import crypto from "node:crypto";
-import { execFileSync as execFileSync4, spawn as spawn2 } from "node:child_process";
+import { execFileSync as execFileSync3, spawn as spawn2 } from "node:child_process";
 var RECORD_FORMAT = 1;
 function createUpdater(deps) {
   const start = deps.read();
@@ -3215,7 +3370,7 @@ function realDeps(opts2) {
     srcStamp: () => sourcesStamp(opts2.pluginRoot),
     canBuild: () => fs15.existsSync(path15.join(opts2.pluginRoot, "build.mjs")) && fs15.existsSync(path15.join(repoRoot, "node_modules", ".bin", "esbuild")),
     build: () => {
-      const go = () => execFileSync4("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });
+      const go = () => execFileSync3("pnpm", ["build"], { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"], timeout: 5 * 6e4 });
       if (opts2.aroundBuild) opts2.aroundBuild(go);
       else go();
     },
@@ -3710,7 +3865,7 @@ function worktreePlan(workspace, cfg, name) {
 function builderExitDecision(cls, cfg, t) {
   return retryable(cls) && retriesLeft(cfg, t) ? "retry" : "blocked";
 }
-function startBuilder(task, cfg) {
+async function startBuilderAsync(task, cfg) {
   const name = task.name;
   const resuming = !!task.fm.resume;
   const fields = {
@@ -3724,34 +3879,35 @@ function startBuilder(task, cfg) {
   let warn;
   const repo = repoOf(task);
   if (repo) {
-    if (!fs18.existsSync(repo) || !gitOk(repo, "rev-parse", "--git-dir"))
+    if (!fs18.existsSync(repo) || !await gitOkAsync(repo, "rev-parse", "--git-dir"))
       throw new Error(`repo is not a git repository: ${String(task.fm.repo)}`);
-    const base = baseBranch(repo, cfg);
+    const base = await baseBranchAsync(repo, cfg);
     const plan = worktreePlan(WORKSPACE, cfg, name);
     const branch = plan.branch;
     wt = plan.wt;
-    const branchExists = gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`);
+    const branchExists = await gitOkAsync(repo, "rev-parse", "--verify", `refs/heads/${branch}`);
     let from = base;
     if (!fs18.existsSync(wt)) {
       fs18.mkdirSync(path18.dirname(wt), { recursive: true });
-      if (branchExists) git(repo, "worktree", "add", wt, branch);
+      if (branchExists) await gitAsync(repo, "worktree", "add", wt, branch);
       else {
-        const sp = startPoint(repo, cfg, base);
+        const sp = await startPointAsync(repo, cfg, base);
         from = sp.ref;
         warn = sp.warn;
-        git(repo, "worktree", "add", "-b", branch, wt, from);
+        await gitAsync(repo, "worktree", "add", "-b", branch, wt, from);
       }
-      installTrailerHook(wt, provenanceTrailers("builder", name, cfg.workers.model, cfg.workers.effort));
+      await installTrailerHookAsync(wt, provenanceTrailers("builder", name, cfg.workers.model, cfg.workers.effort));
       try {
-        runSetup(task, cfg, wt);
+        await runSetupAsync(task, cfg, wt);
       } catch (e) {
-        gitOk(repo, "worktree", "remove", "--force", wt);
-        if (!branchExists) gitOk(repo, "branch", "-D", branch);
+        await gitOkAsync(repo, "worktree", "remove", "--force", wt);
+        if (!branchExists) await gitOkAsync(repo, "branch", "-D", branch);
         throw new Error(`setup failed: ${e.message}`);
       }
-    } else installTrailerHook(wt, provenanceTrailers("builder", name, cfg.workers.model, cfg.workers.effort));
+    } else
+      await installTrailerHookAsync(wt, provenanceTrailers("builder", name, cfg.workers.model, cfg.workers.effort));
     fields.branch = branch;
-    if (!branchExists || !task.fm.base_sha) fields.base_sha = git(repo, "rev-parse", from);
+    if (!branchExists || !task.fm.base_sha) fields.base_sha = await gitAsync(repo, "rev-parse", from);
     cwd = wt;
     task.fm = { ...task.fm, ...fields };
   }
@@ -3806,18 +3962,49 @@ function checkProvenance(t, cfg) {
   }
   return true;
 }
-function collectBuilders(tasks, cfg, say, act) {
+async function checkProvenanceAsync(t, cfg) {
+  const { branch, base_sha: base } = t.fm;
+  const dir = repoOf(t);
+  if (!dir || !branch || !base) return true;
+  try {
+    const r = await fixBranchProvenanceAsync(dir, branch, base, t.name, await baseBranchAsync(dir, cfg));
+    if (r.rewritten.length)
+      appendLog2(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(", ")} (message only)`);
+    if (r.pushedBad.length) {
+      const why = `commits ${r.pushedBad.join(", ")} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`;
+      appendLogOnce2(t.file, why);
+      if (t.fm.status !== "done" && t.fm.status !== "blocked")
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "needs_human",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+      return false;
+    }
+  } catch (e) {
+    appendLogOnce2(t.file, `provenance check failed: ${String(e.message).split("\n")[0]}`);
+  }
+  return true;
+}
+async function collectBuildersAsync(tasks, cfg, say, act) {
   for (const t of tasks) {
     setCmdTask(t.name);
     if (t.fm.status !== "doing") {
       const w0 = readBuilder(t.name);
-      if (w0 && !isAlive(w0))
+      if (w0 && !isAlive(w0)) {
+        let pending;
         act(() => {
-          if (checkProvenance(t, cfg) && t.fm.status === "review" && !publishTask(t, cfg)) return;
-          endRun("builders", t.name, w0, { outcome: t.fm.status });
-          if (Number(t.fm.retries) > 0 && t.fm.status === "review") setFields2(t.file, { retries: 0 });
-          if (t.fm.nudged && t.fm.status === "review") setFields2(t.file, { nudged: "" });
+          pending = (async () => {
+            if (await checkProvenanceAsync(t, cfg) && t.fm.status === "review" && !await publishTaskAsync(t, cfg))
+              return;
+            endRun("builders", t.name, w0, { outcome: t.fm.status });
+            if (Number(t.fm.retries) > 0 && t.fm.status === "review") setFields2(t.file, { retries: 0 });
+            if (t.fm.nudged && t.fm.status === "review") setFields2(t.file, { nudged: "" });
+          })();
         });
+        await pending;
+      }
       continue;
     }
     const w = readBuilder(t.name);
@@ -3932,6 +4119,9 @@ function collectBuilders(tasks, cfg, say, act) {
     }
   }
 }
+async function recoverFailuresAsync(tasks, cfg, say, act) {
+  recoverFailures(tasks, cfg, say, act);
+}
 function recoverFailures(tasks, cfg, say, act) {
   if (!cfg.recovery.enabled) return;
   const ranAt = (file) => {
@@ -4027,7 +4217,7 @@ function classifyChecks(rollup) {
     failed
   };
 }
-var gh = (repo, ...a) => run("gh", a, {
+var ghAsync = (repo, ...a) => runAsync("gh", a, {
   cwd: repo,
   maxBuffer: 64 * 1024 * 1024,
   long: a[0] === "run"
@@ -4039,31 +4229,23 @@ var startViewCache = () => {
 var stopViewCache = () => {
   viewCache = null;
 };
-function readView(repo, pr, fresh = false) {
+async function readViewAsync(repo, pr, fresh = false) {
   const key = `${repo}#${pr}`;
   const hit = fresh ? void 0 : viewCache?.get(key);
   if (hit) return hit;
-  const v = fetchView(repo, pr);
+  const v = await fetchViewAsync(repo, pr);
   viewCache?.set(key, v);
   return v;
 }
-function fetchView(repo, pr) {
-  return JSON.parse(
-    gh(
-      repo,
-      "pr",
-      "view",
-      String(pr),
-      "--json",
-      "mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state"
-    )
-  );
+var VIEW_FIELDS = "mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state";
+async function fetchViewAsync(repo, pr) {
+  return JSON.parse(await ghAsync(repo, "pr", "view", String(pr), "--json", VIEW_FIELDS));
 }
-function rerunFailed(repo, failed) {
+async function rerunFailedAsync(repo, failed) {
   let n = 0;
   for (const id of new Set(failed.map((f) => f.runId).filter(Boolean))) {
     try {
-      gh(repo, "run", "rerun", id, "--failed");
+      await ghAsync(repo, "run", "rerun", id, "--failed");
       n++;
     } catch {
     }
@@ -4110,13 +4292,17 @@ function parseAlerts(json) {
     message: String(a?.most_recent_instance?.message?.text ?? a?.rule?.description ?? "")
   }));
 }
-function codeScanningAlerts(repo, pr) {
+async function codeScanningAlertsAsync(repo, pr) {
   const n = String(pr).match(/(\d+)\s*$/)?.[1] ?? String(pr);
   return parseAlerts(
-    gh(repo, "api", `repos/{owner}/{repo}/code-scanning/alerts?ref=refs/pull/${n}/head&state=open&per_page=30`)
+    await ghAsync(
+      repo,
+      "api",
+      `repos/{owner}/{repo}/code-scanning/alerts?ref=refs/pull/${n}/head&state=open&per_page=30`
+    )
   );
 }
-function ciEntry(repo, pr, ci, round) {
+async function ciEntryAsync(repo, pr, ci, round) {
   const lines = [
     `### Round ${round} (${ts()}) - changes_requested`,
     "",
@@ -4129,7 +4315,7 @@ function ciEntry(repo, pr, ci, round) {
     let alerts = [];
     if (f.runId) {
       try {
-        const jobs = JSON.parse(gh(repo, "run", "view", f.runId, "--json", "jobs")).jobs ?? [];
+        const jobs = JSON.parse(await ghAsync(repo, "run", "view", f.runId, "--json", "jobs")).jobs ?? [];
         const job = jobs.find((j) => j.name === f.name) ?? jobs.find((j) => String(j.conclusion).toLowerCase() === "failure");
         step = String(
           (job?.steps ?? []).find((s) => String(s.conclusion).toLowerCase() === "failure")?.name ?? ""
@@ -4137,13 +4323,13 @@ function ciEntry(repo, pr, ci, round) {
       } catch {
       }
       try {
-        log2 = failureExcerpt(gh(repo, "run", "view", f.runId, "--log-failed"), step);
+        log2 = failureExcerpt(await ghAsync(repo, "run", "view", f.runId, "--log-failed"), step);
       } catch {
       }
     }
     if (isCodeScanning(f.name) || isCodeScanning(f.workflow)) {
       try {
-        alerts = codeScanningAlerts(repo, pr);
+        alerts = await codeScanningAlertsAsync(repo, pr);
       } catch {
       }
     }
@@ -4162,16 +4348,23 @@ function ciEntry(repo, pr, ci, round) {
 // packages/sf/src/agents/reviewer.ts
 var KIND = "reviewers";
 var num = (v) => Number(v) || 0;
+async function inAct(act, fn) {
+  let pending;
+  act(() => {
+    pending = fn();
+  });
+  await pending;
+}
 function reviewOutcome(verdict, timedOut, round, maxRounds) {
   if (timedOut) return "failed";
   if (verdict === "approved") return "approved";
   if (verdict === "changes_requested") return round >= maxRounds ? "blocked" : "rework";
   return "failed";
 }
-function passedChecks(task, tip) {
+async function passedChecksAsync(task, tip) {
   if (!task.fm.pr) return null;
   try {
-    const v = readView(repoOf(task), String(task.fm.pr));
+    const v = await readViewAsync(repoOf(task), String(task.fm.pr));
     if (v.headRefOid !== tip || !v.statusCheckRollup?.length || classifyChecks(v.statusCheckRollup).state !== "green")
       return null;
     return [...new Set(v.statusCheckRollup.map((c) => String(c.name ?? c.context ?? "check")))];
@@ -4207,15 +4400,16 @@ function reviewPrompt(task, cfg, tip, ciPassed = null) {
     "- Do not use the asf plugin. Do not write memories."
   ].join("\n");
 }
-function startReviewer(task, cfg) {
+async function startReviewerAsync(task, cfg) {
   const { branch } = task.fm;
   const repo = repoOf(task);
   const worktree = worktreeOf(task, cfg);
   if (!fs20.existsSync(worktree)) throw new Error("worktree missing: <worktree>");
-  const tip = git(repo, "rev-parse", branch);
+  const tip = await gitAsync(repo, "rev-parse", branch);
   setFields2(task.file, { review_verdict: "pending", updated: ts() });
   appendLog2(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
   event("review_started", task.name, { round: nextReviewRound(task), sha: tip });
+  const ciPassed = cfg.reviewer.run_checks === "when_no_ci" ? await passedChecksAsync(task, tip) : null;
   spawnClaude({
     kind: KIND,
     name: task.name,
@@ -4223,7 +4417,7 @@ function startReviewer(task, cfg) {
     cfg,
     model: cfg.reviewer.model ?? cfg.workers.model,
     effort: cfg.reviewer.effort ?? cfg.workers.effort,
-    prompt: reviewPrompt(task, cfg, tip, cfg.reviewer.run_checks === "when_no_ci" ? passedChecks(task, tip) : null),
+    prompt: reviewPrompt(task, cfg, tip, ciPassed),
     addDirs: [ROOT, CONTROL, repo],
     logName: `${task.name}.review.log`,
     meta: { sha: tip, round: nextReviewRound(task) },
@@ -4233,7 +4427,7 @@ function startReviewer(task, cfg) {
     }
   });
 }
-function collectReviews(cfg, say, act) {
+async function collectReviewsAsync(cfg, say, act) {
   const byName = new Map(listTasks2().map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
@@ -4287,14 +4481,14 @@ function collectReviews(cfg, say, act) {
     const outcome = reviewOutcome(verdict, timedOut, round, cfg.reviewer.max_rework_rounds);
     if (outcome === "approved") {
       say(`${name}: review approved`);
-      act(() => {
+      await inAct(act, async () => {
         setFields2(t.file, { reviewed_sha: rec.sha, updated: ts() });
         appendLog2(
           t.file,
           `review approved (round ${round + 1}), ${mergeModeOf(t, cfg) === "auto" ? "merging" : "held for your merge"}`
         );
         if (t.fm.pr && t.fm.repo) {
-          const err = setApprovedLabel(repoOf(t), String(t.fm.pr), cfg.merge.pr_label, true);
+          const err = await setApprovedLabelAsync(repoOf(t), String(t.fm.pr), cfg.merge.pr_label, true);
           appendLog2(
             t.file,
             err ? `could not label PR ${t.fm.pr} ${cfg.merge.pr_label}: ${err}` : `PR ${t.fm.pr} labeled ${cfg.merge.pr_label}`
@@ -4303,8 +4497,8 @@ function collectReviews(cfg, say, act) {
       });
     } else if (outcome === "blocked" || outcome === "rework") {
       if (t.fm.pr && t.fm.repo)
-        act(() => {
-          const err = setApprovedLabel(repoOf(t), String(t.fm.pr), cfg.merge.pr_label, false);
+        await inAct(act, async () => {
+          const err = await setApprovedLabelAsync(repoOf(t), String(t.fm.pr), cfg.merge.pr_label, false);
           if (err) appendLog2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`);
         });
       if (outcome === "blocked") {
@@ -4350,7 +4544,7 @@ function collectReviews(cfg, say, act) {
     }
   }
 }
-function startReviews(cfg, say, act, dry, budget) {
+async function startReviewsAsync(cfg, say, act, dry, budget) {
   if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
   const live4 = listRecords(KIND).filter((n) => {
     const r = readRecord(KIND, n);
@@ -4362,12 +4556,12 @@ function startReviews(cfg, say, act, dry, budget) {
     if (t.fm.status !== "review" || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
     const repo = repoOf(t);
     const branch = String(t.fm.branch);
-    if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    if (!await gitOkAsync(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     if (readRecord(KIND, t.name) || taskAgentAlive(t.name)) continue;
     if (readRecord("builders", t.name)) continue;
     if (readRecord("resolvers", t.name)) continue;
     if (t.fm.pr && t.fm.ci_state !== "green") continue;
-    const tip = git(repo, "rev-parse", branch);
+    const tip = await gitAsync(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha === tip) {
       if (t.fm.review_verdict === "sent_back") {
         say(`${t.name}: rework made no new commits -> blocked`);
@@ -4391,9 +4585,9 @@ function startReviews(cfg, say, act, dry, budget) {
     slots--;
     budget.left--;
     say(`${t.name}: ${dry ? "would start" : "starting"} reviewer`);
-    act(() => {
+    await inAct(act, async () => {
       try {
-        startReviewer(t, cfg);
+        await startReviewerAsync(t, cfg);
       } catch (e) {
         setFields2(t.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts() });
         appendLog2(t.file, `dispatcher could not start the reviewer: ${e.message}`);
@@ -4411,6 +4605,15 @@ function incoming(repo, base, branch) {
   try {
     const mb = git(repo, "merge-base", base, branch);
     const log2 = git(repo, "log", "--format=%h %an: %s", "--max-count=40", `${mb}..${base}`);
+    return { mb, log: log2 || "(none)" };
+  } catch {
+    return { mb: "?", log: "(unavailable)" };
+  }
+}
+async function incomingAsync(repo, base, branch) {
+  try {
+    const mb = await gitAsync(repo, "merge-base", base, branch);
+    const log2 = await gitAsync(repo, "log", "--format=%h %an: %s", "--max-count=40", `${mb}..${base}`);
     return { mb, log: log2 || "(none)" };
   } catch {
     return { mb: "?", log: "(unavailable)" };
@@ -4491,6 +4694,51 @@ function startResolver(task, cfg, files) {
       appendLog2(task.file, `resolver failed to start: ${e.message}`);
     }
   });
+}
+async function prepareResolverAsync(task, cfg) {
+  if (taskAgentAlive(task.name)) throw new Error("another agent of this task is still running");
+  const { branch } = task.fm;
+  const repo = repoOf(task);
+  const worktree = worktreeOf(task, cfg);
+  const base = await baseBranchAsync(repo, cfg);
+  const tip = await gitAsync(repo, "rev-parse", branch);
+  const inc = await incomingAsync(repo, base, branch);
+  await installTrailerHookAsync(
+    worktree,
+    provenanceTrailers(
+      "resolver",
+      task.name,
+      cfg.resolver.model ?? cfg.workers.model,
+      cfg.resolver.effort ?? cfg.workers.effort
+    )
+  );
+  return { repo, worktree, base, tip, inc };
+}
+async function startResolverAsync(task, cfg, files) {
+  const { worktree, base, tip, inc } = await prepareResolverAsync(task, cfg);
+  const repo = repoOf(task);
+  event("resolver_started", task.name, { files, round: Number(task.fm.conflict_round) || 0 });
+  spawnClaude({
+    kind: KIND2,
+    name: task.name,
+    cwd: worktree,
+    cfg,
+    model: cfg.resolver.model ?? cfg.workers.model,
+    effort: cfg.resolver.effort ?? cfg.workers.effort,
+    prompt: resolverPrompt(task, cfg, base, files, tip, inc),
+    addDirs: [ROOT, CONTROL, repo],
+    logName: `${task.name}.resolve.log`,
+    meta: { tip },
+    onError: (e) => {
+      void abortMergeAsync(worktree).then(() => appendLog2(task.file, `resolver failed to start: ${e.message}`));
+    }
+  });
+}
+async function abortMergeAsync(worktree) {
+  try {
+    await gitAsync(worktree, "merge", "--abort");
+  } catch {
+  }
 }
 function collectResolvers(cfg, say, act) {
   const byName = new Map(listTasks2().map((t) => [t.name, t]));
@@ -4941,7 +5189,6 @@ function planningWaiting() {
 // packages/sf/src/human.ts
 import fs25 from "node:fs";
 import path22 from "node:path";
-import { spawnSync } from "node:child_process";
 var isHuman = (t) => String(t.fm.assignee ?? "agent").trim().toLowerCase() === "human";
 var CHECKS = path22.join(STATE, "human-checks.json");
 var CHECK_RESULTS = path22.join(STATE, "human-check-results.json");
@@ -5039,30 +5286,25 @@ var checkRefusal = (command, allow) => {
   return "refusal" in r ? r.refusal : null;
 };
 var firstLine2 = (s) => String(s ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
-function runCheck(command, timeoutSeconds, allow) {
+async function runCheckAsync(command, timeoutSeconds, allow) {
   const p = parseCheck(command, allow);
   if ("refusal" in p) return { ok: false, line: `check not allowed: ${p.refusal}` };
-  const r = timed(
-    "check",
-    () => spawnSync(p.argv[0], p.argv.slice(1), {
-      shell: false,
+  try {
+    const out = await runAsync(p.argv[0], p.argv.slice(1), {
       cwd: CONTROL,
       env: checkEnv(),
-      encoding: "utf8",
-      timeout: Math.max(1, timeoutSeconds) * 1e3,
-      killSignal: "SIGKILL",
-      stdio: ["ignore", "pipe", "pipe"]
-    })
-  );
-  const line2 = firstLine2(r.stdout) || firstLine2(r.stderr);
-  if (r.error)
-    return {
-      ok: false,
-      line: r.error.code === "ETIMEDOUT" ? `timed out after ${timeoutSeconds}s` : r.error.message
-    };
-  return { ok: r.status === 0, line: line2 };
+      timeoutMs: Math.max(1, timeoutSeconds) * 1e3,
+      kind: "check"
+    });
+    return { ok: true, line: firstLine2(out) };
+  } catch (e) {
+    const err = e;
+    if (err.code === "ETIMEDOUT") return { ok: false, line: `timed out after ${timeoutSeconds}s` };
+    if (!err.code && "stdout" in err) return { ok: false, line: firstLine2(err.stdout) || firstLine2(err.stderr) };
+    return { ok: false, line: e instanceof Error ? e.message : String(e) };
+  }
 }
-function collectHumanChecks(cfg, say, act) {
+async function collectHumanChecksAsync(cfg, say, act) {
   const tasks = listTasks2();
   let last = {};
   try {
@@ -5100,7 +5342,7 @@ function collectHumanChecks(cfg, say, act) {
       continue;
     }
     last[t.name] = Date.now();
-    const r = runCheck(String(t.fm.check), cfg.human.check_timeout_seconds, cfg.human.check_allow);
+    const r = await runCheckAsync(String(t.fm.check), cfg.human.check_timeout_seconds, cfg.human.check_allow);
     if (r.ok) delete results[t.name];
     else results[t.name] = r.line;
     if (r.ok) {
@@ -5134,7 +5376,6 @@ function doneHumanTask(ref) {
 
 // packages/sf/src/merge.ts
 import fs28 from "node:fs";
-import { execFileSync as execFileSync5 } from "node:child_process";
 
 // packages/sf/src/ci-heal.ts
 var TEST_NAME = /^\s*(?:not ok \d+ - |✖ |FAIL |● )(.+?)(?:\s+\(\d[\d.]*ms\))?\s*$/;
@@ -5327,13 +5568,13 @@ function* gather(pr, base, failed) {
     diffFiles
   };
 }
-function readEvidence(repo, pr, base, failed) {
+async function readEvidenceAsync(repo, pr, base, failed) {
   const g = gather(pr, base, failed);
   let r = g.next();
   while (!r.done) {
     let out;
     try {
-      out = run("gh", r.value, { cwd: repo, maxBuffer: 64 * 1024 * 1024, long: r.value[0] === "run" });
+      out = await runAsync("gh", r.value, { cwd: repo, maxBuffer: 64 * 1024 * 1024, long: r.value[0] === "run" });
     } catch {
       out = null;
     }
@@ -5409,19 +5650,19 @@ function feedbackEntry(fb, round, pr) {
 function appendReview(file, entry) {
   updateTask2(file, [{ review: entry }]);
 }
-var gh2 = (repo, ...a) => run("gh", a, { cwd: repo });
+var gh = (repo, ...a) => run("gh", a, { cwd: repo });
 var pages = (out) => {
   const v = JSON.parse(out);
   return Array.isArray(v) ? v.flat() : [];
 };
 function readPr(repo, pr) {
   const n = String(pr).replace(/^.*\//, "");
-  const view = JSON.parse(gh2(repo, "pr", "view", pr, "--json", "createdAt"));
+  const view = JSON.parse(gh(repo, "pr", "view", pr, "--json", "createdAt"));
   const reviews = pages(
-    gh2(repo, "api", `repos/{owner}/{repo}/pulls/${n}/reviews`, "--paginate", "--slurp")
+    gh(repo, "api", `repos/{owner}/{repo}/pulls/${n}/reviews`, "--paginate", "--slurp")
   ).map((r) => ({ id: r.id, author: r.user, body: r.body, state: r.state, submittedAt: r.submitted_at }));
   const inline = pages(
-    gh2(repo, "api", `repos/{owner}/{repo}/pulls/${n}/comments`, "--paginate", "--slurp")
+    gh(repo, "api", `repos/{owner}/{repo}/pulls/${n}/comments`, "--paginate", "--slurp")
   );
   return { reviews, inline, createdAt: String(view.createdAt ?? "") };
 }
@@ -5444,7 +5685,7 @@ function authorCheck(cfg, repo) {
     if (hit && Date.now() - hit.at < PERM_TTL_MS) return hit.ok;
     let ok = false;
     try {
-      const perm = gh2(
+      const perm = gh(
         repo,
         "api",
         `repos/{owner}/{repo}/collaborators/${encodeURIComponent(who)}/permission`,
@@ -5474,7 +5715,7 @@ function replyTaken(t, repo, pr, fb, text2) {
       if (!c.id) continue;
       ids.push(c.id);
       try {
-        gh2(
+        gh(
           repo,
           "api",
           "-X",
@@ -5492,7 +5733,7 @@ ${MARKER}`
   }
   if (fb.reviews.some((r) => r.body)) {
     try {
-      gh2(repo, "pr", "comment", n, "--body", `${text2}
+      gh(repo, "pr", "comment", n, "--body", `${text2}
 
 ${MARKER}`);
     } catch (e) {
@@ -5539,15 +5780,15 @@ function closeThreads(say, act) {
       let paths = /* @__PURE__ */ new Map();
       try {
         paths = new Map(
-          pages(gh2(repo, "api", `repos/{owner}/{repo}/pulls/${n}/comments`, "--paginate", "--slurp")).map((c) => [
+          pages(gh(repo, "api", `repos/{owner}/{repo}/pulls/${n}/comments`, "--paginate", "--slurp")).map((c) => [
             String(c.id),
             { path: String(c.path ?? ""), line: String(c.line ?? c.original_line ?? "") }
           ])
         );
-        const nwo = gh2(repo, "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner").trim().split("/");
+        const nwo = gh(repo, "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner").trim().split("/");
         const q = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{databaseId}}}}}}}";
         const res = JSON.parse(
-          gh2(repo, "api", "graphql", "-f", `query=${q}`, "-f", `o=${nwo[0]}`, "-f", `r=${nwo[1]}`, "-F", `n=${n}`)
+          gh(repo, "api", "graphql", "-f", `query=${q}`, "-f", `o=${nwo[0]}`, "-f", `r=${nwo[1]}`, "-F", `n=${n}`)
         );
         nodes = (res.data?.repository?.pullRequest?.reviewThreads?.nodes ?? []).map((x) => ({
           id: String(x.id),
@@ -5564,7 +5805,7 @@ function closeThreads(say, act) {
         const note = where ? notes.find((x) => x.path === where.path && (!x.line || !where.line || x.line === where.line)) : void 0;
         const text2 = note ? note.fixed ? `Addressed in ${sha}${note.note ? `: ${note.note}` : "."}` : `Not changed${note.note ? `: ${note.note}` : "."} Leaving this thread open for you.` : `Reworked in ${sha} and the new tip is approved; the builder left no note for this comment, so I leave the thread open for you.`;
         try {
-          gh2(
+          gh(
             repo,
             "api",
             "-X",
@@ -5582,7 +5823,7 @@ ${MARKER}`
         const node = nodes.find((x) => x.first === id);
         if (note?.fixed && node && !node.resolved) {
           try {
-            gh2(
+            gh(
               repo,
               "api",
               "graphql",
@@ -5763,55 +6004,6 @@ var live2 = (kind, name) => {
   const r = readRecord(kind, name);
   return !!r && isAlive(r);
 };
-function landPr(t, cfg, repo, branch, base) {
-  const gh3 = (...a) => run("gh", a, { cwd: repo, long: a[1] === "merge" }).trim();
-  const label = cfg.merge.pr_label;
-  pushBranch(repo, branch);
-  const labelErr = setApprovedLabel(repo, t.fm.pr, label, true);
-  if (labelErr) throw new Error(`could not label PR ${t.fm.pr} ${label}: ${labelErr}`);
-  gh3("pr", "merge", String(t.fm.pr), `--${cfg.merge.pr_method}`);
-  const err = syncBaseFromRemote(repo, cfg);
-  const before = `PR ${t.fm.pr} (${label || "no label"}) merged into ${base} on GitHub`;
-  appendLog2(t.file, err ? `${before}; the local ${base} could not be updated: ${err}` : before);
-  finish(t, cfg, `PR merged by the dispatcher`, "merged_by_dispatcher");
-}
-function resolveConflict(t, cfg, files, say, budget) {
-  const worktree = worktreeOf(t, cfg);
-  const n = num3(t.fm.conflict_round);
-  const list3 = logNames(files) || "(see git)";
-  if (n >= cfg.merge.max_conflict_rounds) {
-    git(worktree, "merge", "--abort");
-    say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
-    const why = `merging the base branch conflicted in ${list3}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`;
-    setFields2(t.file, {
-      status: "blocked",
-      blocked_reason: "conflict_limit",
-      blocked_detail: blockedDetail(why),
-      updated: ts()
-    });
-    appendLog2(t.file, why);
-    return;
-  }
-  if (budget.left <= 0) {
-    git(worktree, "merge", "--abort");
-    say(`${t.name}: merge conflict in ${list3}, waiting for a free agent slot`);
-    return;
-  }
-  budget.left--;
-  say(`${t.name}: merge conflict in ${list3} -> resolver (round ${n + 1})`);
-  event("conflict", t.name, { round: n + 1, files });
-  setFields2(t.file, { conflict_round: n + 1, updated: ts() });
-  appendLog2(
-    t.file,
-    `merging the base branch conflicted in ${list3}; started a resolver (round ${n + 1} of ${cfg.merge.max_conflict_rounds})`
-  );
-  try {
-    startResolver(t, cfg, files);
-  } catch (e) {
-    git(worktree, "merge", "--abort");
-    throw e;
-  }
-}
 function resolveNow(ref, cfg) {
   const tasks = listTasks2();
   const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
@@ -5962,9 +6154,108 @@ function releaseTask(ref, cfg) {
   );
   return `${t.name}: released; the dispatcher lands PR ${pr} on its next pass`;
 }
-function pushTip(t, worktree, branch) {
+var rebuild = { command: "pnpm build", timeoutMs: 6e5 };
+function recordVerdict(t, ci, ev) {
+  const c = classifyRed(ev);
+  appendLog2(t.file, describeVerdict(c, ci.failed));
+  event("ci_verdict", t.name, {
+    verdict: c.verdict,
+    why: c.why,
+    checks: ci.failed.map((f) => f.name),
+    signatures: c.signatures.map((s) => `${s.check} :: ${s.test}`),
+    base: c.baseResult,
+    other_prs: c.otherPrs,
+    file_in_diff: c.fileInDiff,
+    flipped: c.flipped
+  });
+}
+async function logVerdictAsync(t, ci, read) {
+  let ev;
   try {
-    pushBranch(worktree, branch);
+    ev = await read();
+  } catch {
+    ev = unreadable(ci.failed);
+  }
+  recordVerdict(t, ci, ev);
+}
+var RERUN_WAIT_MS = 2 * 60 * 1e3;
+var asGlobs = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
+function protectedHits(t, cfg, repo, branch, base) {
+  const globs = [
+    ...cfg.merge.protected_paths ?? [],
+    ...asGlobs(t.project?.fm.protected_paths),
+    ...asGlobs(t.fm.protected_paths)
+  ];
+  if (!globs.length) return [];
+  const res = globs.map(globRe);
+  const changed = names(git(repo, "diff", "--name-only", `${base}...${branch}`));
+  return dropGenerated(t, cfg, changed).filter((f) => res.some((r) => r.test(f)));
+}
+function announceQueues(q, say, act) {
+  if (act.dry) return;
+  const tasks = new Map(listTasks2().map((t) => [t.name, t]));
+  for (const order of q.byRepo.values()) {
+    order.forEach((n, i) => {
+      const t = tasks.get(n);
+      if (!t) return;
+      const msg = i === 0 ? `head of the landing queue (${order.length} approved)` : `queued behind ${order[0]}`;
+      if (order.length === 1) return;
+      appendLogOnce2(t.file, msg);
+    });
+  }
+}
+async function landPrAsync(t, cfg, repo, branch, base) {
+  const gh2 = async (...a) => (await runAsync("gh", a, { cwd: repo, long: a[1] === "merge" })).trim();
+  const label = cfg.merge.pr_label;
+  await pushBranchAsync(repo, branch);
+  const labelErr = await setApprovedLabelAsync(repo, t.fm.pr, label, true);
+  if (labelErr) throw new Error(`could not label PR ${t.fm.pr} ${label}: ${labelErr}`);
+  await gh2("pr", "merge", String(t.fm.pr), `--${cfg.merge.pr_method}`);
+  const err = await syncBaseFromRemoteAsync(repo, cfg);
+  const before = `PR ${t.fm.pr} (${label || "no label"}) merged into ${base} on GitHub`;
+  appendLog2(t.file, err ? `${before}; the local ${base} could not be updated: ${err}` : before);
+  finish(t, cfg, `PR merged by the dispatcher`, "merged_by_dispatcher");
+}
+async function resolveConflictAsync(t, cfg, files, say, budget) {
+  const worktree = worktreeOf(t, cfg);
+  const n = num3(t.fm.conflict_round);
+  const list3 = logNames(files) || "(see git)";
+  if (n >= cfg.merge.max_conflict_rounds) {
+    await gitAsync(worktree, "merge", "--abort");
+    say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
+    const why = `merging the base branch conflicted in ${list3}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`;
+    setFields2(t.file, {
+      status: "blocked",
+      blocked_reason: "conflict_limit",
+      blocked_detail: blockedDetail(why),
+      updated: ts()
+    });
+    appendLog2(t.file, why);
+    return;
+  }
+  if (budget.left <= 0) {
+    await gitAsync(worktree, "merge", "--abort");
+    say(`${t.name}: merge conflict in ${list3}, waiting for a free agent slot`);
+    return;
+  }
+  budget.left--;
+  say(`${t.name}: merge conflict in ${list3} -> resolver (round ${n + 1})`);
+  event("conflict", t.name, { round: n + 1, files });
+  setFields2(t.file, { conflict_round: n + 1, updated: ts() });
+  appendLog2(
+    t.file,
+    `merging the base branch conflicted in ${list3}; started a resolver (round ${n + 1} of ${cfg.merge.max_conflict_rounds})`
+  );
+  try {
+    await startResolverAsync(t, cfg, files);
+  } catch (e) {
+    await gitAsync(worktree, "merge", "--abort");
+    throw e;
+  }
+}
+async function pushTipAsync(t, worktree, branch) {
+  try {
+    await pushBranchAsync(worktree, branch);
     return "";
   } catch (e) {
     const err = (errStderr2(e) || errMessage3(e)).trim().split("\n")[0];
@@ -5972,70 +6263,66 @@ function pushTip(t, worktree, branch) {
     return err || "push failed";
   }
 }
-var rebuild = { command: "pnpm build", timeoutMs: 6e5 };
-function autoResolveGenerated(t, cfg, target, files) {
+async function autoResolveGeneratedAsync(t, cfg, target, files) {
   const worktree = worktreeOf(t, cfg);
   if (!files.length || dropGenerated(t, cfg, files).length) return "not only generated files";
-  const restore = (why) => {
+  const restore = async (why) => {
+    await abortMergeAsync(worktree);
     try {
-      git(worktree, "merge", "--abort");
-    } catch {
-    }
-    try {
-      git(worktree, "merge", "--no-edit", target);
+      await gitAsync(worktree, "merge", "--no-edit", target);
     } catch {
     }
     return why;
   };
   try {
-    git(worktree, "checkout", "--theirs", "--", ...files);
-    git(worktree, "add", "--", ...files);
-    execFileSync5("sh", ["-c", rebuild.command], { cwd: worktree, stdio: "pipe", timeout: 6e5 });
-    git(worktree, "add", "-u");
-    git(worktree, "commit", "--no-edit");
-    if (gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD")) return restore("merge still in progress");
+    await gitAsync(worktree, "checkout", "--theirs", "--", ...files);
+    await gitAsync(worktree, "add", "--", ...files);
+    await runAsync("sh", ["-c", rebuild.command], { cwd: worktree, timeoutMs: rebuild.timeoutMs, kind: "rebuild" });
+    await gitAsync(worktree, "add", "-u");
+    await gitAsync(worktree, "commit", "--no-edit");
+    if (await gitOkAsync(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD"))
+      return await restore("merge still in progress");
     return "";
   } catch (e) {
     const out = `${errStderr2(e)}${String(e?.stdout ?? "")}`.trim().split("\n");
-    return restore(`${rebuild.command} failed: ${(out.filter(Boolean).pop() ?? errMessage3(e)).slice(0, 200)}`);
+    return await restore(`${rebuild.command} failed: ${(out.filter(Boolean).pop() ?? errMessage3(e)).slice(0, 200)}`);
   }
 }
-function syncBranch(t, cfg, target, why, say, budget) {
+async function syncBranchAsync(t, cfg, target, why, say, budget) {
   const { branch, pr } = t.fm;
   const repo = repoOf(t);
   const worktree = worktreeOf(t, cfg);
-  const mb = git(repo, "merge-base", target, branch);
-  const onBranch = new Set(dropGenerated(t, cfg, names(git(repo, "diff", "--name-only", mb, branch))));
-  const baseChanged = dropGenerated(t, cfg, names(git(repo, "diff", "--name-only", mb, target)));
+  const mb = await gitAsync(repo, "merge-base", target, branch);
+  const onBranch = new Set(
+    dropGenerated(t, cfg, names(await gitAsync(repo, "diff", "--name-only", mb, branch)))
+  );
+  const baseChanged = dropGenerated(t, cfg, names(await gitAsync(repo, "diff", "--name-only", mb, target)));
   const overlap = baseChanged.filter((f) => onBranch.has(f));
   const sensitiveRes = (cfg.merge.rereview_paths ?? []).map(globRe);
   const sensitive = baseChanged.filter((f) => sensitiveRes.some((re) => re.test(f)));
   let autoNote = "";
   try {
-    git(worktree, "merge", "--no-edit", target);
+    await gitAsync(worktree, "merge", "--no-edit", target);
   } catch {
-    const files = names(git(worktree, "diff", "--name-only", "--diff-filter=U"));
+    const files = names(await gitAsync(worktree, "diff", "--name-only", "--diff-filter=U"));
     if (!files.length) {
-      try {
-        git(worktree, "merge", "--abort");
-      } catch {
-      }
+      await abortMergeAsync(worktree);
       throw new Error(`merging ${target} failed without conflicts`);
     }
-    const failed = autoResolveGenerated(t, cfg, target, files);
+    const failed = await autoResolveGeneratedAsync(t, cfg, target, files);
     if (failed) {
       if (failed !== "not only generated files")
         appendLog2(
           t.file,
           `merge conflict only in generated files (${logNames(files)}) could not be resolved automatically: ${failed}; handing it to a resolver`
         );
-      resolveConflict(t, cfg, files, say, budget);
+      await resolveConflictAsync(t, cfg, files, say, budget);
       return { result: "conflict", pushed: false };
     }
     event("conflict", t.name, { round: num3(t.fm.conflict_round), files, auto: true });
     autoNote = `the conflict in ${logNames(files)} (generated files only) was resolved by taking the base version and rebuilding; `;
   }
-  const tip = git(repo, "rev-parse", branch);
+  const tip = await gitAsync(repo, "rev-parse", branch);
   const carry = cfg.merge.rereview === "never" || cfg.merge.rereview === "overlap" && overlap.length === 0 && sensitive.length === 0;
   event("synced", t.name, {
     overlap: overlap.length,
@@ -6045,7 +6332,7 @@ function syncBranch(t, cfg, target, why, say, budget) {
   let pushed = false;
   let pushNote = "";
   if (pr) {
-    pushed = !pushTip(t, worktree, branch);
+    pushed = !await pushTipAsync(t, worktree, branch);
     pushNote = pushed ? ` and pushed ${branch} to PR ${pr}` : ` (the push to PR ${pr} failed; it is retried)`;
   }
   if (carry) {
@@ -6064,7 +6351,7 @@ function syncBranch(t, cfg, target, why, say, budget) {
   const detail = parts.length ? parts.join("; ") : "re-review is required by merge.rereview";
   let labelNote = "";
   if (pr) {
-    const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+    const err = await setApprovedLabelAsync(repo, pr, cfg.merge.pr_label, false);
     if (err) labelNote = ` (could not remove the ${cfg.merge.pr_label} label: ${err})`;
   }
   setFields2(t.file, { updated: ts() });
@@ -6075,57 +6362,33 @@ function syncBranch(t, cfg, target, why, say, budget) {
   say(`${t.name}: ${why}, fixed by a clean merge${pushed ? ", pushed" : ""} -> needs a new review (${detail})`);
   return { result: "rereview", pushed };
 }
-function syncPr(t, cfg, why, say, budget) {
-  const { branch, pr } = t.fm;
+async function syncPrAsync(t, cfg, why, say, budget) {
+  const { pr } = t.fm;
   const repo = repoOf(t);
   const worktree = worktreeOf(t, cfg);
-  if (!worktree || !fs28.existsSync(worktree) || gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD") || git(worktree, "status", "--porcelain", "--untracked-files=no")) {
+  if (!worktree || !fs28.existsSync(worktree) || await gitOkAsync(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD") || await gitAsync(worktree, "status", "--porcelain", "--untracked-files=no")) {
     say(`${t.name}: PR ${pr} is ${why}, but its worktree is missing, has a merge in progress or uncommitted changes`);
     return;
   }
   try {
-    const base = baseBranch(repo, cfg);
+    const base = await baseBranchAsync(repo, cfg);
     try {
-      git(worktree, "fetch", "origin", base);
+      await gitAsync(worktree, "fetch", "origin", base);
     } catch {
     }
-    const target = gitOk(worktree, "rev-parse", "--verify", `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
+    const target = await gitOkAsync(worktree, "rev-parse", "--verify", `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
     appendLog2(t.file, `PR ${pr} is ${why} (GitHub says so); merging ${target} into the branch`);
-    syncBranch(t, cfg, target, `PR ${pr} ${why}`, say, budget);
+    await syncBranchAsync(t, cfg, target, `PR ${pr} ${why}`, say, budget);
   } catch (e) {
     say(`${t.name}: PR pass failed: ${String(errMessage3(e)).split("\n")[0]}`);
     appendLogOnce2(t.file, `PR pass failed: ${String(errMessage3(e)).split("\n")[0]}`);
   }
 }
-function recordVerdict(t, ci, ev) {
-  const c = classifyRed(ev);
-  appendLog2(t.file, describeVerdict(c, ci.failed));
-  event("ci_verdict", t.name, {
-    verdict: c.verdict,
-    why: c.why,
-    checks: ci.failed.map((f) => f.name),
-    signatures: c.signatures.map((s) => `${s.check} :: ${s.test}`),
-    base: c.baseResult,
-    other_prs: c.otherPrs,
-    file_in_diff: c.fileInDiff,
-    flipped: c.flipped
-  });
-}
-function logVerdict(t, ci, read) {
-  let ev;
-  try {
-    ev = read();
-  } catch {
-    ev = unreadable(ci.failed);
-  }
-  recordVerdict(t, ci, ev);
-}
-var RERUN_WAIT_MS = 2 * 60 * 1e3;
-function sendBackRed(t, cfg, ci, tip, say) {
+async function sendBackRedAsync(t, cfg, ci, tip, say) {
   const repo = repoOf(t);
   const pr = String(t.fm.pr);
   if (t.fm.ci_rerun_sha !== tip) {
-    const n = rerunFailed(repo, ci.failed);
+    const n = await rerunFailedAsync(repo, ci.failed);
     setFields2(t.file, {
       ci_rerun_sha: tip,
       ci_rerun_at: Date.now(),
@@ -6144,7 +6407,7 @@ function sendBackRed(t, cfg, ci, tip, say) {
     return;
   }
   const round = num3(t.fm.ci_round);
-  const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+  const err = await setApprovedLabelAsync(repo, pr, cfg.merge.pr_label, false);
   if (err) appendLogOnce2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
   const names2 = ci.failed.map((f) => f.name).join(", ");
   if (round >= cfg.ci.max_rounds) {
@@ -6158,10 +6421,10 @@ function sendBackRed(t, cfg, ci, tip, say) {
       updated: ts()
     });
     appendLog2(t.file, why);
-    logVerdict(t, ci, () => readEvidence(repo, pr, baseBranch(repo, cfg), ci.failed));
+    await logVerdictAsync(t, ci, async () => readEvidenceAsync(repo, pr, await baseBranchAsync(repo, cfg), ci.failed));
     return;
   }
-  appendReview(t.file, ciEntry(repo, pr, ci, nextReviewRound(t)));
+  appendReview(t.file, await ciEntryAsync(repo, pr, ci, nextReviewRound(t)));
   say(`${t.name}: CI red on PR ${pr} -> todo (CI round ${round + 1})`);
   event("sent_back", t.name, { reason: "ci", round: round + 1 });
   setFields2(t.file, {
@@ -6177,19 +6440,20 @@ function sendBackRed(t, cfg, ci, tip, say) {
     `CI is red on PR ${pr} (${names2}); sent back for CI round ${round + 1} of ${cfg.ci.max_rounds}, no review`
   );
 }
-function factoryWrote(repo, branch, head, task) {
+async function factoryWroteAsync(repo, branch, head, task) {
   try {
-    if (!gitOk(repo, "cat-file", "-e", `${head}^{commit}`)) git(repo, "fetch", "-q", "origin", branch);
-    return git(repo, "log", "-1", "--format=%(trailers:key=Factory-Task,valueonly,separator=%x2c)", head).split(",").some((v) => v.trim() === task);
+    if (!await gitOkAsync(repo, "cat-file", "-e", `${head}^{commit}`))
+      await gitAsync(repo, "fetch", "-q", "origin", branch);
+    return (await gitAsync(repo, "log", "-1", "--format=%(trailers:key=Factory-Task,valueonly,separator=%x2c)", head)).split(",").some((v) => v.trim() === task);
   } catch {
     return false;
   }
 }
-function pushUnseenTip(t, repo, branch, tip, v) {
+async function pushUnseenTipAsync(t, repo, branch, tip, v) {
   const head = v.headRefOid;
   if (!head || head === tip) return v;
-  if (!gitOk(repo, "merge-base", "--is-ancestor", head, tip)) {
-    if (!branch.startsWith("task/") || !factoryWrote(repo, branch, head, t.name)) {
+  if (!await gitOkAsync(repo, "merge-base", "--is-ancestor", head, tip)) {
+    if (!branch.startsWith("task/") || !await factoryWroteAsync(repo, branch, head, t.name)) {
       appendLogOnce2(
         t.file,
         `PR ${t.fm.pr} head ${head.slice(0, 7)} is not an ancestor of ${branch} (${tip.slice(0, 7)}) and was not written by the factory; not pushed, needs a person: run \`task push ${t.name} --lease\``
@@ -6197,27 +6461,52 @@ function pushUnseenTip(t, repo, branch, tip, v) {
       return v;
     }
   }
-  if (pushTip(t, repo, branch)) return v;
+  if (await pushTipAsync(t, repo, branch)) return v;
   appendLog2(t.file, `pushed ${branch}: GitHub had ${head.slice(0, 7)}, the tip is ${tip.slice(0, 7)}`);
   try {
-    return readView(repo, String(t.fm.pr), true);
+    return await readViewAsync(repo, String(t.fm.pr), true);
   } catch {
     return v;
   }
 }
-function prSignals(cfg, say, act, budget, queues) {
+async function guardPrAsync(t, cfg, repo, tip, v, act) {
+  if (v.state && v.state !== "OPEN") return;
+  const approved = t.fm.status !== "blocked" && t.fm.review_verdict === "approved" && t.fm.reviewed_sha === tip;
+  const draftOk = v.isDraft === !approved;
+  const label = cfg.merge.pr_label_hold;
+  const labelOk = !label || !!v.labels?.some((l) => l.name === label) === !approved;
+  if (draftOk && labelOk) return;
+  if (act.dry) return;
+  const errs = await setHoldStateAsync(repo, String(t.fm.pr), label, !approved, v);
+  if (errs.length) appendLogOnce2(t.file, `PR ${t.fm.pr} do-not-merge guard: ${errs.join("; ")}`);
+}
+async function guardIdleAsync(cfg, say, act) {
+  for (const t of listTasks2()) {
+    setCmdTask(t.name);
+    const { branch, pr } = t.fm;
+    const repo = repoOf(t);
+    if (t.fm.status !== "todo" && t.fm.status !== "blocked" || !repo || !branch || !pr) continue;
+    if (!fs28.existsSync(repo) || !await gitOkAsync(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    try {
+      await guardPrAsync(t, cfg, repo, await gitAsync(repo, "rev-parse", branch), await readViewAsync(repo, pr), act);
+    } catch (e) {
+      say(`${t.name}: could not read PR ${pr} for the do-not-merge guard: ${String(errMessage3(e)).split("\n")[0]}`);
+    }
+  }
+}
+async function prSignalsAsync(cfg, say, act, budget, queues) {
   const handled = /* @__PURE__ */ new Set();
   for (const t of listTasks2()) {
     setCmdTask(t.name);
     const { branch, pr } = t.fm;
     const repo = repoOf(t);
     if (t.fm.status !== "review" || !runnable(t) || !repo || !branch || !pr) continue;
-    if (!fs28.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    if (!fs28.existsSync(repo) || !await gitOkAsync(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     if (live2("reviewers", t.name) || readRecord("builders", t.name) || live2("resolvers", t.name)) continue;
     let v;
-    const tip = git(repo, "rev-parse", branch);
+    const tip = await gitAsync(repo, "rev-parse", branch);
     try {
-      v = readView(repo, pr);
+      v = await readViewAsync(repo, pr);
     } catch (e) {
       say(
         `${t.name}: could not ask GitHub about PR ${pr}: ${String(errStderr2(e) || errMessage3(e)).trim().split("\n")[0]}`
@@ -6225,9 +6514,9 @@ function prSignals(cfg, say, act, budget, queues) {
       handled.add(t.name);
       continue;
     }
-    if (!act.dry && !cfg.dispatcher.paused) v = pushUnseenTip(t, repo, branch, tip, v);
+    if (!act.dry && !cfg.dispatcher.paused) v = await pushUnseenTipAsync(t, repo, branch, tip, v);
     const approved = t.fm.review_verdict === "approved" && t.fm.reviewed_sha === tip;
-    guardPr(t, cfg, repo, tip, v, act);
+    await guardPrAsync(t, cfg, repo, tip, v, act);
     if (approved && !act.dry) recordPrState(t.name, String(v.mergeable ?? ""), t.fm.reviewed_sha);
     const mark = (state) => {
       if (t.fm.ci_state !== state && !act.dry) setFields2(t.file, { ci_state: state });
@@ -6241,7 +6530,7 @@ function prSignals(cfg, say, act, budget, queues) {
         continue;
       }
       if (act.dry) say(`${t.name}: PR ${pr} is ${why} -> would merge the base`);
-      else syncPr(t, cfg, why, say, budget);
+      else await syncPrAsync(t, cfg, why, say, budget);
       continue;
     }
     let ci = v.headRefOid === tip ? classifyChecks(v.statusCheckRollup) : { state: "pending", failed: [] };
@@ -6254,7 +6543,7 @@ function prSignals(cfg, say, act, budget, queues) {
       if (act.dry) say(`${t.name}: CI is red on PR ${pr} -> would send back`);
       else {
         mark("red");
-        act(() => sendBackRed(t, cfg, ci, tip, say));
+        await sendBackRedAsync(t, cfg, ci, tip, say);
       }
       continue;
     }
@@ -6266,37 +6555,11 @@ function prSignals(cfg, say, act, budget, queues) {
     }
     if ((v.reviews?.length || v.comments?.length) && feedbackFor(cfg, t, say, act)) handled.add(t.name);
   }
-  guardIdle(cfg, say, act);
+  await guardIdleAsync(cfg, say, act);
   closeThreads(say, act);
   return handled;
 }
-function guardPr(t, cfg, repo, tip, v, act) {
-  if (v.state && v.state !== "OPEN") return;
-  const approved = t.fm.status !== "blocked" && t.fm.review_verdict === "approved" && t.fm.reviewed_sha === tip;
-  const draftOk = v.isDraft === !approved;
-  const label = cfg.merge.pr_label_hold;
-  const labelOk = !label || !!v.labels?.some((l) => l.name === label) === !approved;
-  if (draftOk && labelOk) return;
-  if (act.dry) return;
-  const errs = setHoldState(repo, String(t.fm.pr), label, !approved, v);
-  if (errs.length) appendLogOnce2(t.file, `PR ${t.fm.pr} do-not-merge guard: ${errs.join("; ")}`);
-}
-function guardIdle(cfg, say, act) {
-  for (const t of listTasks2()) {
-    setCmdTask(t.name);
-    const { branch, pr } = t.fm;
-    const repo = repoOf(t);
-    if (t.fm.status !== "todo" && t.fm.status !== "blocked" || !repo || !branch || !pr) continue;
-    if (!fs28.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
-    try {
-      guardPr(t, cfg, repo, git(repo, "rev-parse", branch), readView(repo, pr), act);
-    } catch (e) {
-      say(`${t.name}: could not read PR ${pr} for the do-not-merge guard: ${String(errMessage3(e)).split("\n")[0]}`);
-    }
-  }
-}
-var asGlobs = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
-function protectedHits(t, cfg, repo, branch, base) {
+async function protectedHitsAsync(t, cfg, repo, branch, base) {
   const globs = [
     ...cfg.merge.protected_paths ?? [],
     ...asGlobs(t.project?.fm.protected_paths),
@@ -6304,13 +6567,13 @@ function protectedHits(t, cfg, repo, branch, base) {
   ];
   if (!globs.length) return [];
   const res = globs.map(globRe);
-  const changed = names(git(repo, "diff", "--name-only", `${base}...${branch}`));
+  const changed = names(await gitAsync(repo, "diff", "--name-only", `${base}...${branch}`));
   return dropGenerated(t, cfg, changed).filter((f) => res.some((r) => r.test(f)));
 }
-function holdForHuman(t, cfg, repo, branch, base, say, act) {
+async function holdForHumanAsync(t, cfg, repo, branch, base, say, act) {
   let hits;
   try {
-    hits = protectedHits(t, cfg, repo, branch, base);
+    hits = await protectedHitsAsync(t, cfg, repo, branch, base);
   } catch (e) {
     say(`${t.name}: could not check the protected paths: ${String(errMessage3(e)).split("\n")[0]}`);
     return true;
@@ -6320,14 +6583,14 @@ function holdForHuman(t, cfg, repo, branch, base, say, act) {
   if (!hits.length) {
     if (was && !act.dry) {
       setFields2(t.file, { human_merge: "", updated: ts() });
-      if (t.fm.pr) setApprovedLabel(repo, t.fm.pr, label, false);
+      if (t.fm.pr) await setApprovedLabelAsync(repo, t.fm.pr, label, false);
     }
     return false;
   }
   const list3 = logNames(hits);
   say(`${t.name}: approved, but touches protected path(s) ${list3}: a person merges it`);
   if (act.dry || was === list3) return true;
-  const err = t.fm.pr ? setApprovedLabel(repo, t.fm.pr, label, true) : "";
+  const err = t.fm.pr ? await setApprovedLabelAsync(repo, t.fm.pr, label, true) : "";
   setFields2(t.file, { human_merge: list3, updated: ts() });
   appendLog2(
     t.file,
@@ -6335,24 +6598,11 @@ function holdForHuman(t, cfg, repo, branch, base, say, act) {
   );
   return true;
 }
-function announceQueues(q, say, act) {
-  if (act.dry) return;
-  const tasks = new Map(listTasks2().map((t) => [t.name, t]));
-  for (const order of q.byRepo.values()) {
-    order.forEach((n, i) => {
-      const t = tasks.get(n);
-      if (!t) return;
-      const msg = i === 0 ? `head of the landing queue (${order.length} approved)` : `queued behind ${order[0]}`;
-      if (order.length === 1) return;
-      appendLogOnce2(t.file, msg);
-    });
-  }
-}
-function mergeApproved(cfg, say, act, budget) {
+async function mergeApprovedAsync(cfg, say, act, budget) {
   const queues = computeQueues(cfg, !act.dry);
   announceQueues(queues, say, act);
   if (!act.dry) pruneReleases();
-  const handled = prSignals(cfg, say, act, budget, queues);
+  const handled = await prSignalsAsync(cfg, say, act, budget, queues);
   if (cfg.dispatcher.paused) return;
   for (const t of listTasks2()) {
     setCmdTask(t.name);
@@ -6365,19 +6615,19 @@ function mergeApproved(cfg, say, act, budget) {
     const released = isReleased(t.name);
     if (mergeModeOf(t, cfg) !== "auto" && !released) continue;
     if (t.fm.review_verdict !== "approved") continue;
-    if (!fs28.existsSync(repo) || !gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
-    const tip = git(repo, "rev-parse", branch);
+    if (!fs28.existsSync(repo) || !await gitOkAsync(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    const tip = await gitAsync(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha !== tip) continue;
     if (live2("reviewers", t.name) || live2("builders", t.name) || live2("resolvers", t.name)) continue;
-    const base = baseBranch(repo, cfg);
-    if (!released && holdForHuman(t, cfg, repo, branch, base, say, act)) continue;
+    const base = await baseBranchAsync(repo, cfg);
+    if (!released && await holdForHumanAsync(t, cfg, repo, branch, base, say, act)) continue;
     if (!t.fm.pr) {
-      const current = git(repo, "rev-parse", "--abbrev-ref", "HEAD");
+      const current = await gitAsync(repo, "rev-parse", "--abbrev-ref", "HEAD");
       if (current !== base) {
         say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} is on ${current}, not ${base}`);
         continue;
       }
-      const dirty = git(repo, "status", "--porcelain");
+      const dirty = await gitAsync(repo, "status", "--porcelain");
       if (dirty) {
         const files = logNames(dirty.split("\n").map((l) => l.trim()));
         say(`${t.name}: approved, waiting to merge: ${String(t.fm.repo)} has uncommitted changes (${files})`);
@@ -6402,8 +6652,8 @@ function mergeApproved(cfg, say, act, budget) {
       say(`${t.name}: approved, but its worktree is missing; merge it by hand`);
       continue;
     }
-    const needsSync = !gitOk(repo, "merge-base", "--is-ancestor", base, branch);
-    if (needsSync && git(worktree, "status", "--porcelain")) {
+    const needsSync = !await gitOkAsync(repo, "merge-base", "--is-ancestor", base, branch);
+    if (needsSync && await gitAsync(worktree, "status", "--porcelain")) {
       say(`${t.name}: approved, but its worktree has uncommitted changes`);
       continue;
     }
@@ -6411,19 +6661,19 @@ function mergeApproved(cfg, say, act, budget) {
     if (act.dry) continue;
     try {
       if (needsSync) {
-        const r = syncBranch(t, cfg, base, `synced with ${base}`, say, budget);
+        const r = await syncBranchAsync(t, cfg, base, `synced with ${base}`, say, budget);
         if (r.result === "conflict" || r.result === "rereview") continue;
         if (t.fm.pr) continue;
       }
-      const before = git(repo, "rev-parse", base);
+      const before = await gitAsync(repo, "rev-parse", base);
       try {
         if (t.fm.pr) {
-          landPr(t, cfg, repo, branch, base);
+          await landPrAsync(t, cfg, repo, branch, base);
           if (released && !act.dry) clearRelease(t.name);
           say(`${t.name}: PR merged -> done`);
           continue;
         }
-        git(repo, "merge", "--ff-only", branch);
+        await gitAsync(repo, "merge", "--ff-only", branch);
       } catch (e) {
         const n = num3(t.fm.merge_attempts) + 1;
         setFields2(t.file, { merge_attempts: n, updated: ts() });
@@ -6436,7 +6686,7 @@ function mergeApproved(cfg, say, act, budget) {
       }
       appendLog2(
         t.file,
-        `merged ${branch} into ${base} (${base} was ${before.slice(0, 7)}, now ${git(repo, "rev-parse", base).slice(0, 7)})`
+        `merged ${branch} into ${base} (${base} was ${before.slice(0, 7)}, now ${(await gitAsync(repo, "rev-parse", base)).slice(0, 7)})`
       );
       say(`${t.name}: merged into ${base} -> done`);
       finish(t, cfg, `${branch} merged into ${base} by the dispatcher`, "merged_by_dispatcher");
@@ -7623,17 +7873,17 @@ function listProjectsText() {
 
 // packages/sf/src/pass.ts
 var errMessage5 = (e) => e instanceof Error ? e.message : String(e);
-function pass(cfg, dry) {
+async function pass(cfg, dry, opts2 = {}) {
   startViewCache();
   if (!dry) beginPass();
   try {
-    return passBody(cfg, dry);
+    return await passBody(cfg, dry, opts2);
   } finally {
     stopViewCache();
     if (!dry) endPass();
   }
 }
-function passBody(cfg, dry) {
+async function passBody(cfg, dry, opts2) {
   const report = [...cfg.warnings || []];
   const say = (s) => {
     report.push(s);
@@ -7642,37 +7892,44 @@ function passBody(cfg, dry) {
     if (!dry) fn();
   };
   act.dry = dry;
+  const stopped = () => {
+    if (dry || !opts2.shouldStop?.()) return false;
+    say("stop requested: the pass ends here");
+    return true;
+  };
   let tasks = listTasks2();
   setSnapshotSay(say);
   act(() => restoreAgentEdits(say));
   act(() => unlockIdleTasks());
   act(() => consolidateJournals(say));
   tasks = listTasks2();
-  collectBuilders(tasks, cfg, say, act);
-  recoverFailures(tasks, cfg, say, act);
+  await collectBuildersAsync(tasks, cfg, say, act);
+  await recoverFailuresAsync(tasks, cfg, say, act);
+  if (stopped()) return report;
   tasks = listTasks2();
   setCmdTask(null);
   for (const t of tasks) {
     if (t.fm.status !== "review") continue;
+    if (stopped()) return report;
     setCmdTask(t.name);
     if (t.fm.pr) {
       let state = null;
       const prRepo = repoOf(t);
       try {
-        if (prRepo && fs35.existsSync(prRepo)) state = readView(prRepo, t.fm.pr).state ?? null;
+        if (prRepo && fs35.existsSync(prRepo)) state = (await readViewAsync(prRepo, t.fm.pr)).state ?? null;
         else
-          state = run("gh", ["pr", "view", String(t.fm.pr), "--json", "state", "-q", ".state"], {
+          state = (await runAsync("gh", ["pr", "view", String(t.fm.pr), "--json", "state", "-q", ".state"], {
             stderr: "ignore"
-          }).trim();
+          })).trim();
       } catch {
       }
       if (state === "MERGED") {
         say(`${t.name}: PR merged -> done`);
-        act(() => {
-          const err = t.fm.repo ? syncBaseFromRemote(repoOf(t), cfg) : null;
+        if (!dry) {
+          const err = t.fm.repo ? await syncBaseFromRemoteAsync(repoOf(t), cfg) : null;
           if (err) appendLog2(t.file, `PR merged, but the local base branch could not be updated: ${err}`);
           finish(t, cfg, "PR merged", "merged_by_person");
-        });
+        }
       } else if (state === "CLOSED") {
         say(`${t.name}: PR closed unmerged -> blocked`);
         act(() => {
@@ -7691,8 +7948,8 @@ function passBody(cfg, dry) {
     const repo = repoOf(t);
     const branch = t.fm.branch;
     if (!repo || !branch || !fs35.existsSync(repo)) continue;
-    const base = baseBranch(repo, cfg);
-    if (!gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
+    const base = await baseBranchAsync(repo, cfg);
+    if (!await gitOkAsync(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
       say(`${t.name}: branch ${branch} is gone -> blocked`);
       act(() => {
         const why = `branch ${branch} no longer exists and was not recorded as merged`;
@@ -7706,7 +7963,7 @@ function passBody(cfg, dry) {
       });
       continue;
     }
-    const tip = git(repo, "rev-parse", branch);
+    const tip = await gitAsync(repo, "rev-parse", branch);
     if (tip === t.fm.base_sha) {
       say(`${t.name}: branch has no commits -> blocked`);
       act(() => {
@@ -7719,17 +7976,22 @@ function passBody(cfg, dry) {
         });
         appendLog2(t.file, why);
       });
-    } else if (gitOk(repo, "merge-base", "--is-ancestor", branch, base)) {
+    } else if (await gitOkAsync(repo, "merge-base", "--is-ancestor", branch, base)) {
       say(`${t.name}: ${branch} merged into ${base} -> done`);
       act(() => finish(t, cfg, `${branch} merged into ${base}`, "merged_by_person"));
     }
   }
   setCmdTask(null);
-  collectReviews(cfg, say, act);
+  if (stopped()) return report;
+  await collectReviewsAsync(cfg, say, act);
+  if (stopped()) return report;
   collectResolvers(cfg, say, act);
-  collectHumanChecks(cfg, say, act);
+  if (stopped()) return report;
+  await collectHumanChecksAsync(cfg, say, act);
+  if (stopped()) return report;
   collectScouts(cfg, say, act);
   setCmdTask(null);
+  if (stopped()) return report;
   collectPlanners(cfg, say, act);
   enforceTokenBudgets(cfg, say, act);
   const hold = activeHold(cfg);
@@ -7745,7 +8007,9 @@ function passBody(cfg, dry) {
   const budget = agentBudget(cfg);
   notePassSlots(budget.left, cfg.dispatcher.max_parallel_workers);
   setCmdTask(null);
-  mergeApproved(cfg, say, act, budget);
+  if (stopped()) return report;
+  await mergeApprovedAsync(cfg, say, act, budget);
+  if (stopped()) return report;
   for (const p of planningWaiting()) {
     if (cfg.dispatcher.paused) {
       say(`${p.name}: approved, waiting for a planner (dispatcher is paused or held)`);
@@ -7766,7 +8030,8 @@ function passBody(cfg, dry) {
     });
   }
   setCmdTask(null);
-  startReviews(cfg, say, act, dry, budget);
+  await startReviewsAsync(cfg, say, act, dry, budget);
+  if (stopped()) return report;
   setCmdTask(null);
   tasks = listTasks2();
   const waiting = [];
@@ -7806,6 +8071,7 @@ function passBody(cfg, dry) {
   const order = tasks.map((t, i) => ({ t, i })).sort((a, b) => priorityOf(b.t) - priorityOf(a.t) || a.i - b.i).map((x) => x.t);
   for (const t of order) {
     if (t.fm.status !== "todo") continue;
+    if (stopped()) return report;
     setCmdTask(t.name);
     const missing = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done");
     if (isHuman(t)) {
@@ -7886,9 +8152,9 @@ function passBody(cfg, dry) {
     act(
       () => event("builder_started", t.name, { round: Number(t.fm.rework_round) || 0, reason: t.fm.rework_reason ?? null })
     );
-    act(() => {
+    if (!dry) {
       try {
-        startBuilder(t, cfg);
+        await startBuilderAsync(t, cfg);
       } catch (e) {
         breakerFailure(cfg, `could not start ${t.name}: ${errMessage5(e)}`);
         const why = `dispatcher could not start the task: ${errMessage5(e)}`;
@@ -7901,7 +8167,7 @@ function passBody(cfg, dry) {
         appendLogOnce2(t.file, why);
         say(`${t.name}: could not start -> blocked (${errMessage5(e)})`);
       }
-    });
+    }
   }
   if (heldNames.length)
     say(
@@ -7926,9 +8192,9 @@ function readPassError(file = ERROR_FILE) {
   }
 }
 var passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 1 ? "" : "s"} in a row (last ${e.at}): ${e.message}`;
-function guardedPass(run2, failures, max, log2, now = () => (/* @__PURE__ */ new Date()).toISOString(), file = ERROR_FILE) {
+async function guardedPass(run2, failures, max, log2, now = () => (/* @__PURE__ */ new Date()).toISOString(), file = ERROR_FILE) {
   try {
-    const lines = run2();
+    const lines = await run2();
     if (failures > 0 || fs36.existsSync(file)) fs36.rmSync(file, { force: true });
     return { lines, failures: 0, stop: false };
   } catch (e) {
@@ -8863,9 +9129,9 @@ function memTotalMb() {
 // packages/sf/src/doctor.ts
 import fs45 from "node:fs";
 import path33 from "node:path";
-import { spawnSync as spawnSync2 } from "node:child_process";
+import { spawnSync } from "node:child_process";
 function sh(cmd, args, cwd) {
-  const r = spawnSync2(cmd, args, { cwd, encoding: "utf8", timeout: 2e4 });
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 2e4 });
   const missing = r.error?.code === "ENOENT";
   return {
     status: r.status,
@@ -8971,8 +9237,8 @@ function doctor(i) {
   const claudeLabel = `claude_command (${i.claudeCommand})`;
   if (onPath(i.claudeCommand)) add(claudeLabel, "ok", "found");
   else add(claudeLabel, "fail", "not found on PATH");
-  const gh3 = tool("gh", "gh", ["--version"]);
-  if (!gh3.missing && gh3.status === 0) {
+  const gh2 = tool("gh", "gh", ["--version"]);
+  if (!gh2.missing && gh2.status === 0) {
     checks.push(checkGhAuth(sh("gh", ["auth", "status"])));
     const e2 = checkGhEnv(envGhAuth());
     if (e2) checks.push(e2);
@@ -9523,7 +9789,7 @@ async function main() {
     process.exit(1);
   }
   if (cmd === "dry-run") {
-    const r = pass(loadConfig2(), true);
+    const r = await pass(loadConfig2(), true);
     console.log(r.length ? r.join("\n") : "nothing to do");
     return;
   }
@@ -9559,7 +9825,12 @@ async function main() {
     beat();
     let cfg = loadConfig2();
     if (updater && updater.step().hold) cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
-    const o = guardedPass(() => pass(cfg, false), failures, cfg.dispatcher.max_pass_failures, log);
+    const o = await guardedPass(
+      () => pass(cfg, false, { shouldStop: () => fs46.existsSync(STOP) }),
+      failures,
+      cfg.dispatcher.max_pass_failures,
+      log
+    );
     failures = o.failures;
     if (o.failures === 0) confirmRestart(RESTART_FILE);
     const once = logOnce(o.lines, seenWaiting);

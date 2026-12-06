@@ -107,7 +107,7 @@ function normalize(lines: string[]): string {
   );
 }
 
-function record(setup: () => void, v: () => string): string {
+async function record(setup: () => void, v: () => string): Promise<string> {
   for (const f of fs.readdirSync(path.join(control, 'projects/p/tasks')))
     fs.rmSync(path.join(control, 'projects/p/tasks', f));
   fs.rmSync(path.join(control, '.dispatcher'), { recursive: true, force: true });
@@ -117,7 +117,7 @@ function record(setup: () => void, v: () => string): string {
   process.env.REC_LOG = logFile;
   process.env.FAKE_VIEW = v();
   try {
-    pass(cfg(), false);
+    await pass(cfg(), false);
   } finally {
     delete process.env.REC_LOG;
     for (const t of listTasks()) {
@@ -148,11 +148,11 @@ function expect(name: string, got: string) {
 
 // the PR view the fake gh returns is computed once the tasks exist, so the tests pass a function of the tasks
 function scenario(name: string, setup: () => any[], view_: (ts: any[]) => string) {
-  test(`recorded order: ${name}`, () => {
+  test(`recorded order: ${name}`, async () => {
     let ts: any[] = [];
     expect(
       name,
-      record(
+      await record(
         () => {
           ts = setup();
         },

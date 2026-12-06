@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code';
 import { MetricsTab } from './MetricsTab.tsx';
 import { OverviewTab } from './OverviewTab.tsx';
 import { ProjectsTab } from './ProjectsTab.tsx';
-import { CONFIRM_MS, TABS, age, colorOf, fit, logParts, until, usageLine, boxLine } from './shared.ts';
+import { CONFIRM_MS, TABS, age, colorOf, fit, logParts, until, usageLine, boxLine, statusLine } from './shared.ts';
 import type { TabCtx } from './shared.ts';
 import type { DetailView, DispatcherView, TaskViewState, ViewProject, ViewRow } from '../types';
 
@@ -154,11 +154,19 @@ const noneText = () =>
     ? 'No factory here: set FACTORY_CONTROL or start in a folder with config.yml and projects/.'
     : `No ${VIEW} (build the sf plugin).`;
 
-// The plan usage in the host status line (any sidebar tab), cleared with no reading. The reading is also stored for
+// The factory line in the host status line (any sidebar tab), cleared with no reading. The reading is also stored for
 // watch.mjs (`view usage`), which has no session of its own.
 let lastUsage = '';
+// The terminal width, when the mod's runtime exposes one; no limit otherwise.
+const width = () => (typeof process !== 'undefined' && process.stdout?.columns) || Infinity;
 async function showUsage($: EngineInterface, v: DispatcherView) {
-  const text = [usageLine(v.limits, v.usageHold ?? '', Date.now()), boxLine(v.box)].filter(Boolean).join(' · ');
+  const now = Date.now();
+  // With a factory reading: the whole line (task bar first), shortened to the terminal width. Without one: only
+  // plan usage, the hold marker and the machine load, so the line clears when there is nothing to show.
+  const text =
+    v.state === 'ok'
+      ? statusLine(v, now, width())
+      : [usageLine(v.limits, v.usageHold ?? '', now), boxLine(v.box)].filter(Boolean).join(' · ');
   $.ui.status(text || undefined);
   const stored = JSON.stringify(v.limits);
   if (stored === lastUsage) return;

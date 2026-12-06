@@ -69,3 +69,13 @@ test('usage lists every command', () => {
   for (const c of ['resolve', 'history', 'graph', 'trace', 'task', 'project']) assert.ok(usageLine().includes(c));
   assert.ok(COMMANDS.length > 10);
 });
+
+test('a PR waiting on a CI fix task names the task and the signature', async () => {
+  w(
+    'projects/beta/tasks/BE-0002-wait.md',
+    '---\nstatus: blocked\nblocked_reason: dep_ci_fix\nblocked_detail: waiting for X\nci_heal_fix: AD-0001-fix\nci_heal_key: ci12345678\n---\n\n# W\n',
+  );
+  const { statusRows: rows } = await import('../src/status.ts');
+  const r = rows().find((x) => x.task === 'BE-0002-wait');
+  assert.match(r?.note ?? '', /\[dep_ci_fix\] waiting on CI fix task AD-0001-fix \(signature ci12345678\)/);
+});

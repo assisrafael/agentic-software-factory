@@ -291,7 +291,11 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
           appendLog(t.file, why);
         });
       }
-    } else if (t.fm.status === 'blocked' && t.fm.blocked_dep && !(t.fm.blocked_reason === 'dep_ci_fix' && t.fm.ci_heal_fix)) {
+    } else if (
+      t.fm.status === 'blocked' &&
+      t.fm.blocked_dep &&
+      !(t.fm.blocked_reason === 'dep_ci_fix' && t.fm.ci_heal_fix)
+    ) {
       const still = depRefs(t)
         .map((d) => resolveDep(tasks, d))
         .some((d) => d && d.name === t.fm.blocked_dep);

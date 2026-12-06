@@ -216,3 +216,63 @@ export const boxLine = (
   const cpu = `cpu ${b.load}/${b.cpus}`;
   return `${memText} · ${b.load > b.cpus ? paint(33, cpu) : cpu}`;
 };
+
+// The task bar of the status line: one symbol per stage, blocked marked apart. Cells are shared out by count (largest
+// remainder), every stage present keeps at least one cell while there is room. '' with no tasks or no cells.
+export const BAR_SYMBOL = { done: '█', review: '▓', doing: '▒', todo: '░', blocked: '✗' } as const;
+const BAR_ORDER = ['done', 'review', 'doing', 'blocked', 'todo'] as const;
+export const taskBar = (counts: Partial<Record<keyof typeof BAR_SYMBOL, number>>, cells: number) => {
+  const n = (k: (typeof BAR_ORDER)[number]) => Math.max(0, counts[k] ?? 0);
+  const total = BAR_ORDER.reduce((s, k) => s + n(k), 0);
+  if (total === 0 || cells <= 0) return '';
+  const present = BAR_ORDER.filter((k) => n(k) > 0);
+  const alloc: Record<string, number> = {};
+  let left = cells;
+  for (const k of present) {
+    alloc[k] = cells >= present.length ? 1 : 0;
+    left -= alloc[k];
+  }
+  // the rest by largest remainder of the exact share
+  const rest = Math.max(0, left);
+  const exact = present.map((k) => ({ k, x: (n(k) / total) * rest }));
+  for (const e of exact) {
+    alloc[e.k] += Math.floor(e.x);
+    left -= Math.floor(e.x);
+  }
+  exact.sort((a, b) => b.x - Math.floor(b.x) - (a.x - Math.floor(a.x)));
+  for (let i = 0; left > 0 && i < exact.length; i++, left--) alloc[exact[i].k]++;
+  return BAR_ORDER.map((k) => BAR_SYMBOL[k].repeat(alloc[k] ?? 0)).join('');
+};
+
+// The whole factory status line, plain text: `▒▒░░ 3/9 · agents 1/3 · 1 working · 1 review · ! 2 need you · 5h … · mem … · cpu …`.
+// Order: task bar, done/total, agent slots, counters, plan usage (with the hold marker), memory and CPU. Too wide for
+// `width`: the bar shrinks first (full, a few cells, none), everything else stays.
+export const BAR_FULL = 20;
+export const BAR_SHORT = 5;
+export const statusLine = (
+  v: Pick<DispatcherView, 'counts' | 'agents' | 'maxAgents' | 'limits' | 'box'> & {
+    attention?: unknown[];
+    usageHold?: string;
+  },
+  now: number,
+  width = Infinity,
+) => {
+  const c = v.counts;
+  const strip = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
+  const counters = [
+    c.doing ? `${c.doing} working` : '',
+    c.review ? `${c.review} review` : '',
+    v.attention?.length ? `! ${v.attention.length} need you` : '',
+  ].filter(Boolean);
+  const tail = [usageLine(v.limits ?? [], v.usageHold ?? '', now), strip(boxLine(v.box))].filter(Boolean);
+  const build = (cells: number) => {
+    const bar = taskBar(c, cells);
+    const head = `${bar ? `${bar} ` : ''}${c.done}/${c.total}`;
+    return [head, `agents ${v.agents.total}/${v.maxAgents}`, ...counters, ...tail].join(' · ');
+  };
+  for (const cells of [BAR_FULL, BAR_SHORT]) {
+    const s = build(cells);
+    if (s.length <= width) return s;
+  }
+  return build(0);
+};

@@ -21,6 +21,8 @@ import {
   nextReviewRound,
 } from './ci.ts';
 import type { Ci, PrView } from './ci.ts';
+import { classifyRed, describeVerdict, readEvidence, readEvidenceAsync, unreadable } from './ci-heal.ts';
+import type { Classified, RedEvidence } from './ci-heal.ts';
 import { feedbackFor, closeThreads, appendReview } from './feedback.ts';
 import { logNames } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
@@ -469,6 +471,41 @@ function syncPr(t: Task, cfg: Config, why: string, say: Say, budget: Budget): vo
   }
 }
 
+// Log-only verdict on a red PR at the CI round limit: the verdict and its evidence go to a log line and an event. Nothing
+// acts on it, and a failed read gives `real`.
+function recordVerdict(t: Task, ci: Ci, ev: RedEvidence): void {
+  const c: Classified = classifyRed(ev);
+  appendLog(t.file, describeVerdict(c, ci.failed));
+  event('ci_verdict', t.name, {
+    verdict: c.verdict,
+    why: c.why,
+    checks: ci.failed.map((f) => f.name),
+    signatures: c.signatures.map((s) => `${s.check} :: ${s.test}`),
+    base: c.baseResult,
+    other_prs: c.otherPrs,
+    file_in_diff: c.fileInDiff,
+    flipped: c.flipped,
+  });
+}
+function logVerdict(t: Task, ci: Ci, read: () => RedEvidence): void {
+  let ev: RedEvidence;
+  try {
+    ev = read();
+  } catch {
+    ev = unreadable(ci.failed);
+  }
+  recordVerdict(t, ci, ev);
+}
+async function logVerdictAsync(t: Task, ci: Ci, read: () => Promise<RedEvidence>): Promise<void> {
+  let ev: RedEvidence;
+  try {
+    ev = await read();
+  } catch {
+    ev = unreadable(ci.failed);
+  }
+  recordVerdict(t, ci, ev);
+}
+
 // A red PR goes back to the builder (no reviewer). The first red result at a tip reruns the failed jobs once; only a failure
 // that survives the rerun counts as a CI round (`ci.max_rounds`, then `blocked`).
 const RERUN_WAIT_MS = 2 * 60 * 1000;
@@ -509,6 +546,7 @@ function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say: Say): void 
       updated: ts(),
     });
     appendLog(t.file, why);
+    logVerdict(t, ci, () => readEvidence(repo, pr, baseBranch(repo, cfg), ci.failed));
     return;
   }
   appendReview(t.file, ciEntry(repo, pr, ci, nextReviewRound(t)));
@@ -1185,6 +1223,7 @@ async function sendBackRedAsync(t: Task, cfg: Config, ci: Ci, tip: string, say: 
       updated: ts(),
     });
     appendLog(t.file, why);
+    await logVerdictAsync(t, ci, async () => readEvidenceAsync(repo, pr, await baseBranchAsync(repo, cfg), ci.failed));
     return;
   }
   appendReview(t.file, await ciEntryAsync(repo, pr, ci, nextReviewRound(t)));

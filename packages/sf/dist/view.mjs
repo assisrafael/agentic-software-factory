@@ -889,6 +889,7 @@ var EVENT_SPECS = {
   status: "A task changed status (`from`, `to`).",
   done: "A task finished (`why`, `via`, plus merge stats).",
   sent_back: "A task went back to the builder (`reason`, `round`).",
+  ci_verdict: "A task blocked at the CI round limit got a verdict on its red CI (`verdict`, `why`, `signatures`, `base`, `other_prs`, `file_in_diff`, `flipped`); log only.",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
   review_started: "A reviewer started (`round`, `sha`).",
@@ -4118,11 +4119,12 @@ function buildView(now = Date.now()) {
     if (yours) {
       const id = (/^[A-Za-z]+-\d+/.exec(t.name) || [t.name])[0];
       const failing = t.fm.check && t.name in checkResults ? checkResults[t.name] : void 0;
-      humanLines.push(
-        clean(
+      humanLines.push({
+        name: t.name,
+        text: clean(
           `${id} needs you: ${t.title || t.name} \xB7 /sf:task:done ${id}${t.fm.check ? ` \xB7 check: ${String(t.fm.check)}` : ""}${failing === NOT_ALLOWED ? ` \xB7 ${failing}` : failing != null ? ` \xB7 check failing${failing ? `: ${failing}` : ""}` : ""}`
         )
-      );
+      });
       info = t.project && t.project.status === "paused" ? "project paused" : "your turn";
     }
     return {
@@ -4151,25 +4153,43 @@ function buildView(now = Date.now()) {
   const logText = readTail(LOG);
   const logLinesAll = logText.split("\n");
   const logTail2 = logLinesAll.filter((l) => l.trim()).slice(-7).map(clean);
-  const attention = [...humanLines];
+  const attention = [];
+  const attentionItems = [];
+  const addAttention = (text, action, target = "", kind = target ? "task" : "", front = false) => {
+    const pr = kind === "task" ? clean(String(tasks.find((t) => t.name === target)?.fm.pr ?? "")) : "";
+    const item = { text, action, kind, target, pr };
+    if (front) {
+      attention.unshift(text);
+      attentionItems.unshift(item);
+    } else {
+      attention.push(text);
+      attentionItems.push(item);
+    }
+  };
+  for (const h of humanLines) addAttention(h.text, "do", h.name);
   const notes = [];
   for (const r of rows) {
     if (r.status === "blocked")
-      attention.push(`${r.name} blocked${r.blockedReason ? ` (${r.blockedReason})` : ""}: ${r.last}`);
+      addAttention(`${r.name} blocked${r.blockedReason ? ` (${r.blockedReason})` : ""}: ${r.last}`, "unblock", r.name);
     if (r.status !== "review") continue;
     if (r.verdict === "approved" && r.humanMerge)
-      attention.push(`${r.name} approved, touches protected paths (${r.humanMerge}): merge it by hand`);
+      addAttention(`${r.name} approved, touches protected paths (${r.humanMerge}): merge it by hand`, "merge", r.name);
     else if (r.verdict === "approved" && r.merge !== "auto")
-      attention.push(`${r.name} approved, held for you: merge it by hand`);
+      addAttention(`${r.name} approved, held for you: merge it by hand`, "merge", r.name);
     else if (/not pushed, needs a person: run `task push /.test(r.last))
-      attention.push(`${r.name}: PR head was not written by the factory; ${r.last.replace(/^.*needs a person: /, "")}`);
-    else if (r.verdict === "failed") attention.push(`${r.name}: review failed, read its ## Review and Log`);
+      addAttention(
+        `${r.name}: PR head was not written by the factory; ${r.last.replace(/^.*needs a person: /, "")}`,
+        "review",
+        r.name
+      );
+    else if (r.verdict === "failed")
+      addAttention(`${r.name}: review failed, read its ## Review and Log`, "review", r.name);
     else if (r.verdict === "approved") {
       const mine = logLinesAll.filter((l) => l.includes(`${r.name}:`)).slice(-4).map(clean);
       let streak = 0;
       for (const l of mine) streak = l.includes("waiting to merge") ? streak + 1 : 0;
       const why = (mine[mine.length - 1] || "").split("waiting to merge: ")[1] ?? "";
-      if (streak >= 2) attention.push(`${r.name} approved, still cannot merge: ${why}`);
+      if (streak >= 2) addAttention(`${r.name} approved, still cannot merge: ${why}`, "merge", r.name);
       else if (streak === 1) notes.push(`${r.name} approved, merge waiting (retries next pass): ${why}`);
     }
   }
@@ -4177,13 +4197,13 @@ function buildView(now = Date.now()) {
     (r) => r.status === "doing" || r.status === "review" || r.status === "todo" && !r.unmet
   ).length;
   const hold = activeHold(cfg);
-  if (hold) attention.push(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`);
+  if (hold) addAttention(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`, "dispatcher");
   const passError = readPassError();
-  if (passError) attention.unshift(passErrorLine(passError));
+  if (passError) addAttention(passErrorLine(passError), "dispatcher", "", "", true);
   const restartFailed = restartFailure(path23.join(STATE, "restart.json"), LOG, running, now);
-  if (restartFailed) attention.unshift(clean(restartFailed.join(" | ")));
-  if (paused) attention.push("dispatcher is paused (dispatcher.paused in config.yml)");
-  else if (!running && active > 0) attention.push("dispatcher is not running, work is waiting");
+  if (restartFailed) addAttention(clean(restartFailed.join(" | ")), "dispatcher", "", "", true);
+  if (paused) addAttention("dispatcher is paused (dispatcher.paused in config.yml)", "dispatcher");
+  else if (!running && active > 0) addAttention("dispatcher is not running, work is waiting", "dispatcher");
   const openProjects = new Set(
     listProjects2().filter((p) => ["active", "paused", "draft", "planning"].includes(p.status)).map((p) => p.id)
   );
@@ -4232,21 +4252,27 @@ function buildView(now = Date.now()) {
     const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
     const dollars = spent.get(p.id)?.usd ?? 0;
     if (p.status === "paused" && usdLimit != null && dollars >= usdLimit)
-      attention.push(
-        `${clean(p.name)} paused: dollar budget reached (${usd(dollars)} of ${usd(usdLimit)}); raise max_usd in its project.md, then /sf:project:resume ${clean(p.id)}`
+      addAttention(
+        `${clean(p.name)} paused: dollar budget reached (${usd(dollars)} of ${usd(usdLimit)}); raise max_usd in its project.md, then /sf:project:resume ${clean(p.id)}`,
+        "resume",
+        p.id,
+        "project"
       );
     const limit = projectLimit(p, cfg.budget.default_max_tokens);
     const n2 = spent.get(p.id)?.tokens ?? 0;
     if (p.status === "paused" && limit != null && n2 >= limit)
-      attention.push(
-        `${clean(p.name)} paused: token budget reached (${n2} of ${limit}); raise max_tokens in its project.md, then /sf:project:resume ${clean(p.id)}`
+      addAttention(
+        `${clean(p.name)} paused: token budget reached (${n2} of ${limit}); raise max_tokens in its project.md, then /sf:project:resume ${clean(p.id)}`,
+        "resume",
+        p.id,
+        "project"
       );
   }
   if (ready.length === 1) {
     const p = ready[0];
-    attention.push(`${p.name} complete: close it with /sf:project:done ${p.id}`);
+    addAttention(`${p.name} complete: close it with /sf:project:done ${p.id}`, "close", p.id, "project");
   } else if (ready.length > 1)
-    attention.push(`${ready.length} projects ready to close: ${ready.map((p) => p.id).join(", ")}`);
+    addAttention(`${ready.length} projects ready to close: ${ready.map((p) => p.id).join(", ")}`, "close");
   const adhoc = rows.filter((r) => !r.project);
   if (adhoc.length)
     projects.push({
@@ -4304,6 +4330,7 @@ function buildView(now = Date.now()) {
       typeof now === "number" ? now : Date.now()
     ),
     attention,
+    attentionItems,
     notes,
     logTail: logTail2,
     totals: total.turns > 0 ? `total ${total.turns}t \xB7 ${usd(total.usd)} \xB7 ${Math.floor(total.work / 6e4)}m work` : ""

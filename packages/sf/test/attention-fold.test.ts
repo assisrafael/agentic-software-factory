@@ -31,6 +31,18 @@ test('project-complete entries fold into one line after the blocked item; the fu
   assert.equal(a.length, 2);
 });
 
+test('attention items carry the action each entry asks for and what opens it', () => {
+  const items = buildView(Date.now()).attentionItems;
+  assert.equal(items.length, 2);
+  assert.deepEqual(
+    items.map((i) => [i.action, i.kind, i.target]),
+    [
+      ['unblock', 'task', 'BLK-0001-x'],
+      ['close', '', ''],
+    ],
+  );
+});
+
 test('footprints are read from the pass file, with no git calls', () => {
   assert.deepEqual(readFootprints(), []);
   writeFootprints([{ name: 'T-1', repo: '/nonexistent', files: ['a.ts'] }]);

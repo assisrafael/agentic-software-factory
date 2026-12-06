@@ -171,3 +171,46 @@ test('units of one task start in submission order across lanes', async () => {
   await Promise.all([x, a1, a2]);
   assert.deepEqual(order, ['X', 'A1', 'A2']);
 });
+
+test('heavy lane: cap 1 runs setups one after the other, network work is not held; cap 2 overlaps', async () => {
+  const { runHeavy, setHeavyCap } = await import('../src/lanes.ts');
+  const run = async (cap: number) => {
+    setHeavyCap({ dispatcher: { max_heavy_commands: cap } });
+    let live = 0;
+    let peak = 0;
+    const g = gate();
+    const unit = () =>
+      runHeavy(async () => {
+        live++;
+        peak = Math.max(peak, live);
+        await g.p;
+        live--;
+      });
+    const a = unit();
+    const b = unit();
+    let netDone = false;
+    const net = new LaneScheduler({ network: 2, heavy: 1 }).submit('network', 'C', async () => {
+      netDone = true;
+    });
+    await net;
+    await tick();
+    assert.ok(netDone);
+    g.open();
+    await Promise.all([a, b]);
+    return peak;
+  };
+  assert.equal(await run(1), 1);
+  assert.equal(await run(2), 2);
+});
+
+test('heavy lane: a failing unit rejects and frees its slot', async () => {
+  const { runHeavy, setHeavyCap } = await import('../src/lanes.ts');
+  setHeavyCap({ dispatcher: { max_heavy_commands: 1 } });
+  await assert.rejects(
+    runHeavy(async () => {
+      throw new Error('boom');
+    }),
+    /boom/,
+  );
+  assert.equal(await runHeavy(async () => 7), 7);
+});

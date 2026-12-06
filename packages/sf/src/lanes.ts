@@ -112,3 +112,27 @@ export class LaneScheduler {
       .catch(() => {});
   }
 }
+
+// The process-wide heavy local lane: setup commands, builds and merges that run repository hooks.
+// At most `dispatcher.max_heavy_commands` run at once, whichever task they belong to; network work is not held.
+// A unit here is awaited from inside a task's own work, so it takes a plain slot instead of the per-task queue above.
+let heavyCap = 1;
+let heavyRunning = 0;
+const heavyWaiters: Array<() => void> = [];
+
+/** Apply the configured cap (read live, so a settings change applies on the next unit). */
+export function setHeavyCap(cfg: { dispatcher: { max_heavy_commands?: number } }): void {
+  heavyCap = Math.max(1, Number(cfg.dispatcher.max_heavy_commands) | 0 || 1);
+}
+
+/** Run `fn` on the heavy lane: it waits for a free slot, and a failure or timeout of `fn` propagates unchanged. */
+export async function runHeavy<T>(fn: () => Promise<T>): Promise<T> {
+  while (heavyRunning >= heavyCap) await new Promise<void>((r) => heavyWaiters.push(r));
+  heavyRunning++;
+  try {
+    return await fn();
+  } finally {
+    heavyRunning--;
+    heavyWaiters.shift()?.();
+  }
+}

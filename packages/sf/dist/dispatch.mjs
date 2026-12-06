@@ -2867,6 +2867,22 @@ var LaneScheduler = class {
     });
   }
 };
+var heavyCap = 1;
+var heavyRunning = 0;
+var heavyWaiters = [];
+function setHeavyCap(cfg) {
+  heavyCap = Math.max(1, Number(cfg.dispatcher.max_heavy_commands) | 0 || 1);
+}
+async function runHeavy(fn) {
+  while (heavyRunning >= heavyCap) await new Promise((r) => heavyWaiters.push(r));
+  heavyRunning++;
+  try {
+    return await fn();
+  } finally {
+    heavyRunning--;
+    heavyWaiters.shift()?.();
+  }
+}
 
 // packages/sf/src/fanout.ts
 function fanOut(cfg, items, taskOf, fn) {
@@ -3033,22 +3049,26 @@ ${String(x.stdout ?? "")}`.trim().split("\n").filter(Boolean).slice(-3);
 }
 async function runCommand(cmd, cwd, kind = "setup") {
   try {
-    await run("sh", ["-c", cmd], {
-      cwd,
-      timeoutMs: commandTimeoutMs() * CMD_FACTOR,
-      maxBuffer: 16 * 1024 * 1024,
-      kind
-    });
+    await runHeavy(
+      () => run("sh", ["-c", cmd], {
+        cwd,
+        timeoutMs: commandTimeoutMs() * CMD_FACTOR,
+        maxBuffer: 16 * 1024 * 1024,
+        kind
+      })
+    );
   } catch (e) {
     throw commandFailure(cmd, e);
   }
 }
 async function runSetup(t, cfg, wt) {
+  setHeavyCap(cfg);
   const key = repoKey(t);
   const cmd = key === void 0 ? void 0 : cfg.setup[key];
   if (cmd) await runCommand(cmd, wt);
 }
 async function runFixups(t, cfg, dir) {
+  setHeavyCap(cfg);
   const key = repoKey(t);
   const cmds = (key === void 0 ? void 0 : cfg.fixups[key]) ?? [];
   const failures = [];
@@ -6712,7 +6732,7 @@ async function resolveNow(ref, cfg) {
   const target = await gitOk(worktree, "rev-parse", "--verify", `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
   const before = await git(worktree, "rev-parse", "HEAD");
   try {
-    await git(worktree, "merge", "--no-edit", target);
+    await heavyGit(cfg, worktree, "merge", "--no-edit", target);
   } catch {
     const files = names(await git(worktree, "diff", "--name-only", "--diff-filter=U"));
     if (!files.length) {
@@ -6759,13 +6779,18 @@ async function pushTip(t, worktree, branch) {
     return err || "push failed";
   }
 }
+function heavyGit(cfg, dir, ...args) {
+  setHeavyCap(cfg);
+  return runHeavy(() => git(dir, ...args));
+}
 async function autoResolveGenerated(t, cfg, target, files) {
+  setHeavyCap(cfg);
   const worktree = worktreeOf(t, cfg);
   if (!files.length || (await dropGenerated(t, cfg, files)).length) return "not only generated files";
   const restore = async (why) => {
     await abortMerge(worktree);
     try {
-      await git(worktree, "merge", "--no-edit", target);
+      await heavyGit(cfg, worktree, "merge", "--no-edit", target);
     } catch {
     }
     return why;
@@ -6773,9 +6798,11 @@ async function autoResolveGenerated(t, cfg, target, files) {
   try {
     await git(worktree, "checkout", "--theirs", "--", ...files);
     await git(worktree, "add", "--", ...files);
-    await run("sh", ["-c", rebuild.command], { cwd: worktree, timeoutMs: rebuild.timeoutMs, kind: "rebuild" });
-    await git(worktree, "add", "-u");
-    await git(worktree, "commit", "--no-edit");
+    await runHeavy(async () => {
+      await run("sh", ["-c", rebuild.command], { cwd: worktree, timeoutMs: rebuild.timeoutMs, kind: "rebuild" });
+      await git(worktree, "add", "-u");
+      await git(worktree, "commit", "--no-edit");
+    });
     if (await gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD"))
       return await restore("merge still in progress");
     return "";
@@ -6798,7 +6825,7 @@ async function syncBranch(t, cfg, target, why, say, budget) {
   const sensitive = baseChanged.filter((f) => sensitiveRes.some((re) => re.test(f)));
   let autoNote = "";
   try {
-    await git(worktree, "merge", "--no-edit", target);
+    await heavyGit(cfg, worktree, "merge", "--no-edit", target);
   } catch {
     const files = names(await git(worktree, "diff", "--name-only", "--diff-filter=U"));
     if (!files.length) {
@@ -7231,7 +7258,7 @@ async function mergeApproved(cfg, say, act, budget) {
           say(`${t.name}: PR merged -> done`);
           continue;
         }
-        await git(repo, "merge", "--ff-only", branch);
+        await heavyGit(cfg, repo, "merge", "--ff-only", branch);
       } catch (e) {
         const n = num4(t.fm.merge_attempts) + 1;
         setFields2(t.file, { merge_attempts: n, updated: ts() });

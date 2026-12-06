@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Config } from '@software-factory/core';
 import { git, run, repoOf, commandTimeoutMs, WORKSPACE } from '../lib.ts';
 import type { Task } from '../lib.ts';
+import { runHeavy, setHeavyCap } from '../lanes.ts';
 import { provenanceTrailers } from './rules.ts';
 
 /** The key of a task's repo in `setup:` and `fixups:`: `.` for the workspace itself, else the repo folder's name. */
@@ -29,12 +30,14 @@ function commandFailure(cmd: string, e: unknown): Error {
 /** Runs one declared command in a shell, with a limit of ten times the command timeout and a 16 MB output cap. */
 export async function runCommand(cmd: string, cwd: string, kind = 'setup'): Promise<void> {
   try {
-    await run('sh', ['-c', cmd], {
-      cwd,
-      timeoutMs: commandTimeoutMs() * CMD_FACTOR,
-      maxBuffer: 16 * 1024 * 1024,
-      kind,
-    });
+    await runHeavy(() =>
+      run('sh', ['-c', cmd], {
+        cwd,
+        timeoutMs: commandTimeoutMs() * CMD_FACTOR,
+        maxBuffer: 16 * 1024 * 1024,
+        kind,
+      }),
+    );
   } catch (e) {
     throw commandFailure(cmd, e);
   }
@@ -42,6 +45,7 @@ export async function runCommand(cmd: string, cwd: string, kind = 'setup'): Prom
 
 /** Runs the `setup:` command declared for the task's repo, if any. */
 export async function runSetup(t: Task, cfg: Config, wt: string): Promise<void> {
+  setHeavyCap(cfg);
   const key = repoKey(t);
   const cmd = key === undefined ? undefined : cfg.setup[key];
   if (cmd) await runCommand(cmd, wt);
@@ -53,6 +57,7 @@ export async function runFixups(
   cfg: Config,
   dir: string,
 ): Promise<{ failures: string[]; committed: boolean }> {
+  setHeavyCap(cfg);
   const key = repoKey(t);
   const cmds = (key === undefined ? undefined : cfg.fixups[key]) ?? [];
   const failures: string[] = [];

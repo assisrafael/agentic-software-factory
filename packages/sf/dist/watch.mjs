@@ -5434,10 +5434,14 @@ var init_view = __esm({
         console.log(JSON.stringify({ message: addTask2(input) }));
       } else if (cmd === "project-action")
         console.log(JSON.stringify({ message: projectAction(process.argv[3], process.argv[4]) }));
+      else if (cmd === "set-field")
+        console.log(
+          JSON.stringify({ message: setField(process.argv[3], process.argv[4], process.argv[5], process.argv[6]) })
+        );
       else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
       else {
         console.error(
-          "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>]"
+          "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>|set-field task|project <name> priority|merge <value>]"
         );
         process.exit(2);
       }

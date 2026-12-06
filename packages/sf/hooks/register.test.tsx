@@ -124,6 +124,10 @@ function engine(
       actions.push(`project-action ${cmd[1]}`);
       return { value: { exitCode: 0, stdout: JSON.stringify({ message: REFUSAL }), stderr: '' } };
     }
+    if (cmd[0] === 'set-field') {
+      actions.push(`set-field ${cmd.slice(1).join(' ')}`);
+      return { value: { exitCode: 0, stdout: JSON.stringify({ message: REFUSAL }), stderr: '' } };
+    }
     const out = cmd[0] === 'json' ? { ...(view as object), heldPrs: [HELD(queued)] } : detail();
     return { value: { exitCode: 0, stdout: JSON.stringify(out), stderr: '' } };
   });
@@ -604,5 +608,41 @@ test('attention: grouped per action, entry click opens the task, badge counts fo
   expect(await side.find({ type: 'Text', text: /^merge \(2\)/ })).toBeDefined();
   await side.press({ key: 'attn:task:SF-0003-z:SF-0003-z approved, held for you: merge it by hand' });
   expect(opened).toContain('task-view');
+  await side.unmount();
+});
+
+test('the project overlay has a button per priority and merge value, marks the current, confirms, shows a refusal', async ($, on) => {
+  const PROJECT = { ...DETAIL, kind: 'project', name: 'Open', frontmatter: { priority: 'medium', merge: 'auto' } };
+  engine(on, () => PROJECT, []);
+  actions.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'project:OPEN' });
+  const ui = await $.ui.mount({ ...OVERLAY, props: { ...OVERLAY.props, title: 'Open' } });
+  expect(await labels(ui)).toEqual(expect.arrayContaining(['low', '[medium]', 'high', 'critical', '[auto]', 'manual']));
+  await ui.press({ key: 'field-priority:high' });
+  expect(actions).toEqual([]);
+  expect(await labels(ui)).toContain('Set priority to high? Click to confirm');
+  await ui.press({ key: 'field-priority:high' });
+  expect(actions).toEqual(['set-field project Open priority high']);
+  expect(await ui.find({ type: 'Text', text: /live agent/ })).toBeDefined();
+  await ui.unmount();
+  await side.unmount();
+});
+
+test('the task overlay has merge buttons only, confirmed before acting', async ($, on) => {
+  engine(on, () => ({ ...DETAIL, frontmatter: { ...DETAIL.frontmatter, merge: 'manual' } }), [], []);
+  actions.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'task:SF-0001-x' });
+  const ui = await $.ui.mount(OVERLAY);
+  expect(await labels(ui)).toEqual(expect.arrayContaining(['auto', '[manual]']));
+  expect(await labels(ui)).not.toContain('critical');
+  await ui.press({ key: 'field-merge:auto' });
+  expect(actions).toEqual([]);
+  await ui.press({ key: 'field-merge:auto' });
+  expect(actions).toEqual(['set-field task SF-0001-x merge auto']);
+  await ui.unmount();
   await side.unmount();
 });

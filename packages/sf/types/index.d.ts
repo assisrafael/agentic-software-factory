@@ -166,6 +166,8 @@ export type TaskViewState = {
   confirmCancel: boolean
   /** the project action (approve, pause, resume, close) waiting for a second press, or '' */
   confirmProject: string
+  /** the priority or merge button (`field:value`) waiting for a second press, or '' */
+  confirmField: string
   /** what the last overlay action answered */
   actionNotice: string
   /** the Trace section: '' = not asked for, else the text (or the error) of \`view trace\` */

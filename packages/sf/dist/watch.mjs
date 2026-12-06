@@ -1821,6 +1821,29 @@ var init_heartbeat = __esm({
   }
 });
 
+// packages/core/src/eta/history.ts
+var init_history = __esm({
+  "packages/core/src/eta/history.ts"() {
+    "use strict";
+  }
+});
+
+// packages/core/src/eta/types.ts
+var init_types2 = __esm({
+  "packages/core/src/eta/types.ts"() {
+    "use strict";
+  }
+});
+
+// packages/core/src/eta/index.ts
+var init_eta = __esm({
+  "packages/core/src/eta/index.ts"() {
+    "use strict";
+    init_history();
+    init_types2();
+  }
+});
+
 // packages/core/src/index.ts
 var init_src = __esm({
   "packages/core/src/index.ts"() {
@@ -1834,6 +1857,7 @@ var init_src = __esm({
     init_redact();
     init_graph();
     init_heartbeat();
+    init_eta();
   }
 });
 
@@ -3054,7 +3078,7 @@ function historyOf(name, taskText, eventsFile = EVENTS) {
   ).map((x) => x.it);
 }
 var k;
-var init_history = __esm({
+var init_history2 = __esm({
   "packages/sf/src/history.ts"() {
     "use strict";
     init_lib();
@@ -3104,7 +3128,7 @@ var init_view_format = __esm({
     "use strict";
     init_src();
     init_lib();
-    init_history();
+    init_history2();
     USAGE = path18.join(STATE, "usage.json");
     USAGE_FRESH_MS = 2 * 3600 * 1e3;
     LOG = path18.join(STATE, "dispatcher.log");

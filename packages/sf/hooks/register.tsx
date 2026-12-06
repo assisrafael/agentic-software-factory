@@ -6,7 +6,7 @@ import { OverviewTab } from './OverviewTab.tsx';
 import { ProjectsTab } from './ProjectsTab.tsx';
 import { CONFIRM_MS, TABS, age, fit, logParts, until, usageLine } from './shared.ts';
 import type { TabCtx } from './shared.ts';
-import type { AddFormState, DetailView, DispatcherView, TaskViewState, ViewProject, ViewRow } from '../types';
+import type { DetailView, DispatcherView, TaskViewState, ViewProject, ViewRow } from '../types';
 
 // A right sidebar that mirrors dist/watch.mjs. All data and actions come from
 // packages/sf/dist/view.mjs (run with node), the same module the terminal dashboard uses; this
@@ -112,52 +112,6 @@ const noItem: TaskViewState = {
 };
 // Change the tag when TaskViewState's fields change.
 const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-6' });
-
-const noForm: AddFormState = {
-  open: false,
-  title: '',
-  description: '',
-  project: '',
-  priority: '',
-  busy: false,
-  notice: '',
-  failed: false,
-};
-// Change the tag when AddFormState's fields change.
-const addForm = atom({ plugin: 'sf', key: 'addForm' } as const, noForm, { shape: 'add-form-1' });
-
-// Submit the form through view.mjs add-task; the answer is the new task id or the refusal (shown, the fields kept).
-async function submitForm($: EngineInterface) {
-  const f = await read($, addForm);
-  if (f.busy) return;
-  await update($, addForm, (s) => ({ ...s, busy: true, notice: '', failed: false }));
-  const input: Record<string, string> = { title: f.title.trim(), description: f.description.trim() };
-  if (f.project) input.project = f.project;
-  else if (f.priority) input.priority = f.priority;
-  let message = '';
-  try {
-    const ran = await runView($, ['add-task', JSON.stringify(input)], 30000);
-    message = ran.stderr.trim().slice(0, 300);
-    try {
-      message = JSON.parse(ran.stdout).message;
-    } catch {
-      /* keep stderr */
-    }
-  } catch (error) {
-    message = String(error).slice(0, 200);
-  }
-  const m = /^added (\S+?):/.exec(message);
-  if (m) {
-    await update($, addForm, () => ({ ...noForm, open: true, notice: `Added ${m[1]}` }));
-    await poll($);
-  } else
-    await update($, addForm, (s) => ({
-      ...s,
-      busy: false,
-      failed: true,
-      notice: String(message || 'no answer').slice(0, 300),
-    }));
-}
 
 // The line of a Node error worth showing (`Error [ERR_X]: message`), not the first line of the stack.
 const headline = (err: string) => {
@@ -532,7 +486,6 @@ export const register: Register = (on) => {
 
   on('command.run', { command: 'sf-dispatcher-reset' }, async ($) => {
     await closeItem($);
-    await update($, addForm, () => noForm);
     await update($, view, () => empty);
     paneOpen = true;
     await $.ui.open({ id: PANE, title: 'factory', columns: WIDTH });
@@ -782,10 +735,9 @@ export const register: Register = (on) => {
   });
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const ui = $.ui.resolve(e) as ReturnType<typeof $.ui.resolve> & { Input: any };
+    const ui = $.ui.resolve(e);
     const { Box, Text, Button } = ui;
     const v = await read($, view);
-    const form = await read($, addForm);
     if (v.state === 'none') return <Text dimColor>{noneText()}</Text>;
     if (v.state === 'error') return <Text color="red">Status failed: {v.message}</Text>;
 
@@ -795,14 +747,11 @@ export const register: Register = (on) => {
       after: (ms, fn) => $.clock.after(ms, fn),
       ui: ui as TabCtx['ui'],
       v,
-      form,
       cols,
       rows: e.viewport?.rows ?? 30,
       openItem: (kind, name) => openItem($, kind, name),
       mergeHeld: (task) => mergeHeld($, task),
-      submitForm: () => submitForm($),
       setView: (fn) => update($, view, fn),
-      setForm: (fn) => update($, addForm, fn),
     };
     const tab = TABS.some(([t]) => t === v.tab) ? v.tab : 'overview';
 

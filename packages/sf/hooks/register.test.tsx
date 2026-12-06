@@ -481,9 +481,10 @@ test('toasts: a new blocked task, finished review and human task each show one t
   };
   await poll(); // the first read only records what exists
   expect(toasts).toEqual([]);
+  const t0 = Date.now() - 1000;
   eventsText = [
-    { t: 1, type: 'status', to: 'blocked', task: 'SF-0002-b' },
-    { t: 2, type: 'reviewer_finished', task: 'SF-0001-x' },
+    { t: t0, type: 'status', to: 'blocked', task: 'SF-0002-b' },
+    { t: t0 + 1, type: 'reviewer_finished', task: 'SF-0001-x' },
   ]
     .map((e) => JSON.stringify(e))
     .join('\n');
@@ -510,6 +511,33 @@ test('toasts: a new blocked task, finished review and human task each show one t
   await side.press({ key: 'alert:SF-0002-b' });
   expect(opened).toContain('task-view');
   await side.unmount();
+});
+
+test('alerts: a re-reviewed task shows one entry with the latest verdict and an age; Clear empties the list', async ($, on) => {
+  toasts.length = 0;
+  const rowsBefore = [...(VIEW.rows as unknown[])];
+  (VIEW.rows as { verdict?: string }[])[0]!.verdict = 'approved';
+  eventsText = '';
+  engine(on, () => DETAIL, []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const poll = async () => {
+    await $.command.run({ command: 'dispatcher-status', args: '' });
+    await new Promise((r) => setTimeout(r, 150));
+  };
+  await poll();
+  const now = Date.now();
+  const ev = (t: number) => JSON.stringify({ t, type: 'reviewer_finished', task: 'SF-0001-x' });
+  eventsText = [ev(now - 120000), ev(now - 60000), ev(now - 1000)].join('\n');
+  await poll();
+  const found = (await side.findAll({ type: 'Button' })).filter((b) => String(b.props.key ?? '').startsWith('alert:'));
+  expect(found).toHaveLength(1);
+  expect(await labels(side)).toContain('✓ SF-0001 approved · 1s');
+  expect(toasts.filter((t) => t.startsWith('review finished'))).toHaveLength(3);
+  await side.press({ key: 'alerts-clear' });
+  expect((await labels(side)).some((l) => l.includes('approved'))).toBe(false);
+  await side.unmount();
+  VIEW.rows = rowsBefore as never;
 });
 
 test('the cost section shows dollars per project, recent days and a bar against max_usd, warning near the limit', async ($, on) => {

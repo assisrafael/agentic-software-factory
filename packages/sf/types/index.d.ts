@@ -123,8 +123,8 @@ export type DispatcherView = {
   limits: PlanLimit[]
   // The pane's own: a transient message, a stop waiting for its second press, the closed-projects toggle.
   notice: string
-  /** the latest notifications (a toast each), newest first; the task id opens its overlay */
-  alerts: { task: string; message: string }[]
+  /** one entry per task and kind (newest event only), newest first; `message` has no age, `at` is the event time (ms); the task id opens its overlay */
+  alerts: { task: string; kind: string; message: string; at: number }[]
   stale: string // why the last poll failed while the previous view is still shown; '' when fresh
   confirm: '' | 'x'
   /** the held PR whose MERGE waits for its second press, and the last answer per task */

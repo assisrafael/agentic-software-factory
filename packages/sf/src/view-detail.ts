@@ -2,6 +2,7 @@
 
 import fs from 'node:fs';
 import { parseReview } from '@software-factory/core';
+import { findingsOfFile, formatCounts } from './findings-view.ts';
 import type { LogRecord, Config } from '@software-factory/core';
 import { listProjects, parseFrontmatter, fmtValue, listTasks, depRefs, resolveDep, loadConfig } from './lib.ts';
 import type { Task, Project } from './lib.ts';
@@ -34,6 +35,12 @@ export interface TaskFacts {
     round: number | null;
     verdict: string;
     findings: { severity: string; where: string; text: string }[];
+  } | null;
+  /** audit tasks only: the lens, the counts line and the findings (latest runs last); null without findings */
+  audit: {
+    lens: string;
+    counts: string;
+    findings: { severity: string; where: string; evidence: string; fix: string; validation: string }[];
   } | null;
   /** one entry per recorded agent run, oldest first (the last 20) */
   runs: { role: string; tokens: number; cost: number | null }[];
@@ -74,6 +81,29 @@ export function projectActionsOf(p: Project): string[] {
     default:
       return [];
   }
+}
+
+function auditOf(file: string): TaskFacts['audit'] {
+  const f = findingsOfFile(file);
+  if (!f) return null;
+  return {
+    lens: clean(f.lens ?? ''),
+    counts: formatCounts(f.counts),
+    findings: f.runs
+      .flatMap((r) => r.findings)
+      .slice(0, 50)
+      .map((x) => ({
+        severity: x.severity,
+        where: clean(x.line !== undefined ? `${x.file}:${x.line}` : x.file),
+        evidence: clean(x.evidence).slice(0, 300),
+        fix: clean(x.fix).slice(0, 300),
+        validation: clean(
+          x.validation.state === 'pending'
+            ? 'pending validation'
+            : `${x.validation.state}${x.validation.reason ? ` - ${x.validation.reason}` : ''}`,
+        ),
+      })),
+  };
 }
 
 function lastReviewOf(file: string): TaskFacts['review'] {
@@ -147,6 +177,7 @@ export function factsOf(t: Task): TaskFacts {
     cost: sp && sp.usd > 0 ? sp.usd : null,
     lastRun,
     review: lastReviewOf(t.file),
+    audit: auditOf(t.file),
     runs: runsOf(t.name),
   };
 }

@@ -54,7 +54,11 @@ export const firstOverlap = (as: string[], bs: string[]): string | null => {
 // of the CLI commands (status, graph, view, task show) drive the same code with the blocking helpers (`...Sync`).
 type Op = { k: 'git' | 'ok'; repo: string; args: string[] } | { k: 'base'; repo: string; cfg: Config };
 type Io<T> = Generator<Op, T, never>;
-const gitOp = (repo: string, ...args: string[]): Op => ({ k: 'git', repo, args });
+const gitOp = (repo: string, ...args: string[]): Op => ({
+  k: 'git',
+  repo,
+  args,
+});
 const okOp = (repo: string, ...args: string[]): Op => ({ k: 'ok', repo, args });
 const baseOp = (repo: string, cfg: Config): Op => ({ k: 'base', repo, cfg });
 // `yield` has no type of its own here: what an Op answers is a string (`git`, `base`) or a boolean (`ok`).
@@ -210,11 +214,21 @@ export const gated = (t: Task): boolean => !t.fm.branch;
 function* inflightIo(tasks: Task[], cfg: Config): Io<Inflight[]> {
   const out: Inflight[] = [];
   for (const t of tasks) {
-    if (!((t.fm.status === 'doing' || t.fm.status === 'review') && t.fm.repo && overlapMode(t, cfg) !== 'off'))
+    if (!(
+      (t.fm.status === 'doing' || t.fm.status === 'review') &&
+      t.fm.repo &&
+      !t.fm.audit &&
+      overlapMode(t, cfg) !== 'off'
+    ))
       continue;
     const added = new Set<string>();
     const files = yield* footprintIo(t, cfg, added);
-    out.push({ name: t.name, repo: repoOf(t) as string, files, ...(added.size ? { added: [...added] } : {}) });
+    out.push({
+      name: t.name,
+      repo: repoOf(t) as string,
+      files,
+      ...(added.size ? { added: [...added] } : {}),
+    });
   }
   return out;
 }

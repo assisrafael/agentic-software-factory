@@ -69,7 +69,7 @@ export const listRecords = (kind: string): string[] => {
 // Every agent process counts against dispatcher.max_parallel_workers, whatever its kind,
 // so the machine is not exhausted. Priority when slots are scarce: resolvers, reviewers,
 // scouts, then builders (finish started work before starting new work).
-export const AGENT_KINDS = ['builders', 'reviewers', 'scouts', 'resolvers', 'planners'];
+export const AGENT_KINDS = ['builders', 'reviewers', 'scouts', 'resolvers', 'planners', 'auditors'];
 // Running agents per kind (a record whose process is alive), for the slot limit and the views.
 export const liveAgentCounts = (): Record<string, number> =>
   Object.fromEntries(
@@ -114,6 +114,7 @@ export const AGENT_ROLES: Record<string, Role> = {
   reviewers: 'reviewer',
   resolvers: 'resolver',
   planners: 'planner',
+  auditors: 'auditor',
 };
 
 // True while any agent (of any kind) of this task or project runs.

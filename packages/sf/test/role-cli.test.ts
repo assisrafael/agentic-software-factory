@@ -132,7 +132,7 @@ const FIND = [
   'use execFile',
 ];
 
-test('an auditor reports every verb and the dispatcher records them as Log, Findings and Result', () => {
+test('an auditor reports every verb and the dispatcher records them as Log, Findings and Result (to review with findings)', () => {
   const { name, file } = mkTask('repo: .\n');
   record('auditors', name, { run: 'a1', pid: 1, lens: 'security' });
   lib.snapshotTask(name);
@@ -148,7 +148,7 @@ test('an auditor reports every verb and the dispatcher records them as Log, Find
   lib.restoreAgentEdits(() => {});
   lib.consolidateJournals(() => {});
   const t = fs.readFileSync(file, 'utf8');
-  assert.match(t, /^status: done$/m);
+  assert.match(t, /^status: review$/m); // findings go to a reviewer for validation before the task is done
   assert.match(t, /assumption: a thing/);
   assert.match(t, /decision: chose x/);
   assert.match(t, /## Result\n\ntwo findings\n/);

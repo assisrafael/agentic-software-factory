@@ -22,7 +22,11 @@ export const ICON: Record<string, string> = {
   cancelled: '–',
 };
 
-export const LIMIT_LABEL: Record<string, string> = { five_hour: '5h', seven_day: '7d', spend_limit: '$' };
+export const LIMIT_LABEL: Record<string, string> = {
+  five_hour: '5h',
+  seven_day: '7d',
+  spend_limit: '$',
+};
 export const until = (iso: string, now: number) => {
   const s = (Date.parse(iso) - now) / 1000;
   if (!Number.isFinite(s) || s <= 0) return '';
@@ -88,7 +92,13 @@ export const PR_URL = /(?:\bPR )?https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/
 // Display-only shortening of a log line (a copy of src/logline.ts): [<time-or-date> <task-id>] <message>.
 export const logParts = (line: string, names: string[], today: string) => {
   const m = /^\[(\d{4})-(\d\d-\d\d)(?: (\d\d:\d\d)(?::\d\d)?)?\] ?(.*)$/.exec(line);
-  if (!m) return { stamp: '', id: '', name: '', text: line.replace(PR_URL, 'PR #$1') };
+  if (!m)
+    return {
+      stamp: '',
+      id: '',
+      name: '',
+      text: line.replace(PR_URL, 'PR #$1'),
+    };
   const [, year = '', md = '', hm = '', rest = ''] = m;
   const stamp = `${year}-${md}` === today && hm ? hm : year === today.slice(0, 4) ? md : `${year}-${md}`;
   let text = rest;
@@ -112,6 +122,20 @@ export const localDate = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 export const fit = (t: string, w: number) => (t.length > w ? `${t.slice(0, Math.max(1, w - 1))}…` : t);
+// The parts of the one header every section of every tab uses (rendered by SectionHeader.tsx): the title, a line
+// filling the row and the count at the right edge. The line takes what title and count leave over, so a narrow pane
+// shortens the line, never the count; the whole header is at most `cols` wide, so it never wraps.
+export const SECTION_COLOR = 'cyan';
+export const sectionParts = (cols: number, title: string, count?: number | string) => {
+  const n = count === undefined ? '' : String(count);
+  const tail = n ? n.length + 1 : 0;
+  const t = fit(title, Math.max(1, cols - 3 - tail));
+  return {
+    title: t,
+    line: '─'.repeat(Math.max(1, cols - t.length - 2 - tail)),
+    count: n,
+  };
+};
 export const age = (s: number) =>
   s < 60
     ? `${Math.floor(s)}s`

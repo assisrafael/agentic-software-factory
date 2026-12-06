@@ -843,7 +843,7 @@ export const register: Register = (on) => {
               <Button
                 key={`tab:${t}`}
                 label={`${t === 'overview' && v.attention.length > 0 ? `${label} (${v.attention.length})` : label}`}
-                plain={t !== tab}
+                {...(t !== tab ? { plain: true as const } : {})}
                 onPress={() => update($, view, (s) => ({ ...s, tab: t }))}
               />
               <Text> </Text>

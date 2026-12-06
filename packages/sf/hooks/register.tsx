@@ -73,6 +73,7 @@ const empty: DispatcherView = {
   rows: [],
   heldPrs: [],
   attention: [],
+  attentionItems: [],
   notes: [],
   logTail: [],
   totals: '',
@@ -88,7 +89,7 @@ const empty: DispatcherView = {
 };
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-12' });
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-13' });
 
 const noItem: TaskViewState = {
   open: false,
@@ -199,6 +200,17 @@ const KIND = {
   resolvers: 'resolver',
   planners: 'planner',
 } as const;
+// The attention list's groups, in display order: what each entry asks the person to do.
+const ATTENTION_GROUPS: [string, string][] = [
+  ['merge', 'merge'],
+  ['review', 'review'],
+  ['close', 'close'],
+  ['do', 'do'],
+  ['unblock', 'unblock'],
+  ['resume', 'resume'],
+  ['dispatcher', 'dispatcher'],
+];
+
 const agentsLine = (v: DispatcherView) => {
   const parts = (Object.keys(KIND) as (keyof typeof KIND)[])
     .filter((k) => v.agents[k] > 0)
@@ -805,13 +817,39 @@ export const register: Register = (on) => {
               <Text bold color="yellow">
                 NEEDS YOU
               </Text>
-              <Text dimColor> ({v.attention.length})</Text>
-            </Text>
-            {(v.showAllAttention ? v.attention : v.attention.slice(0, 3)).map((a) => (
-              <Text>
-                <Text color="yellow">!</Text> {fit(a, cols - 2)}
+              <Text color="yellow" bold>
+                {' '}
+                [{v.attention.length}]
               </Text>
-            ))}
+            </Text>
+            {ATTENTION_GROUPS.map(([action, label]) => {
+              const items = (v.showAllAttention ? v.attentionItems : v.attentionItems.slice(0, 3)).filter(
+                (a) => a.action === action,
+              );
+              if (items.length === 0) return null;
+              return (
+                <Box key={`attn-group:${action}`} flexDirection="column">
+                  <Text dimColor>
+                    {label} ({items.length})
+                  </Text>
+                  {items.map((a) =>
+                    a.target ? (
+                      <Button
+                        key={`attn:${a.kind}:${a.target}:${a.text}`}
+                        plain
+                        onPress={() => openItem($, a.kind as 'task' | 'project', a.target)}
+                      >
+                        {fit(`! ${a.text}${a.pr ? ` · ${a.pr}` : ''}`, cols)}
+                      </Button>
+                    ) : (
+                      <Text>
+                        <Text color="yellow">!</Text> {fit(a.text, cols - 2)}
+                      </Text>
+                    ),
+                  )}
+                </Box>
+              );
+            })}
             {v.attention.length > 3 && (
               <Button
                 key="attention"

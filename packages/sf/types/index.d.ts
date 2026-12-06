@@ -70,6 +70,13 @@ export type ViewProject = {
 }
 
 /** A PR a reviewer approved that waits for a person to merge it (buildView's heldPrs). */
+export type AttentionItem = {
+  text: string
+  action: 'merge' | 'review' | 'close' | 'do' | 'unblock' | 'resume' | 'dispatcher'
+  kind: 'task' | 'project' | ''
+  target: string
+  pr: string
+}
 export type HeldPr = {
   task: string
   project: string
@@ -107,6 +114,8 @@ export type DispatcherView = {
   heldPrs: HeldPr[]
   weekly?: WeeklyView
   attention: string[]
+  /** the same lines, each with the action it asks for and what opens it */
+  attentionItems: AttentionItem[]
   notes: string[]
   logTail: string[]
   totals: string

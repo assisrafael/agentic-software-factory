@@ -238,7 +238,7 @@ The `sf` plugin's sidebar mod (`hooks/register.tsx`) shows the factory next to t
 - **Add a task:** a form (title, description, project or ad hoc, priority) that calls `view.mjs add-task '<json>'`, which runs `task add` without an interview. The answer is the new task ID, or the refusal with the fields kept. JSON keys: `title`, `description` (or `goal`), `details`, `acceptance`, `project` (omit for ad hoc), `overlap`, `merge`, `priority`.
 - **Toasts:** one toast per new notification: a task went blocked, a review finished, a human task became yours. A toast cannot be clicked, so the same task IDs also appear as buttons in the sidebar. Each notification is sent once.
 - **Cost and burn:** per project, dollars spent, the share of `max_usd`, recent days, and a bar that warns near the limit.
-- **Looking back:** the last four weeks with activity (done, merged, dollars, first-pass rate) and, per project, a sparkline of cost over the last 12 days.
+- **Looking back:** the last four calendar weeks (done, merged, dollars, first-pass rate; hidden when none of them has activity) and, per project, a sparkline of weekly cost over the last 12 weeks.
 - **Task overlay** (click a task ID or row): status, reason a task is blocked, rework/CI/conflict rounds, retries, tokens and cost, the last run, the last review with its findings, and cost and tokens per run. Further parts:
   - **Timeline:** the task's Log lines merged with `events.jsonl`, in time order (also `dispatch.mjs history <task>`).
   - **Dependency view:** for a waiting task, what it waits for: unfinished dependencies, an overlapping task, or a paused project.

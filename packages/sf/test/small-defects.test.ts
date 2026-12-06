@@ -98,7 +98,7 @@ test('finish removes the task journal and offset', async () => {
   fs.mkdirSync(lib.JOURNAL, { recursive: true });
   fs.writeFileSync(lib.journalFile('P-0003-f'), '');
   fs.writeFileSync(path.join(lib.JOURNAL, 'P-0003-f.offset'), '0');
-  lib.finish(lib.listTasks().find((t) => t.name === 'P-0003-f') as any, cfg(), 'test', 'done_by_hand');
+  await lib.finish(lib.listTasks().find((t) => t.name === 'P-0003-f') as any, cfg(), 'test', 'done_by_hand');
   assert.ok(!fs.existsSync(lib.journalFile('P-0003-f')));
   assert.ok(!fs.existsSync(path.join(lib.JOURNAL, 'P-0003-f.offset')));
 });

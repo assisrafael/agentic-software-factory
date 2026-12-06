@@ -99,10 +99,14 @@ export class LaneScheduler {
     } catch (e) {
       run = Promise.reject(e);
     }
-    run.then(p.resolve, p.reject).finally(() => {
+    const settle = (): void => {
       this.running[p.lane]--;
       this.busyTasks.delete(p.task);
       this.pump();
-    });
+    };
+    run
+      .then(p.resolve, p.reject)
+      .then(settle)
+      .catch(() => {});
   }
 }

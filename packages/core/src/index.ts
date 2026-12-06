@@ -7,3 +7,4 @@ export * from './migrate.ts';
 export { logNames, redact } from './redact.ts';
 export * from './graph/index.ts';
 export * from './heartbeat.ts';
+export * from './eta/index.ts';

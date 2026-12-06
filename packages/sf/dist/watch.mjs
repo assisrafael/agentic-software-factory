@@ -1277,8 +1277,8 @@ function parseHead(line2) {
   let end = prefix.length;
   while (end < line2.length && line2.charCodeAt(end) >= 48 && line2.charCodeAt(end) <= 57) end++;
   if (end === prefix.length && line2[end] === "?") end++;
-  const num2 = line2.slice(prefix.length, end);
-  if (!num2) return null;
+  const num3 = line2.slice(prefix.length, end);
+  if (!num3) return null;
   let rest = line2.slice(end);
   let date;
   if (rest.startsWith(" (")) {
@@ -1289,9 +1289,9 @@ function parseHead(line2) {
     }
   }
   const t = rest.trim();
-  if (t === "") return [line2, num2, date, void 0];
+  if (t === "") return [line2, num3, date, void 0];
   if (!t.startsWith("- ") && t !== "-") return null;
-  return [line2, num2, date, t.slice(1).trim()];
+  return [line2, num3, date, t.slice(1).trim()];
 }
 function parseReview(markdown) {
   const body = sectionBody(markdown);
@@ -1437,9 +1437,9 @@ function validateNewTask(ctx2, project, input, number) {
   const slug = slugify(input.title);
   if (!slug) return fail("title has no letters or digits to build the file name from");
   const dir = path3.join(project.dir, "tasks");
-  const num2 = number ?? nextTaskNumber(dir);
-  if (num2 > 9999) return fail("the project has no task numbers left");
-  const name = `${project.id}-${String(num2).padStart(4, "0")}-${slug}`;
+  const num3 = number ?? nextTaskNumber(dir);
+  if (num3 > 9999) return fail("the project has no task numbers left");
+  const name = `${project.id}-${String(num3).padStart(4, "0")}-${slug}`;
   const file = path3.join(dir, `${name}.md`);
   if (path3.dirname(path3.resolve(file)) !== path3.resolve(dir)) return fail("the task file would be outside the project");
   const tasks = listTasks(ctx2);
@@ -2116,8 +2116,8 @@ var init_lib_procs = __esm({
     init_lib_config();
     procStart = (pid, procRoot = "/proc") => {
       try {
-        const stat = fs12.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
-        const n = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+        const stat2 = fs12.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+        const n = Number(stat2.slice(stat2.lastIndexOf(")") + 2).split(" ")[19]);
         return Number.isFinite(n) ? n : null;
       } catch {
         return null;
@@ -2131,8 +2131,8 @@ var init_lib_procs = __esm({
         return false;
       }
       try {
-        const stat = fs12.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
-        if (stat[stat.lastIndexOf(")") + 2] === "Z") return false;
+        const stat2 = fs12.readFileSync(`${procRoot}/${pid}/stat`, "utf8");
+        if (stat2[stat2.lastIndexOf(")") + 2] === "Z") return false;
         if (typeof who !== "number" && typeof who.pstart === "number") {
           const now = procStart(pid, procRoot);
           if (now !== null && now !== who.pstart) return false;
@@ -4678,6 +4678,73 @@ var init_view_notify = __esm({
   }
 });
 
+// packages/sf/src/mem.ts
+import fs30 from "node:fs";
+import os3 from "node:os";
+function boxMemMb(root = "/sys/fs/cgroup", meminfo = "/proc/meminfo") {
+  const mb = (n) => Math.round(n / 1048576);
+  const lim = num2(`${root}/memory.max`) ?? num2(`${root}/memory/memory.limit_in_bytes`);
+  let cur = num2(`${root}/memory.current`);
+  if (cur !== null) cur -= stat(`${root}/memory.stat`, "inactive_file") ?? 0;
+  else {
+    cur = num2(`${root}/memory/memory.usage_in_bytes`);
+    if (cur !== null) cur -= stat(`${root}/memory/memory.stat`, "total_inactive_file") ?? 0;
+  }
+  try {
+    const mi = fs30.readFileSync(meminfo, "utf8");
+    const total = mi.match(/^MemTotal:\s+(\d+)\s+kB/m);
+    const avail = mi.match(/^MemAvailable:\s+(\d+)\s+kB/m);
+    const hostTotal = total ? Number(total[1]) * 1024 : null;
+    if (lim !== null && cur !== null && (hostTotal === null || lim < hostTotal))
+      return { used: mb(Math.max(0, cur)), total: mb(lim) };
+    if (hostTotal !== null && avail) return { used: mb(hostTotal - Number(avail[1]) * 1024), total: mb(hostTotal) };
+  } catch {
+  }
+  return null;
+}
+function boxCpus(cpus = os3.cpus().length, file = "/sys/fs/cgroup/cpu.max") {
+  try {
+    const [q, p] = fs30.readFileSync(file, "utf8").trim().split(/\s+/);
+    if (q && q !== "max" && Number(p) > 0) return Math.max(1, Math.round(Number(q) / Number(p) * 10) / 10);
+  } catch {
+  }
+  return cpus;
+}
+function readBox(minFreeMb) {
+  const m = boxMemMb();
+  if (!m) return null;
+  return {
+    memUsedMb: m.used,
+    memTotalMb: m.total,
+    // os.loadavg() is the host's load: no per-container load exists, so with a cpu.max quota the ratio is approximate.
+    load: Math.round((os3.loadavg()[0] ?? 0) * 10) / 10,
+    cpus: boxCpus(),
+    minFreeMb
+  };
+}
+var num2, stat;
+var init_mem = __esm({
+  "packages/sf/src/mem.ts"() {
+    "use strict";
+    num2 = (f) => {
+      try {
+        const s = fs30.readFileSync(f, "utf8").trim();
+        return /^\d+$/.test(s) ? Number(s) : null;
+      } catch {
+        return null;
+      }
+    };
+    stat = (f, key2) => {
+      try {
+        const m = fs30.readFileSync(f, "utf8").match(new RegExp(`^${key2}\\s+(\\d+)`, "m"));
+        return m ? Number(m[1]) : null;
+      } catch {
+        return null;
+      }
+    };
+  }
+});
+
 // packages/sf/src/view-weekly.ts
 function weeklySummary(events, owner, now, count = 12) {
   const last = weekStart(now);
@@ -4752,7 +4819,7 @@ var init_view_weekly = __esm({
 });
 
 // packages/sf/src/view-build.ts
-import fs30 from "node:fs";
+import fs31 from "node:fs";
 import path27 from "node:path";
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
@@ -4779,7 +4846,7 @@ function metricsByTask() {
 function reviewOf(file) {
   const rounds = (() => {
     try {
-      return parseReview(fs30.readFileSync(file, "utf8"));
+      return parseReview(fs31.readFileSync(file, "utf8"));
     } catch {
       return [];
     }
@@ -4856,7 +4923,7 @@ function buildView(now = Date.now()) {
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
     let mtime = 0;
     try {
-      mtime = fs30.statSync(t.file).mtimeMs;
+      mtime = fs31.statSync(t.file).mtimeMs;
     } catch {
     }
     const m = by.get(t.name);
@@ -5068,6 +5135,7 @@ function buildView(now = Date.now()) {
     at: now,
     usageLimits: readUsage(now),
     usageHold: usageHold ? hhmm(usageHold.until) : "",
+    box: readBox(cfg.dispatcher.min_free_mb ?? 0),
     running,
     paused,
     heartbeatAge,
@@ -5119,19 +5187,20 @@ var init_view_build = __esm({
     init_human();
     init_view_format();
     init_view_notify();
+    init_mem();
     init_view_weekly();
     mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
   }
 });
 
 // packages/sf/src/taskshow.ts
-import fs31 from "node:fs";
+import fs32 from "node:fs";
 import path28 from "node:path";
 function eventsOf2(name, file) {
   const out = [];
   let lines = [];
   try {
-    lines = fs31.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs32.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return out;
   }
@@ -5171,7 +5240,7 @@ function showTask(ref) {
   const cfg = loadConfig2();
   const fm = t.fm;
   const n = (k3) => Number(fm[k3]) || 0;
-  const text = fs31.readFileSync(t.file, "utf8");
+  const text = fs32.readFileSync(t.file, "utf8");
   const prUrl = fm.pr ? String(fm.pr) : null;
   const prStates = readPrStates();
   const ps = prStates[t.name];
@@ -5182,7 +5251,7 @@ function showTask(ref) {
     if (r && isAlive(r)) live3.push({ kind: k3.replace(/s$/, ""), pid: r.pid ?? null });
   }
   const wt = worktreeOf(t, cfg);
-  const exists = fs31.existsSync(wt);
+  const exists = fs32.existsSync(wt);
   let dirty = null;
   if (exists) {
     try {
@@ -5214,7 +5283,7 @@ function showTask(ref) {
 function finalMessage(file) {
   try {
     ensureOut(file);
-    const d = JSON.parse(fs31.readFileSync(file, "utf8"));
+    const d = JSON.parse(fs32.readFileSync(file, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return {
       result: o?.result == null ? null : redact(String(o.result)),
@@ -5228,7 +5297,7 @@ function logsOf(name, opts2 = {}, dir = LOGS) {
   if (opts2.kind && !(opts2.kind in KINDS)) throw new Error("--kind must be builder, review or resolve");
   let files = [];
   try {
-    files = fs31.readdirSync(dir);
+    files = fs32.readdirSync(dir);
   } catch {
   }
   const out = [];
@@ -5290,11 +5359,11 @@ var init_taskshow = __esm({
 });
 
 // packages/sf/src/trace.ts
-import fs32 from "node:fs";
+import fs33 from "node:fs";
 function eventsOf3(name, file) {
   let lines;
   try {
-    lines = fs32.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs33.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return [];
   }
@@ -5331,13 +5400,13 @@ function commitsOf(deps, repo, base, branch) {
   return null;
 }
 function traceTask(t, deps, repoPath = void 0) {
-  const text = fs32.readFileSync(t.file, "utf8");
+  const text = fs33.readFileSync(t.file, "utf8");
   const fm = t.fm;
   const str2 = (k3) => fm[k3] === void 0 || fm[k3] === "" ? null : String(fm[k3]);
   const missing = [];
   let project = null;
   if (t.project) {
-    const goal = section2(fs32.readFileSync(t.project.file, "utf8"), "Goal");
+    const goal = section2(fs33.readFileSync(t.project.file, "utf8"), "Goal");
     project = { id: t.project.id, title: t.project.title, goal };
     if (!goal) missing.push("project goal");
   } else missing.push("project (ad hoc task)");
@@ -5403,7 +5472,7 @@ function traceTask(t, deps, repoPath = void 0) {
     { in: 0, out: 0, usd: 0 }
   );
   if (t.project) {
-    const ptext = fs32.readFileSync(t.project.file, "utf8");
+    const ptext = fs33.readFileSync(t.project.file, "utf8");
     const line2 = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
     if (line2) people.push(`project approved by a person (project approve): ${line2.slice(2).trim()}`);
   }
@@ -5532,7 +5601,7 @@ var init_view_live = __esm({
 });
 
 // packages/sf/src/view-detail.ts
-import fs33 from "node:fs";
+import fs34 from "node:fs";
 function actionsOf(t) {
   const fm = t.fm;
   const st = String(fm.status ?? "");
@@ -5562,7 +5631,7 @@ function projectActionsOf(p) {
 }
 function lastReviewOf(file) {
   try {
-    const r = parseReview(fs33.readFileSync(file, "utf8")).at(-1);
+    const r = parseReview(fs34.readFileSync(file, "utf8")).at(-1);
     if (!r) return null;
     return {
       round: r.round,
@@ -5648,8 +5717,8 @@ function detail(kind, name, title, project, file) {
   let text;
   let mtime = 0;
   try {
-    text = fs33.readFileSync(file, "utf8");
-    mtime = fs33.statSync(file).mtimeMs;
+    text = fs34.readFileSync(file, "utf8");
+    mtime = fs34.statSync(file).mtimeMs;
   } catch {
     return { error: `cannot read ${kind} "${name}"` };
   }
@@ -5759,7 +5828,7 @@ var init_lint = __esm({
 });
 
 // packages/sf/src/projects.ts
-import fs34 from "node:fs";
+import fs35 from "node:fs";
 function findProject(ref) {
   const r = String(ref ?? "").toLowerCase();
   const p = listProjects2().find((x) => x.id.toLowerCase() === r || x.name.toLowerCase() === r);
@@ -5787,7 +5856,7 @@ function stopAgents(t, outcome) {
     }
     endRun(kind, t.name, rec, { outcome });
     const wt = t.fm.repo ? worktreeOf(t) : void 0;
-    if (kind === "resolvers" && wt && fs34.existsSync(wt)) {
+    if (kind === "resolvers" && wt && fs35.existsSync(wt)) {
       try {
         gitSync(wt, "merge", "--abort");
       } catch {
@@ -5816,7 +5885,7 @@ function cancelTask(ref) {
       notes.push(`could not close the PR (${String(errStderr3(e) || errMessage3(e)).split("\n")[0]})`);
     }
   }
-  if (repo && worktree && fs34.existsSync(worktree)) {
+  if (repo && worktree && fs35.existsSync(worktree)) {
     try {
       gitSync(repo, "worktree", "remove", "--force", worktree);
       notes.push("removed the worktree");
@@ -5981,7 +6050,7 @@ function cloneProjectRepos(p) {
 }
 function approveProject(ref) {
   const p = findProject(ref);
-  const body = fs34.readFileSync(p.file, "utf8");
+  const body = fs35.readFileSync(p.file, "utf8");
   if (/^## Open questions[\s\S]*?^- \[ \]/m.test(body))
     throw new Error(`${p.name} still has unchecked open questions; settle them (or tick them off) in project.md first`);
   if (p.status === "draft") {
@@ -6024,7 +6093,7 @@ var init_projects = __esm({
 });
 
 // packages/sf/src/view-actions.ts
-import fs35 from "node:fs";
+import fs36 from "node:fs";
 import path29 from "node:path";
 import { spawn as spawn3 } from "node:child_process";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -6034,7 +6103,7 @@ function setPaused(paused) {
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
   if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
     return `could not find dispatcher.paused in ${CONFIG_FILE}`;
-  fs35.writeFileSync(file, out);
+  fs36.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
 function markDone(ref) {
@@ -6129,22 +6198,22 @@ function addTask2(input) {
 function requestStop() {
   const v = buildView();
   if (!v.running) return "dispatcher is not running";
-  fs35.mkdirSync(STATE, { recursive: true });
-  fs35.writeFileSync(STOP, String(Date.now()));
+  fs36.mkdirSync(STATE, { recursive: true });
+  fs36.writeFileSync(STOP, String(Date.now()));
   return "stop requested (within 15 s); running agents keep going";
 }
 function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs35.statSync(path29.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs36.statSync(path29.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
-  fs35.mkdirSync(STATE, { recursive: true });
-  const out = fs35.openSync(LOG, "a");
+  fs36.mkdirSync(STATE, { recursive: true });
+  const out = fs36.openSync(LOG, "a");
   const here = path29.dirname(fileURLToPath3(import.meta.url));
-  const dispatcher = [path29.join(here, "dispatch.mjs"), path29.join(here, "dispatch.ts")].find((f) => fs35.existsSync(f)) ?? path29.join(here, "dispatch.mjs");
+  const dispatcher = [path29.join(here, "dispatch.mjs"), path29.join(here, "dispatch.ts")].find((f) => fs36.existsSync(f)) ?? path29.join(here, "dispatch.mjs");
   const child = spawn3(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,

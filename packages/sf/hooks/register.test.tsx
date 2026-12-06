@@ -420,6 +420,42 @@ test('the status line is cleared with no usage reading and carries no hold marke
   await side.unmount();
 });
 
+const BOX = (memUsedMb: number, load: number) => ({ memUsedMb, memTotalMb: 2970, load, cpus: 3, minFreeMb: 256 });
+async function boxStatus(
+  $: Parameters<Parameters<typeof test>[1]>[0],
+  on: Parameters<typeof engine>[0],
+  box: ReturnType<typeof BOX> | null,
+) {
+  engine(on, () => DETAIL, [], [], { ...VIEW, box });
+  statuses.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const last = statuses[statuses.length - 1] ?? '';
+  await side.unmount();
+  return last;
+}
+
+test('the status line shows box memory and CPU, plain while healthy', async ($, on) => {
+  const last = await boxStatus($, on, BOX(820, 1.2));
+  expect(last).toContain('mem 0.8/2.9 GB');
+  expect(last).toContain('cpu 1.2/3');
+  expect(last).not.toContain('\u001b');
+});
+
+test('box memory turns yellow below the hold threshold, red below half; cpu yellow above the CPUs', async ($, on) => {
+  const last = await boxStatus($, on, BOX(2800, 4));
+  expect(last).toContain('\u001b[33mmem 2.7/2.9 GB'); // free 170 MB < 256
+  expect(last).toContain('\u001b[33mcpu 4/3');
+});
+
+test('box memory is red below half the hold threshold', async ($, on) => {
+  expect(await boxStatus($, on, BOX(2900, 1))).toContain('\u001b[31mmem'); // free 70 MB < 128
+});
+
+test('an unreadable box leaves the figures out of the status line', async ($, on) => {
+  expect(await boxStatus($, on, null)).toBe('');
+});
+
 test('log lines show [time-or-date task-id] with short PR links and a task button', async ($, on) => {
   const d = new Date();
   const p2 = (n: number) => String(n).padStart(2, '0');

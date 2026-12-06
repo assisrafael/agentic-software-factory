@@ -3899,6 +3899,34 @@ var init_projects = __esm({
   }
 });
 
+// packages/sf/src/merge-util.ts
+async function protectedHits(t, cfg, repo, branch, base) {
+  const globs = [
+    ...cfg.merge.protected_paths ?? [],
+    ...asGlobs(t.project?.fm.protected_paths),
+    ...asGlobs(t.fm.protected_paths)
+  ];
+  if (!globs.length) return [];
+  const res = globs.map(globRe);
+  const changed = names(await git(repo, "diff", "--name-only", `${base}...${branch}`));
+  return (await dropGenerated(t, cfg, changed)).filter((f) => res.some((r) => r.test(f)));
+}
+var num, names, live2, asGlobs;
+var init_merge_util = __esm({
+  "packages/sf/src/merge-util.ts"() {
+    "use strict";
+    init_overlap();
+    init_lib();
+    num = (v) => Number(v) || 0;
+    names = (out) => out.split("\n").filter(Boolean);
+    live2 = (kind, name) => {
+      const r = readRecord(kind, name);
+      return !!r && isAlive(r);
+    };
+    asGlobs = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
+  }
+});
+
 // packages/sf/src/agents/rules.ts
 import fs22 from "node:fs";
 import path20 from "node:path";
@@ -4168,6 +4196,110 @@ var init_resolver = __esm({
   }
 });
 
+// packages/sf/src/merge-conflicts.ts
+import fs24 from "node:fs";
+async function resolveNow(ref, cfg) {
+  const tasks = listTasks2();
+  const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
+  if (!t) throw new Error(`no task "${ref}"`);
+  const { branch, pr } = t.fm;
+  const repo = repoOf(t);
+  const worktree = repo ? worktreeOf(t, cfg) : "";
+  if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
+  if (!repo || !branch || !worktree || !fs24.existsSync(worktree))
+    throw new Error(`${t.name} has no worktree to merge in`);
+  if (live2("resolvers", t.name)) throw new Error(`${t.name} already has a resolver running`);
+  if (live2("reviewers", t.name)) throw new Error(`${t.name} is being reviewed; wait for the review to finish`);
+  if (await gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD"))
+    throw new Error(`${t.name} has a merge in progress in <worktree>; finish or abort it first`);
+  if (await git(worktree, "status", "--porcelain", "--untracked-files=no"))
+    throw new Error(`<worktree> has uncommitted changes; commit or discard them first`);
+  const base = await baseBranch(repo, cfg);
+  try {
+    await git(worktree, "fetch", "origin", base);
+  } catch {
+  }
+  const target = await gitOk(worktree, "rev-parse", "--verify", `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
+  const before = await git(worktree, "rev-parse", "HEAD");
+  try {
+    await heavyGit(cfg, worktree, "merge", "--no-edit", target);
+  } catch {
+    const files = names(await git(worktree, "diff", "--name-only", "--diff-filter=U"));
+    if (!files.length) {
+      await abortMerge(worktree);
+      throw new Error(`merging ${target} failed without conflicts; see git in <worktree>`);
+    }
+    const n = num(t.fm.conflict_round) + 1;
+    setFields2(t.file, { conflict_round: n, updated: ts() });
+    appendLog2(
+      t.file,
+      `resolve requested by hand: merging ${target} conflicted in ${logNames(files)}; started a resolver (round ${n})`
+    );
+    event("conflict", t.name, { round: n, files, manual: true });
+    try {
+      await startResolver(t, cfg, files);
+    } catch (e) {
+      await abortMerge(worktree);
+      throw e;
+    }
+    return `${t.name}: conflicts in ${logNames(files)}; resolver started (output: .dispatcher/logs/${t.name}.resolve.out.json). The running dispatcher collects it, pushes the branch and queues a new review.`;
+  }
+  const after = await git(worktree, "rev-parse", "HEAD");
+  if (after === before) return `${t.name}: already up to date with ${target}; nothing to resolve`;
+  appendLog2(
+    t.file,
+    `resolve requested by hand: merged ${target} cleanly into the branch (${after.slice(0, 7)}); the new tip gets a new review`
+  );
+  let pushed = "not pushed (no PR)";
+  if (pr) {
+    await pushBranch(worktree, branch);
+    await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+    pushed = `pushed to PR ${pr}`;
+    appendLog2(t.file, `pushed ${branch}; the ${cfg.merge.pr_label} label is off until the new tip is approved`);
+  }
+  return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
+}
+function heavyGit(cfg, dir, ...args2) {
+  setHeavyCap(cfg);
+  return runHeavy(() => git(dir, ...args2));
+}
+var init_merge_conflicts = __esm({
+  "packages/sf/src/merge-conflicts.ts"() {
+    "use strict";
+    init_resolver();
+    init_src();
+    init_overlap();
+    init_lanes();
+    init_lib();
+    init_merge_util();
+  }
+});
+
+// packages/sf/src/queue.ts
+var QUEUE_FILE;
+var init_queue = __esm({
+  "packages/sf/src/queue.ts"() {
+    "use strict";
+    init_lib();
+    init_merge();
+    QUEUE_FILE = `${STATE}/merge-queue.json`;
+  }
+});
+
+// packages/sf/src/merge-land.ts
+var init_merge_land = __esm({
+  "packages/sf/src/merge-land.ts"() {
+    "use strict";
+    init_src();
+    init_overlap();
+    init_queue();
+    init_lib();
+    init_resolver();
+    init_merge_conflicts();
+    init_merge_util();
+  }
+});
+
 // packages/sf/src/ci.ts
 var init_ci = __esm({
   "packages/sf/src/ci.ts"() {
@@ -4178,7 +4310,7 @@ var init_ci = __esm({
 });
 
 // packages/sf/src/task-add.ts
-import fs24 from "node:fs";
+import fs25 from "node:fs";
 import path23 from "node:path";
 function parseDraft(text) {
   const out = {};
@@ -4230,7 +4362,7 @@ ${taskAddUsage}`);
 ${taskAddUsage}`);
   if (v.priority !== void 0 && !adhoc) throw new Error("--priority is only for an ad hoc task");
   if (v.file !== void 0) {
-    const text2 = v.file === "-" ? readStdin() : fs24.readFileSync(v.file, "utf8");
+    const text2 = v.file === "-" ? readStdin() : fs25.readFileSync(v.file, "utf8");
     for (const [k3, t] of Object.entries(parseDraft(text2))) if (v[k3] === void 0) v[k3] = t;
     if (v.priority !== void 0 && !adhoc) throw new Error('the draft key "priority" is only for an ad hoc task');
   }
@@ -4263,8 +4395,8 @@ ${taskAddUsage}`);
   const title = slugify(input.title);
   if (!title) throw new Error("title has no letters or digits to build the file name from");
   let max = 0;
-  if (fs24.existsSync(dir))
-    for (const f of fs24.readdirSync(dir)) {
+  if (fs25.existsSync(dir))
+    for (const f of fs25.readdirSync(dir)) {
       const n = /^T(\d{5,})-.*\.md$/.exec(f);
       if (n) max = Math.max(max, Number(n[1]));
     }
@@ -4343,15 +4475,6 @@ var init_ci_heal = __esm({
   }
 });
 
-// packages/sf/src/fanout.ts
-var init_fanout = __esm({
-  "packages/sf/src/fanout.ts"() {
-    "use strict";
-    init_lanes();
-    init_lib();
-  }
-});
-
 // packages/sf/src/feedback.ts
 var init_feedback = __esm({
   "packages/sf/src/feedback.ts"() {
@@ -4361,30 +4484,59 @@ var init_feedback = __esm({
   }
 });
 
-// packages/sf/src/queue.ts
-var QUEUE_FILE;
-var init_queue = __esm({
-  "packages/sf/src/queue.ts"() {
+// packages/sf/src/merge-ci.ts
+var RERUN_WAIT_MS;
+var init_merge_ci = __esm({
+  "packages/sf/src/merge-ci.ts"() {
     "use strict";
+    init_ci();
+    init_ci_heal();
+    init_run();
+    init_feedback();
     init_lib();
-    init_merge();
-    QUEUE_FILE = `${STATE}/merge-queue.json`;
+    init_merge_util();
+    RERUN_WAIT_MS = 2 * 60 * 1e3;
   }
 });
 
-// packages/sf/src/merge.ts
-import fs25 from "node:fs";
+// packages/sf/src/fanout.ts
+var init_fanout = __esm({
+  "packages/sf/src/fanout.ts"() {
+    "use strict";
+    init_lanes();
+    init_lib();
+  }
+});
+
+// packages/sf/src/merge-signals.ts
+var PR_STATE_FILE;
+var init_merge_signals = __esm({
+  "packages/sf/src/merge-signals.ts"() {
+    "use strict";
+    init_ci();
+    init_fanout();
+    init_feedback();
+    init_lib();
+    init_merge_land();
+    init_merge_ci();
+    init_merge_util();
+    PR_STATE_FILE = `${STATE}/pr-state.json`;
+  }
+});
+
+// packages/sf/src/merge-queue.ts
+import fs26 from "node:fs";
 function loadReleases() {
   try {
-    return JSON.parse(fs25.readFileSync(RELEASE_FILE, "utf8")) ?? {};
+    return JSON.parse(fs26.readFileSync(RELEASE_FILE, "utf8")) ?? {};
   } catch {
     return {};
   }
 }
 function saveReleases(all) {
-  fs25.mkdirSync(STATE, { recursive: true });
-  fs25.writeFileSync(`${RELEASE_FILE}.tmp`, JSON.stringify(all));
-  fs25.renameSync(`${RELEASE_FILE}.tmp`, RELEASE_FILE);
+  fs26.mkdirSync(STATE, { recursive: true });
+  fs26.writeFileSync(`${RELEASE_FILE}.tmp`, JSON.stringify(all));
+  fs26.renameSync(`${RELEASE_FILE}.tmp`, RELEASE_FILE);
 }
 async function releaseTask(ref, cfg) {
   const t = listTasks2().find((x) => x.name === ref);
@@ -4396,7 +4548,7 @@ async function releaseTask(ref, cfg) {
   const liveKinds = ["builders", "reviewers", "resolvers"].filter((k3) => live2(k3, t.name));
   if (liveKinds.length) throw new Error(`${t.name} has a live agent (${liveKinds.join(", ")}); stop it first`);
   if (t.fm.review_verdict !== "approved") throw new Error(`${t.name} is not approved by the reviewer`);
-  if (!fs25.existsSync(repo) || !await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
+  if (!fs26.existsSync(repo) || !await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
     throw new Error(`${t.name} has no local branch ${branch}`);
   if (t.fm.reviewed_sha !== await git(repo, "rev-parse", branch))
     throw new Error(`${t.name} is not approved at its current tip`);
@@ -4411,113 +4563,38 @@ async function releaseTask(ref, cfg) {
   );
   return `${t.name}: released; the dispatcher lands PR ${pr} on its next pass`;
 }
-async function resolveNow(ref, cfg) {
-  const tasks = listTasks2();
-  const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
-  if (!t) throw new Error(`no task "${ref}"`);
-  const { branch, pr } = t.fm;
-  const repo = repoOf(t);
-  const worktree = repo ? worktreeOf(t, cfg) : "";
-  if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
-  if (!repo || !branch || !worktree || !fs25.existsSync(worktree))
-    throw new Error(`${t.name} has no worktree to merge in`);
-  if (live2("resolvers", t.name)) throw new Error(`${t.name} already has a resolver running`);
-  if (live2("reviewers", t.name)) throw new Error(`${t.name} is being reviewed; wait for the review to finish`);
-  if (await gitOk(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD"))
-    throw new Error(`${t.name} has a merge in progress in <worktree>; finish or abort it first`);
-  if (await git(worktree, "status", "--porcelain", "--untracked-files=no"))
-    throw new Error(`<worktree> has uncommitted changes; commit or discard them first`);
-  const base = await baseBranch(repo, cfg);
-  try {
-    await git(worktree, "fetch", "origin", base);
-  } catch {
+var RELEASE_FILE, isReleased;
+var init_merge_queue = __esm({
+  "packages/sf/src/merge-queue.ts"() {
+    "use strict";
+    init_src();
+    init_queue();
+    init_lib();
+    init_merge_ci();
+    init_merge_conflicts();
+    init_merge_land();
+    init_merge_signals();
+    init_merge_util();
+    RELEASE_FILE = `${STATE}/merge-release.json`;
+    isReleased = (task) => task in loadReleases();
   }
-  const target = await gitOk(worktree, "rev-parse", "--verify", `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
-  const before = await git(worktree, "rev-parse", "HEAD");
-  try {
-    await heavyGit(cfg, worktree, "merge", "--no-edit", target);
-  } catch {
-    const files = names(await git(worktree, "diff", "--name-only", "--diff-filter=U"));
-    if (!files.length) {
-      await abortMerge(worktree);
-      throw new Error(`merging ${target} failed without conflicts; see git in <worktree>`);
-    }
-    const n = num(t.fm.conflict_round) + 1;
-    setFields2(t.file, { conflict_round: n, updated: ts() });
-    appendLog2(
-      t.file,
-      `resolve requested by hand: merging ${target} conflicted in ${logNames(files)}; started a resolver (round ${n})`
-    );
-    event("conflict", t.name, { round: n, files, manual: true });
-    try {
-      await startResolver(t, cfg, files);
-    } catch (e) {
-      await abortMerge(worktree);
-      throw e;
-    }
-    return `${t.name}: conflicts in ${logNames(files)}; resolver started (output: .dispatcher/logs/${t.name}.resolve.out.json). The running dispatcher collects it, pushes the branch and queues a new review.`;
-  }
-  const after = await git(worktree, "rev-parse", "HEAD");
-  if (after === before) return `${t.name}: already up to date with ${target}; nothing to resolve`;
-  appendLog2(
-    t.file,
-    `resolve requested by hand: merged ${target} cleanly into the branch (${after.slice(0, 7)}); the new tip gets a new review`
-  );
-  let pushed = "not pushed (no PR)";
-  if (pr) {
-    await pushBranch(worktree, branch);
-    await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-    pushed = `pushed to PR ${pr}`;
-    appendLog2(t.file, `pushed ${branch}; the ${cfg.merge.pr_label} label is off until the new tip is approved`);
-  }
-  return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
-}
-function heavyGit(cfg, dir, ...args2) {
-  setHeavyCap(cfg);
-  return runHeavy(() => git(dir, ...args2));
-}
-async function protectedHits(t, cfg, repo, branch, base) {
-  const globs = [
-    ...cfg.merge.protected_paths ?? [],
-    ...asGlobs(t.project?.fm.protected_paths),
-    ...asGlobs(t.fm.protected_paths)
-  ];
-  if (!globs.length) return [];
-  const res = globs.map(globRe);
-  const changed = names(await git(repo, "diff", "--name-only", `${base}...${branch}`));
-  return (await dropGenerated(t, cfg, changed)).filter((f) => res.some((r) => r.test(f)));
-}
-var num, names, live2, PR_STATE_FILE, RELEASE_FILE, isReleased, RERUN_WAIT_MS, asGlobs;
+});
+
+// packages/sf/src/merge.ts
 var init_merge = __esm({
   "packages/sf/src/merge.ts"() {
     "use strict";
-    init_resolver();
-    init_ci();
-    init_ci_heal();
-    init_fanout();
-    init_run();
-    init_feedback();
-    init_src();
-    init_overlap();
-    init_queue();
-    init_lanes();
-    init_lib();
-    num = (v) => Number(v) || 0;
-    names = (out) => out.split("\n").filter(Boolean);
-    live2 = (kind, name) => {
-      const r = readRecord(kind, name);
-      return !!r && isAlive(r);
-    };
-    PR_STATE_FILE = `${STATE}/pr-state.json`;
-    RELEASE_FILE = `${STATE}/merge-release.json`;
-    isReleased = (task) => task in loadReleases();
-    RERUN_WAIT_MS = 2 * 60 * 1e3;
-    asGlobs = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
+    init_merge_util();
+    init_merge_conflicts();
+    init_merge_land();
+    init_merge_ci();
+    init_merge_signals();
+    init_merge_queue();
   }
 });
 
 // packages/sf/src/history.ts
-import fs26 from "node:fs";
+import fs27 from "node:fs";
 function describe(e) {
   const files = Array.isArray(e.files) ? ` (${e.files.length} file${e.files.length === 1 ? "" : "s"})` : "";
   switch (e.type) {
@@ -4565,7 +4642,7 @@ function describe(e) {
 function eventsOf(name, file = EVENTS) {
   let lines = [];
   try {
-    lines = fs26.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs27.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return [];
   }
@@ -4617,13 +4694,13 @@ var init_history = __esm({
 });
 
 // packages/sf/src/taskshow.ts
-import fs27 from "node:fs";
+import fs28 from "node:fs";
 import path24 from "node:path";
 function eventsOf2(name, file) {
   const out = [];
   let lines = [];
   try {
-    lines = fs27.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs28.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return out;
   }
@@ -4663,7 +4740,7 @@ function showTask(ref) {
   const cfg = loadConfig2();
   const fm = t.fm;
   const n = (k3) => Number(fm[k3]) || 0;
-  const text = fs27.readFileSync(t.file, "utf8");
+  const text = fs28.readFileSync(t.file, "utf8");
   const prUrl = fm.pr ? String(fm.pr) : null;
   const prStates = readPrStates();
   const ps = prStates[t.name];
@@ -4674,7 +4751,7 @@ function showTask(ref) {
     if (r && isAlive(r)) live3.push({ kind: k3.replace(/s$/, ""), pid: r.pid ?? null });
   }
   const wt = worktreeOf(t, cfg);
-  const exists = fs27.existsSync(wt);
+  const exists = fs28.existsSync(wt);
   let dirty = null;
   if (exists) {
     try {
@@ -4706,7 +4783,7 @@ function showTask(ref) {
 function finalMessage(file) {
   try {
     ensureOut(file);
-    const d = JSON.parse(fs27.readFileSync(file, "utf8"));
+    const d = JSON.parse(fs28.readFileSync(file, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return {
       result: o?.result == null ? null : redact(String(o.result)),
@@ -4720,7 +4797,7 @@ function logsOf(name, opts2 = {}, dir = LOGS) {
   if (opts2.kind && !(opts2.kind in KINDS)) throw new Error("--kind must be builder, review or resolve");
   let files = [];
   try {
-    files = fs27.readdirSync(dir);
+    files = fs28.readdirSync(dir);
   } catch {
   }
   const out = [];
@@ -4782,11 +4859,11 @@ var init_taskshow = __esm({
 });
 
 // packages/sf/src/passerror.ts
-import fs28 from "node:fs";
+import fs29 from "node:fs";
 import path25 from "node:path";
 function readPassError(file = ERROR_FILE) {
   try {
-    const e = JSON.parse(fs28.readFileSync(file, "utf8"));
+    const e = JSON.parse(fs29.readFileSync(file, "utf8"));
     return typeof e?.count === "number" ? e : null;
   } catch {
     return null;
@@ -4803,7 +4880,7 @@ var init_passerror = __esm({
 });
 
 // packages/sf/src/graph.ts
-import fs29 from "node:fs";
+import fs30 from "node:fs";
 import path26 from "node:path";
 function currentGraph(cfg) {
   const tasks = listTasks2();
@@ -4813,7 +4890,7 @@ function currentGraph(cfg) {
 }
 function readGraphFile() {
   try {
-    return fs29.readFileSync(GRAPH_FILE, "utf8");
+    return fs30.readFileSync(GRAPH_FILE, "utf8");
   } catch {
     return null;
   }
@@ -4832,11 +4909,11 @@ var init_graph2 = __esm({
 });
 
 // packages/sf/src/trace.ts
-import fs30 from "node:fs";
+import fs31 from "node:fs";
 function eventsOf3(name, file) {
   let lines;
   try {
-    lines = fs30.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs31.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return [];
   }
@@ -4873,13 +4950,13 @@ function commitsOf(deps, repo, base, branch) {
   return null;
 }
 function traceTask(t, deps, repoPath = void 0) {
-  const text = fs30.readFileSync(t.file, "utf8");
+  const text = fs31.readFileSync(t.file, "utf8");
   const fm = t.fm;
   const str2 = (k3) => fm[k3] === void 0 || fm[k3] === "" ? null : String(fm[k3]);
   const missing = [];
   let project = null;
   if (t.project) {
-    const goal = section2(fs30.readFileSync(t.project.file, "utf8"), "Goal");
+    const goal = section2(fs31.readFileSync(t.project.file, "utf8"), "Goal");
     project = { id: t.project.id, title: t.project.title, goal };
     if (!goal) missing.push("project goal");
   } else missing.push("project (ad hoc task)");
@@ -4945,7 +5022,7 @@ function traceTask(t, deps, repoPath = void 0) {
     { in: 0, out: 0, usd: 0 }
   );
   if (t.project) {
-    const ptext = fs30.readFileSync(t.project.file, "utf8");
+    const ptext = fs31.readFileSync(t.project.file, "utf8");
     const line2 = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
     if (line2) people.push(`project approved by a person (project approve): ${line2.slice(2).trim()}`);
   }
@@ -5088,13 +5165,13 @@ __export(view_exports, {
   waitsFor: () => waitsFor,
   weeklySummary: () => weeklySummary
 });
-import fs31 from "node:fs";
+import fs32 from "node:fs";
 import path27 from "node:path";
 import { spawn as spawn3 } from "node:child_process";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 function readUsage2(now = Date.now()) {
   try {
-    const u = JSON.parse(fs31.readFileSync(USAGE, "utf8"));
+    const u = JSON.parse(fs32.readFileSync(USAGE, "utf8"));
     if (typeof u.at !== "number" || now - u.at > USAGE_FRESH_MS || !Array.isArray(u.limits)) return [];
     return u.limits.filter((l) => l && typeof l.percentUsed === "number");
   } catch {
@@ -5104,8 +5181,8 @@ function readUsage2(now = Date.now()) {
 function saveUsage(raw) {
   try {
     const limits = JSON.parse(raw ?? "[]");
-    if (!Array.isArray(limits) || limits.length === 0) fs31.rmSync(USAGE, { force: true });
-    else fs31.writeFileSync(USAGE, JSON.stringify({ at: Date.now(), limits }));
+    if (!Array.isArray(limits) || limits.length === 0) fs32.rmSync(USAGE, { force: true });
+    else fs32.writeFileSync(USAGE, JSON.stringify({ at: Date.now(), limits }));
     return "ok";
   } catch (e) {
     return clean(e.message);
@@ -5135,14 +5212,14 @@ function metricsByTask() {
 }
 function recordsOf(file) {
   try {
-    return logRecords(fs31.readFileSync(file, "utf8")).map((r) => ({ ...r, text: clean(r.text) }));
+    return logRecords(fs32.readFileSync(file, "utf8")).map((r) => ({ ...r, text: clean(r.text) }));
   } catch {
     return [];
   }
 }
 function timelineOf(name, file) {
   try {
-    return historyOf(name, fs31.readFileSync(file, "utf8")).slice(-100).map((i) => ({ at: i.at, source: i.source, text: clean(i.text).slice(0, 300) }));
+    return historyOf(name, fs32.readFileSync(file, "utf8")).slice(-100).map((i) => ({ at: i.at, source: i.source, text: clean(i.text).slice(0, 300) }));
   } catch {
     return [];
   }
@@ -5150,7 +5227,7 @@ function timelineOf(name, file) {
 function reviewOf(file) {
   const rounds = (() => {
     try {
-      return parseReview(fs31.readFileSync(file, "utf8"));
+      return parseReview(fs32.readFileSync(file, "utf8"));
     } catch {
       return [];
     }
@@ -5227,7 +5304,7 @@ function buildView(now = Date.now()) {
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
     let mtime = 0;
     try {
-      mtime = fs31.statSync(t.file).mtimeMs;
+      mtime = fs32.statSync(t.file).mtimeMs;
     } catch {
     }
     const m = by.get(t.name);
@@ -5649,7 +5726,7 @@ function projectActionsOf(p) {
 }
 function lastReviewOf(file) {
   try {
-    const r = parseReview(fs31.readFileSync(file, "utf8")).at(-1);
+    const r = parseReview(fs32.readFileSync(file, "utf8")).at(-1);
     if (!r) return null;
     return {
       round: r.round,
@@ -5735,8 +5812,8 @@ function detail(kind, name, title, project, file) {
   let text;
   let mtime = 0;
   try {
-    text = fs31.readFileSync(file, "utf8");
-    mtime = fs31.statSync(file).mtimeMs;
+    text = fs32.readFileSync(file, "utf8");
+    mtime = fs32.statSync(file).mtimeMs;
   } catch {
     return { error: `cannot read ${kind} "${name}"` };
   }
@@ -5820,7 +5897,7 @@ function setPaused(paused) {
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
   if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
     return `could not find dispatcher.paused in ${CONFIG_FILE}`;
-  fs31.writeFileSync(file, out);
+  fs32.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
 function markDone(ref) {
@@ -5915,22 +5992,22 @@ function addTask2(input) {
 function requestStop() {
   const v = buildView();
   if (!v.running) return "dispatcher is not running";
-  fs31.mkdirSync(STATE, { recursive: true });
-  fs31.writeFileSync(STOP, String(Date.now()));
+  fs32.mkdirSync(STATE, { recursive: true });
+  fs32.writeFileSync(STOP, String(Date.now()));
   return "stop requested (within 15 s); running agents keep going";
 }
 function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs31.statSync(path27.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs32.statSync(path27.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
-  fs31.mkdirSync(STATE, { recursive: true });
-  const out = fs31.openSync(LOG, "a");
+  fs32.mkdirSync(STATE, { recursive: true });
+  const out = fs32.openSync(LOG, "a");
   const here = path27.dirname(fileURLToPath3(import.meta.url));
-  const dispatcher = [path27.join(here, "dispatch.mjs"), path27.join(here, "dispatch.ts")].find((f) => fs31.existsSync(f)) ?? path27.join(here, "dispatch.mjs");
+  const dispatcher = [path27.join(here, "dispatch.mjs"), path27.join(here, "dispatch.ts")].find((f) => fs32.existsSync(f)) ?? path27.join(here, "dispatch.mjs");
   const child = spawn3(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,
@@ -6012,7 +6089,7 @@ var init_view = __esm({
     fit = (t, w) => t.length > w ? `${t.slice(0, Math.max(1, w - 1))}\u2026` : t;
     readText = (f) => {
       try {
-        return fs31.readFileSync(f, "utf8");
+        return fs32.readFileSync(f, "utf8");
       } catch {
         return "";
       }
@@ -6020,17 +6097,17 @@ var init_view = __esm({
     readTail = (f, bytes = 64 * 1024) => {
       let fd;
       try {
-        fd = fs31.openSync(f, "r");
-        const size = fs31.fstatSync(fd).size;
+        fd = fs32.openSync(f, "r");
+        const size = fs32.fstatSync(fd).size;
         const start = Math.max(0, size - bytes);
         const buf = Buffer.alloc(size - start);
-        fs31.readSync(fd, buf, 0, buf.length, start);
+        fs32.readSync(fd, buf, 0, buf.length, start);
         const text = buf.toString("utf8");
         return start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
       } catch {
         return "";
       } finally {
-        if (fd !== void 0) fs31.closeSync(fd);
+        if (fd !== void 0) fs32.closeSync(fd);
       }
     };
     mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);

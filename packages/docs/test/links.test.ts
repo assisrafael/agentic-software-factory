@@ -17,7 +17,7 @@ test('a relative file link becomes the absolute blob/main URL', () => {
 
 test('a link to a generated page becomes the site path', () => {
   assert.equal(rewriteLinks('[c](config.example.yml)', 'packages/sf'), '[c](/config)');
-  assert.equal(rewriteLinks('[r](packages/sf/README.md#rules)', ''), '[r](/concepts#rules)');
+  assert.equal(rewriteLinks('[r](packages/sf/README.md#rules)', ''), '[r](/concepts/rules#rules)');
 });
 
 test('absolute URLs, anchors, mailto and code stay unchanged', () => {

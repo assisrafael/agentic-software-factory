@@ -50,3 +50,8 @@ test('every config key appears on the config page', () => {
     assert.ok(new RegExp(`^${section}:`, 'm').test(config) && config.includes(`  ${key}:`), `missing ${k}`);
   }
 });
+
+test('the rules reference is generated under concepts with its sections', () => {
+  const rules = page('concepts/rules.md');
+  for (const s of ['Task file format', 'Statuses']) assert.ok(rules.includes(`## ${s}`), `missing ${s}`);
+});

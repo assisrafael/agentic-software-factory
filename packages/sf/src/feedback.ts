@@ -66,39 +66,41 @@ const after = (when: string | undefined, since: string): boolean => {
 
 // What counts, as pure data: reviews and inline comments written by a person (not a bot; the account the factory acts as is NOT excluded, since in a single-user setup it is the person's own) after `since`.
 // CHANGES_REQUESTED always counts; COMMENTED counts with text or inline comments; APPROVED, DISMISSED, PENDING never do.
-export function selectFeedback(
+export async function selectFeedback(
   reviews: PrReview[],
   inline: PrInline[],
   since: string,
-  trusted: (login: string) => boolean = () => true,
+  trusted: (login: string) => boolean | Promise<boolean> = () => true,
   ignored?: Set<string>,
-): Feedback | null {
+): Promise<Feedback | null> {
   const out: Feedback['reviews'] = [];
   let latest = '';
   for (const r of reviews) {
     const who = login(r.author);
     if (!who || isBot(r.author) || marked(r.body) || !after(r.submittedAt, since)) continue;
-    if (!trusted(who)) {
+    if (!(await trusted(who))) {
       ignored?.add(who);
       continue;
     }
     const state = String(r.state ?? '');
-    const mine = inline
-      .filter(
-        (c) =>
-          String(c.pull_request_review_id ?? '') === String(r.id ?? '') &&
-          !isBot(c.user) &&
-          !marked(c.body) &&
-          String(c.body ?? '').trim() &&
-          (trusted(login(c.user)) || (ignored?.add(login(c.user)), false)),
+    const theirs: PrInline[] = [];
+    for (const c of inline) {
+      if (
+        String(c.pull_request_review_id ?? '') === String(r.id ?? '') &&
+        !isBot(c.user) &&
+        !marked(c.body) &&
+        String(c.body ?? '').trim() &&
+        ((await trusted(login(c.user))) || (ignored?.add(login(c.user)), false))
       )
-      .map((c) => ({
-        id: String(c.id ?? ''),
-        author: login(c.user),
-        path: String(c.path ?? ''),
-        line: String(c.line ?? c.original_line ?? ''),
-        body: String(c.body).trim(),
-      }));
+        theirs.push(c);
+    }
+    const mine = theirs.map((c) => ({
+      id: String(c.id ?? ''),
+      author: login(c.user),
+      path: String(c.path ?? ''),
+      line: String(c.line ?? c.original_line ?? ''),
+      body: String(c.body).trim(),
+    }));
     const body = String(r.body ?? '').trim();
     const counts = state === 'CHANGES_REQUESTED' || (state === 'COMMENTED' && (body || mine.length));
     if (!counts) continue;
@@ -136,7 +138,7 @@ export function appendReview(file: string, entry: string): void {
   updateTask(file, [{ review: entry }]);
 }
 
-const gh = (repo: string, ...a: string[]): string => run('gh', a, { cwd: repo });
+const gh = (repo: string, ...a: string[]): Promise<string> => run('gh', a, { cwd: repo });
 
 // `--paginate --slurp` wraps the pages in one outer array; flatten it into a single list.
 const pages = (out: string): any[] => {
@@ -146,14 +148,17 @@ const pages = (out: string): any[] => {
 
 // Reviews and inline comments both come from the REST API, so `pull_request_review_id` and a review's `id` are the same numeric id
 // (`gh pr view --json reviews` gives GraphQL node ids that never match).
-function readPr(repo: string, pr: string): { reviews: PrReview[]; inline: PrInline[]; createdAt: string } {
+async function readPr(
+  repo: string,
+  pr: string,
+): Promise<{ reviews: PrReview[]; inline: PrInline[]; createdAt: string }> {
   const n = String(pr).replace(/^.*\//, '');
-  const view = JSON.parse(gh(repo, 'pr', 'view', pr, '--json', 'createdAt'));
+  const view = JSON.parse(await gh(repo, 'pr', 'view', pr, '--json', 'createdAt'));
   const reviews: PrReview[] = pages(
-    gh(repo, 'api', `repos/{owner}/{repo}/pulls/${n}/reviews`, '--paginate', '--slurp'),
+    await gh(repo, 'api', `repos/{owner}/{repo}/pulls/${n}/reviews`, '--paginate', '--slurp'),
   ).map((r) => ({ id: r.id, author: r.user, body: r.body, state: r.state, submittedAt: r.submitted_at }));
   const inline: PrInline[] = pages(
-    gh(repo, 'api', `repos/{owner}/{repo}/pulls/${n}/comments`, '--paginate', '--slurp'),
+    await gh(repo, 'api', `repos/{owner}/{repo}/pulls/${n}/comments`, '--paginate', '--slurp'),
   );
   return { reviews, inline, createdAt: String(view.createdAt ?? '') };
 }
@@ -165,7 +170,7 @@ const PERM_TTL_MS = 60_000;
 export function resetAuthorCache(): void {
   permCache.clear();
 }
-export function authorCheck(cfg: Config, repo: string): (login: string) => boolean {
+export function authorCheck(cfg: Config, repo: string): (login: string) => boolean | Promise<boolean> {
   const mode = cfg.feedback?.authors ?? 'collaborators';
   if (Array.isArray(mode)) {
     const allowed = new Set(mode.map((x) => String(x).toLowerCase()));
@@ -176,18 +181,20 @@ export function authorCheck(cfg: Config, repo: string): (login: string) => boole
     const one = String(mode).toLowerCase();
     return (who) => who.toLowerCase() === one;
   }
-  return (who) => {
+  return async (who) => {
     const key = `${repo}\0${who.toLowerCase()}`;
     const hit = permCache.get(key);
     if (hit && Date.now() - hit.at < PERM_TTL_MS) return hit.ok;
     let ok = false;
     try {
-      const perm = gh(
-        repo,
-        'api',
-        `repos/{owner}/{repo}/collaborators/${encodeURIComponent(who)}/permission`,
-        '--jq',
-        '.permission',
+      const perm = (
+        await gh(
+          repo,
+          'api',
+          `repos/{owner}/{repo}/collaborators/${encodeURIComponent(who)}/permission`,
+          '--jq',
+          '.permission',
+        )
       ).trim();
       ok = ['write', 'maintain', 'admin'].includes(perm);
     } catch {
@@ -210,7 +217,7 @@ const threadsOf = (t: Task): string[] =>
 
 // Tell the person their comment was taken in: a reply on each inline thread (and one PR comment for review-level text).
 // A failure is logged and never blocks the task. Returns the ids of the threads' root comments.
-function replyTaken(t: Task, repo: string, pr: string, fb: Feedback, text: string): string[] {
+async function replyTaken(t: Task, repo: string, pr: string, fb: Feedback, text: string): Promise<string[]> {
   const n = prNumber(pr);
   const ids: string[] = [];
   const fail = (e: unknown): void =>
@@ -220,7 +227,7 @@ function replyTaken(t: Task, repo: string, pr: string, fb: Feedback, text: strin
       if (!c.id) continue;
       ids.push(c.id);
       try {
-        gh(
+        await gh(
           repo,
           'api',
           '-X',
@@ -236,7 +243,7 @@ function replyTaken(t: Task, repo: string, pr: string, fb: Feedback, text: strin
   }
   if (fb.reviews.some((r) => r.body)) {
     try {
-      gh(repo, 'pr', 'comment', n, '--body', `${text}\n\n${MARKER}`);
+      await gh(repo, 'pr', 'comment', n, '--body', `${text}\n\n${MARKER}`);
     } catch (e) {
       fail(e);
     }
@@ -261,7 +268,7 @@ export function resultNotes(text: string): { path: string; line: string; fixed: 
 
 // After the reworked tip is approved: answer each thread with what changed and resolve the ones the builder fixed.
 // A thread the builder did not report on, or did not fix, gets a reply and stays open.
-function closeThreads(say: Say, act: Act): void {
+async function closeThreads(say: Say, act: Act): Promise<void> {
   for (const t of listTasks()) {
     const ids = threadsOf(t);
     const repo = repoOf(t);
@@ -279,7 +286,7 @@ function closeThreads(say: Say, act: Act): void {
       continue;
     let tip = '';
     try {
-      tip = git(repo, 'rev-parse', String(t.fm.branch));
+      tip = await git(repo, 'rev-parse', String(t.fm.branch));
     } catch {
       continue;
     }
@@ -288,23 +295,37 @@ function closeThreads(say: Say, act: Act): void {
       say(`${t.name}: would answer and resolve ${ids.length} thread(s) on PR ${pr}`);
       continue;
     }
-    act(() => {
+    if (!act.dry) {
       const n = prNumber(pr);
       const notes = resultNotes(fs.readFileSync(t.file, 'utf8'));
       let nodes: { id: string; resolved: boolean; first: string }[] = [];
       let paths = new Map<string, { path: string; line: string }>();
       try {
         paths = new Map(
-          pages(gh(repo, 'api', `repos/{owner}/{repo}/pulls/${n}/comments`, '--paginate', '--slurp')).map((c) => [
+          pages(await gh(repo, 'api', `repos/{owner}/{repo}/pulls/${n}/comments`, '--paginate', '--slurp')).map((c) => [
             String(c.id),
             { path: String(c.path ?? ''), line: String(c.line ?? c.original_line ?? '') },
           ]),
         );
-        const nwo = gh(repo, 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner').trim().split('/');
+        const nwo = (await gh(repo, 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'))
+          .trim()
+          .split('/');
         const q =
           'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{databaseId}}}}}}}';
         const res = JSON.parse(
-          gh(repo, 'api', 'graphql', '-f', `query=${q}`, '-f', `o=${nwo[0]}`, '-f', `r=${nwo[1]}`, '-F', `n=${n}`),
+          await gh(
+            repo,
+            'api',
+            'graphql',
+            '-f',
+            `query=${q}`,
+            '-f',
+            `o=${nwo[0]}`,
+            '-f',
+            `r=${nwo[1]}`,
+            '-F',
+            `n=${n}`,
+          ),
         );
         nodes = (res.data?.repository?.pullRequest?.reviewThreads?.nodes ?? []).map((x: any) => ({
           id: String(x.id),
@@ -327,7 +348,7 @@ function closeThreads(say: Say, act: Act): void {
             : `Not changed${note.note ? `: ${note.note}` : '.'} Leaving this thread open for you.`
           : `Reworked in ${sha} and the new tip is approved; the builder left no note for this comment, so I leave the thread open for you.`;
         try {
-          gh(
+          await gh(
             repo,
             'api',
             '-X',
@@ -343,7 +364,7 @@ function closeThreads(say: Say, act: Act): void {
         const node = nodes.find((x) => x.first === id);
         if (note?.fixed && node && !node.resolved) {
           try {
-            gh(
+            await gh(
               repo,
               'api',
               'graphql',
@@ -361,26 +382,26 @@ function closeThreads(say: Say, act: Act): void {
       setFields(t.file, { feedback_threads: [], updated: ts() });
       appendLog(t.file, `answered ${ids.length} review thread(s) on PR ${pr}, resolved ${resolved}`);
       say(`${t.name}: answered ${ids.length} thread(s) on PR ${pr}, resolved ${resolved}`);
-    });
+    }
   }
 }
 
 // Human feedback for one task in `review` with a `pr`: when a person's review counts, send the task back (or block it).
 // Returns true when it did. The caller has checked that no agent runs for the task.
-export function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): boolean {
+export async function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): Promise<boolean> {
   const repo = repoOf(t);
   const pr = t.fm.pr as string | undefined;
   if (t.fm.status !== 'review' || !runnable(t) || !repo || !pr || !fs.existsSync(repo)) return false;
   let data;
   try {
-    data = readPr(repo, String(pr));
+    data = await readPr(repo, String(pr));
   } catch (e) {
     say(`${t.name}: could not read feedback on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
     return false;
   }
   const since = String(t.fm.feedback_at || data.createdAt || '');
   const ignored = new Set<string>();
-  const fb = selectFeedback(data.reviews, data.inline, since, authorCheck(cfg, repo), ignored);
+  const fb = await selectFeedback(data.reviews, data.inline, since, authorCheck(cfg, repo), ignored);
   if (ignored.size && !act.dry)
     act(() =>
       appendLogOnce(
@@ -397,63 +418,61 @@ export function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): boolean {
     );
     return true;
   }
-  act(() => {
-    appendReview(t.file, feedbackEntry(fb, nextReviewRound(t), String(pr)));
-    const taken = replyTaken(
-      t,
-      repo,
-      String(pr),
-      fb,
-      round >= limit
-        ? 'Taken in, but the rework limit is reached, so a person has to look at this.'
-        : `Taken in: rework round ${round + 1} is queued; I will reply here when it is done.`,
-    );
-    const threads = [...new Set([...threadsOf(t), ...taken])];
-    const err = setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-    if (err) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
-    if (round >= limit) {
-      say(`${t.name}: human feedback on PR ${pr} after ${round} rework round(s) -> blocked`);
-      const why = `human feedback on PR ${pr} (${fb.count} item(s), see ## Review), but the rework limit (reviewer.max_rework_rounds = ${limit}) is reached; needs a human`;
-      setFields(t.file, {
-        status: 'blocked',
-        blocked_reason: 'rework_limit',
-        blocked_detail: blockedDetail(why),
-        review_verdict: 'changes_requested',
-        feedback_at: fb.at,
-        feedback_threads: threads,
-        updated: ts(),
-      });
-      appendLog(t.file, why);
-      return;
-    }
-    say(`${t.name}: human feedback on PR ${pr} -> todo (rework round ${round + 1})`);
-    event('sent_back', t.name, { reason: 'human', round: round + 1 });
+  appendReview(t.file, feedbackEntry(fb, nextReviewRound(t), String(pr)));
+  const taken = await replyTaken(
+    t,
+    repo,
+    String(pr),
+    fb,
+    round >= limit
+      ? 'Taken in, but the rework limit is reached, so a person has to look at this.'
+      : `Taken in: rework round ${round + 1} is queued; I will reply here when it is done.`,
+  );
+  const threads = [...new Set([...threadsOf(t), ...taken])];
+  const err = await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+  if (err) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
+  if (round >= limit) {
+    say(`${t.name}: human feedback on PR ${pr} after ${round} rework round(s) -> blocked`);
+    const why = `human feedback on PR ${pr} (${fb.count} item(s), see ## Review), but the rework limit (reviewer.max_rework_rounds = ${limit}) is reached; needs a human`;
     setFields(t.file, {
-      status: 'todo',
-      review_verdict: 'sent_back',
-      rework_round: round + 1,
-      rework_reason: 'human',
+      status: 'blocked',
+      blocked_reason: 'rework_limit',
+      blocked_detail: blockedDetail(why),
+      review_verdict: 'changes_requested',
       feedback_at: fb.at,
       feedback_threads: threads,
       updated: ts(),
     });
-    appendLog(
-      t.file,
-      `human feedback on PR ${pr} from ${[...new Set(fb.reviews.map((r) => r.author))].join(', ')} (${fb.count} item(s)), sent back for rework round ${round + 1} of ${limit}`,
-    );
+    appendLog(t.file, why);
+    return true;
+  }
+  say(`${t.name}: human feedback on PR ${pr} -> todo (rework round ${round + 1})`);
+  event('sent_back', t.name, { reason: 'human', round: round + 1 });
+  setFields(t.file, {
+    status: 'todo',
+    review_verdict: 'sent_back',
+    rework_round: round + 1,
+    rework_reason: 'human',
+    feedback_at: fb.at,
+    feedback_threads: threads,
+    updated: ts(),
   });
+  appendLog(
+    t.file,
+    `human feedback on PR ${pr} from ${[...new Set(fb.reviews.map((r) => r.author))].join(', ')} (${fb.count} item(s)), sent back for rework round ${round + 1} of ${limit}`,
+  );
   return true;
 }
 
 // Standalone loop over every task in review (the dispatcher uses the unified pass in merge.ts instead).
 // Returns the names of the tasks it sent back or blocked.
-export function collectFeedback(cfg: Config, say: Say, act: Act): Set<string> {
+export async function collectFeedback(cfg: Config, say: Say, act: Act): Promise<Set<string>> {
   const handled = new Set<string>();
   for (const t of listTasks()) {
     if (t.fm.status !== 'review' || !t.fm.pr || live(t)) continue;
-    if (feedbackFor(cfg, t, say, act)) handled.add(t.name);
+    if (await feedbackFor(cfg, t, say, act)) handled.add(t.name);
   }
-  closeThreads(say, act);
+  await closeThreads(say, act);
   return handled;
 }
 

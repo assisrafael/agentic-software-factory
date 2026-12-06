@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import { parseReview } from '@software-factory/core';
 import type { ReviewRound } from '@software-factory/core';
-import { EVENTS, findTask, repoOf, run } from './lib.ts';
+import { EVENTS, findTask, repoOf } from './lib.ts';
+import { runSync } from './cli-sync.ts';
 import type { Task } from './lib.ts';
 
 export interface TraceCommit {
@@ -252,11 +253,11 @@ export function traceTask(t: Task, deps: TraceDeps, repoPath: string | undefined
 }
 
 export const realDeps = (): TraceDeps => ({
-  git: (repo, args) => run('git', ['-C', repo, ...args], { stderr: 'ignore' }).trim(),
+  git: (repo, args) => runSync('git', ['-C', repo, ...args], { stderr: 'ignore' }).trim(),
   pr: (url, repo) => {
     try {
       return JSON.parse(
-        run('gh', ['pr', 'view', url, '--json', 'state,mergeCommit,mergedBy'], { cwd: repo, stderr: 'ignore' }),
+        runSync('gh', ['pr', 'view', url, '--json', 'state,mergeCommit,mergedBy'], { cwd: repo, stderr: 'ignore' }),
       );
     } catch {
       return null;

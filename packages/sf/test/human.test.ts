@@ -68,7 +68,7 @@ test('a passing check completes the task, failing or timed-out ones do not', asy
   write('P-0012-slow', 'status: todo\nassignee: human\ncheck: sleep 5');
   write('P-0013-blocked-dep', 'status: todo\nassignee: human\ndepends_on: [P-0011]\ncheck: test -z ""');
   const said: string[] = [];
-  collectHumanChecks(c, (m) => said.push(m), act);
+  await collectHumanChecks(c, (m) => said.push(m), act);
   assert.equal(status('P-0010-ok'), 'done');
   assert.match(fs.readFileSync(path.join(tasksDir, 'P-0010-ok.md'), 'utf8'), /check passed, done: all good/);
   assert.equal(status('P-0011-fail'), 'todo');
@@ -81,21 +81,21 @@ test('a passing check completes the task, failing or timed-out ones do not', asy
     path.join(tasksDir, 'P-0011-fail.md'),
     fs.readFileSync(path.join(tasksDir, 'P-0011-fail.md'), 'utf8').replace('check: test -n ""', 'check: test -z ""'),
   );
-  collectHumanChecks(c, () => {}, act);
+  await collectHumanChecks(c, () => {}, act);
   assert.equal(status('P-0011-fail'), 'todo');
   const last = JSON.parse(fs.readFileSync(checks, 'utf8'));
   last['P-0011-fail'] = 0;
   fs.writeFileSync(checks, JSON.stringify(last));
-  collectHumanChecks(c, () => {}, act);
+  await collectHumanChecks(c, () => {}, act);
   assert.equal(status('P-0011-fail'), 'done');
 });
 
 test('a check runs in the factory folder without inherited secrets', async () => {
   process.env.SF_TEST_SECRET = 'hunter2';
   write('P-0021-cwd', 'status: todo\nassignee: human\ncheck: test -f projects/p/project.md');
-  collectHumanChecks(cfg(), () => {}, act);
+  await collectHumanChecks(cfg(), () => {}, act);
   // printenv exits 1 when the variable is not in the check's environment
-  assert.equal(runCheck('printenv SF_TEST_SECRET', 5, [...DEFAULTS.human.check_allow, 'printenv']).ok, false);
+  assert.equal((await runCheck('printenv SF_TEST_SECRET', 5, [...DEFAULTS.human.check_allow, 'printenv'])).ok, false);
   assert.equal(status('P-0021-cwd'), 'done');
   delete process.env.SF_TEST_SECRET;
 });
@@ -175,12 +175,12 @@ test('a check does not run while its project is paused, and runs once it is acti
   const marker = path.join(root, 'check.ran');
   write('P-0040-paused', `status: todo\nassignee: human\ncheck: touch ${marker}`);
   const said: string[] = [];
-  collectHumanChecks(cfg(), (m) => said.push(m), act);
+  await collectHumanChecks(cfg(), (m) => said.push(m), act);
   assert.equal(fs.existsSync(marker), false);
   assert.equal(status('P-0040-paused'), 'todo');
   assert.match(said.join('\n'), /P-0040-paused.*active|waits for its project/);
   fs.writeFileSync(pm, active);
-  collectHumanChecks(cfg(), () => {}, act);
+  await collectHumanChecks(cfg(), () => {}, act);
   assert.equal(fs.existsSync(marker), true);
   assert.equal(status('P-0040-paused'), 'done');
 });
@@ -301,8 +301,8 @@ test('a refused check never runs, is logged once and shows in NEEDS YOU', async 
   write('P-0071-sub', `status: todo\nassignee: human\ncheck: test "$(touch ${marker})" = ""`);
   fs.rmSync(path.join(control, '.dispatcher/human-checks.json'), { force: true });
   const said: string[] = [];
-  collectHumanChecks(cfg(), (m) => said.push(m), act);
-  collectHumanChecks(cfg(), (m) => said.push(m), act);
+  await collectHumanChecks(cfg(), (m) => said.push(m), act);
+  await collectHumanChecks(cfg(), (m) => said.push(m), act);
   assert.equal(fs.existsSync(marker), false);
   for (const n of ['P-0070-rm', 'P-0071-sub']) {
     assert.equal(status(n), 'todo');

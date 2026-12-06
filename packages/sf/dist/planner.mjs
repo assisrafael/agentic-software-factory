@@ -984,7 +984,7 @@ function reviewOp(e, round, line) {
     }
   };
 }
-function toOps(e, run, hasRepo) {
+function toOps(e, run2, hasRepo) {
   const s = (k) => String(e[k]);
   switch (e.type) {
     case "log":
@@ -995,12 +995,12 @@ function toOps(e, run, hasRepo) {
       return [{ log: `decision: ${oneLine(s("text"))}` }];
     case "finding": {
       const where = e.file ? ` \`${s("file")}${e.line ? `:${s("line")}` : ""}\`` : "";
-      return [reviewOp(e, run.round, `- **${s("severity")}**${where} ${oneLine(s("text"))}`)];
+      return [reviewOp(e, run2.round, `- **${s("severity")}**${where} ${oneLine(s("text"))}`)];
     }
     case "verdict":
       return [
         { set: { review_verdict: s("verdict"), reviewed_sha: s("sha"), updated: ts() } },
-        reviewOp(e, run.round, `**Verdict: ${s("verdict")}** (${s("sha").slice(0, 7)})`)
+        reviewOp(e, run2.round, `**Verdict: ${s("verdict")}** (${s("sha").slice(0, 7)})`)
       ];
     case "result":
       return [
@@ -1014,7 +1014,7 @@ function toOps(e, run, hasRepo) {
         }
       ];
     default:
-      return run.role === "builder" ? [
+      return run2.role === "builder" ? [
         {
           set: {
             status: "blocked",
@@ -1024,7 +1024,7 @@ function toOps(e, run, hasRepo) {
           }
         },
         { log: `blocked: ${oneLine(s("reason"))}` }
-      ] : [{ log: `${run.role} blocked: ${oneLine(s("reason"))}` }];
+      ] : [{ log: `${run2.role} blocked: ${oneLine(s("reason"))}` }];
   }
 }
 function readOffset(file) {
@@ -1070,14 +1070,14 @@ function consolidateJournal(o) {
       continue;
     }
     const entry = e;
-    const run = o.runs[entry.run];
-    if (!run) drop(`${entry.type} from run ${entry.run}, which the dispatcher did not start for this task`);
-    else if (run.role !== entry.role) drop(`${entry.type} claims role ${entry.role}, the run was a ${run.role}`);
-    else if (!ROLE_VERBS[run.role].includes(entry.type)) drop(`${run.role} may not write ${entry.type}`);
-    else if (entry.type === "verdict" && (!run.sha || entry.sha !== run.sha))
-      drop(`verdict for ${String(entry.sha).slice(0, 7)}, the reviewer was started on ${(run.sha ?? "?").slice(0, 7)}`);
+    const run2 = o.runs[entry.run];
+    if (!run2) drop(`${entry.type} from run ${entry.run}, which the dispatcher did not start for this task`);
+    else if (run2.role !== entry.role) drop(`${entry.type} claims role ${entry.role}, the run was a ${run2.role}`);
+    else if (!ROLE_VERBS[run2.role].includes(entry.type)) drop(`${run2.role} may not write ${entry.type}`);
+    else if (entry.type === "verdict" && (!run2.sha || entry.sha !== run2.sha))
+      drop(`verdict for ${String(entry.sha).slice(0, 7)}, the reviewer was started on ${(run2.sha ?? "?").slice(0, 7)}`);
     else {
-      ops.push(...toOps(entry, run, !!o.hasRepo));
+      ops.push(...toOps(entry, run2, !!o.hasRepo));
       out.applied++;
     }
   }
@@ -1400,8 +1400,8 @@ function spawnClaude({
   fs8.mkdirSync(LOGS, { recursive: true });
   const logPath = path9.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
-  const run = randomUUID();
-  const transcript = outPath.replace(/\.out\.json$/, `.${run}.jsonl`);
+  const run2 = randomUUID();
+  const transcript = outPath.replace(/\.out\.json$/, `.${run2}.jsonl`);
   fs8.writeFileSync(outPath, "");
   const err = fs8.openSync(logPath, "a");
   const out = fs8.openSync(transcript, "w", 384);
@@ -1425,7 +1425,7 @@ function spawnClaude({
     ...process.env,
     FACTORY_TASK: name,
     FACTORY_ROLE: role,
-    FACTORY_RUN: run,
+    FACTORY_RUN: run2,
     FACTORY_JOURNAL: journalFile(name),
     FACTORY_CONTROL: CONTROL,
     PATH: `${roleBin()}${path9.delimiter}${process.env.PATH ?? ""}`
@@ -1465,7 +1465,7 @@ function spawnClaude({
         out: outPath,
         transcript,
         cwd,
-        ...role ? { run, snapHash } : {},
+        ...role ? { run: run2, snapHash } : {},
         ...meta
       })
     );

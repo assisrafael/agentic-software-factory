@@ -42,9 +42,9 @@ const doneEvents = () =>
     .map((l) => JSON.parse(l))
     .filter((e) => e.type === 'done');
 
-test('merged_by_dispatcher is set by finish()', async () => {
+test('merged_by_dispatcher is set by await finish()', async () => {
   write('P-0001-a', 'status: review');
-  finish(
+  await finish(
     listTasks().find((t) => t.name === 'P-0001-a')!,
     cfg(),
     'PR merged by the dispatcher',
@@ -98,7 +98,7 @@ test('delivered: a task without a repo is done by its builder result', async () 
 
 test('check_passed and done_by_hand', async () => {
   write('P-0005-e', 'status: todo\nassignee: human\ncheck: test -d /');
-  collectHumanChecks(cfg(), () => {}, act);
+  await collectHumanChecks(cfg(), () => {}, act);
   assert.equal(via('P-0005-e'), 'check_passed');
   write('P-0006-f', 'status: todo\nassignee: human');
   doneHumanTask('P-0006-f');

@@ -1,5 +1,5 @@
-// The async twins of provenance, trailer hook, publishing, fixups and setup run the same git/gh command sequence and
-// give the same results as the blocking versions: a git and a gh wrapper on PATH record every call.
+// Provenance, trailer hook, publishing, fixups and setup run a fixed git/gh command sequence and give repeatable
+// results on two identical fixtures: a git and a gh wrapper on PATH record every call.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -95,19 +95,17 @@ const mkProvRepo = (name: string) => {
   return d;
 };
 
-test('provenance and trailer hook: same git command sequence and results', async () => {
+test('provenance and trailer hook: git command sequence and results are repeatable', async () => {
   const a = mkProvRepo('seq-pa');
   const b = mkProvRepo('seq-pb');
   const ra = await record(a, () => prov.fixBranchProvenance(a, 'task/T-1', g(a, 'rev-parse', 'main'), 'T-1', 'main'));
-  const rb = await record(b, () =>
-    prov.fixBranchProvenanceAsync(b, 'task/T-1', g(b, 'rev-parse', 'main'), 'T-1', 'main'),
-  );
+  const rb = await record(b, () => prov.fixBranchProvenance(b, 'task/T-1', g(b, 'rev-parse', 'main'), 'T-1', 'main'));
   assert.ok(ra.seq.length > 3);
   assert.deepEqual(rb.seq, ra.seq);
   assert.equal(rb.value.rewritten.length, ra.value.rewritten.length);
   assert.deepEqual(rb.value.pushedBad, ra.value.pushedBad);
   const ha = await record(a, () => hook.installTrailerHook(a, ['Factory-Task: T-1']));
-  const hb = await record(b, () => hook.installTrailerHookAsync(b, ['Factory-Task: T-1']));
+  const hb = await record(b, () => hook.installTrailerHook(b, ['Factory-Task: T-1']));
   assert.ok(ha.seq.length > 0);
   assert.deepEqual(hb.seq, ha.seq);
 });
@@ -175,11 +173,11 @@ const publishScenarios = async (v: Variant, fn: (t: any, c: any) => Promise<bool
   return out as any[];
 };
 
-test('publishTaskAsync: same results, task log lines and git/gh sequence as publishTask', async () => {
+test('publishTask: results, task log lines and git/gh sequence are repeatable', async () => {
   const sa = variant('seq-sync');
   const sb = variant('seq-async');
   const a = await publishScenarios(sa, (t, c) => pub.publishTask(t, c));
-  const b = await publishScenarios(sb, (t, c) => pub.publishTaskAsync(t, c));
+  const b = await publishScenarios(sb, (t, c) => pub.publishTask(t, c));
   assert.deepEqual(
     a.map((x) => x.result),
     [true, true, true, false],
@@ -192,39 +190,39 @@ test('publishTaskAsync: same results, task log lines and git/gh sequence as publ
   assert.deepEqual(b, a);
 });
 
-test('verifyPrAsync and beforePushAsync match their blocking versions', async () => {
+test('verifyPr and beforePush: repeatable results and sequence', async () => {
   const sa = variant('seq-vsync');
   const sb = variant('seq-vasync');
   process.env.FAKE_VIEW = JSON.stringify({ headRefName: 'x', baseRefName: 'main', isCrossRepository: false });
   const va = await record(sa.dir, () => pub.verifyPr(sa.repo, '7', 'task/T-1', 'main'));
-  const vb = await record(sb.dir, () => pub.verifyPrAsync(sb.repo, '7', 'task/T-1', 'main'));
+  const vb = await record(sb.dir, () => pub.verifyPr(sb.repo, '7', 'task/T-1', 'main'));
   assert.equal(vb.value, va.value);
   assert.deepEqual(vb.seq, va.seq);
   const ta = mkTask(sa, 'T-A', 'task/T-1');
   const tb = mkTask(sb, 'T-A', 'task/T-1');
   const ba = await record(sa.dir, () => pub.beforePush(ta, sa.cfg, path.join(sa.wt, 'T-A')));
-  const bb = await record(sb.dir, () => pub.beforePushAsync(tb, sb.cfg, path.join(sb.wt, 'T-A')));
+  const bb = await record(sb.dir, () => pub.beforePush(tb, sb.cfg, path.join(sb.wt, 'T-A')));
   assert.deepEqual(bb.seq, ba.seq);
   assert.equal(norm(fs.readFileSync(tb.file, 'utf8'), sb.dir), norm(fs.readFileSync(ta.file, 'utf8'), sa.dir));
   assert.match(fs.readFileSync(ta.file, 'utf8'), /fixup failed/);
 });
 
-test('runFixupsAsync and runSetupAsync: same results and sequence; setup keeps the timer firing', async () => {
+test('runFixups and runSetup: repeatable results and sequence; setup keeps the timer firing', async () => {
   const sa = variant('seq-fsync');
   const sb = variant('seq-fasync');
   const ta = mkTask(sa, 'T-A', 'task/T-1');
   const tb = mkTask(sb, 'T-A', 'task/T-1');
   const fa = await record(sa.dir, () => rc.runFixups(ta, sa.cfg, path.join(sa.wt, 'T-A')));
-  const fb = await record(sb.dir, () => rc.runFixupsAsync(tb, sb.cfg, path.join(sb.wt, 'T-A')));
+  const fb = await record(sb.dir, () => rc.runFixups(tb, sb.cfg, path.join(sb.wt, 'T-A')));
   assert.equal(fa.value.committed, true);
   assert.deepEqual(fb.value, fa.value);
   assert.deepEqual(fb.seq, fa.seq);
   assert.equal(g(path.join(sb.wt, 'T-A'), 'log', '-1', '--format=%s'), 'chore: fixups');
-  // nothing left to commit: the second run makes no commit in either version
-  assert.equal(rc.runFixups(ta, sa.cfg, path.join(sa.wt, 'T-A')).committed, false);
-  assert.equal((await rc.runFixupsAsync(tb, sb.cfg, path.join(sb.wt, 'T-A'))).committed, false);
+  // nothing left to commit: the second run makes no commit
+  assert.equal((await rc.runFixups(ta, sa.cfg, path.join(sa.wt, 'T-A'))).committed, false);
+  assert.equal((await rc.runFixups(tb, sb.cfg, path.join(sb.wt, 'T-A'))).committed, false);
 
-  // setup: a lookup by repo key, a failure message equal to the blocking one, and a timer that keeps firing
+  // setup: a lookup by repo key, a failure message, and a timer that keeps firing
   sa.cfg.setup = { app: 'echo oops >&2; exit 4' };
   const msg = async (f: () => unknown) => {
     try {
@@ -236,14 +234,14 @@ test('runFixupsAsync and runSetupAsync: same results and sequence; setup keeps t
   };
   const m1 = await msg(() => rc.runSetup(ta, sa.cfg, sa.wt));
   assert.match(m1, /failed: oops/);
-  assert.equal(await msg(() => rc.runSetupAsync(ta, sa.cfg, sa.wt)), m1);
+  assert.equal(await msg(() => rc.runSetup(ta, sa.cfg, sa.wt)), m1);
   sa.cfg.setup = { other: 'exit 1' };
-  assert.equal(await msg(() => rc.runSetupAsync(ta, sa.cfg, sa.wt)), 'ok');
+  assert.equal(await msg(() => rc.runSetup(ta, sa.cfg, sa.wt)), 'ok');
   sa.cfg.setup = { app: 'sleep 2' };
   let ticks = 0;
   const iv = setInterval(() => ticks++, 50);
   const t0 = Date.now();
-  await rc.runSetupAsync(ta, sa.cfg, sa.wt);
+  await rc.runSetup(ta, sa.cfg, sa.wt);
   clearInterval(iv);
   assert.ok(Date.now() - t0 >= 1900);
   assert.ok(ticks >= 15, `timer fired ${ticks} times`);

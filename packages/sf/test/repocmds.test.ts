@@ -47,20 +47,20 @@ const mk = () => {
 };
 const wtOf = (name: string) => path.join(root, '.worktrees', name);
 
-test('setup runs once, in the new worktree, not on a later start', () => {
+test('setup runs once, in the new worktree, not on a later start', async () => {
   const t = mk();
   const c = cfg((c) => (c.setup = { app: 'echo run >> setup.log' }));
-  startBuilder(t, c);
+  await startBuilder(t, c);
   const log = path.join(wtOf(t.name), 'setup.log');
   assert.equal(fs.readFileSync(log, 'utf8'), 'run\n');
   const t2 = readTask(t.file) as any;
-  startBuilder(t2, c); // the worktree exists: no second run
+  await startBuilder(t2, c); // the worktree exists: no second run
   assert.equal(fs.readFileSync(log, 'utf8'), 'run\n');
 });
 
-test('a failing setup throws, removes the worktree and branch so a retry runs setup again', () => {
+test('a failing setup throws, removes the worktree and branch so a retry runs setup again', async () => {
   const t = mk();
-  assert.throws(
+  await assert.rejects(
     () =>
       startBuilder(
         t,
@@ -72,19 +72,19 @@ test('a failing setup throws, removes the worktree and branch so a retry runs se
   assert.equal(sh(repo, 'branch', '--list', `task/${t.name}`), '');
 });
 
-test('no setup configured changes nothing', () => {
+test('no setup configured changes nothing', async () => {
   const t = mk();
-  startBuilder(t, cfg());
+  await startBuilder(t, cfg());
   assert.equal(fs.existsSync(path.join(wtOf(t.name), 'setup.log')), false);
 });
 
-test('fixups commit their changes with the factory trailers; a failing one is reported, not fatal', () => {
+test('fixups commit their changes with the factory trailers; a failing one is reported, not fatal', async () => {
   const t = mk();
   const c = cfg((c) => (c.fixups = { app: ['echo formatted > f.txt', 'exit 1'] }));
-  startBuilder(t, c);
+  await startBuilder(t, c);
   const wt = wtOf(t.name);
   const before = sh(wt, 'rev-parse', 'HEAD');
-  const r = runFixups(readTask(t.file) as any, c, wt);
+  const r = await runFixups(readTask(t.file) as any, c, wt);
   assert.equal(r.committed, true);
   assert.equal(r.failures.length, 1);
   assert.notEqual(sh(wt, 'rev-parse', 'HEAD'), before);
@@ -94,14 +94,14 @@ test('fixups commit their changes with the factory trailers; a failing one is re
   assert.equal(sh(wt, 'status', '--porcelain'), '');
 });
 
-test('fixups that change nothing, or none configured, make no commit', () => {
+test('fixups that change nothing, or none configured, make no commit', async () => {
   const t = mk();
-  startBuilder(t, cfg());
+  await startBuilder(t, cfg());
   const wt = wtOf(t.name);
   const head = sh(wt, 'rev-parse', 'HEAD');
-  assert.deepEqual(runFixups(readTask(t.file) as any, cfg(), wt), { failures: [], committed: false });
+  assert.deepEqual(await runFixups(readTask(t.file) as any, cfg(), wt), { failures: [], committed: false });
   assert.deepEqual(
-    runFixups(
+    await runFixups(
       readTask(t.file) as any,
       cfg((c) => (c.fixups = { app: ['true'] })),
       wt,
@@ -114,7 +114,7 @@ test('fixups that change nothing, or none configured, make no commit', () => {
   assert.equal(sh(wt, 'rev-parse', 'HEAD'), head);
 });
 
-test('config.yml: quoted repo keys, setup string and fixups list', () => {
+test('config.yml: quoted repo keys, setup string and fixups list', async () => {
   const f = path.join(root, 'c.yml');
   fs.writeFileSync(
     f,
@@ -138,9 +138,9 @@ test('publishTask runs the fixups before the push: the remote tip is the fixups 
     c.git.open_pr = true;
     c.fixups = { app: ['echo x > built.txt'] };
   });
-  startBuilder(t, c);
+  await startBuilder(t, c);
   const task = readTask(t.file) as any;
-  assert.equal(publishTask(task, c), true);
+  assert.equal(await publishTask(task, c), true);
   const tip = sh(remote, 'rev-parse', `task/${t.name}`);
   assert.equal(tip, sh(wtOf(t.name), 'rev-parse', 'HEAD'));
   assert.match(sh(remote, 'log', '-1', '--format=%B', tip), /^chore: fixups[\s\S]*Factory-Task: /);

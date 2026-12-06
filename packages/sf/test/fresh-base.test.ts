@@ -39,7 +39,7 @@ const init = (dir: string) => {
 };
 
 let seq = 0;
-function start(withRemote: boolean, remoteAhead: boolean, breakRemote = false) {
+async function start(withRemote: boolean, remoteAhead: boolean, breakRemote = false) {
   const n = ++seq;
   const name = `P-000${n}-t`;
   const repo = path.join(root, `repo${n}`);
@@ -63,41 +63,41 @@ function start(withRemote: boolean, remoteAhead: boolean, breakRemote = false) {
   }
   const file = path.join(control, `projects/p/tasks/${name}.md`);
   fs.writeFileSync(file, `---\nstatus: todo\nrepo: ${repo}\n---\n\n# t\n\n## Log\n\n`);
-  startBuilder(listTasks().find((t) => t.name === name)! as any, cfg());
+  await startBuilder(listTasks().find((t) => t.name === name)! as any, cfg());
   const text = fs.readFileSync(file, 'utf8');
   const baseSha = /base_sha: (\w+)/.exec(text)![1];
   return { repo, name, text, baseSha, wtHead: sh(path.join(root, '.worktrees', name), 'rev-parse', 'HEAD') };
 }
 
-test('a remote ahead of the local base: the worktree starts from the remote tip', () => {
-  const r = start(true, true);
+test('a remote ahead of the local base: the worktree starts from the remote tip', async () => {
+  const r = await start(true, true);
   const tip = sh(r.repo, 'rev-parse', 'origin/main');
   assert.notEqual(tip, sh(r.repo, 'rev-parse', 'main'));
   assert.equal(r.baseSha, tip);
   assert.equal(r.wtHead, tip);
 });
 
-test('without a remote the local base is used', () => {
-  const r = start(false, false);
+test('without a remote the local base is used', async () => {
+  const r = await start(false, false);
   assert.equal(r.baseSha, sh(r.repo, 'rev-parse', 'main'));
   assert.equal(r.wtHead, r.baseSha);
 });
 
-test('a remote not ahead: the local base is used', () => {
-  const r = start(true, false);
+test('a remote not ahead: the local base is used', async () => {
+  const r = await start(true, false);
   assert.equal(r.baseSha, sh(r.repo, 'rev-parse', 'main'));
 });
 
-test('a fetch failure is logged once and the local base is used', () => {
-  const r = start(true, false, true);
+test('a fetch failure is logged once and the local base is used', async () => {
+  const r = await start(true, false, true);
   assert.equal(r.baseSha, sh(r.repo, 'rev-parse', 'main'));
   assert.equal(r.text.match(/could not fetch origin\/main/g)?.length, 1);
 });
 
-test('startPoint: a local base ahead of the remote stays local', () => {
-  const r = start(true, false);
+test('startPoint: a local base ahead of the remote stays local', async () => {
+  const r = await start(true, false);
   fs.writeFileSync(path.join(r.repo, 'h.txt'), 'h\n');
   sh(r.repo, 'add', '.');
   sh(r.repo, 'commit', '-qm', 'local');
-  assert.equal(startPoint(r.repo, cfg(), 'main').ref, 'main');
+  assert.equal((await startPoint(r.repo, cfg(), 'main')).ref, 'main');
 });

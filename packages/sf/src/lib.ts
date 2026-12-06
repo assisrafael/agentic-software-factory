@@ -3,7 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
@@ -309,10 +309,8 @@ export function commandTimeoutMs(long = false): number {
   return Math.round(s * 1000 * (long ? LONG_FACTOR : 1));
 }
 
-// The one way the engine runs `git` and `gh`: always with a timeout (a timeout throws like any failed call).
-// Dispatcher heartbeat. The pass is synchronous (execFileSync), so no timer can fire inside it: `run()` beats before and
-// after each call (at most every HEARTBEAT_INTERVAL_S) and, for a call that may outlast the freshness window, a tiny
-// helper process keeps writing the file until the call returns. Only the dispatcher enables it.
+// Dispatcher heartbeat: a timer in the dispatcher writes it every HEARTBEAT_INTERVAL_S, so it stays fresh while commands
+// run (every external command is awaited and leaves the event loop free). Only the dispatcher enables it.
 let beatEnabled = false;
 let lastBeat = 0;
 let maxBeatGap = 0; // longest in-process stretch without a beat in the current pass (helper-covered calls excluded)
@@ -339,28 +337,6 @@ export function enableHeartbeat(): void {
 const beatIfDue = (): void => {
   if (beatEnabled && Date.now() - lastBeat >= HEARTBEAT_INTERVAL_S * 1000) writeBeat();
 };
-const HELPER = `const fs=require('node:fs');const [f,ms,pp]=process.argv.slice(1);const t=()=>{try{process.kill(+pp,0)}catch{process.exit(0)};try{fs.writeFileSync(f,String(Math.floor(Date.now()/1000)))}catch{}};setInterval(t,+ms);`;
-// Run a blocking function while a helper process keeps the heartbeat fresh.
-export function withHeartbeat<T>(fn: () => T): T {
-  if (!beatEnabled) return fn();
-  beatIfDue();
-  let helper: ReturnType<typeof spawn> | undefined;
-  try {
-    helper = spawn(process.execPath, ['-e', HELPER, BEAT, String(HEARTBEAT_INTERVAL_S * 1000), String(process.pid)], {
-      stdio: 'ignore',
-    });
-    helper.unref();
-  } catch {
-    /* beating from before and after the call still applies */
-  }
-  try {
-    return fn();
-  } finally {
-    helper?.kill('SIGKILL');
-    writeBeat(!!helper); // a helper kept the file fresh during the call
-  }
-}
-
 // ---- timing (ASY-0006): every command the dispatcher waits for is recorded as a `cmd` event, every pass as a `pass`
 // event. Nothing here changes what runs; the cost is one appended line per command.
 let cmdTask: string | null = null;
@@ -411,7 +387,7 @@ export function cmdKind(cmd: string, args: string[]): string {
     ? `gh ${a[0] ?? ''} ${a[1] && !a[1].startsWith('-') ? a[1] : ''}`.trim()
     : `git ${a[0] ?? ''}`.trim();
 }
-/** Runs `fn` (a command, blocking or async) and records how long it took and whether it failed. */
+/** Runs `fn` (a command) and records how long it took and whether it failed. */
 export function timed<T>(kind: string, fn: () => T): T {
   const start = Date.now();
   // only the live dispatcher records (not dry runs or CLI commands, which must not write events)
@@ -448,39 +424,6 @@ export function timed<T>(kind: string, fn: () => T): T {
   return result;
 }
 
-export function run(
-  cmd: 'git' | 'gh',
-
-  args: string[],
-  opts: {
-    cwd?: string;
-    long?: boolean;
-    maxBuffer?: number;
-    stderr?: 'pipe' | 'ignore';
-    input?: string;
-    env?: NodeJS.ProcessEnv;
-  } = {},
-): string {
-  const exec = () =>
-    execFileSync(cmd, args, {
-      cwd: opts.cwd,
-      encoding: 'utf8',
-      stdio: [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', opts.stderr ?? 'pipe'],
-      ...(opts.input === undefined ? {} : { input: opts.input }),
-      ...(opts.env ? { env: opts.env } : {}),
-      timeout: commandTimeoutMs(opts.long),
-      killSignal: 'SIGKILL',
-      ...(opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),
-    });
-  // a call that can outlast a third of the freshness window gets the helper; shorter ones just beat around it
-  const kind = cmdKind(cmd, args);
-  if (commandTimeoutMs(opts.long) < 30e3) {
-    beatIfDue();
-    return timed(kind, exec);
-  }
-  return timed(kind, () => withHeartbeat(exec));
-}
-
 export type RunOpts = {
   cwd?: string;
   long?: boolean;
@@ -493,14 +436,12 @@ export type RunOpts = {
   /** Timing event kind, when not derived from the command (`setup`, `fixup`). */
   kind?: string;
 };
-/** Non-blocking twin of `run`: same limits, input, environment, output cap and timing event, but the event loop keeps
- *  serving timers while the command works. A command over its limit is killed with SIGKILL and rejects with an error
- *  like execFileSync's (`code: 'ETIMEDOUT'`, `killed`, `signal`, `stdout`, `stderr`, `status`). */
-export function runAsync(
-  cmd: 'git' | 'gh' | 'sh' | (string & {}),
-  args: string[],
-  opts: RunOpts = {},
-): Promise<string> {
+/** The one way the dispatcher runs an external command (`git`, `gh`, setup commands, builds): awaited, so the event
+ *  loop keeps serving timers (heartbeat, stop requests, agent exits) while the command works. It has a time limit
+ *  (`dispatcher.command_timeout_seconds`, longer for `long` ones), an output cap and a `cmd` timing event. A command
+ *  over its limit is killed with SIGKILL and rejects with an error carrying `code: 'ETIMEDOUT'`, `killed`, `signal`,
+ *  `stdout`, `stderr` and `status`. Commands run by people or agents through a CLI use `cli-sync.ts` instead. */
+export function run(cmd: 'git' | 'gh' | 'sh' | (string & {}), args: string[], opts: RunOpts = {}): Promise<string> {
   const exec = () =>
     new Promise<string>((resolve, reject) => {
       const timeout = opts.timeoutMs ?? commandTimeoutMs(opts.long);
@@ -581,78 +522,34 @@ export function runAsync(
   return timed(opts.kind ?? cmdKind(cmd, args), exec);
 }
 
-export function gitAsync(repo: string, ...args: string[]): Promise<string> {
-  return runAsync('git', ['-C', repo, ...args], {
+export function git(repo: string, ...args: string[]): Promise<string> {
+  return run('git', ['-C', repo, ...args], {
     long: args[0] === 'push',
   }).then((o) => o.trim());
 }
 
-export function git(repo: string, ...args: string[]): string {
-  return run('git', ['-C', repo, ...args], { long: args[0] === 'push' }).trim();
-}
-// Push a task branch. A plain push first; if the remote has diverged (an agent amended or rebased its commits) and the
-// branch is a `task/*` branch, retry with `--force-with-lease` pinned to the remote tip read just now, so a commit
-// pushed by someone else in between is never overwritten. Any other branch is never force-pushed.
-// `opts.lease` false (the manual `task push` without `--lease`) turns the retry off: a diverged branch then fails.
-export function pushBranch(repo: string, branch: string, opts: { lease?: boolean } = {}): string {
+export async function pushBranch(repo: string, branch: string, opts: { lease?: boolean } = {}): Promise<string> {
   try {
-    return git(repo, 'push', 'origin', branch);
+    return await git(repo, 'push', 'origin', branch);
   } catch (e) {
     const msg = `${(e as { stderr?: unknown })?.stderr ?? ''}${e instanceof Error ? e.message : ''}`;
     if (opts.lease === false || !branch.startsWith('task/') || !/non-fast-forward|fetch first|\[rejected\]/.test(msg))
       throw e;
-    const remote = git(repo, 'ls-remote', 'origin', `refs/heads/${branch}`).split(/\s/)[0];
+    const remote = (await git(repo, 'ls-remote', 'origin', `refs/heads/${branch}`)).split(/\s/)[0];
     if (!remote) throw e;
-    return git(repo, 'push', `--force-with-lease=refs/heads/${branch}:${remote}`, 'origin', branch);
-  }
-}
-/** Non-blocking twin of `pushBranch`: same commands in the same order, same errors. */
-export async function pushBranchAsync(repo: string, branch: string, opts: { lease?: boolean } = {}): Promise<string> {
-  try {
-    return await gitAsync(repo, 'push', 'origin', branch);
-  } catch (e) {
-    const msg = `${(e as { stderr?: unknown })?.stderr ?? ''}${e instanceof Error ? e.message : ''}`;
-    if (opts.lease === false || !branch.startsWith('task/') || !/non-fast-forward|fetch first|\[rejected\]/.test(msg))
-      throw e;
-    const remote = (await gitAsync(repo, 'ls-remote', 'origin', `refs/heads/${branch}`)).split(/\s/)[0];
-    if (!remote) throw e;
-    return await gitAsync(repo, 'push', `--force-with-lease=refs/heads/${branch}:${remote}`, 'origin', branch);
+    return await git(repo, 'push', `--force-with-lease=refs/heads/${branch}:${remote}`, 'origin', branch);
   }
 }
 // Put the "approved" label on a task's pull request, or take it off (`on` false). Used by the reviewer when it
 // approves (or sends the task back) and, as a safety net, by the merge. Returns '' or the error text; it never throws.
-export function setApprovedLabel(
-  repo: string,
-  pr: string | number | null | undefined,
-  label: string,
-  on = true,
-): string {
-  if (!label || !pr) return '';
-  const gh = (...a: string[]) => run('gh', a, { cwd: repo }).trim();
-  try {
-    if (on) {
-      try {
-        gh('label', 'create', label, '--color', '0E8A16', '--description', 'Approved by the factory reviewer');
-      } catch {
-        /* exists already */
-      }
-      gh('pr', 'edit', String(pr), '--add-label', label);
-    } else gh('pr', 'edit', String(pr), '--remove-label', label);
-    return '';
-  } catch (e) {
-    return String(errStderr(e) || errMessage(e)).split('\n')[0] as string;
-  }
-}
-
-/** Non-blocking twin of `setApprovedLabel`: same `gh` calls, returns '' or the error text, never throws. */
-export async function setApprovedLabelAsync(
+export async function setApprovedLabel(
   repo: string,
   pr: string | number | null | undefined,
   label: string,
   on = true,
 ): Promise<string> {
   if (!label || !pr) return '';
-  const gh = async (...a: string[]) => (await runAsync('gh', a, { cwd: repo })).trim();
+  const gh = async (...a: string[]) => (await run('gh', a, { cwd: repo })).trim();
   try {
     if (on) {
       try {
@@ -668,45 +565,8 @@ export async function setApprovedLabelAsync(
   }
 }
 
-// The hold state of a PR the factory will not merge: a draft with the hold label (`hold` true), or ready without it.
-// Acts only where `isDraft` / `labels` (from the PR signals pass's `gh pr view`) differ. Returns the errors, one per
-// failed `gh` call, and never throws.
-export function setHoldState(
-  repo: string,
-  pr: string | number,
-  label: string,
-  hold: boolean,
-  seen: { isDraft?: boolean; labels?: { name: string }[] | null },
-): string[] {
-  const errs: string[] = [];
-  const gh = (...a: string[]) => run('gh', a, { cwd: repo }).trim();
-  const attempt = (what: string, f: () => void) => {
-    try {
-      f();
-    } catch (e) {
-      errs.push(`${what}: ${String(errStderr(e) || errMessage(e)).split('\n')[0]}`);
-    }
-  };
-  const isDraft = seen.isDraft === true;
-  const hasLabel = !!label && !!seen.labels?.some((l) => l.name === label);
-  if (hold && !isDraft) attempt('could not convert to draft', () => gh('pr', 'ready', String(pr), '--undo'));
-  if (!hold && isDraft) attempt('could not mark ready', () => gh('pr', 'ready', String(pr)));
-  if (label && hold && !hasLabel)
-    attempt(`could not add the ${label} label`, () => {
-      try {
-        gh('label', 'create', label, '--color', 'B60205', '--description', 'The factory will not merge this PR yet');
-      } catch {
-        /* exists already */
-      }
-      gh('pr', 'edit', String(pr), '--add-label', label);
-    });
-  if (label && !hold && hasLabel)
-    attempt(`could not remove the ${label} label`, () => gh('pr', 'edit', String(pr), '--remove-label', label));
-  return errs;
-}
-
-/** Non-blocking twin of `setHoldState`: same `gh` calls in the same order, returns the errors, never throws. */
-export async function setHoldStateAsync(
+/** Draft state and hold label of a PR: the `gh` calls in order; returns the errors, never throws. */
+export async function setHoldState(
   repo: string,
   pr: string | number,
   label: string,
@@ -714,7 +574,7 @@ export async function setHoldStateAsync(
   seen: { isDraft?: boolean; labels?: { name: string }[] | null },
 ): Promise<string[]> {
   const errs: string[] = [];
-  const gh = async (...a: string[]) => (await runAsync('gh', a, { cwd: repo })).trim();
+  const gh = async (...a: string[]) => (await run('gh', a, { cwd: repo })).trim();
   const attempt = async (what: string, f: () => Promise<unknown>) => {
     try {
       await f();
@@ -748,117 +608,55 @@ export async function setHoldStateAsync(
   return errs;
 }
 
-export const gitOk = (repo: string, ...args: string[]): boolean => {
+export const gitOk = async (repo: string, ...args: string[]): Promise<boolean> => {
   try {
-    git(repo, ...args);
+    await git(repo, ...args);
     return true;
   } catch {
     return false;
   }
 };
 
-export const gitOkAsync = async (repo: string, ...args: string[]): Promise<boolean> => {
+export async function syncBaseFromRemote(repo: string, cfg: Config): Promise<string | null> {
   try {
-    await gitAsync(repo, ...args);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-// After a PR landed on the remote, bring the local base branch up to date so new worktrees start
-// from it. Fast-forward only; returns an error message, or null when it worked.
-export function syncBaseFromRemote(repo: string, cfg: Config): string | null {
-  try {
-    const base = baseBranch(repo, cfg);
-    git(repo, 'fetch', 'origin', base);
-    if (git(repo, 'rev-parse', '--abbrev-ref', 'HEAD') !== base) return `${repo} is not on ${base}`;
-    git(repo, 'merge', '--ff-only', `origin/${base}`);
+    const base = await baseBranch(repo, cfg);
+    await git(repo, 'fetch', 'origin', base);
+    if ((await git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')) !== base) return `${repo} is not on ${base}`;
+    await git(repo, 'merge', '--ff-only', `origin/${base}`);
     return null;
   } catch (e) {
     return String(errMessage(e)).split('\n')[0] as string;
   }
 }
 
-/** Non-blocking twin of `syncBaseFromRemote`. */
-export async function syncBaseFromRemoteAsync(repo: string, cfg: Config): Promise<string | null> {
-  try {
-    const base = await baseBranchAsync(repo, cfg);
-    await gitAsync(repo, 'fetch', 'origin', base);
-    if ((await gitAsync(repo, 'rev-parse', '--abbrev-ref', 'HEAD')) !== base) return `${repo} is not on ${base}`;
-    await gitAsync(repo, 'merge', '--ff-only', `origin/${base}`);
-    return null;
-  } catch (e) {
-    return String(errMessage(e)).split('\n')[0] as string;
-  }
-}
-
-// The commit a new task branch starts from: `origin/<base>` when the remote exists and is strictly ahead of the
-// local base (the local sync may have failed on a dirty checkout), else the local base. Fetches first; a fetch
-// failure is returned as `warn` (the caller logs it once) and the local base is used.
-export function startPoint(repo: string, cfg: Config, base: string): { ref: string; warn?: string } {
-  if (!gitOk(repo, 'remote', 'get-url', 'origin')) return { ref: base };
+export async function startPoint(repo: string, cfg: Config, base: string): Promise<{ ref: string; warn?: string }> {
+  if (!(await gitOk(repo, 'remote', 'get-url', 'origin'))) return { ref: base };
   let warn: string | undefined;
   try {
-    git(repo, 'fetch', 'origin', base);
+    await git(repo, 'fetch', 'origin', base);
   } catch (e) {
     warn = `could not fetch origin/${base} (${String(errMessage(e)).split('\n')[0]}); started from local ${base}`;
   }
   const remote = `refs/remotes/origin/${base}`;
   if (
     !warn &&
-    gitOk(repo, 'rev-parse', '--verify', remote) &&
-    git(repo, 'rev-parse', remote) !== git(repo, 'rev-parse', base) &&
-    gitOk(repo, 'merge-base', '--is-ancestor', base, remote)
+    (await gitOk(repo, 'rev-parse', '--verify', remote)) &&
+    (await git(repo, 'rev-parse', remote)) !== (await git(repo, 'rev-parse', base)) &&
+    (await gitOk(repo, 'merge-base', '--is-ancestor', base, remote))
   )
     return { ref: remote };
   return { ref: base, ...(warn ? { warn } : {}) };
 }
 
-/** Non-blocking twin of `startPoint`. */
-export async function startPointAsync(
-  repo: string,
-  cfg: Config,
-  base: string,
-): Promise<{ ref: string; warn?: string }> {
-  if (!(await gitOkAsync(repo, 'remote', 'get-url', 'origin'))) return { ref: base };
-  let warn: string | undefined;
-  try {
-    await gitAsync(repo, 'fetch', 'origin', base);
-  } catch (e) {
-    warn = `could not fetch origin/${base} (${String(errMessage(e)).split('\n')[0]}); started from local ${base}`;
-  }
-  const remote = `refs/remotes/origin/${base}`;
-  if (
-    !warn &&
-    (await gitOkAsync(repo, 'rev-parse', '--verify', remote)) &&
-    (await gitAsync(repo, 'rev-parse', remote)) !== (await gitAsync(repo, 'rev-parse', base)) &&
-    (await gitOkAsync(repo, 'merge-base', '--is-ancestor', base, remote))
-  )
-    return { ref: remote };
-  return { ref: base, ...(warn ? { warn } : {}) };
-}
-
-export function baseBranch(repo: string, cfg: Config): string {
+export async function baseBranch(repo: string, cfg: Config): Promise<string> {
   if (cfg.git.base_branch) return cfg.git.base_branch;
   try {
-    return git(repo, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').replace(/^origin\//, '');
+    return (await git(repo, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')).replace(/^origin\//, '');
   } catch {
     /* no remote */
   }
-  for (const b of ['main', 'master']) if (gitOk(repo, 'rev-parse', '--verify', `refs/heads/${b}`)) return b;
+  for (const b of ['main', 'master']) if (await gitOk(repo, 'rev-parse', '--verify', `refs/heads/${b}`)) return b;
   return git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
-}
-
-export async function baseBranchAsync(repo: string, cfg: Config): Promise<string> {
-  if (cfg.git.base_branch) return cfg.git.base_branch;
-  try {
-    return (await gitAsync(repo, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')).replace(/^origin\//, '');
-  } catch {
-    /* no remote */
-  }
-  for (const b of ['main', 'master']) if (await gitOkAsync(repo, 'rev-parse', '--verify', `refs/heads/${b}`)) return b;
-  return gitAsync(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
 }
 
 export const DONE_VIA = [
@@ -870,18 +668,18 @@ export const DONE_VIA = [
 ] as const;
 export type DoneVia = (typeof DONE_VIA)[number];
 
-export function finish(t: Task, cfg: Config, why: string, via: DoneVia): void {
+export async function finish(t: Task, cfg: Config, why: string, via: DoneVia): Promise<void> {
   let stats: Record<string, number> = {};
   try {
     const { branch, base_sha: from } = t.fm as Record<string, string | undefined>;
     const repo = repoOf(t);
     if (repo && branch && from) {
-      const num = git(repo, 'diff', '--numstat', from, branch)
+      const num = (await git(repo, 'diff', '--numstat', from, branch))
         .split('\n')
         .filter(Boolean)
         .map((l) => l.split('\t'));
       stats = {
-        commits: Number(git(repo, 'rev-list', '--count', '--no-merges', `${from}..${branch}`)),
+        commits: Number(await git(repo, 'rev-list', '--count', '--no-merges', `${from}..${branch}`)),
         files: num.length,
         added: num.reduce((a, r) => a + (Number(r[0]) || 0), 0),
         removed: num.reduce((a, r) => a + (Number(r[1]) || 0), 0),
@@ -899,7 +697,7 @@ export function finish(t: Task, cfg: Config, why: string, via: DoneVia): void {
   const wt = repo ? worktreeOf(t) : undefined;
   if (repo && wt && fs.existsSync(wt)) {
     try {
-      git(repo, 'worktree', 'remove', wt);
+      await git(repo, 'worktree', 'remove', wt);
       appendLog(t.file, 'removed worktree <worktree>');
     } catch (e) {
       appendLog(t.file, `could not remove worktree <worktree>: ${String(errMessage(e)).split('\n')[0]}`);

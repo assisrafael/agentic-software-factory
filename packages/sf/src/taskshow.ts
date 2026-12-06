@@ -4,18 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { redact } from '@software-factory/core';
-import {
-  AGENT_KINDS,
-  EVENTS,
-  LOGS,
-  findTask,
-  isAlive,
-  listTasks,
-  loadConfig,
-  readRecord,
-  run,
-  worktreeOf,
-} from './lib.ts';
+import { AGENT_KINDS, EVENTS, LOGS, findTask, isAlive, listTasks, loadConfig, readRecord, worktreeOf } from './lib.ts';
+import { runSync } from './cli-sync.ts';
 import { ensureOut, transcriptsOf } from './agents/run.ts';
 import { phaseLabel, phaseOf, readPrStates } from './phase.ts';
 
@@ -120,7 +110,9 @@ export function showTask(ref: string | undefined): TaskShow {
   let dirty: number | null = null;
   if (exists) {
     try {
-      dirty = run('git', ['-C', wt, 'status', '--porcelain'], { stderr: 'ignore' }).split('\n').filter(Boolean).length;
+      dirty = runSync('git', ['-C', wt, 'status', '--porcelain'], { stderr: 'ignore' })
+        .split('\n')
+        .filter(Boolean).length;
     } catch {
       /* not a git worktree */
     }

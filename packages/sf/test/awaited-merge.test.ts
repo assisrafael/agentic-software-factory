@@ -1,5 +1,5 @@
-// The async twins of the merge stage's landing, syncing and conflict path run the same commands in the same order as the
-// blocking functions, keep timers and the heartbeat alive during a slow command, and never leave a half-done merge.
+// The merge stage's landing, syncing and conflict path run a fixed command sequence (the same on two identical
+// fixtures), keep timers and the heartbeat alive during a slow command, and never leave a half-done merge.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -108,12 +108,12 @@ const inProgress = (wt: string) => {
   }
 };
 
-test('syncBranchAsync matches syncBranch: same commands, same result (clean merge)', async () => {
+test('syncBranch: repeatable commands and result (clean merge)', async () => {
   const cfg = cfgFor();
   const a = mk('clean');
   const b = mk('clean');
   const ra = await record(() => merge.syncBranch(a.t, cfg, 'main', 'why', () => {}, budget()));
-  const rb = await record(() => merge.syncBranchAsync(b.t, cfg, 'main', 'why', () => {}, budget()));
+  const rb = await record(() => merge.syncBranch(b.t, cfg, 'main', 'why', () => {}, budget()));
   assert.deepEqual(rb.value, ra.value);
   assert.equal(rb.value.result, 'carried');
   assert.ok(rb.seq.length > 4);
@@ -125,11 +125,11 @@ test('syncBranchAsync matches syncBranch: same commands, same result (clean merg
   assert.equal(g(b.repo, 'rev-parse', b.t.fm.branch as string), g(b.wt, 'rev-parse', 'HEAD'));
 });
 
-test('syncBranchAsync hands a conflict to a resolver and keeps the merge in progress', async () => {
+test('syncBranch hands a conflict to a resolver and keeps the merge in progress', async () => {
   const cfg = cfgFor();
   const b = mk('conflict');
   const out: string[] = [];
-  const r = await merge.syncBranchAsync(b.t, cfg, 'main', 'why', sayTo(out), budget());
+  const r = await merge.syncBranch(b.t, cfg, 'main', 'why', sayTo(out), budget());
   assert.equal(r.result, 'conflict');
   assert.equal(inProgress(b.wt), true);
   assert.match(out.join('\n'), /-> resolver \(round 1\)/);
@@ -138,7 +138,7 @@ test('syncBranchAsync hands a conflict to a resolver and keeps the merge in prog
   removeRecord('resolvers', b.name);
 });
 
-test('resolveConflictAsync with no free slot aborts the merge', async () => {
+test('resolveConflict with no free slot aborts the merge', async () => {
   const cfg = cfgFor();
   const b = mk('conflict');
   try {
@@ -147,12 +147,12 @@ test('resolveConflictAsync with no free slot aborts the merge', async () => {
     /* conflict */
   }
   const out: string[] = [];
-  await merge.resolveConflictAsync(b.t, cfg, ['a'], sayTo(out), { left: 0 });
+  await merge.resolveConflict(b.t, cfg, ['a'], sayTo(out), { left: 0 });
   assert.equal(inProgress(b.wt), false);
   assert.match(out.join('\n'), /waiting for a free agent slot/);
 });
 
-test('autoResolveGeneratedAsync: takes the base version, rebuilds and commits', async () => {
+test('autoResolveGenerated: takes the base version, rebuilds and commits', async () => {
   const cfg = cfgFor();
   const b = mk('generated');
   merge.rebuild.command = 'true';
@@ -161,7 +161,7 @@ test('autoResolveGeneratedAsync: takes the base version, rebuilds and commits', 
   } catch {
     /* conflict */
   }
-  const failed = await merge.autoResolveGeneratedAsync(b.t, cfg, 'main', ['gen.txt']);
+  const failed = await merge.autoResolveGenerated(b.t, cfg, 'main', ['gen.txt']);
   assert.equal(failed, '');
   assert.equal(inProgress(b.wt), false);
   assert.equal(fs.readFileSync(path.join(b.wt, 'gen.txt'), 'utf8'), 'main\n');
@@ -181,7 +181,7 @@ test('a rebuild cut short leaves the merge in its conflicted state, nothing half
     } catch {
       /* conflict */
     }
-    const failed = await merge.autoResolveGeneratedAsync(b.t, cfg, 'main', ['gen.txt']);
+    const failed = await merge.autoResolveGenerated(b.t, cfg, 'main', ['gen.txt']);
     assert.match(failed, /failed/);
     // put back as before: the merge is in progress again, with the conflict, and HEAD is unchanged
     assert.equal(inProgress(b.wt), true);
@@ -203,7 +203,7 @@ test('a slow git during a sync keeps the timer firing and the heartbeat fresh', 
   const iv = setInterval(() => ticks++, 50);
   process.env.SLOW = '0.3';
   try {
-    await merge.syncBranchAsync(b.t, cfg, 'main', 'why', () => {}, budget());
+    await merge.syncBranch(b.t, cfg, 'main', 'why', () => {}, budget());
   } finally {
     delete process.env.SLOW;
     clearInterval(iv);
@@ -212,13 +212,13 @@ test('a slow git during a sync keeps the timer firing and the heartbeat fresh', 
   assert.ok(fs.statSync(BEAT).mtimeMs >= start - 1000, 'heartbeat file refreshed');
 });
 
-test('protectedHitsAsync matches protectedHits', async () => {
+test('protectedHits: repeatable commands and result', async () => {
   const cfg = cfgFor();
   cfg.merge.protected_paths = ['a'];
   const a = mk('clean');
   const b = mk('clean');
   const ra = await record(() => merge.protectedHits(a.t, cfg, a.repo, a.t.fm.branch as string, 'main'));
-  const rb = await record(() => merge.protectedHitsAsync(b.t, cfg, b.repo, b.t.fm.branch as string, 'main'));
+  const rb = await record(() => merge.protectedHits(b.t, cfg, b.repo, b.t.fm.branch as string, 'main'));
   assert.deepEqual(rb.value, ra.value);
   assert.deepEqual(ra.value, ['a']);
   assert.deepEqual(
@@ -257,7 +257,7 @@ test('a slow gh while reading the PR state does not stop a timer', async () => {
     const act: any = (fn: () => void) => fn();
     act.dry = false;
     const out: string[] = [];
-    const handled = await merge.prSignalsAsync(cfg, sayTo(out), act, budget());
+    const handled = await merge.prSignals(cfg, sayTo(out), act, budget());
     assert.ok(handled.has(b.name), out.join('\n'));
   } finally {
     delete process.env.SLOW_GH;

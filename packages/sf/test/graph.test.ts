@@ -30,8 +30,8 @@ test('the engine graph has computed waiting_on edges and a dangling one', () => 
   assert.ok(e.some((x) => x.type === 'depends_on' && x.to === 'task:DEMO-0007' && x.dangling));
 });
 
-test('graph.json is written atomically and read back', () => {
-  writeGraphFile(loadConfig());
+test('graph.json is written atomically and read back', async () => {
+  await writeGraphFile(loadConfig());
   assert.ok(fs.existsSync(GRAPH_FILE));
   assert.deepEqual(
     fs.readdirSync(path.dirname(GRAPH_FILE)).filter((f) => f.endsWith('.tmp')),

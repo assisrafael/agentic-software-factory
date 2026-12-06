@@ -1,5 +1,5 @@
-// The async twins of the resolver's git steps give the same results and run the same git commands as the blocking
-// steps, for a clean merge, a conflict and an aborted merge; a slow command does not stop timers.
+// The resolver's git steps give the same results and run the same git commands as plain git, for a clean merge, a
+// conflict and an aborted merge; a slow command does not stop timers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -36,7 +36,6 @@ fs.writeFileSync(
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
 const res = await import('../src/agents/resolver.ts');
-const { git } = await import('../src/lib.ts');
 type Task = import('../src/lib.ts').Task;
 
 const g = (cwd: string, ...a: string[]) =>
@@ -94,18 +93,18 @@ const sameSeq = (a: string[], b: string[], da: string, db: string) =>
   );
 
 for (const mode of ['clean', 'conflict'] as const) {
-  test(`incomingAsync matches incoming (${mode})`, async () => {
+  test(`incoming: the same on two identical repos (${mode})`, async () => {
     const a = mkRepo(`ia-${mode}`, mode);
     const b = mkRepo(`ib-${mode}`, mode);
     const ra = await record(() => res.incoming(a, 'main', 'task/x'));
-    const rb = await record(() => res.incomingAsync(b, 'main', 'task/x'));
+    const rb = await record(() => res.incoming(b, 'main', 'task/x'));
     assert.equal(rb.value.log.replace(/^\w+/, ''), ra.value.log.replace(/^\w+/, ''));
     assert.match(rb.value.log, /main change/);
     sameSeq(ra.seq, rb.seq, a, b);
-    assert.deepEqual(await res.incomingAsync(b, 'nope', 'task/x'), res.incoming(b, 'nope', 'task/x'));
+    assert.deepEqual(await res.incoming(b, 'nope', 'task/x'), { mb: '?', log: '(unavailable)' });
   });
 
-  test(`abortMergeAsync matches the blocking abort (${mode})`, async () => {
+  test(`abortMerge leaves the repo like a plain git merge --abort (${mode})`, async () => {
     const a = mkRepo(`aa-${mode}`, mode);
     const b = mkRepo(`ab-${mode}`, mode);
     for (const d of [a, b]) {
@@ -119,22 +118,22 @@ for (const mode of ['clean', 'conflict'] as const) {
     assert.equal(inProgress(a), mode === 'conflict');
     const ra = await record(() => {
       try {
-        git(a, 'merge', '--abort');
+        execFileSync('git', ['-C', a, 'merge', '--abort'], { stdio: 'ignore' });
       } catch {
         /* nothing to abort */
       }
     });
-    const rb = await record(() => res.abortMergeAsync(b));
+    const rb = await record(() => res.abortMerge(b));
     assert.equal(inProgress(b), false);
     assert.equal(g(b, 'rev-parse', 'HEAD'), g(a, 'rev-parse', 'HEAD'));
     assert.equal(g(b, 'status', '--porcelain'), g(a, 'status', '--porcelain'));
     sameSeq(ra.seq, rb.seq, a, b);
     // aborting again: still no throw
-    await res.abortMergeAsync(b);
+    await res.abortMerge(b);
   });
 }
 
-test('resolverOutcomeAsync: resolved, still in progress, unchanged tip, timed out', async () => {
+test('resolverOutcome: resolved, still in progress, unchanged tip, timed out', async () => {
   const cfg = structuredClone(DEFAULTS);
   const repo = mkRepo('out', 'conflict');
   const task = { name: 'T-9', file: path.join(root, 'T-9.md'), fm: { repo, branch: 'task/x' } } as unknown as Task;
@@ -148,17 +147,17 @@ test('resolverOutcomeAsync: resolved, still in progress, unchanged tip, timed ou
   } catch {
     /* conflict */
   }
-  const stuck = await res.resolverOutcomeAsync(task, cfg, tip, false);
+  const stuck = await res.resolverOutcome(task, cfg, tip, false);
   assert.deepEqual(stuck, { inProgress: true, newTip: tip, resolved: false });
   fs.writeFileSync(path.join(wt, 'a'), 'both\n');
   g(wt, 'add', 'a');
   g(wt, 'commit', '-q', '--no-edit');
-  const done = await res.resolverOutcomeAsync(task, cfg, tip, false);
+  const done = await res.resolverOutcome(task, cfg, tip, false);
   assert.equal(done.inProgress, false);
   assert.equal(done.newTip, g(repo, 'rev-parse', 'task/x'));
   assert.equal(done.resolved, true);
-  assert.equal((await res.resolverOutcomeAsync(task, cfg, tip, true)).resolved, false);
-  assert.equal((await res.resolverOutcomeAsync(task, cfg, done.newTip, false)).resolved, false);
+  assert.equal((await res.resolverOutcome(task, cfg, tip, true)).resolved, false);
+  assert.equal((await res.resolverOutcome(task, cfg, done.newTip, false)).resolved, false);
 });
 
 test('a slow git inside the async steps keeps the timer firing', async () => {
@@ -167,8 +166,8 @@ test('a slow git inside the async steps keeps the timer firing', async () => {
   const iv = setInterval(() => ticks++, 50);
   process.env.SLOW = '0.5';
   try {
-    await res.incomingAsync(d, 'main', 'task/x');
-    await res.abortMergeAsync(d);
+    await res.incoming(d, 'main', 'task/x');
+    await res.abortMerge(d);
   } finally {
     delete process.env.SLOW;
     clearInterval(iv);

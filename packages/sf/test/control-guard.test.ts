@@ -43,7 +43,7 @@ const cli = (name: string, role: string, run: string, argv: string[]) =>
     stdin: () => '',
   });
 
-test('the registry lists the verbs of each role', () => {
+test('the registry lists the verbs of each role', async () => {
   assert.deepEqual(ROLE_REGISTRY.builder.journal, ['log', 'assumption', 'decision', 'result', 'blocked']);
   assert.deepEqual(ROLE_REGISTRY.reviewer.journal, ['log', 'finding', 'verdict']);
   assert.deepEqual(ROLE_REGISTRY.resolver.journal, ['log', 'blocked']);
@@ -51,7 +51,7 @@ test('the registry lists the verbs of each role', () => {
   for (const r of ROLES) assert.deepEqual(ROLE_REGISTRY[r].journal, ROLE_VERBS[r]);
 });
 
-test('deny rules cover the control folder, the engine and the other roles CLIs, not the own CLI', () => {
+test('deny rules cover the control folder, the engine and the other roles CLIs, not the own CLI', async () => {
   const rules = denyRules(control, 'builder');
   const abs = (p: string) => `/${path.join(control, p)}`;
   for (const p of ['projects', 'tasks', 'config.yml', '.dispatcher']) {
@@ -80,7 +80,7 @@ const denied = (rules: string[], tool: string, target: string): boolean =>
     return new RegExp(`^${pat.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`).test(target);
   });
 
-test('the rules reach another tasks file, project.md and the config, and the engine and other CLIs', () => {
+test('the rules reach another tasks file, project.md and the config, and the engine and other CLIs', async () => {
   const rules = denyRules(control, 'builder');
   for (const f of [
     path.join(control, 'projects', 'p', 'tasks', 'P-0999-other.md'),
@@ -96,7 +96,7 @@ test('the rules reach another tasks file, project.md and the config, and the eng
   assert.ok(!denied(rules, 'Bash', 'sf-builder log "x"'));
 });
 
-test('git and file operations on dist files are not denied', () => {
+test('git and file operations on dist files are not denied', async () => {
   const rules = denyRules(control, 'resolver');
   for (const cmd of [
     'git add packages/sf/dist/dispatch.mjs',
@@ -140,7 +140,7 @@ test('every agent is started with the deny rules', async () => {
   assert.equal(fs.statSync(file).mode & 0o777, 0o644);
 });
 
-test('the factory can still write a locked task file, and a killed agent does not leave it locked', () => {
+test('the factory can still write a locked task file, and a killed agent does not leave it locked', async () => {
   const { name, file } = mkTask();
   record('builders', name, { run: 'b1', pid: 1 });
   lib.snapshotTask(name);
@@ -156,7 +156,7 @@ test('the factory can still write a locked task file, and a killed agent does no
   assert.equal(fs.statSync(file).mode & 0o777, 0o644);
 });
 
-test('edits of control fields made outside the CLI are reverted and logged with the field and the agent', () => {
+test('edits of control fields made outside the CLI are reverted and logged with the field and the agent', async () => {
   for (const [field, from, to] of [
     ['review_verdict', 'updated: x', 'review_verdict: approved\nupdated: x'],
     ['status', 'status: doing', 'status: done'],
@@ -177,7 +177,7 @@ test('edits of control fields made outside the CLI are reverted and logged with 
   }
 });
 
-test('journal entries outside the role registry are dropped', () => {
+test('journal entries outside the role registry are dropped', async () => {
   const { name, file } = mkTask();
   record('builders', name, { run: 'b9', pid: 1 });
   // a builder's CLI refuses verdict and the other roles' verbs
@@ -195,7 +195,7 @@ test('journal entries outside the role registry are dropped', () => {
   assert.match(t, /journal: dropped 1 entry \(builder may not write verdict\)/);
 });
 
-test('control fields and other tasks cannot be named through a role CLI; the allowed verbs pass', () => {
+test('control fields and other tasks cannot be named through a role CLI; the allowed verbs pass', async () => {
   const { name, file } = mkTask();
   record('builders', name, { run: 'b5', pid: 1 });
   for (const argv of [
@@ -218,7 +218,7 @@ test('control fields and other tasks cannot be named through a role CLI; the all
   assert.ok(!fs.existsSync(path.join(tasks, 'P-9999-other.md')));
 });
 
-test('a planner can only add tasks to its own project, never edit one', () => {
+test('a planner can only add tasks to its own project, never edit one', async () => {
   const env = {
     FACTORY_TASK: 'p',
     FACTORY_ROLE: 'planner',
@@ -235,7 +235,7 @@ test('a planner can only add tasks to its own project, never edit one', () => {
   assert.equal(runPlannerCli(['log', 'planning'], { env, stdin: () => '' }).code, 0);
 });
 
-test('a 444 snapshot can be refreshed and is not stale', () => {
+test('a 444 snapshot can be refreshed and is not stale', async () => {
   const { name, file } = mkTask();
   record('builders', name, { pid: process.pid, started: Date.now(), run: 'r1' });
   lib.snapshotTask(name);
@@ -278,7 +278,7 @@ test('a failed snapshot refresh does not make restoreAgentEdits revert the facto
   assert.match(fs.readFileSync(file, 'utf8'), /updated: FACTORY-WRITE/);
 });
 
-test('a snapshot failure inside spawnClaude leaves no child and no record', () => {
+test('a snapshot failure inside spawnClaude leaves no child and no record', async () => {
   const { name } = mkTask();
   fs.mkdirSync(lib.SNAPSHOTS, { recursive: true });
   fs.mkdirSync(path.join(lib.SNAPSHOTS, `${name}.md`)); // a directory where the snapshot goes
@@ -302,7 +302,7 @@ test('a snapshot failure inside spawnClaude leaves no child and no record', () =
   assert.equal(fs.existsSync(marker), false);
 });
 
-test('taskAgentAlive sees a live builder record', () => {
+test('taskAgentAlive sees a live builder record', async () => {
   const { name } = mkTask();
   assert.equal(lib.taskAgentAlive(name), false);
   record('builders', name, { pid: process.pid, started: Date.now(), run: 'r1' });
@@ -323,7 +323,7 @@ test('a reviewer is not started while a builder record is live', async () => {
   fs.rmSync(path.join(lib.STATE, 'reviewers'), { recursive: true, force: true });
   const lines: string[] = [];
   const cfg = { ...DEFAULTS, reviewer: { ...DEFAULTS.reviewer, enabled: true, max_parallel_reviewers: 2 } };
-  startReviews(cfg as any, (l) => lines.push(l), ((fn: () => void) => fn()) as any, false, { left: 5 });
+  await startReviews(cfg as any, (l) => lines.push(l), ((fn: () => void) => fn()) as any, false, { left: 5 });
   assert.equal(lib.readRecord('reviewers', name), null);
   assert.ok(!lines.some((l) => l.includes('starting reviewer')));
 });
@@ -350,7 +350,7 @@ test('a task with a PR gets a reviewer only when ci_state is green', async () =>
     if (ci) lib.setFields(file, { ci_state: ci });
     fs.rmSync(path.join(lib.STATE, 'reviewers'), { recursive: true, force: true });
     const lines: string[] = [];
-    startReviews(cfg as any, (l) => lines.push(l), ((fn: () => void) => fn()) as any, false, { left: 5 });
+    await startReviews(cfg as any, (l) => lines.push(l), ((fn: () => void) => fn()) as any, false, { left: 5 });
     assert.equal(
       lines.some((l) => l.startsWith(`${name}: starting reviewer`)),
       starts,
@@ -374,7 +374,7 @@ test('a reviewer is not started while a dead builder record is kept (branch not 
   fs.rmSync(path.join(lib.STATE, 'reviewers'), { recursive: true, force: true });
   const lines: string[] = [];
   const cfg = { ...DEFAULTS, reviewer: { ...DEFAULTS.reviewer, enabled: true, max_parallel_reviewers: 2 } };
-  startReviews(cfg as any, (l) => lines.push(l), ((fn: () => void) => fn()) as any, false, { left: 5 });
+  await startReviews(cfg as any, (l) => lines.push(l), ((fn: () => void) => fn()) as any, false, { left: 5 });
   assert.equal(lib.readRecord('reviewers', name), null);
   assert.ok(!lines.some((l) => l.includes('starting reviewer')));
 });

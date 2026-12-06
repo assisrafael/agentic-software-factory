@@ -32,9 +32,9 @@ const cfg = (over: Record<string, unknown> = {}) => {
   Object.assign(c.merge, over);
   return c;
 };
-const run = (c = cfg(), budget = { left: 3 }, dry = false) => {
+const run = async (c = cfg(), budget = { left: 3 }, dry = false) => {
   const said: string[] = [];
-  mergeApproved(
+  await mergeApproved(
     c,
     (m: string) => said.push(m),
     Object.assign((f: () => void) => f(), { dry }),
@@ -90,10 +90,10 @@ const reset = () => {
   for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f));
 };
 
-test('ff-only: a branch ahead of the base lands without a merge commit', () => {
+test('ff-only: a branch ahead of the base lands without a merge commit', async () => {
   reset();
   const w = world({});
-  const out = run();
+  const out = await run();
   assert.ok(
     out.some((m) => m.includes('merged into main -> done')),
     out.join('\n'),
@@ -104,21 +104,21 @@ test('ff-only: a branch ahead of the base lands without a merge commit', () => {
   assert.equal(sh(w.repo, 'rev-list', '--merges', '--count', 'main'), '0');
 });
 
-test('clean sync, no file on both sides: approval carries over and the task lands in the same pass', () => {
+test('clean sync, no file on both sides: approval carries over and the task lands in the same pass', async () => {
   reset();
   const w = world({ baseEdit: 'g' });
-  run();
+  await run();
   const t = task(w.name);
   assert.equal(t.fm.status, 'done');
   assert.notEqual(sh(w.repo, 'rev-parse', 'main'), w.tip, 'a merge commit landed');
   assert.match(text(w.name), /no file changed on both sides, so the approval carries over/);
 });
 
-test('clean sync with a file changed on both sides (rereview: overlap) goes back to review', () => {
+test('clean sync with a file changed on both sides (rereview: overlap) goes back to review', async () => {
   reset();
   const w = world({ taskEdit: 'f', baseEdit: 'f-other' });
   const mainBefore = sh(w.repo, 'rev-parse', 'main');
-  const out = run();
+  const out = await run();
   const t = task(w.name);
   assert.equal(t.fm.status, 'review');
   assert.equal(t.fm.reviewed_sha, w.tip, 'old approval stays on the old tip, so a reviewer will look again');
@@ -130,62 +130,62 @@ test('clean sync with a file changed on both sides (rereview: overlap) goes back
   );
 });
 
-test('a file changed on both sides that is generated (scheduler.ignore) does not force a review', () => {
+test('a file changed on both sides that is generated (scheduler.ignore) does not force a review', async () => {
   reset();
   const w = world({ taskEdit: 'f', baseEdit: 'f-other' });
   const c = cfg();
   c.scheduler.ignore = ['f.txt'];
-  run(c);
+  await run(c);
   assert.equal(task(w.name).fm.status, 'done');
   assert.match(text(w.name), /approval carries over/);
 });
 
-test('rereview_paths: a base change under a matching path forces a review without an overlap', () => {
+test('rereview_paths: a base change under a matching path forces a review without an overlap', async () => {
   reset();
   const w = world({ baseEdit: 'g' });
-  run(cfg({ rereview_paths: ['g.*'] }));
+  await run(cfg({ rereview_paths: ['g.*'] }));
   assert.equal(task(w.name).fm.status, 'review');
   assert.equal(task(w.name).fm.reviewed_sha, w.tip);
   assert.match(text(w.name), /g\.txt changed on the base side \(merge\.rereview_paths\)/);
 });
 
-test('rereview_paths: a base change outside the paths carries the approval over', () => {
+test('rereview_paths: a base change outside the paths carries the approval over', async () => {
   reset();
   const w = world({ baseEdit: 'g' });
-  run(cfg({ rereview_paths: ['packages/*/src/**'] }));
+  await run(cfg({ rereview_paths: ['packages/*/src/**'] }));
   assert.equal(task(w.name).fm.status, 'done');
   assert.match(text(w.name), /approval carries over/);
 });
 
-test('rereview_paths: an empty list restores the overlap-only behavior', () => {
+test('rereview_paths: an empty list restores the overlap-only behavior', async () => {
   reset();
   const w = world({ baseEdit: 'g' });
-  run(cfg({ rereview_paths: [] }));
+  await run(cfg({ rereview_paths: [] }));
   assert.equal(task(w.name).fm.status, 'done');
 });
 
-test('rereview: always sends even a no-overlap sync back for review', () => {
+test('rereview: always sends even a no-overlap sync back for review', async () => {
   reset();
   const w = world({ baseEdit: 'g' });
-  run(cfg({ rereview: 'always' }));
+  await run(cfg({ rereview: 'always' }));
   assert.equal(task(w.name).fm.status, 'review');
   assert.equal(task(w.name).fm.reviewed_sha, w.tip);
   assert.match(text(w.name), /re-review is required by merge\.rereview/);
 });
 
-test('rereview: never carries the approval over even with an overlap, and lands', () => {
+test('rereview: never carries the approval over even with an overlap, and lands', async () => {
   reset();
   const w = world({ taskEdit: 'f', baseEdit: 'f-other' });
-  run(cfg({ rereview: 'never' }));
+  await run(cfg({ rereview: 'never' }));
   assert.equal(task(w.name).fm.status, 'done');
   assert.match(text(w.name), /approval carries over/);
 });
 
-test('conflict: the merge stays in progress and a resolver starts; the round is counted', () => {
+test('conflict: the merge stays in progress and a resolver starts; the round is counted', async () => {
   reset();
   const w = world({ taskEdit: 'f-conflict', baseEdit: 'f-conflict' });
   const budget = { left: 3 };
-  const out = run(cfg(), budget);
+  const out = await run(cfg(), budget);
   const rec = readRecord('resolvers', w.name);
   assert.ok(rec, 'resolver record');
   try {
@@ -204,10 +204,10 @@ test('conflict: the merge stays in progress and a resolver starts; the round is 
   assert.equal(task(w.name).fm.status, 'review');
 });
 
-test('conflict with no free agent slot aborts the merge and waits', () => {
+test('conflict with no free agent slot aborts the merge and waits', async () => {
   reset();
   const w = world({ taskEdit: 'f-conflict', baseEdit: 'f-conflict' });
-  const out = run(cfg(), { left: 0 });
+  const out = await run(cfg(), { left: 0 });
   assert.ok(
     out.some((m) => m.includes('waiting for a free agent slot')),
     out.join('\n'),
@@ -217,49 +217,49 @@ test('conflict with no free agent slot aborts the merge and waits', () => {
   assert.equal(task(w.name).fm.conflict_round, undefined);
 });
 
-test('conflict past merge.max_conflict_rounds blocks the task and aborts the merge', () => {
+test('conflict past merge.max_conflict_rounds blocks the task and aborts the merge', async () => {
   reset();
   const w = world({ taskEdit: 'f-conflict', baseEdit: 'f-conflict', fm: 'conflict_round: 5' });
-  run();
+  await run();
   assert.equal(task(w.name).fm.status, 'blocked');
   assert.equal(task(w.name).fm.blocked_reason, 'conflict_limit');
   assert.equal(readRecord('resolvers', w.name), null);
   assert.throws(() => sh(w.wt, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'));
 });
 
-test('merge_attempts at merge.max_attempts blocks the task', () => {
+test('merge_attempts at merge.max_attempts blocks the task', async () => {
   reset();
   const w = world({ fm: 'merge_attempts: 3' });
-  run();
+  await run();
   assert.equal(task(w.name).fm.status, 'blocked');
   assert.equal(task(w.name).fm.blocked_reason, 'merge_attempts');
   assert.match(text(w.name), /could not fast-forward main after 3 attempts/);
 });
 
-test('not approved, stale reviewed_sha, manual mode and a task-level merge: manual are skipped', () => {
+test('not approved, stale reviewed_sha, manual mode and a task-level merge: manual are skipped', async () => {
   reset();
   const a = world({ fm: 'review_verdict: changes_requested' });
   const b = world({ fm: 'reviewed_sha: deadbeef' });
   const c = world({ fm: 'merge: manual' });
-  const out = run();
+  const out = await run();
   for (const w of [a, b, c]) assert.equal(task(w.name).fm.status, 'review', w.name);
   assert.deepEqual(out, []);
   const d = world({});
-  run(cfg({ mode: 'manual' }));
+  await run(cfg({ mode: 'manual' }));
   assert.equal(task(d.name).fm.status, 'review');
 });
 
-test('a base checkout on another branch or with uncommitted changes waits', () => {
+test('a base checkout on another branch or with uncommitted changes waits', async () => {
   reset();
   const a = world({});
   sh(a.repo, 'checkout', '-q', '-b', 'other');
-  assert.ok(run().some((m) => m.includes('is on other, not main')));
+  assert.ok((await run()).some((m) => m.includes('is on other, not main')));
   assert.equal(task(a.name).fm.status, 'review');
   reset();
   const b = world({});
   fs.writeFileSync(path.join(b.repo, 'g.txt'), 'dirty\n');
   // a dry pass does not retry/sleep for a dirty checkout
-  const out = run(cfg(), { left: 3 }, true);
+  const out = await run(cfg(), { left: 3 }, true);
   assert.ok(
     out.some((m) => m.includes('has uncommitted changes (M g.txt)')),
     out.join('\n'),
@@ -267,10 +267,10 @@ test('a base checkout on another branch or with uncommitted changes waits', () =
   assert.equal(task(b.name).fm.status, 'review');
 });
 
-test('a dry run says what it would do and changes nothing', () => {
+test('a dry run says what it would do and changes nothing', async () => {
   reset();
   const w = world({ baseEdit: 'g' });
-  const out = run(cfg(), { left: 3 }, true);
+  const out = await run(cfg(), { left: 3 }, true);
   assert.ok(
     out.some((m) => m.includes('approved -> syncing with main and merging into main')),
     out.join('\n'),
@@ -317,7 +317,7 @@ test('a conflict only in dist/ is resolved without a resolver and the approval i
   const { rebuild } = await import('../src/merge.ts');
   rebuild.command = 'true';
   const w = genWorld(false);
-  run();
+  await run();
   assert.equal(task(w.name).fm.status, 'done');
   assert.ok(!readRecord('resolvers', w.name), 'no resolver started');
   assert.equal(sh(w.repo, 'show', 'main:dist/a.mjs'), 'base');
@@ -330,7 +330,7 @@ test('a failing rebuild falls back to the resolver and logs why', async () => {
   const { rebuild } = await import('../src/merge.ts');
   rebuild.command = 'echo boom >&2; exit 1';
   const w = genWorld(false);
-  run();
+  await run();
   rebuild.command = 'true';
   assert.ok(readRecord('resolvers', w.name), 'resolver started');
   assert.equal(task(w.name).fm.conflict_round, 1);
@@ -343,7 +343,7 @@ test('a hand-written conflict as well still goes to the resolver', async () => {
   const { rebuild } = await import('../src/merge.ts');
   rebuild.command = 'true';
   const w = genWorld(true);
-  run();
+  await run();
   assert.ok(readRecord('resolvers', w.name), 'resolver started');
   assert.equal(task(w.name).fm.conflict_round, 1);
   removeRecord('resolvers', w.name);
@@ -379,71 +379,71 @@ exit 0
     return w;
   };
 
-  test('task merge: a manual-mode approved task is released and consumed by the next merge pass', () => {
+  test('task merge: a manual-mode approved task is released and consumed by the next merge pass', async () => {
     reset();
     fs.rmSync(ghLog, { force: true });
     const w = withPr({ fm: 'merge: manual' });
     const c = cfg();
-    run(c);
+    await run(c);
     assert.equal(task(w.name).fm.status, 'review', 'held before the release');
-    assert.match(releaseTask(w.name, c), /released/);
+    assert.match(await releaseTask(w.name, c), /released/);
     assert.ok(isReleased(w.name));
     assert.match(text(w.name), /merge released by a person/);
     assert.equal(ghCalls().includes('pr merge'), false, 'the command itself never merges');
-    run(c);
+    await run(c);
     assert.match(ghCalls(), /pr merge 7/, 'the dispatcher merge stage lands it');
     assert.equal(task(w.name).fm.status, 'done');
     assert.equal(isReleased(w.name), false, 'consumed');
   });
 
-  test('task merge: a protected-path task is released', () => {
+  test('task merge: a protected-path task is released', async () => {
     reset();
     const w = withPr({ taskEdit: 'f' });
     const c = cfg({ protected_paths: ['f.txt'] });
-    run(c);
+    await run(c);
     assert.equal(task(w.name).fm.status, 'review', 'held');
-    releaseTask(w.name, c);
-    run(c);
+    await releaseTask(w.name, c);
+    await run(c);
     assert.equal(task(w.name).fm.status, 'done');
   });
 
-  test('task merge: a release is dropped when the verdict is reset, and the task is not merged', () => {
+  test('task merge: a release is dropped when the verdict is reset, and the task is not merged', async () => {
     reset();
     fs.rmSync(ghLog, { force: true });
     const w = withPr({ fm: 'merge: manual' });
     const c = cfg();
-    releaseTask(w.name, c);
+    await releaseTask(w.name, c);
     const f = task(w.name).file;
     fs.writeFileSync(
       f,
       fs.readFileSync(f, 'utf8').replace('review_verdict: approved', 'review_verdict: changes_requested'),
     );
-    run(c);
+    await run(c);
     assert.equal(isReleased(w.name), false, 'pruned');
     fs.writeFileSync(
       f,
       fs.readFileSync(f, 'utf8').replace('review_verdict: changes_requested', 'review_verdict: approved'),
     );
-    run(c);
+    await run(c);
     assert.equal(ghCalls().includes('pr merge'), false, 'the new approval is not a release');
     assert.equal(task(w.name).fm.status, 'review');
   });
 
-  test('task merge: refused for each ineligible state, and no gh pr merge is made', () => {
+  test('task merge: refused for each ineligible state, and no gh pr merge is made', async () => {
     fs.rmSync(ghLog, { force: true });
     const c = cfg();
-    const refused = (fm: string, re: RegExp, o: Parameters<typeof world>[0] = {}) => {
+    const refused = async (fm: string, re: RegExp, o: Parameters<typeof world>[0] = {}) => {
       reset();
       const w = world({ ...o, fm });
-      assert.throws(() => releaseTask(w.name, c), re);
+      await assert.rejects(() => releaseTask(w.name, c), re);
       assert.equal(isReleased(w.name), false);
     };
-    refused('merge: manual', /no PR/);
-    refused('merge: manual\npr: 7\nreview_verdict: failed', /not approved/);
-    refused('pr: 7', /not held/);
-    refused('merge: manual\npr: 7\nreviewed_sha: deadbeef', /current tip/);
-    refused('merge: manual\npr: 7\nstatus: todo', /not review/);
-    assert.throws(() => releaseTask('P-9999-none', c), /no task/);
+    await refused('merge: manual', /no PR/);
+    await refused('merge: manual\npr: 7\nreview_verdict: failed', /not approved/);
+    await refused('pr: 7', /not held/);
+    await refused('merge: manual\npr: 7\nreviewed_sha: deadbeef', /current tip/);
+    await refused('merge: manual\npr: 7\nstatus: todo', /not review/);
+    await assert.rejects(() => releaseTask('P-9999-none', c), /no task/);
     // a live agent
     reset();
     const w = world({ fm: 'merge: manual\npr: 7' });
@@ -452,7 +452,7 @@ exit 0
       path.join(control, '.dispatcher/reviewers', `${w.name}.json`),
       JSON.stringify({ pid: process.pid, task: w.name }),
     );
-    assert.throws(() => releaseTask(w.name, c), /live agent/);
+    await assert.rejects(() => releaseTask(w.name, c), /live agent/);
     assert.equal(ghCalls().includes('pr merge'), false);
   });
 }

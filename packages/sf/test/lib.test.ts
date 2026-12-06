@@ -110,27 +110,27 @@ test('setFields updates and adds frontmatter fields; appendLog adds to ## Log', 
   assert.match(events, /"task":"T-0001-x".*"to":"doing"/);
 });
 
-test('baseBranch: config override, main/master, current branch fallback', () => {
+test('baseBranch: config override, main/master, current branch fallback', async () => {
   const repo = tmp('sf-repo-');
   sh(repo, 'init', '-q', '-b', 'trunk');
   sh(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
-  assert.equal(baseBranch(repo, cfg()), 'trunk'); // fallback: current branch
+  assert.equal(await baseBranch(repo, cfg()), 'trunk'); // fallback: current branch
   sh(repo, 'branch', 'master');
-  assert.equal(baseBranch(repo, cfg()), 'master');
+  assert.equal(await baseBranch(repo, cfg()), 'master');
   sh(repo, 'branch', 'main');
-  assert.equal(baseBranch(repo, cfg()), 'main');
+  assert.equal(await baseBranch(repo, cfg()), 'main');
   const c = cfg();
   c.git.base_branch = 'develop';
-  assert.equal(baseBranch(repo, c), 'develop');
+  assert.equal(await baseBranch(repo, c), 'develop');
 });
 
-test('baseBranch follows origin/HEAD', () => {
+test('baseBranch follows origin/HEAD', async () => {
   const origin = tmp('sf-origin-');
   sh(origin, 'init', '-q', '-b', 'release');
   sh(origin, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
   const clone = path.join(tmp('sf-clone-'), 'c');
   execFileSync('git', ['clone', '-q', origin, clone]);
-  assert.equal(baseBranch(clone, cfg()), 'release');
+  assert.equal(await baseBranch(clone, cfg()), 'release');
 });
 
 test('repoOf resolves a name under .repos/, keeps an absolute path, and repoProblem names the fix', () => {
@@ -148,7 +148,7 @@ test('repoOf resolves a name under .repos/, keeps an absolute path, and repoProb
   assert.match(msg, /clone/);
 });
 
-// ---- runAsync (ASY-0009)
+// ---- run (ASY-0009)
 const fakeBin = (script: string) => {
   const dir = tmp('sf-fakebin-');
   fs.writeFileSync(path.join(dir, 'git'), `#!/bin/sh\n${script}\n`, {
@@ -161,12 +161,12 @@ const fakeBin = (script: string) => {
   };
 };
 
-test('runAsync: timers keep firing while a slow command runs', async () => {
+test('run: timers keep firing while a slow command runs', async () => {
   const restore = fakeBin('sleep 3; echo done');
   try {
     let ticks = 0;
     const t = setInterval(() => ticks++, 1000);
-    const out = await lib.runAsync('git', ['x']);
+    const out = await lib.run('git', ['x']);
     clearInterval(t);
     assert.equal(out.trim(), 'done');
     assert.ok(ticks >= 2, `ticks=${ticks}`);
@@ -175,33 +175,23 @@ test('runAsync: timers keep firing while a slow command runs', async () => {
   }
 });
 
-test('runAsync: matches run for output, input, env, exit code and stderr', async () => {
+test('run: gives output, input, environment, exit status and stderr', async () => {
   const restore = fakeBin('read l; echo "out:$l:$FOO"; echo err >&2; exit ${CODE:-0}');
   try {
     const opts = { input: 'hi\n', env: { ...process.env, FOO: 'bar' } };
-    assert.equal(await lib.runAsync('git', ['x'], opts), lib.run('git', ['x'], opts));
+    assert.equal(await lib.run('git', ['x'], opts), 'out:hi:bar\n');
     const bad = { ...opts, env: { ...opts.env, CODE: '3' } };
-    let a: any, b: any;
-    try {
-      lib.run('git', ['x'], bad);
-    } catch (e) {
-      a = e;
-    }
-    try {
-      await lib.runAsync('git', ['x'], bad);
-    } catch (e) {
-      b = e;
-    }
-    assert.equal(b.status, a.status);
-    assert.equal(b.stderr, a.stderr);
-    assert.equal(b.stdout, a.stdout);
-    await assert.rejects(lib.runAsync('git', ['x'], { ...bad, stderr: 'ignore' }), (e: any) => e.stderr === null);
+    await assert.rejects(
+      lib.run('git', ['x'], bad),
+      (e: any) => e.status === 3 && e.stderr === 'err\n' && e.stdout === 'out:hi:bar\n',
+    );
+    await assert.rejects(lib.run('git', ['x'], { ...bad, stderr: 'ignore' }), (e: any) => e.stderr === null);
   } finally {
     restore();
   }
 });
 
-test('runAsync: a command over its limit is killed and leaves no process', async () => {
+test('run: a command over its limit is killed and leaves no process', async () => {
   const dur = `29.${process.pid}`;
   const restore = fakeBin(`exec sleep ${dur}`);
   const cfgFile = lib.CONFIG_FILE;
@@ -211,7 +201,7 @@ test('runAsync: a command over its limit is killed and leaves no process', async
     fs.writeFileSync(cfgFile, 'dispatcher:\n  command_timeout_seconds: 1\n');
     const t0 = Date.now();
     await assert.rejects(
-      lib.runAsync('git', ['x']),
+      lib.run('git', ['x']),
       (e: any) => e.code === 'ETIMEDOUT' && e.killed === true && e.signal === 'SIGKILL',
     );
     assert.ok(Date.now() - t0 < 5000);
@@ -230,7 +220,7 @@ test('runAsync: a command over its limit is killed and leaves no process', async
   }
 });
 
-test('runAsync: records a cmd event of the same shape as run', async () => {
+test('run: records a cmd event', async () => {
   const restore = fakeBin('echo ok');
   lib.enableHeartbeat();
   try {
@@ -242,13 +232,11 @@ test('runAsync: records a cmd event of the same shape as run', async () => {
         .map((l) => JSON.parse(l))
         .filter((e) => e.type === 'cmd');
     const n = read().length;
-    lib.run('git', ['status']);
-    await lib.runAsync('git', ['status']);
-    const [a, b] = read().slice(n);
-    assert.deepEqual(Object.keys(b).sort(), Object.keys(a).sort());
-    assert.equal(b.kind, a.kind);
-    assert.equal(b.ok, true);
-    assert.equal(typeof b.ms, 'number');
+    await lib.run('git', ['status']);
+    const [e] = read().slice(n);
+    assert.equal(e.kind, 'git status');
+    assert.equal(e.ok, true);
+    assert.equal(typeof e.ms, 'number');
   } finally {
     restore();
   }

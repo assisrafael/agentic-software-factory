@@ -90,9 +90,9 @@ function world(opts: { conflict: boolean; verdict?: string; staleSha?: boolean; 
   );
   return { name, repo, wt, file, branch, tip };
 }
-const run = (c = cfg(), budget = { left: 3 }) => {
+const run = async (c = cfg(), budget = { left: 3 }) => {
   const said: string[] = [];
-  mergeApproved(
+  await mergeApproved(
     c,
     (m: string) => said.push(m),
     Object.assign((f: () => void) => f(), { dry: false }),
@@ -108,11 +108,11 @@ const reset = () => {
   for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f));
 };
 
-test('CONFLICTING PR of an approved task starts a resolver (manual mode)', () => {
+test('CONFLICTING PR of an approved task starts a resolver (manual mode)', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'CONFLICTING';
   const w = world({ conflict: true });
-  run();
+  await run();
   const rec = readRecord('resolvers', w.name) as { pid: number } | null;
   assert.ok(rec, 'resolver record');
   try {
@@ -126,43 +126,43 @@ test('CONFLICTING PR of an approved task starts a resolver (manual mode)', () =>
   removeRecord('resolvers', w.name);
 });
 
-test('MERGEABLE and UNKNOWN do nothing', () => {
+test('MERGEABLE and UNKNOWN do nothing', async () => {
   for (const v of ['MERGEABLE', 'UNKNOWN']) {
     reset();
     process.env.FAKE_MERGEABLE = v;
     const w = world({ conflict: true });
     const before = sh(w.repo, 'rev-parse', w.branch);
-    run();
+    await run();
     assert.equal(readRecord('resolvers', w.name), null);
     assert.equal(sh(w.repo, 'rev-parse', w.branch), before);
     assert.ok(ghCalls().includes('pr view'), 'asked gh');
   }
 });
 
-test('not approved, or reviewed_sha differing from the tip, is not synced', () => {
+test('not approved, or reviewed_sha differing from the tip, is not synced', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'CONFLICTING';
   const a = world({ conflict: true, verdict: 'pending' });
   const b = world({ conflict: true, staleSha: true });
-  run();
+  await run();
   assert.equal(readRecord('resolvers', a.name), null);
   assert.equal(readRecord('resolvers', b.name), null);
 });
 
-test('a gh failure skips the task', () => {
+test('a gh failure skips the task', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'fail';
   const w = world({ conflict: true });
-  const said = run();
+  const said = await run();
   assert.equal(readRecord('resolvers', w.name), null);
   assert.ok(said.some((m) => m.includes('could not ask GitHub')));
 });
 
-test('clean merge is pushed; no overlap carries the approval over', () => {
+test('clean merge is pushed; no overlap carries the approval over', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'CONFLICTING';
   const w = world({ conflict: false });
-  run();
+  await run();
   const tip = sh(w.repo, 'rev-parse', w.branch);
   assert.notEqual(tip, w.tip);
   assert.equal(sh(w.repo, 'rev-parse', `origin/${w.branch}`), tip);
@@ -171,11 +171,11 @@ test('clean merge is pushed; no overlap carries the approval over', () => {
   assert.match(fs.readFileSync(w.file, 'utf8'), /approval carries over/);
 });
 
-test('clean merge with rereview: always is pushed, drops the label and needs a new review', () => {
+test('clean merge with rereview: always is pushed, drops the label and needs a new review', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'CONFLICTING';
   const w = world({ conflict: false });
-  run(cfg({ rereview: 'always' }));
+  await run(cfg({ rereview: 'always' }));
   const tip = sh(w.repo, 'rev-parse', w.branch);
   assert.equal(sh(w.repo, 'rev-parse', `origin/${w.branch}`), tip);
   assert.equal(task(w.name).fm.reviewed_sha, w.tip);
@@ -183,11 +183,11 @@ test('clean merge with rereview: always is pushed, drops the label and needs a n
   assert.match(fs.readFileSync(w.file, 'utf8'), /gets a new review/);
 });
 
-test('the conflict round limit blocks the task', () => {
+test('the conflict round limit blocks the task', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'CONFLICTING';
   const w = world({ conflict: true, round: 5 });
-  run();
+  await run();
   assert.equal(task(w.name).fm.status, 'blocked');
   assert.equal(readRecord('resolvers', w.name), null);
   assert.ok(!fs.existsSync(path.join(w.wt, '.git')) || !gitOk(w.wt));
@@ -220,16 +220,16 @@ const ciCfg = (n = 3) => {
   return c;
 };
 
-test('CI red goes back to the builder with a source: ci entry, no approval, no label, no reviewer', () => {
+test('CI red goes back to the builder with a source: ci entry, no approval, no label, no reviewer', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';
   const w = world({ conflict: false });
   rollup(check('FAILURE'));
-  run(ciCfg()); // first red at this tip: failed jobs are rerun
+  await run(ciCfg()); // first red at this tip: failed jobs are rerun
   assert.match(ghCalls(), /run rerun 123 --failed/);
   assert.equal(task(w.name).fm.status, 'review');
   fs.writeFileSync(w.file, fs.readFileSync(w.file, 'utf8').replace(/ci_rerun_at: \d+/, 'ci_rerun_at: 1'));
-  run(ciCfg());
+  await run(ciCfg());
   const t = task(w.name);
   assert.equal(t.fm.status, 'todo');
   assert.equal(t.fm.rework_reason, 'ci');
@@ -240,12 +240,12 @@ test('CI red goes back to the builder with a source: ci entry, no approval, no l
   assert.match(text, /source: ci[\s\S]*step: Run tests[\s\S]*> AssertionError: boom/);
 });
 
-test('a failed check next to a running one waits: no rerun, no CI round, rerun budget kept', () => {
+test('a failed check next to a running one waits: no rerun, no CI round, rerun budget kept', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';
   const w = world({ conflict: false });
   rollup(check('FAILURE'), check(null, 'IN_PROGRESS'));
-  run(ciCfg());
+  await run(ciCfg());
   const t = task(w.name);
   assert.equal(t.fm.status, 'review');
   assert.equal(t.fm.ci_state, 'pending');
@@ -254,34 +254,34 @@ test('a failed check next to a running one waits: no rerun, no CI round, rerun b
   assert.ok(!ghCalls().includes('run rerun'));
 });
 
-test('a pending CI waits: no merge, no review gate opened, nothing sent back', () => {
+test('a pending CI waits: no merge, no review gate opened, nothing sent back', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';
   const w = world({ conflict: false });
   rollup(check(null, 'IN_PROGRESS'));
-  const said = run(cfg({ mode: 'auto' }));
+  const said = await run(cfg({ mode: 'auto' }));
   assert.equal(task(w.name).fm.status, 'review');
   assert.equal(task(w.name).fm.ci_state, 'pending');
   assert.ok(said.some((m) => m.includes('pending')));
   assert.ok(!ghCalls().includes('pr merge'));
 });
 
-test('green CI and an approved tip merge', () => {
+test('green CI and an approved tip merge', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';
   const w = world({ conflict: false });
   rollup(check('SUCCESS'));
   sh(w.repo, 'merge', '-q', 'origin/main');
-  run(cfg({ mode: 'auto' }));
+  await run(cfg({ mode: 'auto' }));
   // the base was behind: the synced tip is pushed and the merge waits for CI on it
   assert.ok(!ghCalls().includes('pr merge'));
   process.env.FAKE_HEAD = sh(w.repo, 'rev-parse', w.branch);
-  run(cfg({ mode: 'auto' }));
+  await run(cfg({ mode: 'auto' }));
   assert.equal(task(w.name).fm.ci_state, 'green');
   assert.match(ghCalls(), /pr merge/);
 });
 
-test('an approved PR lands while the main checkout is dirty and on another branch; the local base stays best-effort', () => {
+test('an approved PR lands while the main checkout is dirty and on another branch; the local base stays best-effort', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';
   const w = world({ conflict: false });
@@ -289,54 +289,54 @@ test('an approved PR lands while the main checkout is dirty and on another branc
   sh(w.repo, 'merge', '-q', 'origin/main');
   sh(w.repo, 'checkout', '-q', '-b', 'other');
   fs.writeFileSync(path.join(w.repo, 'g.txt'), 'dirty\n');
-  run(cfg({ mode: 'auto' }));
+  await run(cfg({ mode: 'auto' }));
   process.env.FAKE_HEAD = sh(w.repo, 'rev-parse', w.branch);
-  const said = run(cfg({ mode: 'auto' }));
+  const said = await run(cfg({ mode: 'auto' }));
   assert.match(ghCalls(), /pr merge/);
   assert.equal(task(w.name).fm.status, 'done');
   assert.ok(!said.some((m) => m.includes('waiting to merge')), said.join('\n'));
   assert.match(fs.readFileSync(w.file, 'utf8'), /merged into main on GitHub; the local main could not be updated/);
 });
 
-test('a CI result for another commit is ignored', () => {
+test('a CI result for another commit is ignored', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';
   const w = world({ conflict: false });
   rollup(check('FAILURE'));
   process.env.FAKE_HEAD = 'deadbeef';
-  run(ciCfg());
+  await run(ciCfg());
   assert.equal(task(w.name).fm.status, 'review');
   assert.ok(!ghCalls().includes('run rerun'));
   assert.equal(task(w.name).fm.ci_state, 'pending');
 });
 
-test('a flaky run that passes on rerun is not a rework round', () => {
+test('a flaky run that passes on rerun is not a rework round', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';
   const w = world({ conflict: false });
   rollup(check('FAILURE'));
-  run(ciCfg());
+  await run(ciCfg());
   rollup(check('SUCCESS'));
-  run(ciCfg());
+  await run(ciCfg());
   const t = task(w.name);
   assert.equal(t.fm.status, 'review');
   assert.ok(!t.fm.ci_round);
   assert.equal(t.fm.ci_state, 'green');
 });
 
-test('behind the base: the base is merged cleanly and pushed, no agent', () => {
+test('behind the base: the base is merged cleanly and pushed, no agent', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';
   const w = world({ conflict: false });
   process.env.FAKE_MSS = 'BEHIND';
-  run();
+  await run();
   const tip = sh(w.repo, 'rev-parse', w.branch);
   assert.notEqual(tip, w.tip);
   assert.equal(sh(w.repo, 'rev-parse', `origin/${w.branch}`), tip);
   assert.equal(readRecord('resolvers', w.name), null);
 });
 
-test('the CI round limit blocks the task', () => {
+test('the CI round limit blocks the task', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';
   const w = world({ conflict: false });
@@ -347,7 +347,7 @@ test('the CI round limit blocks the task', () => {
       .readFileSync(w.file, 'utf8')
       .replace('conflict_round: 0', `conflict_round: 0\nci_round: 3\nci_rerun_sha: ${w.tip}\nci_rerun_at: 1`),
   );
-  run(ciCfg(3));
+  await run(ciCfg(3));
   const t = task(w.name);
   assert.equal(t.fm.status, 'blocked');
   assert.equal(t.fm.blocked_reason, 'ci_limit');
@@ -358,7 +358,7 @@ test('the CI round limit blocks the task', () => {
 const green = () => rollup(check('SUCCESS'));
 const tipOnOrigin = (w: { repo: string; branch: string }) => sh(w.repo, 'rev-parse', `origin/${w.branch}`);
 
-test('overlap sync: the new tip is pushed, re-reviewed, then merges once CI on that tip is green', () => {
+test('overlap sync: the new tip is pushed, re-reviewed, then merges once CI on that tip is green', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';
   // task and base both change f.txt (different lines, so the merge is clean but the file overlaps)
@@ -373,7 +373,7 @@ test('overlap sync: the new tip is pushed, re-reviewed, then merges once CI on t
   process.env.FAKE_HEAD = oldTip;
   fs.writeFileSync(w.file, fs.readFileSync(w.file, 'utf8').replace(/reviewed_sha: \w+/, `reviewed_sha: ${oldTip}`));
   green();
-  run(cfg({ mode: 'auto' }));
+  await run(cfg({ mode: 'auto' }));
   const synced = sh(w.repo, 'rev-parse', w.branch);
   assert.notEqual(synced, oldTip);
   assert.equal(tipOnOrigin(w), synced, 'the synced tip is on the remote');
@@ -381,12 +381,12 @@ test('overlap sync: the new tip is pushed, re-reviewed, then merges once CI on t
   // the reviewer approves the new tip; GitHub now reports it as the head
   fs.writeFileSync(w.file, fs.readFileSync(w.file, 'utf8').replace(/reviewed_sha: \w+/, `reviewed_sha: ${synced}`));
   process.env.FAKE_HEAD = synced;
-  run(cfg({ mode: 'auto' }));
+  await run(cfg({ mode: 'auto' }));
   assert.equal(task(w.name).fm.status, 'done');
   assert.match(ghCalls(), /pr merge/);
 });
 
-test('a stuck task (local tip ahead of the PR head, approved) is pushed by the pass', () => {
+test('a stuck task (local tip ahead of the PR head, approved) is pushed by the pass', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';
   const w = world({ conflict: false });
@@ -398,20 +398,20 @@ test('a stuck task (local tip ahead of the PR head, approved) is pushed by the p
   fs.writeFileSync(w.file, fs.readFileSync(w.file, 'utf8').replace(/reviewed_sha: \w+/, `reviewed_sha: ${tip}`));
   process.env.FAKE_HEAD = w.tip; // GitHub still has the old tip
   rollup(check(null, 'IN_PROGRESS'));
-  const said = run(cfg({ mode: 'auto' }));
+  const said = await run(cfg({ mode: 'auto' }));
   assert.equal(tipOnOrigin(w), tip);
   assert.ok(said.some((m) => m.includes('not for the current tip yet')));
   assert.ok(!ghCalls().includes('pr merge'));
   assert.match(fs.readFileSync(w.file, 'utf8'), /pushed task\/.*: GitHub had/);
 });
 
-test('a failing push is logged once and is not a merge attempt', () => {
+test('a failing push is logged once and is not a merge attempt', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';
   const w = world({ conflict: false });
   green();
   sh(w.repo, 'remote', 'set-url', 'origin', path.join(root, 'nowhere'));
-  for (let i = 0; i < 3; i++) run(cfg({ mode: 'auto' }));
+  for (let i = 0; i < 3; i++) await run(cfg({ mode: 'auto' }));
   const text = fs.readFileSync(w.file, 'utf8');
   // once before and once after the clean-merge line of the first pass; later passes add nothing
   assert.equal(text.match(/could not push/g)?.length, 2, text);
@@ -420,13 +420,13 @@ test('a failing push is logged once and is not a merge attempt', () => {
   assert.ok(!ghCalls().includes('pr merge'));
 });
 
-test('a failing push whose stderr shows the remote URL stores no credential in the task file', () => {
+test('a failing push whose stderr shows the remote URL stores no credential in the task file', async () => {
   reset();
   process.env.FAKE_MERGEABLE = 'MERGEABLE';
   const w = world({ conflict: false });
   green();
   sh(w.repo, 'remote', 'set-url', 'origin', 'https://user:secret@127.0.0.1:1/x.git');
-  run(cfg({ mode: 'auto' }));
+  await run(cfg({ mode: 'auto' }));
   const text = fs.readFileSync(w.file, 'utf8');
   assert.match(text, /could not push/, text);
   assert.ok(!text.includes('secret'), text);
@@ -452,29 +452,29 @@ const done = () => {
   delete process.env.FAKE_HEAD_BRANCH;
 };
 
-test('an unapproved local tip ahead of the PR head is pushed, CI read for the new head, reviewer started', () => {
+test('an unapproved local tip ahead of the PR head is pushed, CI read for the new head, reviewer started', async () => {
   const w = unseen('');
   green();
   const c = cfg({ mode: 'auto' });
   c.reviewer.enabled = true;
-  run(c);
+  await run(c);
   done();
   assert.equal(tipOnOrigin(w), w.tip);
   assert.equal(task(w.name).fm.ci_state, 'green');
   assert.match(fs.readFileSync(w.file, 'utf8'), /pushed task\/.*: GitHub had/);
 });
 
-test('SFM-0006 case: empty verdict, tip ahead: exactly one push and one Log line', () => {
+test('SFM-0006 case: empty verdict, tip ahead: exactly one push and one Log line', async () => {
   const w = unseen('');
   rollup(check(null, 'IN_PROGRESS'));
-  run(cfg({ mode: 'auto' }));
-  run(cfg({ mode: 'auto' }));
+  await run(cfg({ mode: 'auto' }));
+  await run(cfg({ mode: 'auto' }));
   done();
   assert.equal(tipOnOrigin(w), w.tip);
   assert.equal(fs.readFileSync(w.file, 'utf8').match(/pushed task\//g)?.length, 1);
 });
 
-test('a diverged branch (PR head not an ancestor) written by someone else is not pushed, is logged once and named for a person', () => {
+test('a diverged branch (PR head not an ancestor) written by someone else is not pushed, is logged once and named for a person', async () => {
   const w = unseen('');
   // GitHub's head is a commit the local tip does not contain
   const other = path.join(root, `other${seq}`);
@@ -487,14 +487,14 @@ test('a diverged branch (PR head not an ancestor) written by someone else is not
   sh(other, 'push', '-q', '-f', 'origin', `HEAD:refs/heads/${w.branch}`);
   const head = sh(other, 'rev-parse', 'HEAD');
   sh(w.repo, 'fetch', '-q', 'origin');
-  for (let i = 0; i < 3; i++) run(cfg({ mode: 'auto' }));
+  for (let i = 0; i < 3; i++) await run(cfg({ mode: 'auto' }));
   done();
   assert.equal(tipOnOrigin(w), head, 'nothing pushed');
   assert.equal(fs.readFileSync(w.file, 'utf8').match(/is not an ancestor/g)?.length, 1);
   assert.match(fs.readFileSync(w.file, 'utf8'), /task push P-\d+-t --lease/);
 });
 
-test('a diverged branch whose head the factory wrote is pushed with the lease', () => {
+test('a diverged branch whose head the factory wrote is pushed with the lease', async () => {
   const w = unseen('');
   const other = path.join(root, `other${seq}`);
   execFileSync('git', ['clone', '-q', '-b', 'main', path.join(root, `origin${seq}`), other]);
@@ -504,24 +504,24 @@ test('a diverged branch whose head the factory wrote is pushed with the lease', 
   sh(other, 'add', '.');
   sh(other, 'commit', '-qm', 'amended', '--trailer', `Factory-Task: ${w.name}`);
   sh(other, 'push', '-q', '-f', 'origin', `HEAD:refs/heads/${w.branch}`);
-  run(cfg({ mode: 'auto' }));
+  await run(cfg({ mode: 'auto' }));
   done();
   assert.equal(tipOnOrigin(w), w.tip, 'pushed over the factory-written head');
   assert.doesNotMatch(fs.readFileSync(w.file, 'utf8'), /needs a person/);
 });
 
-test('a failing push logs one line, is not a merge attempt and is retried next pass', () => {
+test('a failing push logs one line, is not a merge attempt and is retried next pass', async () => {
   const w = unseen('');
   green();
   const real = sh(w.repo, 'remote', 'get-url', 'origin');
   sh(w.repo, 'remote', 'set-url', 'origin', path.join(root, 'nowhere'));
-  for (let i = 0; i < 3; i++) run(cfg({ mode: 'auto' }));
+  for (let i = 0; i < 3; i++) await run(cfg({ mode: 'auto' }));
   const text = fs.readFileSync(w.file, 'utf8');
   assert.equal(text.match(/could not push/g)?.length, 1, text);
   assert.ok(!task(w.name).fm.merge_attempts);
   assert.ok(!ghCalls().includes('pr merge'));
   sh(w.repo, 'remote', 'set-url', 'origin', real);
-  run(cfg({ mode: 'auto' }));
+  await run(cfg({ mode: 'auto' }));
   done();
   assert.equal(tipOnOrigin(w), w.tip, 'retried');
 });
@@ -548,15 +548,15 @@ for (const [verdict, log, flaky] of [
   ['infra', INFRA_LOG, false],
   ['flaky', FLAKY_LOG, true],
 ] as const) {
-  test(`a ${verdict} verdict re-runs for free, stops at max_reruns, then counts`, () => {
+  test(`a ${verdict} verdict re-runs for free, stops at max_reruns, then counts`, async () => {
     const w = healWorld(log, flaky);
     const c = ciCfg();
     c.recovery.ci_heal.max_reruns = 2;
-    run(c); // the first red at the tip: the usual single rerun
+    await run(c); // the first red at the tip: the usual single rerun
     assert.equal(reruns(), 1);
     for (let i = 1; i <= 2; i++) {
       waited(w);
-      run(c);
+      await run(c);
       assert.equal(reruns(), 1 + i, `free rerun ${i}`);
       const t = task(w.name);
       assert.equal(t.fm.status, 'review');
@@ -568,7 +568,7 @@ for (const [verdict, log, flaky] of [
       new RegExp(`verdict ${verdict}[^\\n]*reran the failed jobs for free \\(2 of 2\\)`),
     );
     waited(w);
-    run(c); // cap reached: counts as before
+    await run(c); // cap reached: counts as before
     const t = task(w.name);
     assert.equal(t.fm.status, 'todo');
     assert.equal(t.fm.ci_round, 1);
@@ -576,21 +576,21 @@ for (const [verdict, log, flaky] of [
   });
 }
 
-test('a real verdict is not healed, and ci_heal.enabled: false keeps the old behavior', () => {
+test('a real verdict is not healed, and ci_heal.enabled: false keeps the old behavior', async () => {
   const w = healWorld('test\tRun tests\tnot ok 1 - widget works');
   const c = ciCfg();
-  run(c);
+  await run(c);
   waited(w);
-  run(c);
+  await run(c);
   assert.equal(task(w.name).fm.status, 'todo');
   assert.equal(task(w.name).fm.ci_round, 1);
   assert.equal(reruns(), 1);
   const w2 = healWorld(INFRA_LOG);
   const off = ciCfg();
   off.recovery.ci_heal.enabled = false;
-  run(off);
+  await run(off);
   waited(w2);
-  run(off);
+  await run(off);
   assert.equal(task(w2.name).fm.status, 'todo');
   assert.equal(task(w2.name).fm.ci_round, 1);
   assert.equal(reruns(), 1);

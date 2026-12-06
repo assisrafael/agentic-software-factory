@@ -72,10 +72,10 @@ const cfg = (over: Record<string, unknown> = {}) => {
   Object.assign(c.merge, over);
   return c;
 };
-const run = (c = cfg()) => {
+const run = async (c = cfg()) => {
   fs.rmSync(ghLog, { force: true });
   const said: string[] = [];
-  mergeApproved(
+  await mergeApproved(
     c,
     (m: string) => said.push(m),
     Object.assign((f: () => void) => f(), { dry: false }),
@@ -86,9 +86,9 @@ const run = (c = cfg()) => {
 const calls = () => (fs.existsSync(ghLog) ? fs.readFileSync(ghLog, 'utf8') : '');
 const task = (name: string) => listTasks().find((t) => t.name === name)!;
 
-test('a PR touching package.json is not landed, is labeled and listed', () => {
+test('a PR touching package.json is not landed, is labeled and listed', async () => {
   const w = world(['src/a.ts', 'package.json']);
-  run();
+  await run();
   assert.doesNotMatch(calls(), /pr merge/);
   assert.match(calls(), /pr edit .*--add-label needs-human-merge/);
   assert.equal(task(w.name).fm.status, 'review');
@@ -96,38 +96,38 @@ test('a PR touching package.json is not landed, is labeled and listed', () => {
   assert.equal(task(w.name).fm.human_merge, 'package.json');
   assert.match(fs.readFileSync(w.file, 'utf8'), /touches protected path\(s\) package\.json/);
   // a second pass changes nothing on GitHub
-  run();
+  await run();
   assert.doesNotMatch(calls(), /pr edit|pr merge/);
 });
 
-test('nested CODEOWNERS and .github files are protected', () => {
+test('nested CODEOWNERS and .github files are protected', async () => {
   const w = world(['docs/CODEOWNERS', '.github/workflows/ci.yml']);
-  run();
+  await run();
   assert.doesNotMatch(calls(), /pr merge/);
   assert.equal(task(w.name).fm.human_merge, '.github/workflows/ci.yml, docs/CODEOWNERS');
 });
 
-test('a PR touching only source is landed', () => {
+test('a PR touching only source is landed', async () => {
   const w = world(['src/a.ts', 'sub/package.json']);
-  run();
+  await run();
   assert.match(calls(), /pr merge/);
   assert.equal(task(w.name).fm.status, 'done');
 });
 
-test('a custom list is honored, and a task or project extends it', () => {
+test('a custom list is honored, and a task or project extends it', async () => {
   let w = world(['src/a.ts', 'package.json']);
-  run(cfg({ protected_paths: ['src/**'] }));
+  await run(cfg({ protected_paths: ['src/**'] }));
   assert.equal(task(w.name).fm.human_merge, 'src/a.ts');
   w = world(['src/a.ts', 'package.json']);
-  run(cfg({ protected_paths: [] }));
+  await run(cfg({ protected_paths: [] }));
   assert.match(calls(), /pr merge/);
   w = world(['src/a.ts'], 'protected_paths: [src/**]\n');
-  run();
+  await run();
   assert.doesNotMatch(calls(), /pr merge/);
   assert.equal(task(w.name).fm.human_merge, 'src/a.ts');
   fs.writeFileSync(projectFile, plainProject.replace('---\n#', 'protected_paths: [lib/**]\n---\n#'));
   w = world(['lib/b.ts']);
-  run();
+  await run();
   assert.doesNotMatch(calls(), /pr merge/);
   assert.equal(task(w.name).fm.human_merge, 'lib/b.ts');
   fs.writeFileSync(projectFile, plainProject);

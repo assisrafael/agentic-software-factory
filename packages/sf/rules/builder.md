@@ -20,7 +20,7 @@ Each builder handles exactly one task. Read the task's Goal, Details and accepta
 
 ## External commands
 
-- Any new command the engine runs (git, gh, setup, build) goes through the engine's one runner (`run()` in `src/lib.ts`). Do not add a new blocking call (`execFileSync`, `spawnSync` and the like) outside it. When you cannot use the runner, say why with `sf-builder log` and `sf-builder decision`. Leave existing blocking calls alone: the async-dispatcher project converts them.
+- Any new command the engine runs (git, gh, setup, build) goes through the engine's one runner (`run()` in `src/lib.ts`). Do not add a new blocking call (`execFileSync`, `spawnSync` and the like) outside it. When you cannot use the runner, say why with `sf-builder log` and `sf-builder decision`.
 
 ## Never
 

@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { EVENTS, JOURNAL, LOGS, SNAPSHOTS, STATE, baseBranch, git, listTasks, repoOf, worktreeOf } from './lib.ts';
+import { EVENTS, JOURNAL, LOGS, SNAPSHOTS, STATE, listTasks, repoOf, worktreeOf } from './lib.ts';
+import { baseBranchSync, gitSync } from './cli-sync.ts';
 import type { Config } from '@software-factory/core';
 
 const DAY_MS = 86400e3;
@@ -202,31 +203,31 @@ export function gc(cfg: Config, { dryRun = false, now = Date.now() } = {}): stri
         if (!fs.existsSync(wt)) continue;
         try {
           if (dryRun) {
-            if (git(wt, 'status', '--porcelain')) throw new Error('dirty');
-          } else git(repo, 'worktree', 'remove', wt); // refuses a dirty worktree
+            if (gitSync(wt, 'status', '--porcelain')) throw new Error('dirty');
+          } else gitSync(repo, 'worktree', 'remove', wt); // refuses a dirty worktree
           removedWts.add(fs.realpathSync(wt));
           say('remove', `worktree ${wt}`);
         } catch {
           out.push(`kept worktree ${wt} (not clean)`);
         }
       }
-      const stale = git(repo, 'worktree', 'list', '--porcelain')
+      const stale = gitSync(repo, 'worktree', 'list', '--porcelain')
         .split('\n')
         .filter((l) => l.startsWith('prunable')).length;
       if (stale) {
-        if (!dryRun) git(repo, 'worktree', 'prune');
+        if (!dryRun) gitSync(repo, 'worktree', 'prune');
         say('prune', `${stale} stale worktree entr${stale === 1 ? 'y' : 'ies'} of ${repo}`);
       }
-      const base = baseBranch(repo, cfg);
+      const base = baseBranchSync(repo, cfg);
       // branches still checked out in a worktree that stays (a dry run has not removed the others yet)
       const checkedOut: string[] = [];
       let cur = '';
-      for (const l of git(repo, 'worktree', 'list', '--porcelain').split('\n')) {
+      for (const l of gitSync(repo, 'worktree', 'list', '--porcelain').split('\n')) {
         if (l.startsWith('worktree ')) cur = l.slice(9);
         else if (l.startsWith('branch ') && !(dryRun && removedWts.has(cur))) checkedOut.push(l.slice(18));
       }
-      const ancestors = new Set(git(repo, 'branch', '--merged', base, '--format=%(refname:short)').split('\n'));
-      const branches = git(repo, 'branch', '--list', `${prefix}*`, '--format=%(refname:short)')
+      const ancestors = new Set(gitSync(repo, 'branch', '--merged', base, '--format=%(refname:short)').split('\n'));
+      const branches = gitSync(repo, 'branch', '--list', `${prefix}*`, '--format=%(refname:short)')
         .split('\n')
         .filter((b) => b && b !== base);
       for (const b of branches) {
@@ -239,7 +240,7 @@ export function gc(cfg: Config, { dryRun = false, now = Date.now() } = {}): stri
         if (!landed) continue;
         if (!dryRun) {
           try {
-            git(repo, 'branch', '-D', b);
+            gitSync(repo, 'branch', '-D', b);
           } catch {
             continue;
           }

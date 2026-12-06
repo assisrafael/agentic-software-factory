@@ -54,7 +54,7 @@ export type Queues = {
   isWaiting: (t: Task) => boolean;
 };
 
-export function computeQueues(cfg: Config, persist: boolean): Queues {
+export async function computeQueues(cfg: Config, persist: boolean): Promise<Queues> {
   const store = load();
   const now = Date.now();
   const groups = new Map<string, { t: Task; at: number }[]>();
@@ -66,10 +66,10 @@ export function computeQueues(cfg: Config, persist: boolean): Queues {
     if (mergeModeOf(t, cfg) !== 'auto' || t.fm.review_verdict !== 'approved') continue;
     if (t.fm.ci_state === 'red') continue;
     try {
-      if (!fs.existsSync(repo) || !gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`)) continue;
-      const tip = git(repo, 'rev-parse', branch);
+      if (!fs.existsSync(repo) || !(await gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) continue;
+      const tip = await git(repo, 'rev-parse', branch);
       if (t.fm.reviewed_sha !== tip) continue;
-      if (protectedHits(t, cfg, repo, branch, baseBranch(repo, cfg)).length) continue;
+      if ((await protectedHits(t, cfg, repo, branch, await baseBranch(repo, cfg))).length) continue;
       const prev = store.approvals[t.name];
       const ap: Approval = prev && prev.sha === tip ? prev : { sha: tip, at: now };
       store.approvals[t.name] = ap;

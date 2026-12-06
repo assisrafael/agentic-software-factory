@@ -11,7 +11,7 @@ import { appendEntry, ROLE_REGISTRY } from './journal.ts';
 import type { Entry } from './journal.ts';
 
 const VERBS = [...ROLE_REGISTRY.planner.direct, ...ROLE_REGISTRY.planner.journal];
-export const plannerUsage = `  task add --title <title> [--repo <name|.>] [--depends-on <a,b>] [--touches <a,b>] [--assignee human] [--check <cmd>]
+export const plannerUsage = `  task add --title <title> [--repo <name|.>] [--depends-on <a,b>] [--touches <a,b>] [--assignee human] [--check <cmd>] [--audit <lens>]
            --goal <text> --details <text> --acceptance <text>   (one text may be "-": read from stdin;
            or --body - with "## Goal", "## Details" and "## Acceptance criteria" and an optional
            "## Implementation notes" sections on stdin; or --notes <text>)
@@ -26,6 +26,7 @@ const FLAGS = [
   'touches',
   'assignee',
   'check',
+  'audit',
   'goal',
   'details',
   'acceptance',
@@ -118,6 +119,7 @@ export function runPlannerCli(argv: string[], io: CliIo): CliResult {
     ...(v.touches !== undefined ? { touches: list(v.touches) } : {}),
     ...(v.assignee !== undefined ? { assignee: v.assignee } : {}),
     ...(v.check !== undefined ? { check: v.check } : {}),
+    ...(v.audit !== undefined ? { audit: v.audit } : {}),
   };
   let r;
   try {

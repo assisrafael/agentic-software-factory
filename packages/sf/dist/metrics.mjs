@@ -416,6 +416,14 @@ var FIELDS = [
     description: "`human` marks a step only a person can do."
   },
   {
+    name: "audit",
+    scope: T,
+    type: "string",
+    owner: "human",
+    writtenBy: "person or planner",
+    description: "Marks the task as an audit and names its lens, one lowercase word such as `security`. Needs a `repo`; never a human task."
+  },
+  {
     name: "check",
     scope: T,
     type: "string",

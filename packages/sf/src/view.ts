@@ -604,11 +604,35 @@ export interface Notification {
   key: string;
   kind: 'blocked' | 'review' | 'human';
   task: string;
+  /** the toast text */
   message: string;
+  /** the sidebar entry's text, without its age */
+  alert: string;
+  /** one sidebar entry per task and kind: a newer event replaces the older one */
+  alertKey: string;
+  /** when the event happened (ms) */
+  at: number;
 }
 
 /** The slice of a snapshot row that notifications read. */
-export type NotifyRow = Pick<Row, 'name' | 'stage' | 'assignee'>;
+export type NotifyRow = Pick<Row, 'name' | 'stage' | 'assignee'> & Partial<Pick<Row, 'verdict' | 'status'>>;
+
+/** A task's short id: `ASY-0017` of `ASY-0017-some-slug`. */
+export const shortId = (name: string): string => /^[A-Za-z][A-Za-z0-9]*-\d+/.exec(name)?.[0] ?? name;
+
+/** The sidebar text of a finished review, from the task's `review_verdict`. */
+export function reviewAlert(task: string, verdict: string): string {
+  const id = shortId(task);
+  if (verdict === 'approved') return `✓ ${id} approved`;
+  if (verdict === 'changes_requested') return `✎ ${id} changes requested`;
+  if (verdict === 'failed') return `✗ ${id} review failed`;
+  return `${id} review finished`;
+}
+
+/** How long a sidebar alert stays, and whether a task's status has moved on past what the alert said. */
+export const ALERT_TTL_MS = 3600000;
+export const movedOn = (status: string | undefined): boolean =>
+  status === 'done' || status === 'cancelled' || status === 'merged';
 
 /** Parsed lines of the event file (`.dispatcher/events.jsonl`); torn or foreign lines are skipped. */
 export function parseEvents(text: string): Record<string, unknown>[] {
@@ -641,16 +665,40 @@ export function createNotifier() {
       for (const e of events) {
         const task = String(e.task);
         if (e.type === 'status' && e.to === 'blocked')
-          found.push({ key: `blocked:${task}:${e.t}`, kind: 'blocked', task, message: `${task} is blocked` });
+          found.push({
+            key: `blocked:${task}:${e.t}`,
+            kind: 'blocked',
+            task,
+            message: `${task} is blocked`,
+            alert: `${task} is blocked`,
+            alertKey: `blocked:${task}`,
+            at: e.t as number,
+          });
         else if (e.type === 'reviewer_finished')
-          found.push({ key: `review:${task}:${e.t}`, kind: 'review', task, message: `review finished: ${task}` });
+          found.push({
+            key: `review:${task}:${e.t}`,
+            kind: 'review',
+            task,
+            message: `review finished: ${task}`,
+            alert: reviewAlert(task, rows.find((r) => r.name === task)?.verdict ?? ''),
+            alertKey: `review:${task}`,
+            at: e.t as number,
+          });
       }
       const yours = new Set(rows.filter((r) => r.assignee === 'human' && r.stage === 'you').map((r) => r.name));
       for (const name of yours)
         if (!prevYours.has(name)) {
           const n = (turns.get(name) ?? 0) + 1;
           turns.set(name, n);
-          found.push({ key: `human:${name}:${n}`, kind: 'human', task: name, message: `${name} needs you` });
+          found.push({
+            key: `human:${name}:${n}`,
+            kind: 'human',
+            task: name,
+            message: `${name} needs you`,
+            alert: `${name} needs you`,
+            alertKey: `human:${name}`,
+            at: Date.now(),
+          });
         }
       prevYours = yours;
       const out: Notification[] = [];
@@ -1197,7 +1245,7 @@ export function startDispatcher(): string {
     stdio: ['ignore', out, out],
   });
   child.unref();
-  return `dispatcher started (pid ${child.pid}); it lives in this container, so stopping the container stops it`;
+  return 'Dispatcher started';
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

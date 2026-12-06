@@ -81,6 +81,22 @@ export const ATTENTION_GROUPS: [string, string][] = [
   ['dispatcher', 'dispatcher'],
 ];
 
+// What the person does for an attention item: a slash command to put in the prompt box, and for merge and review
+// a button that opens the task and its PR. `command` is '' where none applies.
+export const nextStep = (a: { action: string; target: string }) => {
+  const t = a.target;
+  const cmd: Record<string, string> = {
+    unblock: `/sf:task:retry ${t}`,
+    do: `/sf:task:done ${t}`,
+    close: `/sf:project:done ${t}`,
+    resume: `/sf:project:resume ${t}`,
+  };
+  return {
+    command: t ? (cmd[a.action] ?? '') : '',
+    opens: t !== '' && (a.action === 'merge' || a.action === 'review'),
+  };
+};
+
 export const agentsLine = (v: DispatcherView) => {
   const parts = (Object.keys(KIND) as (keyof typeof KIND)[])
     .filter((k) => v.agents[k] > 0)
@@ -163,5 +179,7 @@ export type TabCtx = {
   rows: number;
   openItem: (kind: 'task' | 'project', name: string) => unknown;
   mergeHeld: (task: string) => unknown;
+  /** put text in the prompt box without running it */
+  fillPrompt: (text: string) => unknown;
   setView: (fn: (s: DispatcherView) => DispatcherView) => unknown;
 };

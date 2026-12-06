@@ -12,12 +12,13 @@ import {
   fit,
   localDate,
   logParts,
+  nextStep,
 } from './shared.ts';
 import type { TabCtx } from './shared.ts';
 import { sectionHeader } from './SectionHeader.tsx';
 
 // The Overview tab: agents and counts, NEEDS YOU, alerts, the task list, held PRs, the add-a-task form, the log.
-export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, setView }: TabCtx) {
+export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fillPrompt, setView }: TabCtx) {
   const { Box, Text, Button } = ui;
   const c = v.counts;
 
@@ -62,8 +63,37 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, set
     todo: 'gray',
   };
   const gridCount = (s: string) => gridRows.filter((r) => r.status === s).length;
+  // Next: the first attention item (the list's own order) with the command or button for it.
+  const first = v.attentionItems[0];
+  const step = first ? nextStep(first) : null;
+  const nextSection = (
+    <Box flexDirection="column">
+      {sectionHeader(ui, cols, 'Next')}
+      {first && step ? (
+        <Box flexDirection="column">
+          <Text color="yellow">{fit(`! ${first.text}`, cols)}</Text>
+          {step.command !== '' && (
+            <Button key="next-command" plain onPress={() => fillPrompt(step.command)}>
+              {fit(`  ${step.command}`, cols)}
+            </Button>
+          )}
+          {step.opens && (
+            <Button
+              key="next-open"
+              label={first.pr ? `Open ${first.target} · ${first.pr}` : `Open ${first.target}`}
+              onPress={() => openItem('task', first.target)}
+            />
+          )}
+        </Box>
+      ) : (
+        <Text dimColor>Nothing needs you</Text>
+      )}
+      <Text> </Text>
+    </Box>
+  );
   return (
     <Box flexDirection="column">
+      {nextSection}
       <Text>
         <Text color="green">{'█'.repeat(pFilled)}</Text>
         <Text dimColor>{'░'.repeat(pw - pFilled)}</Text>

@@ -526,6 +526,7 @@ var MAX_TEXT = 2e3;
 var MAX_REF = 300;
 var SEVERITIES = ["must-fix", "nit", "info"];
 var AUDIT_SEVERITIES = ["critical", "high", "medium", "low", "info"];
+var VALIDATION_STATES = ["confirmed", "unverified"];
 var VERDICTS = ["approved", "changes_requested"];
 var ENTRY_TYPES = {
   log: { required: ["text"], optional: [] },
@@ -534,6 +535,8 @@ var ENTRY_TYPES = {
   finding: { required: ["severity", "text"], optional: ["file", "line"] },
   // an auditor's `finding` verb (VERB_TYPE): a structured finding that ends up in the task's `## Findings`
   audit_finding: { required: ["severity", "file", "evidence", "fix"], optional: ["line"] },
+  // a reviewer's `validate` verb (VERB_TYPE): the state of one audit finding, by its number in `## Findings`
+  finding_validation: { required: ["finding", "state", "reason"], optional: [] },
   verdict: { required: ["verdict", "sha"], optional: [] },
   result: { required: ["summary"], optional: [] },
   blocked: { required: ["reason"], optional: [] }
@@ -548,18 +551,23 @@ var FIELD_KIND = {
   sha: "ref",
   line: "line",
   severity: "severity",
-  verdict: "verdict"
+  verdict: "verdict",
+  finding: "line",
+  state: "state"
 };
 var ENVELOPE = ["type", "ts", "run", "role"];
 var LEGACY = { result: ["pr"] };
 var ROLE_VERBS = {
   builder: ["log", "assumption", "decision", "result", "blocked"],
-  reviewer: ["log", "finding", "verdict"],
+  reviewer: ["log", "finding", "validate", "verdict"],
   resolver: ["log", "blocked"],
   planner: ["log", "assumption", "decision"],
   auditor: ["log", "finding", "assumption", "decision", "result", "blocked"]
 };
-var VERB_TYPE = { auditor: { finding: "audit_finding" } };
+var VERB_TYPE = {
+  auditor: { finding: "audit_finding" },
+  reviewer: { validate: "finding_validation" }
+};
 var entryTypeOf = (role, verb) => VERB_TYPE[role]?.[verb] ?? verb;
 var ROLE_REGISTRY = {
   builder: { journal: ROLE_VERBS.builder, direct: [] },
@@ -597,6 +605,10 @@ function validateEntry(e) {
           const allowed = o.type === "audit_finding" ? AUDIT_SEVERITIES : SEVERITIES;
           if (!allowed.includes(v)) return `severity must be ${allowed.join("|")}`;
         }
+        break;
+      case "state":
+        if (!VALIDATION_STATES.includes(v))
+          return `state must be ${VALIDATION_STATES.join("|")}`;
         break;
       case "verdict":
         if (!VERDICTS.includes(v)) return `verdict must be ${VERDICTS.join("|")}`;
@@ -641,7 +653,9 @@ var FLAGS = {
   verdict: "verdict",
   sha: "sha",
   summary: "summary",
-  reason: "reason"
+  reason: "reason",
+  finding: "finding",
+  state: "state"
 };
 var TEXT_FIELDS = ["text", "summary", "reason", "evidence", "fix"];
 var OBSOLETE = ["pr"];
@@ -691,7 +705,7 @@ ${usage(role)}`);
       return refuse(`--${name} is not a flag of ${verb}:
 ${usage(role)}`);
     if (value === void 0) return refuse(`--${name} needs a value`);
-    fields[field] = field === "line" ? Number(value) : value;
+    fields[field] = field === "line" || field === "finding" ? Number(value) : value;
   }
   for (const f of TEXT_FIELDS) if (fields[f] === "-") fields[f] = io.stdin().replace(/\s+$/, "");
   const textField = TEXT_FIELDS.find((f) => spec.required.includes(f));

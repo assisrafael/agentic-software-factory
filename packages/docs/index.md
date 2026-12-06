@@ -6,15 +6,15 @@ hero:
   tagline: A plain Node dispatcher schedules Claude agents over a pool of tasks and projects. Ships as the `sf` Claude Code plugin.
   actions:
     - theme: brand
-      text: Getting started
-      link: /getting-started
+      text: Tutorial
+      link: /tutorial
+    - theme: alt
+      text: How-to guides
+      link: /guides/
     - theme: alt
       text: Concepts
-      link: /concepts
+      link: /concepts/
     - theme: alt
       text: Commands
       link: /commands
-    - theme: alt
-      text: Config reference
-      link: /config
 ---

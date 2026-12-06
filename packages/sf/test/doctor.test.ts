@@ -285,3 +285,13 @@ test('withMissingKeys is idempotent on a copy of the sample config', async () =>
   assert.deepEqual(two.added, []);
   assert.equal(two.text, one.text);
 });
+
+test('withMissingKeys adds the auditor keys to an older config, once', async () => {
+  const { withMissingKeys } = await import('../src/add-missing-keys.ts');
+  const one = withMissingKeys('dispatcher:\n  max_parallel_workers: 3\n');
+  for (const k of ['model', 'effort', 'max_minutes', 'max_parallel_auditors']) assert.ok(one.added.includes(`auditor.${k}`), k);
+  assert.match(one.text, /# auditor:\n#\s+model: opus\n#\s+effort: high/);
+  const two = withMissingKeys(one.text);
+  assert.deepEqual(two.added.filter((k) => k.startsWith('auditor.')), []);
+  assert.equal(two.text, one.text);
+});

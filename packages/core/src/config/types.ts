@@ -76,6 +76,7 @@ export interface Config {
     model: Nullable<string>;
     effort: Nullable<string>;
   };
+  auditor: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number; max_parallel_auditors: number };
   workers: {
     run_tests: boolean;
     on_ambiguity: string;

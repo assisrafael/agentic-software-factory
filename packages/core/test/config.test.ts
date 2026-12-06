@@ -127,3 +127,14 @@ test('loadConfig: lane caps below 1 or not numbers warn naming the key', () => {
   assert.ok(cfg.warnings?.some((w) => w.includes('dispatcher.max_network_calls')));
   assert.ok(cfg.warnings?.some((w) => w.includes('dispatcher.max_heavy_commands')));
 });
+
+test('auditor: defaults, overrides, null falls back', () => {
+  const d = loadConfig(write('')).auditor;
+  assert.equal(d.model, 'opus');
+  assert.equal(d.effort, 'high');
+  assert.equal(d.max_minutes, 30);
+  assert.equal(d.max_parallel_auditors, 1);
+  assert.deepEqual(DEFAULTS.auditor, d);
+  const o = loadConfig(write('auditor:\n  model: sonnet\n  effort: low\n  max_minutes: 5\n  max_parallel_auditors: 3\n')).auditor;
+  assert.deepEqual(o, { model: 'sonnet', effort: 'low', max_minutes: 5, max_parallel_auditors: 3 });
+});

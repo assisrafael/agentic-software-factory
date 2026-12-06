@@ -513,7 +513,7 @@ let paneOpen = false;
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
-      name: 'dispatcher-status',
+      name: 'sf:dispatcher:status',
       description: 'Show the software factory dispatcher and its tasks in a sidebar',
     });
     await $.command.register({
@@ -527,7 +527,7 @@ export const register: Register = (on) => {
     return next(e);
   });
 
-  on('command.run', { command: 'dispatcher-status' }, async ($) => {
+  on('command.run', { command: 'sf:dispatcher:status' }, async ($) => {
     paneOpen = true;
     await $.ui.open({ id: PANE, title: 'factory', columns: WIDTH });
     void poll($);

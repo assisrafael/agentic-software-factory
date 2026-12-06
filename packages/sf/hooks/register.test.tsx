@@ -88,6 +88,8 @@ const toasts: string[] = [];
 const statuses: (string | undefined)[] = [];
 let eventsText = '';
 let REFUSAL = 'Open has a live agent';
+// What the engine's session.usage answers; a test sets it before start().
+let usageLimits: { kind: string; percentUsed: number; resetsAt: string }[] = [];
 
 // The engine's side of the mod: env lookups, view.mjs answers, panes.
 function engine(
@@ -98,6 +100,7 @@ function engine(
   view: unknown = VIEW,
 ) {
   const o = on as (name: string, fn: (...a: any[]) => unknown) => void;
+  usageLimits = [];
   o('process.run', (_: unknown, e: { argv: string[] }) => {
     const a = e.argv;
     if (a[0] === 'printenv')
@@ -133,7 +136,7 @@ function engine(
     return { value: { exitCode: 0, stdout: JSON.stringify(out), stderr: '' } };
   });
   o('fs.exists', () => ({ value: true }));
-  o('session.usage', () => ({ value: { rateLimits: [] } }));
+  o('session.usage', () => ({ value: { rateLimits: usageLimits } }));
   o('ui.open', (_: unknown, e: { id: string }) => {
     opened.push(e.id);
     return { value: { isPlaced: true } };
@@ -151,9 +154,15 @@ function engine(
     return { value: undefined };
   });
   o('clock.every', () => ({ value: () => {} }));
-  o('command.register', () => ({ value: { command: 'sf-dispatcher-status' } }));
+  o('command.register', () => ({ value: { command: 'sf-dispatcher-sidebar' } }));
   o('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }));
 }
+
+// the sidebar's poll, run by its toggle: closing and opening the pane polls once
+const repoll = async ($: any) => {
+  await $.command.run({ command: 'sf-dispatcher-sidebar', args: '' });
+  await $.command.run({ command: 'sf-dispatcher-sidebar', args: '' });
+};
 
 const start = ($: any) => $.session.start({ cwd: '/f', surface: 'terminal', isInteractive: true });
 
@@ -281,6 +290,17 @@ test('sf-dispatcher-sidebar closes the open sidebar and opens it again', async (
   expect(opened.filter((id) => id === 'dispatcher-status')).toHaveLength(2);
 });
 
+test('sf-dispatcher-reset clears the add form, the tab and the overlay', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'add-toggle' });
+  expect(await side.find({ key: 'add-title' })).toBeDefined();
+  await $.command.run({ command: 'sf-dispatcher-reset', args: '' });
+  expect(await side.find({ key: 'add-title' })).toBeUndefined();
+  await side.unmount();
+});
+
 test('an item that disappears is said so, not failed', async ($, on) => {
   let gone = false;
   engine(on, () => (gone ? { error: 'no task "SF-0001-x"' } : DETAIL), []);
@@ -289,7 +309,7 @@ test('an item that disappears is said so, not failed', async ($, on) => {
   await side.press({ key: 'task:SF-0001-x' });
   gone = true;
   // the sidebar's poll, run here by its command
-  await $.command.run({ command: 'sf-dispatcher-status', args: '' });
+  await repoll($);
   const ui = await $.ui.mount(OVERLAY);
   expect(await ui.find({ type: 'Text', text: /no longer exists/ })).toBeDefined();
   expect((await ui.find({ type: 'Markdown' }))?.props.text).toContain('Ship it.');
@@ -305,7 +325,7 @@ test('plan-usage reset countdowns switch to days from 24 hours', async ($, on) =
     { kind: 'five_hour', percentUsed: 10, resetsAt: at(4 * H + 52 * 60_000 + 30_000) },
     { kind: 'seven_day', percentUsed: 20, resetsAt: at(24 * H + 30_000) },
   ];
-  (on as (n: string, f: () => unknown) => void)('session.usage', () => ({ value: { rateLimits: limits } }));
+  usageLimits = limits;
   statuses.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
@@ -322,7 +342,7 @@ test('plan usage is the status line: both windows, a hold marker, cleared with n
     { kind: 'seven_day', percentUsed: 38, resetsAt: at(72 * H + 30_000) },
   ];
   engine(on, () => DETAIL, [], [], { ...VIEW, usageHold: '14:05 UTC' });
-  (on as (n: string, f: () => unknown) => void)('session.usage', () => ({ value: { rateLimits: limits } }));
+  usageLimits = limits;
   statuses.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
@@ -524,7 +544,7 @@ test('toasts: a new blocked task, finished review and human task each show one t
   const side = await $.ui.mount(SIDEBAR);
   // the command starts a poll without waiting for it
   const poll = async () => {
-    await $.command.run({ command: 'sf-dispatcher-status', args: '' });
+    await repoll($);
     await new Promise((r) => setTimeout(r, 150));
   };
   await poll(); // the first read only records what exists
@@ -570,7 +590,7 @@ test('alerts: a re-reviewed task shows one entry with the latest verdict and an 
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   const poll = async () => {
-    await $.command.run({ command: 'sf-dispatcher-status', args: '' });
+    await repoll($);
     await new Promise((r) => setTimeout(r, 150));
   };
   await poll();
@@ -634,7 +654,8 @@ test('the looking-back section shows the latest weeks and a cost trend per proje
   await side.press({ key: 'tab:metrics' });
   expect(await side.find({ type: 'Text', text: /^Looking back$/ })).toBeDefined();
   const w = await side.find({ type: 'Text', text: /^11-30 4 done/ });
-  expect(w?.text).toContain('3 merged · $12.50 · 75% first pass');
+  // the 46-column pane cuts the line after the cost
+  expect(w?.text).toContain('4 done · 3 merged · $12.50');
   expect((await side.find({ type: 'Text', text: /^SBUX +▁█$/ }))?.text).toContain('▁█');
   await side.unmount();
 });

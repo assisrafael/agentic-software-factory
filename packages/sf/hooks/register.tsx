@@ -216,7 +216,10 @@ async function showUsage($: EngineInterface, v: DispatcherView) {
   }
 }
 
-async function poll($: EngineInterface) {
+// A poll can outlive its module (a reload, a test's end): reading state then is refused. Nobody awaits a
+// refresh for its result, so that refusal ends the poll quietly instead of becoming an unhandled rejection.
+const poll = ($: EngineInterface) => pollOnce($).catch(() => undefined);
+async function pollOnce($: EngineInterface) {
   const keep = await read($, view);
   let next: DispatcherView = {
     ...empty,
@@ -513,12 +516,12 @@ let paneOpen = false;
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
-      name: 'sf-dispatcher-status',
-      description: 'Show the software factory dispatcher and its tasks in a sidebar',
-    });
-    await $.command.register({
       name: 'sf-dispatcher-sidebar',
       description: 'Open the software factory sidebar, or close it when it is open',
+    });
+    await $.command.register({
+      name: 'sf-dispatcher-reset',
+      description: 'Reset the software factory sidebar to its first state: Overview tab, add form closed, no overlay',
     });
     paneOpen = true;
     void $.ui.open({ id: PANE, title: 'factory', columns: WIDTH });
@@ -527,11 +530,14 @@ export const register: Register = (on) => {
     return next(e);
   });
 
-  on('command.run', { command: 'sf-dispatcher-status' }, async ($) => {
+  on('command.run', { command: 'sf-dispatcher-reset' }, async ($) => {
+    await closeItem($);
+    await update($, addForm, () => noForm);
+    await update($, view, () => empty);
     paneOpen = true;
     await $.ui.open({ id: PANE, title: 'factory', columns: WIDTH });
     void poll($);
-    return { text: 'Dispatcher pane opened.' };
+    return { text: 'Dispatcher pane reset.' };
   });
 
   on('command.run', { command: 'sf-dispatcher-sidebar' }, async ($) => {

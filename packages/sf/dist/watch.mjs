@@ -1819,12 +1819,20 @@ var init_types2 = __esm({
   }
 });
 
+// packages/core/src/eta/simulate.ts
+var init_simulate = __esm({
+  "packages/core/src/eta/simulate.ts"() {
+    "use strict";
+  }
+});
+
 // packages/core/src/eta/index.ts
 var init_eta = __esm({
   "packages/core/src/eta/index.ts"() {
     "use strict";
     init_history();
     init_types2();
+    init_simulate();
   }
 });
 

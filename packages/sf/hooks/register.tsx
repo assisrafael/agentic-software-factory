@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code';
 import { MetricsTab } from './MetricsTab.tsx';
 import { OverviewTab } from './OverviewTab.tsx';
 import { ProjectsTab } from './ProjectsTab.tsx';
-import { CONFIRM_MS, TABS, age, fit, logParts, until, usageLine } from './shared.ts';
+import { CONFIRM_MS, TABS, age, colorOf, fit, logParts, until, usageLine } from './shared.ts';
 import type { TabCtx } from './shared.ts';
 import type { DetailView, DispatcherView, TaskViewState, ViewProject, ViewRow } from '../types';
 
@@ -538,11 +538,11 @@ export const register: Register = (on) => {
         </Box>
         {summary.length > 0 && <Text dimColor>{summary.join(' · ')}</Text>}
         {t.gone && (
-          <Text color="yellow">
+          <Text color={colorOf('waiting')}>
             This {t.kind} no longer exists ({t.error}). Showing its last content.
           </Text>
         )}
-        {!t.gone && t.error !== '' && <Text color="red">{t.error}</Text>}
+        {!t.gone && t.error !== '' && <Text color={colorOf('blocked')}>{t.error}</Text>}
         {d === null && t.error === '' && <Text dimColor>Loading…</Text>}
         {d?.kind === 'task' && d.facts && (
           <Box flexDirection="column">
@@ -564,7 +564,7 @@ export const register: Register = (on) => {
                   {`Last review${d.facts.review.round !== null ? ` (round ${d.facts.review.round})` : ''}${d.facts.review.verdict !== '' ? ` - ${d.facts.review.verdict}` : ''}`}
                 </Text>
                 {d.facts.review.findings.map((f, i) => (
-                  <Text key={i} color={f.severity === 'must-fix' ? 'red' : undefined}>
+                  <Text key={i} color={f.severity === 'must-fix' ? colorOf('blocked') : undefined}>
                     {`${f.severity}${f.where !== '' ? ` ${f.where}` : ''}: ${f.text}`}
                   </Text>
                 ))}
@@ -586,7 +586,7 @@ export const register: Register = (on) => {
           <Box flexDirection="column">
             <Text bold>Waiting for</Text>
             {d.waitsFor.map((w, i) => (
-              <Text key={i} color="yellow">
+              <Text key={i} color={colorOf('waiting')}>
                 {w}
               </Text>
             ))}
@@ -670,10 +670,10 @@ export const register: Register = (on) => {
               </Box>
             );
           })}
-        {t.actionNotice !== '' && <Text color="yellow">{t.actionNotice}</Text>}
+        {t.actionNotice !== '' && <Text color={colorOf('waiting')}>{t.actionNotice}</Text>}
         {d?.kind === 'task' && d.canDone && (
           <Box flexDirection="column">
-            {d.checkFailing ? <Text color="yellow">check failing: {d.checkFailing}</Text> : null}
+            {d.checkFailing ? <Text color={colorOf('waiting')}>check failing: {d.checkFailing}</Text> : null}
             {t.confirmDone ? (
               <Button
                 key="done-confirm"
@@ -745,10 +745,10 @@ export const register: Register = (on) => {
     const { Box, Text, Button } = ui;
     const v = await read($, view);
     if (v.state === 'none') return <Text dimColor>{noneText()}</Text>;
-    if (v.state === 'error') return <Text color="red">Status failed: {v.message}</Text>;
+    if (v.state === 'error') return <Text color={colorOf('blocked')}>Status failed: {v.message}</Text>;
 
     const cols = Math.max(24, e.props.bodyColumns ?? WIDTH);
-    const dot = v.paused ? 'yellow' : v.running ? 'green' : 'red';
+    const dot = colorOf(v.paused ? 'waiting' : v.running ? 'doing' : 'blocked');
     const ctx: TabCtx = {
       after: (ms, fn) => $.clock.after(ms, fn),
       ui: ui as TabCtx['ui'],
@@ -774,9 +774,9 @@ export const register: Register = (on) => {
           </Box>
           <Button key="hide" label="[ hide ]" plain onPress={() => hidePane($)} />
         </Box>
-        {v.notice !== '' && <Text color="yellow">{fit(v.notice, cols)}</Text>}
+        {v.notice !== '' && <Text color={colorOf('waiting')}>{fit(v.notice, cols)}</Text>}
         {v.stale !== '' && (
-          <Text color="yellow" dimColor>
+          <Text color={colorOf('waiting')} dimColor>
             {fit(`stale: ${v.stale}`, cols)}
           </Text>
         )}
@@ -810,9 +810,13 @@ export const register: Register = (on) => {
               <Button
                 key={`tab:${t}`}
                 label={`${t === 'overview' && v.attention.length > 0 ? `${label} (${v.attention.length})` : label}`}
-                {...(t !== tab ? { plain: true as const } : {})}
+                plain
                 onPress={() => update($, view, (s) => ({ ...s, tab: t }))}
-              />
+              >
+                <Text bold={t === tab} dimColor={t !== tab}>
+                  {t === 'overview' && v.attention.length > 0 ? `${label} (${v.attention.length})` : label}
+                </Text>
+              </Button>
               <Text> </Text>
             </Box>
           ))}

@@ -1,13 +1,13 @@
 import { SECTION_COLOR, sectionParts } from './shared.ts';
 import type { TabCtx } from './shared.ts';
 
-// The one section header of the sidebar: bold coloured title, a thin line filling the row, the count at the right.
+// The one section header of the sidebar: bold title, a thin line filling the row, the count at the right.
 export function sectionHeader(
   ui: TabCtx['ui'],
   cols: number,
   title: string,
   count?: number | string,
-  color = SECTION_COLOR,
+  color: string | undefined = SECTION_COLOR,
 ) {
   const { Text } = ui;
   const p = sectionParts(cols, title, count);

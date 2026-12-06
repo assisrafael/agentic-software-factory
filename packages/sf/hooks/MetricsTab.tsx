@@ -1,7 +1,7 @@
 import type { EngineInterface } from 'claude-code';
 
 import type { DispatcherView, ViewProject } from '../types';
-import { fit } from './shared.ts';
+import { colorOf, fit } from './shared.ts';
 import type { TabCtx } from './shared.ts';
 import { sectionHeader } from './SectionHeader.tsx';
 
@@ -27,7 +27,7 @@ export function MetricsTab({ ui, v, cols }: TabCtx) {
               const warn = c.maxUsd != null && share >= 0.8;
               const filled = Math.min(barw, Math.round(share * barw));
               return (
-                <Text key={`cost:${p.id}`} color={warn ? 'red' : undefined}>
+                <Text key={`cost:${p.id}`} color={warn ? colorOf('blocked') : undefined}>
                   {fit(`${(p.id || p.name).padEnd(8)} $${c.usd.toFixed(2)}`, cols - barw - 12)}
                   {c.maxUsd != null
                     ? ` ${'█'.repeat(filled)}${'░'.repeat(barw - filled)} ${Math.round(share * 100)}% of $${c.maxUsd}${warn ? ' ⚠' : ''}`

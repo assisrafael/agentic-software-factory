@@ -63,6 +63,13 @@ export function loadConfig(configFile: string): Config {
       target[key] = null;
     }
   }
+  for (const k of ['max_network_calls', 'max_heavy_commands'] as const) {
+    const n = cfg.dispatcher[k] as unknown;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) {
+      cfg.warnings.push(`config: dispatcher.${k} must be a whole number of 1 or more; using ${DEFAULTS.dispatcher[k]}`);
+      cfg.dispatcher[k] = DEFAULTS.dispatcher[k];
+    }
+  }
   const heal = cfg.recovery.ci_heal;
   if (!['propose', 'auto'].includes(String(heal.mode))) {
     cfg.warnings.push(`config: recovery.ci_heal.mode is "${heal.mode}", expected propose or auto; using propose`);

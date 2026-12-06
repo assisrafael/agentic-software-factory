@@ -10,6 +10,8 @@ export interface Config {
     min_free_mb: number;
     max_pass_failures: number;
     exit_when_idle: boolean;
+    max_network_calls: number;
+    max_heavy_commands: number;
   };
   git: {
     branch_prefix: string;

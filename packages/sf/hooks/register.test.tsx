@@ -88,6 +88,8 @@ const toasts: string[] = [];
 const statuses: (string | undefined)[] = [];
 let eventsText = '';
 let REFUSAL = 'Open has a live agent';
+// What the engine's session.usage answers; a test sets it before start().
+let usageLimits: { kind: string; percentUsed: number; resetsAt: string }[] = [];
 
 // The engine's side of the mod: env lookups, view.mjs answers, panes.
 function engine(
@@ -98,6 +100,7 @@ function engine(
   view: unknown = VIEW,
 ) {
   const o = on as (name: string, fn: (...a: any[]) => unknown) => void;
+  usageLimits = [];
   o('process.run', (_: unknown, e: { argv: string[] }) => {
     const a = e.argv;
     if (a[0] === 'printenv')
@@ -107,12 +110,6 @@ function engine(
     if (['pause', 'resume', 'start', 'stop'].includes(cmd[0] ?? '')) {
       actions.push(cmd[0] as string);
       return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'ok' }), stderr: '' } };
-    }
-    if (cmd[0] === 'add-task') {
-      const input = JSON.parse(cmd[1] ?? '{}');
-      actions.push(`add-task ${JSON.stringify(input)}`);
-      const message = input.title ? 'added T00001-x: /f/tasks/T00001-x.md' : 'title is required';
-      return { value: { exitCode: 0, stdout: JSON.stringify({ message }), stderr: '' } };
     }
     if (cmd[0] === 'merge') {
       actions.push(`merge ${cmd[1]}`);
@@ -133,7 +130,7 @@ function engine(
     return { value: { exitCode: 0, stdout: JSON.stringify(out), stderr: '' } };
   });
   o('fs.exists', () => ({ value: true }));
-  o('session.usage', () => ({ value: { rateLimits: [] } }));
+  o('session.usage', () => ({ value: { rateLimits: usageLimits } }));
   o('ui.open', (_: unknown, e: { id: string }) => {
     opened.push(e.id);
     return { value: { isPlaced: true } };
@@ -151,9 +148,15 @@ function engine(
     return { value: undefined };
   });
   o('clock.every', () => ({ value: () => {} }));
-  o('command.register', () => ({ value: { command: 'sf-dispatcher-status' } }));
+  o('command.register', () => ({ value: { command: 'sf-dispatcher-sidebar' } }));
   o('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }));
 }
+
+// the sidebar's poll, run by its toggle: closing and opening the pane polls once
+const repoll = async ($: any) => {
+  await $.command.run({ command: 'sf-dispatcher-sidebar', args: '' });
+  await $.command.run({ command: 'sf-dispatcher-sidebar', args: '' });
+};
 
 const start = ($: any) => $.session.start({ cwd: '/f', surface: 'terminal', isInteractive: true });
 
@@ -281,6 +284,17 @@ test('sf-dispatcher-sidebar closes the open sidebar and opens it again', async (
   expect(opened.filter((id) => id === 'dispatcher-status')).toHaveLength(2);
 });
 
+test('sf-dispatcher-reset returns the sidebar to the Overview tab', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'tab:projects' });
+  expect(await side.find({ key: 'closed' })).toBeDefined();
+  await $.command.run({ command: 'sf-dispatcher-reset', args: '' });
+  expect(await side.find({ key: 'closed' })).toBeUndefined();
+  await side.unmount();
+});
+
 test('an item that disappears is said so, not failed', async ($, on) => {
   let gone = false;
   engine(on, () => (gone ? { error: 'no task "SF-0001-x"' } : DETAIL), []);
@@ -289,7 +303,7 @@ test('an item that disappears is said so, not failed', async ($, on) => {
   await side.press({ key: 'task:SF-0001-x' });
   gone = true;
   // the sidebar's poll, run here by its command
-  await $.command.run({ command: 'sf-dispatcher-status', args: '' });
+  await repoll($);
   const ui = await $.ui.mount(OVERLAY);
   expect(await ui.find({ type: 'Text', text: /no longer exists/ })).toBeDefined();
   expect((await ui.find({ type: 'Markdown' }))?.props.text).toContain('Ship it.');
@@ -305,7 +319,7 @@ test('plan-usage reset countdowns switch to days from 24 hours', async ($, on) =
     { kind: 'five_hour', percentUsed: 10, resetsAt: at(4 * H + 52 * 60_000 + 30_000) },
     { kind: 'seven_day', percentUsed: 20, resetsAt: at(24 * H + 30_000) },
   ];
-  (on as (n: string, f: () => unknown) => void)('session.usage', () => ({ value: { rateLimits: limits } }));
+  usageLimits = limits;
   statuses.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
@@ -322,7 +336,7 @@ test('plan usage is the status line: both windows, a hold marker, cleared with n
     { kind: 'seven_day', percentUsed: 38, resetsAt: at(72 * H + 30_000) },
   ];
   engine(on, () => DETAIL, [], [], { ...VIEW, usageHold: '14:05 UTC' });
-  (on as (n: string, f: () => unknown) => void)('session.usage', () => ({ value: { rateLimits: limits } }));
+  usageLimits = limits;
   statuses.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
@@ -460,28 +474,6 @@ test('the project overlay shows the buttons of its status; one click confirms, t
   await side.unmount();
 });
 
-test('the add-a-task form submits its fields, shows a refusal, and clears on success', async ($, on) => {
-  engine(on, () => DETAIL, []);
-  actions.length = 0;
-  await start($);
-  const side = await $.ui.mount(SIDEBAR);
-  await side.press({ key: 'add-toggle' });
-  expect(await side.find({ type: 'Text', text: /^Title, description/ })).toBeDefined();
-  // empty title: the refusal is shown and the form stays
-  await side.press({ key: 'add-submit' });
-  expect(actions).toEqual(['add-task {"title":"","description":""}']);
-  expect(await side.find({ type: 'Text', text: /title is required/ })).toBeDefined();
-  // fill the fields, pick the first project, submit
-  await side.input({ key: 'add-title', text: 'Fix it', kind: 'change' });
-  await side.input({ key: 'add-description', text: 'The goal', kind: 'change' });
-  await side.press({ key: 'add-project' });
-  await side.press({ key: 'add-submit' });
-  expect(actions[1]).toBe('add-task {"title":"Fix it","description":"The goal","project":"OPEN"}');
-  expect(await side.find({ type: 'Text', text: /Added T00001-x/ })).toBeDefined();
-  expect((await side.find({ key: 'add-title' }))?.props.value).toBe('');
-  await side.unmount();
-});
-
 test('held PRs: listed with CI, verdict and why; MERGE confirms before acting; queued is shown', async ($, on) => {
   engine(on, () => DETAIL, []);
   actions.length = 0;
@@ -524,7 +516,7 @@ test('toasts: a new blocked task, finished review and human task each show one t
   const side = await $.ui.mount(SIDEBAR);
   // the command starts a poll without waiting for it
   const poll = async () => {
-    await $.command.run({ command: 'sf-dispatcher-status', args: '' });
+    await repoll($);
     await new Promise((r) => setTimeout(r, 150));
   };
   await poll(); // the first read only records what exists
@@ -570,7 +562,7 @@ test('alerts: a re-reviewed task shows one entry with the latest verdict and an 
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   const poll = async () => {
-    await $.command.run({ command: 'sf-dispatcher-status', args: '' });
+    await repoll($);
     await new Promise((r) => setTimeout(r, 150));
   };
   await poll();

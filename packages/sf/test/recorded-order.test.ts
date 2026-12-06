@@ -39,8 +39,10 @@ const { pass } = await import('../src/pass.ts');
 const { readRecord, removeRecord, listTasks } = await import('../src/lib.ts');
 
 const sh = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8' }).trim();
+let netCap = 1;
 const cfg = () => {
   const c = structuredClone(DEFAULTS) as any;
+  c.dispatcher.max_network_calls = netCap;
   c.merge.mode = 'auto';
   c.scheduler.scout = false;
   c.workers.claude_command = path.join(bin, 'claude');
@@ -135,6 +137,38 @@ async function record(setup: () => void, v: () => string): Promise<string> {
   return normalize(fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean));
 }
 
+// Per-task comparison, for a pass whose per-task reads run together: the order between tasks is free, so the calls are
+// grouped by the task they name (task name or PR number) and each group must keep its order; calls naming no task
+// (shared repo lookups) are compared as a set. Commit ids are not numbered, their numbering follows the global order.
+const taskKey = (l: string): string => l.match(/P-\d{4}-t/)?.[0] ?? '';
+export function perTask(text: string): string {
+  // a PR url stands for its task (PR n belongs to P-000n-t); repos, tasks and commit ids are renumbered by rank, since
+  // the counters differ between runs and the numbering of commit ids follows the global order
+  const lines = text
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => l.replace(/https:\/\/example\/pr\/(\d+)/g, (_m, n) => `P-${n.padStart(4, '0')}-t`));
+  const rank = (re: RegExp): Map<string, string> =>
+    new Map([...new Set(lines.flatMap((l) => l.match(re) ?? []))].sort().map((v, i) => [v, `#${i + 1}`]));
+  const tasks = rank(/P-\d{4}-t/g);
+  const repos = rank(/\/r\d+(?=[\s/]|$)/g);
+  const groups = new Map<string, string[]>();
+  for (const l of lines) {
+    const k = taskKey(l);
+    const norm = l
+      .replace(/<sha\d+>/g, '<sha>')
+      .replace(/P-\d{4}-t/g, (m) => tasks.get(m) ?? m)
+      .replace(/\/r\d+(?=[\s/]|$)/g, (m) => `/r${repos.get(m) ?? ''}`)
+      .replace(/gh pr diff \d+/, 'gh pr diff N');
+    const g = tasks.get(k) ?? k;
+    groups.set(g, [...(groups.get(g) ?? []), norm]);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, ls]) => `[${k}]\n${(k ? ls : [...ls].sort()).join('\n')}`)
+    .join('\n');
+}
+
 function expect(name: string, got: string) {
   const file = path.join(expectedDir, `${name}.txt`);
   if (process.env.UPDATE_RECORDED) {
@@ -148,19 +182,35 @@ function expect(name: string, got: string) {
 
 // the PR view the fake gh returns is computed once the tasks exist, so the tests pass a function of the tasks
 function scenario(name: string, setup: () => any[], view_: (ts: any[]) => string) {
-  test(`recorded order: ${name}`, async () => {
+  const run = async (cap: number): Promise<string> => {
+    netCap = cap;
     let ts: any[] = [];
-    expect(
-      name,
-      await record(
+    try {
+      return await record(
         () => {
           ts = setup();
         },
         () => view_(ts),
-      ),
-    );
+      );
+    } finally {
+      netCap = 1;
+    }
+  };
+  // network cap 1: the old sequence of commands, exactly
+  test(`recorded order: ${name}`, async () => {
+    expect(name, await run(1));
   });
+  // network cap 4: the same calls, in the same order inside each task (registered last: the exact files above
+  // embed repo and task counters, which these extra runs must not shift)
+  parallel.push(() =>
+    test(`recorded order, per task, parallel reads: ${name}`, async () => {
+      const got = await run(4);
+      if (process.env.UPDATE_RECORDED) return;
+      assert.equal(perTask(got), perTask(fs.readFileSync(path.join(expectedDir, `${name}.txt`), 'utf8')));
+    }),
+  );
 }
+const parallel: Array<() => void> = [];
 
 scenario(
   'ci-pending',
@@ -214,3 +264,5 @@ scenario(
   },
   ([a]) => view({ headRefOid: a.old, statusCheckRollup: [check(null)] }),
 );
+
+for (const register of parallel) register();

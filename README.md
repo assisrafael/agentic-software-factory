@@ -42,7 +42,7 @@ The plugin gives you:
 | `/sf:dispatcher:restart` | Stop and start the dispatcher so it loads new engine code; running agents keep going. |
 | `/sf:dispatcher:stop` | Stop the dispatcher; running agents keep going. |
 | `/sf:status` | Dispatcher, projects and tasks at a glance. |
-| `sf-dispatcher-status` sidebar (`sf-dispatcher-sidebar` toggles it) | Dispatcher, projects, tasks and plan usage. Needs a setup where plugin hooks are allowed. |
+| sidebar (`sf-dispatcher-sidebar` toggles it) | Dispatcher, projects, tasks and plan usage. Needs a setup where plugin hooks are allowed. |
 
 Run the commands from inside a *factory folder* (a folder with `config.yml` and `projects/`), or set `$FACTORY_CONTROL`.
 

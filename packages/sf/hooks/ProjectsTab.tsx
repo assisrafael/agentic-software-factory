@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code';
 
-import type { AddFormState, DispatcherView, ViewProject } from '../types';
+import type { DispatcherView, ViewProject } from '../types';
 import { PROJECT_ICON, age, fit, isClosed } from './shared.ts';
 import type { TabCtx } from './shared.ts';
 

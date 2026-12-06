@@ -12,6 +12,7 @@
     "esbuild": "^0.28.2",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "typescript": "^7.0.2"
   },
   "scripts": {
@@ -19,7 +20,7 @@
     "typecheck": "tsc -p packages/sf/tsconfig.json && tsc -p packages/core/tsconfig.json && tsc -p packages/meta/tsconfig.json",
     "test": "node --test \"packages/*/src/**/*.test.ts\" \"packages/*/test/**/*.test.ts\"",
     "build": "node packages/sf/build.mjs && node packages/meta/build.mjs",
-    "lint": "oxlint packages/*/src packages/*/test packages/sf/hooks packages/sf/build.mjs packages/meta/build.mjs",
+    "lint": "oxlint --type-aware packages/*/src packages/*/test packages/sf/hooks packages/sf/build.mjs packages/meta/build.mjs",
     "format": "oxfmt --write packages/*/src packages/*/test packages/sf/hooks packages/sf/build.mjs packages/meta/build.mjs",
     "format:check": "oxfmt --check packages/*/src packages/*/test packages/sf/hooks packages/sf/build.mjs packages/meta/build.mjs",
     "build:check": "pnpm build && git diff --exit-code packages/sf/dist packages/meta/dist && [ -z \"$(git ls-files --others --exclude-standard packages/meta/dist)\" ]",

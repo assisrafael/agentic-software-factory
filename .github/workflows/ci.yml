@@ -69,6 +69,14 @@ jobs:
           claude plugin validate .
           claude plugin validate packages/sf
 
+      # The sidebar mod's tests (packages/sf/hooks/*.test.tsx) run in the host's own test runner. It runs every
+      # test file under a folder and the repo's node:test files cannot load there, so the mod is copied alone.
+      - name: Sidebar mod tests
+        run: |
+          mod="$(mktemp -d)"
+          cp -r packages/sf/.claude-plugin packages/sf/hooks packages/sf/types "$mod"/
+          claude plugin test "$mod"
+
       - name: Smoke test (sample factory)
         run: pnpm smoke
 

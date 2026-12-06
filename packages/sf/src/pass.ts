@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import { logNames } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
-import type { Act, Say } from './lib.ts';
+import type { Act, Say, Task } from './lib.ts';
+import { fanOut } from './fanout.ts';
 import {
   agentBudget,
   ts,
@@ -105,24 +106,33 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   setCmdTask(null);
 
   // 2. tasks in review: detect merges
-  for (const t of tasks) {
-    if (t.fm.status !== 'review') continue;
+  // The PR state of every review task is read together on the network lane; what follows is applied in task order.
+  const inReview = tasks.filter((t) => t.fm.status === 'review');
+  const readState = fanOut(
+    cfg,
+    inReview,
+    (t) => t.name,
+    async (t): Promise<string | null> => {
+      if (!t.fm.pr) return null;
+      const prRepo = repoOf(t);
+      try {
+        if (prRepo && fs.existsSync(prRepo)) return (await readView(prRepo, t.fm.pr as string)).state ?? null;
+        return (
+          await run('gh', ['pr', 'view', String(t.fm.pr), '--json', 'state', '-q', '.state'], {
+            stderr: 'ignore',
+          })
+        ).trim();
+      } catch {
+        return null; /* gh unavailable */
+      }
+    },
+  );
+  for (let i = 0; i < inReview.length; i++) {
+    const t = inReview[i] as Task;
     if (stopped()) return report;
     setCmdTask(t.name);
     if (t.fm.pr) {
-      let state: string | null = null;
-      const prRepo = repoOf(t);
-      try {
-        if (prRepo && fs.existsSync(prRepo)) state = (await readView(prRepo, t.fm.pr as string)).state ?? null;
-        else
-          state = (
-            await run('gh', ['pr', 'view', String(t.fm.pr), '--json', 'state', '-q', '.state'], {
-              stderr: 'ignore',
-            })
-          ).trim();
-      } catch {
-        /* gh unavailable */
-      }
+      const state = await readState(i);
       if (state === 'MERGED') {
         say(`${t.name}: PR merged -> done`);
         if (!dry) {

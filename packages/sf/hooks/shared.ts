@@ -1,10 +1,7 @@
-import type { AddFormState, DispatcherView } from '../types';
+import type { DispatcherView } from '../types';
 
 export const CONFIRM_MS = 5000; // a Stop left unconfirmed falls back to `Stop`
 export const NEXT = 5; // tasks listed after the ones in progress
-
-export const PRIORITIES = ['', 'low', 'medium', 'high', 'critical'];
-export const cycle = <T>(list: T[], cur: T) => list[(list.indexOf(cur) + 1) % list.length] as T;
 
 export const COLOR: Record<string, string> = {
   doing: 'cyan',
@@ -135,15 +132,12 @@ export const TABS: [Tab, string][] = [
 export type TabCtx = {
   /** run a callback after a delay on the engine clock */
   after: (ms: number, fn: () => unknown) => unknown;
-  ui: { Box: any; Text: any; Button: any; Input: any };
+  ui: { Box: any; Text: any; Button: any };
   v: DispatcherView;
-  form: AddFormState;
   cols: number;
   /** terminal rows available to the pane */
   rows: number;
   openItem: (kind: 'task' | 'project', name: string) => unknown;
   mergeHeld: (task: string) => unknown;
-  submitForm: () => unknown;
   setView: (fn: (s: DispatcherView) => DispatcherView) => unknown;
-  setForm: (fn: (s: AddFormState) => AddFormState) => unknown;
 };

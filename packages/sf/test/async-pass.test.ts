@@ -34,8 +34,9 @@ const { listTasks, enableHeartbeat, BEAT } = await import('../src/lib.ts');
 const repo = path.join(root, 'repo');
 fs.mkdirSync(repo);
 execFileSync('git', ['-C', repo, 'init', '-q', '-b', 'main']);
-const cfg = () => {
+const cfg = (networkCap = 1) => {
   const c = structuredClone(DEFAULTS) as any;
+  c.dispatcher.max_network_calls = networkCap;
   c.scheduler.scout = false;
   return c;
 };
@@ -71,6 +72,20 @@ test('a stop request during a slow command ends the pass after the unit; the uni
   const t1 = find('P-0001-t');
   assert.equal(t1.fm.status, 'done');
   assert.match(fs.readFileSync(t1.file, 'utf8'), /PR merged/);
+  assert.equal(find('P-0002-t').fm.status, 'review');
+  assert.ok(out.some((l) => /stop requested/.test(l)));
+});
+
+test('with parallel reads a stop request still ends the pass at the unit; the second task is left untouched', async () => {
+  reset();
+  reviewTask(1);
+  reviewTask(2);
+  process.env.FAKE_SLEEP = '2';
+  let stop = false;
+  setTimeout(() => (stop = true), 500); // lands while both reads run
+  const out = await pass(cfg(4), false, { shouldStop: () => stop });
+  assert.equal(fs.readFileSync(calls, 'utf8').trim().split('\n').length, 2, 'both reads ran together');
+  assert.equal(find('P-0001-t').fm.status, 'done');
   assert.equal(find('P-0002-t').fm.status, 'review');
   assert.ok(out.some((l) => /stop requested/.test(l)));
 });

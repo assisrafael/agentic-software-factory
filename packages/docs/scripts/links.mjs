@@ -6,7 +6,7 @@ export const REPO_URL = 'https://github.com/assisrafael/agentic-software-factory
 // Repo file -> site path, for the files that have a generated page.
 export const PAGES = {
   'README.md': '/getting-started',
-  'packages/sf/README.md': '/concepts',
+  'packages/sf/README.md': '/concepts/rules',
   'packages/sf/config.example.yml': '/config',
 };
 

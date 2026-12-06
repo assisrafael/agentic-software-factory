@@ -1779,6 +1779,13 @@ function findingsOfFile(file) {
     return null;
   }
 }
+function auditNote(file, lens) {
+  const f = findingsOfFile(file);
+  const l = f?.lens ?? lens;
+  if (!f) return `audit ${l}`;
+  const pending = f.counts.byState.pending ?? 0;
+  return `audit ${l}: ${f.counts.total} finding${f.counts.total === 1 ? "" : "s"}${pending ? ` (${pending} pending)` : ""}`;
+}
 var where = (f) => f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
 function formatFinding(f, indent = "  ") {
   const v = f.validation;
@@ -4139,6 +4146,16 @@ function createNotifier() {
             alertKey: `review:${task}`,
             at: e.t
           });
+        else if (e.type === "auditor_finished")
+          found.push({
+            key: `audit:${task}:${e.t}`,
+            kind: "audit",
+            task,
+            message: `audit finished: ${task}`,
+            alert: `${shortId(task)} audit finished`,
+            alertKey: `audit:${task}`,
+            at: e.t
+          });
       }
       const yours = new Set(rows.filter((r) => r.assignee === "human" && r.stage === "you").map((r) => r.name));
       for (const name of yours)
@@ -4418,6 +4435,8 @@ function buildView(now = Date.now()) {
     if (overlap === "off" && (t.fm.overlap != null || t.project?.fm.overlap != null) && st !== "done" && st !== "cancelled")
       info = info ? `${info} \xB7 overlap off` : "overlap off";
     const conflict = ph.phase === "resolving" ? ph.resolverRunning ? "resolving" : "conflicts" : "";
+    if (t.fm.audit)
+      info = info ? `${info} \xB7 ${auditNote(t.file, String(t.fm.audit))}` : auditNote(t.file, String(t.fm.audit));
     const yours = ph.phase === "human_step";
     if (yours) {
       const id = (/^[A-Za-z]+-\d+/.exec(t.name) || [t.name])[0];

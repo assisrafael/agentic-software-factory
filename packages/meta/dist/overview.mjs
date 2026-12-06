@@ -1426,7 +1426,9 @@ function buildCostReport(input) {
         columns: costCols("Project"),
         rows: costRows(groupBy(runs, (r) => projectOf(r.task)))
       },
-      { title: "Cost per model", columns: costCols("Model"), rows: costRows(groupBy(allRuns, (r) => r.model)) }
+      { title: "Cost per model", columns: costCols("Model"), rows: costRows(groupBy(allRuns, (r) => r.model)) },
+      // Auditor runs are listed as their own role; factories without audits get no extra table.
+      ...allRuns.some((r) => r.kind === "auditor") ? [{ title: "Cost per role", columns: costCols("Role"), rows: costRows(groupBy(allRuns, (r) => r.kind)) }] : []
     ],
     notes: [
       total.missing ? `${total.missing} of ${allRuns.length} run(s) have no recorded cost (runs before cost recording, or a failed run): they are shown as unavailable and left out of every sum, so a total can be lower than the real spend.` : "Every run recorded its cost.",

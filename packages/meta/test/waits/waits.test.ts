@@ -93,3 +93,32 @@ test('no events gives an unavailable report, not a crash', () => {
   const r = buildWaitsReport({ events: [], eventsReason: 'x: file not found' });
   assert.equal(r.sections[0]!.metrics![0]!.value, null);
 });
+
+test('auditor runs count as agent starts and finishes in handoffs', () => {
+  const pass = ev('pass', null, 12000, {
+    pass: 9000,
+    start: 9000,
+    end: 12000,
+    ms: 3000,
+    slots_free: 1,
+    slots_max: 3,
+    max_beat_gap_ms: 100,
+    eligible: 1,
+    eligible_tasks: ['B'],
+  });
+  const first = ev('pass', null, 7000, {
+    pass: 1000,
+    start: 1000,
+    end: 7000,
+    ms: 6000,
+    slots_free: 2,
+    slots_max: 3,
+    eligible: 1,
+    eligible_tasks: ['B'],
+  });
+  const evs = [first, ev('auditor_finished', 'A', 7500), ev('auditor_started', 'B', 9500), pass];
+  const { handoffs: h } = handoffsOf(evs, passesOf(evs));
+  assert.equal(h.length, 1);
+  assert.equal(h[0]!.finished.type, 'auditor_finished');
+  assert.equal(h[0]!.started.type, 'auditor_started');
+});

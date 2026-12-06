@@ -151,3 +151,23 @@ test('stop lets running units finish and starts none', async () => {
   assert.equal(s.dropQueued(), 2);
   await assert.rejects(queued, /stopped/);
 });
+
+test('units of one task start in submission order across lanes', async () => {
+  const s = new LaneScheduler({ network: 1, heavy: 1 });
+  const order: string[] = [];
+  const g = gate();
+  const x = s.submit('network', 'X', async () => {
+    order.push('X');
+    await g.p;
+  });
+  const a1 = s.submit('network', 'A', async () => {
+    order.push('A1');
+  });
+  const a2 = s.submit('heavy', 'A', async () => {
+    order.push('A2');
+  });
+  await tick();
+  g.open();
+  await Promise.all([x, a1, a2]);
+  assert.deepEqual(order, ['X', 'A1', 'A2']);
+});

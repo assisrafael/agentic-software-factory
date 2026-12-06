@@ -26,7 +26,8 @@ function decode(s) {
 }
 
 function unescapeHtml(s) {
-  return s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  const named = { quot: '"', lt: '<', gt: '>', amp: '&' };
+  return s.replace(/&(?:#39|quot|lt|gt|amp);/g, (e) => (e === '&#39;' ? "'" : named[e.slice(1, -1)]));
 }
 
 const attr = (tag, name) => {
@@ -36,11 +37,13 @@ const attr = (tag, name) => {
 
 /** Hrefs of <a> tags and ids/names of every element in an HTML document. */
 export function parseHtml(html) {
-  const body = html.replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '');
   const hrefs = [];
   const ids = new Set();
-  for (const m of body.matchAll(/<[a-zA-Z][^>]*>/g)) {
+  // One pass: comments and script/style blocks are matched first so they are skipped, not stripped.
+  const tokens = /<!--[\s\S]*?--!?>|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>|<[a-zA-Z][^>]*>/gi;
+  for (const m of html.matchAll(tokens)) {
     const tag = m[0];
+    if (tag.startsWith('<!--') || m[1]) continue;
     if (/^<a[\s>]/i.test(tag)) {
       const href = attr(tag, 'href');
       if (href !== undefined) hrefs.push(href);

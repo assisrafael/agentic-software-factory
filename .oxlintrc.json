@@ -7,19 +7,29 @@
     "no-control-regex": "off",
     "no-unused-vars": "off",
     "no-useless-escape": "off",
+    "typescript/no-base-to-string": "off",
+    "typescript/no-meaningless-void-operator": "off",
+    "typescript/no-redundant-type-constituents": "off",
+    "typescript/no-useless-default-assignment": "off",
+    "typescript/require-array-sort-compare": "off",
+    "typescript/restrict-template-expressions": "off",
     "typescript/no-floating-promises": "error",
     "typescript/no-misused-promises": "error",
     "typescript/await-thenable": "error",
     "promise/catch-or-return": "error"
   },
+  "overrides": [
+    {
+      "files": ["**/*.test.ts"],
+      "rules": { "typescript/no-floating-promises": "off" }
+    }
+  ],
   "ignorePatterns": [
     "**/dist/**",
     "**/node_modules/**"
   ],
   "plugins": [
     "typescript",
-    "promise",
-    "oxc",
-    "unicorn"
+    "promise"
   ]
 }

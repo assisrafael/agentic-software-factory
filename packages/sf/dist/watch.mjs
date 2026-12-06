@@ -2752,6 +2752,7 @@ var RECORD_FORMAT, RESTART_STALE_MS;
 var init_selfupdate = __esm({
   "packages/sf/src/selfupdate.ts"() {
     "use strict";
+    init_lib();
     RECORD_FORMAT = 1;
     RESTART_STALE_MS = 2 * 6e4;
   }

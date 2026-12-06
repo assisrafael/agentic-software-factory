@@ -488,7 +488,11 @@ export type RunOpts = {
 /** Non-blocking twin of `run`: same limits, input, environment, output cap and timing event, but the event loop keeps
  *  serving timers while the command works. A command over its limit is killed with SIGKILL and rejects with an error
  *  like execFileSync's (`code: 'ETIMEDOUT'`, `killed`, `signal`, `stdout`, `stderr`, `status`). */
-export function runAsync(cmd: 'git' | 'gh' | 'sh', args: string[], opts: RunOpts = {}): Promise<string> {
+export function runAsync(
+  cmd: 'git' | 'gh' | 'sh' | (string & {}),
+  args: string[],
+  opts: RunOpts = {},
+): Promise<string> {
   const exec = () =>
     new Promise<string>((resolve, reject) => {
       const timeout = opts.timeoutMs ?? commandTimeoutMs(opts.long);

@@ -29,7 +29,10 @@ if [ "$1 $2" = "pr view" ]; then
   [ "$FAKE_MERGEABLE" = fail ] && { echo boom >&2; exit 1; }
   echo "{\\"mergeable\\":\\"$FAKE_MERGEABLE\\",\\"mergeStateStatus\\":\\"$FAKE_MSS\\",\\"headRefOid\\":\\"$FAKE_HEAD\\",\\"reviews\\":[],\\"comments\\":[],\\"statusCheckRollup\\":\${FAKE_ROLLUP:-[]}}"
 fi
+if [ "$1 $2 $4 $5" = "run view --json attempt" ] && [ -n "$FAKE_FLAKY" ]; then echo '{"attempt":2}'; exit 0; fi
+if [ "$1" = "api" ] && [ -n "$FAKE_FLAKY" ]; then echo '{"jobs":[{"name":"test","conclusion":"success"}]}'; exit 0; fi
 if [ "$1 $2 $4" = "run view --json" ]; then echo '{"jobs":[{"name":"test","conclusion":"failure","steps":[{"name":"Run tests","conclusion":"failure"}]}]}'; fi
+if [ "$1 $2 $4" = "run view --log-failed" ] && [ -n "$FAKE_LOG" ]; then printf '%s\\n' "$FAKE_LOG"; exit 0; fi
 if [ "$1 $2 $4" = "run view --log-failed" ]; then printf 'line1\\nAssertionError: boom\\n'; fi
 exit 0
 `,
@@ -521,4 +524,92 @@ test('a failing push logs one line, is not a merge attempt and is retried next p
   run(cfg({ mode: 'auto' }));
   done();
   assert.equal(tipOnOrigin(w), w.tip, 'retried');
+});
+
+// ---- free re-runs for infra and flaky verdicts (recovery.ci_heal) ----
+const INFRA_LOG = 'test\tRun tests\tError: connect ECONNRESET 1.2.3.4:443';
+const FLAKY_LOG = 'test\tRun tests\tnot ok 1 - widget works\ntest\tRun tests\t  at src/widget.ts:3:1';
+const waited = (w: { file: string }) =>
+  fs.writeFileSync(w.file, fs.readFileSync(w.file, 'utf8').replace(/ci_rerun_at: \d+/, 'ci_rerun_at: 1'));
+const reruns = () => (ghCalls().match(/run rerun 123 --failed/g) ?? []).length;
+
+function healWorld(log: string, flaky = false) {
+  reset();
+  process.env.FAKE_MERGEABLE = 'MERGEABLE';
+  process.env.FAKE_LOG = log;
+  if (flaky) process.env.FAKE_FLAKY = '1';
+  else delete process.env.FAKE_FLAKY;
+  const w = world({ conflict: false });
+  rollup(check('FAILURE'));
+  return w;
+}
+
+for (const [verdict, log, flaky] of [
+  ['infra', INFRA_LOG, false],
+  ['flaky', FLAKY_LOG, true],
+] as const) {
+  test(`a ${verdict} verdict re-runs for free, stops at max_reruns, then counts`, () => {
+    const w = healWorld(log, flaky);
+    const c = ciCfg();
+    c.recovery.ci_heal.max_reruns = 2;
+    run(c); // the first red at the tip: the usual single rerun
+    assert.equal(reruns(), 1);
+    for (let i = 1; i <= 2; i++) {
+      waited(w);
+      run(c);
+      assert.equal(reruns(), 1 + i, `free rerun ${i}`);
+      const t = task(w.name);
+      assert.equal(t.fm.status, 'review');
+      assert.equal(t.fm.ci_round ?? 0, 0, 'no CI round counted');
+      assert.equal(t.fm.ci_heal_reruns, i);
+    }
+    assert.match(
+      fs.readFileSync(w.file, 'utf8'),
+      new RegExp(`verdict ${verdict}[^\\n]*reran the failed jobs for free \\(2 of 2\\)`),
+    );
+    waited(w);
+    run(c); // cap reached: counts as before
+    const t = task(w.name);
+    assert.equal(t.fm.status, 'todo');
+    assert.equal(t.fm.ci_round, 1);
+    assert.equal(reruns(), 3);
+  });
+}
+
+test('a real verdict is not healed, and ci_heal.enabled: false keeps the old behavior', () => {
+  const w = healWorld('test\tRun tests\tnot ok 1 - widget works');
+  const c = ciCfg();
+  run(c);
+  waited(w);
+  run(c);
+  assert.equal(task(w.name).fm.status, 'todo');
+  assert.equal(task(w.name).fm.ci_round, 1);
+  assert.equal(reruns(), 1);
+  const w2 = healWorld(INFRA_LOG);
+  const off = ciCfg();
+  off.recovery.ci_heal.enabled = false;
+  run(off);
+  waited(w2);
+  run(off);
+  assert.equal(task(w2.name).fm.status, 'todo');
+  assert.equal(task(w2.name).fm.ci_round, 1);
+  assert.equal(reruns(), 1);
+});
+
+test('the config accepts recovery.ci_heal and rejects a bad mode', async () => {
+  const { loadConfig } = await import('@software-factory/core');
+  const f = path.join(root, 'cfg.yml');
+  fs.writeFileSync(
+    f,
+    'recovery:\n  max_retries: 5\n  ci_heal:\n    mode: auto\n    max_reruns: 4\n  breaker_minutes: 9\n',
+  );
+  let c = loadConfig(f);
+  assert.deepEqual(c.recovery.ci_heal, { enabled: true, mode: 'auto', daily_limit: 3, max_reruns: 4 });
+  assert.equal(c.recovery.max_retries, 5);
+  assert.equal(c.recovery.breaker_minutes, 9);
+  assert.deepEqual(c.warnings, []);
+  fs.writeFileSync(f, 'recovery:\n  ci_heal:\n    mode: yolo\n');
+  c = loadConfig(f);
+  assert.equal(c.recovery.ci_heal.mode, 'propose');
+  assert.match(c.warnings.join(), /ci_heal\.mode/);
 });

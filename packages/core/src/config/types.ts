@@ -24,6 +24,8 @@ export interface Config {
     backoff_minutes: number;
     breaker_failures: number;
     breaker_minutes: number;
+    /** Healing of red CI: `mode` propose|auto, `daily_limit` of actions per day, `max_reruns` free re-runs per commit. */
+    ci_heal: { enabled: boolean; mode: string; daily_limit: number; max_reruns: number };
   };
   merge: {
     mode: string;

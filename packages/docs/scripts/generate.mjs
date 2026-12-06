@@ -64,6 +64,17 @@ write(
   ),
 );
 
+// Auditor page, under Concepts: the user guide section of the plugin README, then the design note.
+const auditorDesign = rewriteLinks(read(join(root, 'docs', 'AUDITOR.md')), 'docs')
+  .replace(/^# .*\n/, '')
+  .replace(/^## /gm, '### ');
+write(
+  'concepts/auditor.md',
+  safe(
+    `# The auditor\n\nGenerated from the plugin's \`README.md\` and \`docs/AUDITOR.md\`.\n\n${pick(sfSecs, ['Audit tasks and the auditor'])}\n## Design note\n${auditorDesign}`,
+  ),
+);
+
 // Commands: one entry per file in packages/sf/commands, named like the plugin names it (sf:group:name).
 const files = [];
 (function walk(dir, prefix) {

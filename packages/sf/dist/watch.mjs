@@ -4898,6 +4898,46 @@ function projectActionsOf(p) {
       return [];
   }
 }
+function lastReviewOf(file) {
+  try {
+    const r = parseReview(fs27.readFileSync(file, "utf8")).at(-1);
+    if (!r) return null;
+    return {
+      round: r.round,
+      verdict: clean(r.verdict),
+      findings: r.findings.slice(0, 30).map((f) => ({
+        severity: f.severity,
+        where: f.file ? clean(f.line ? `${f.file}:${f.line}` : f.file) : "",
+        text: clean(f.text).replace(/\s+/g, " ").slice(0, 300)
+      }))
+    };
+  } catch {
+    return null;
+  }
+}
+function runsOf(name) {
+  const out = [];
+  try {
+    for (const l of readEventLines().lines) {
+      let e;
+      try {
+        e = JSON.parse(l);
+      } catch {
+        continue;
+      }
+      if (e.task !== name || !e.usage || !String(e.type).endsWith("_finished")) continue;
+      out.push({
+        role: clean(
+          String(e.type).replace(/_finished$/, "").replace("worker", "builder")
+        ),
+        tokens: (e.usage.in || 0) + (e.usage.out || 0),
+        cost: typeof e.usage.cost_usd === "number" ? e.usage.cost_usd : null
+      });
+    }
+  } catch {
+  }
+  return out.slice(-20);
+}
 function factsOf(t) {
   const fm = t.fm;
   const n = (k3) => Number(fm[k3]) || 0;
@@ -4920,7 +4960,9 @@ function factsOf(t) {
     retries: n("retries"),
     tokens: sp?.tokens ?? 0,
     cost: sp && sp.usd > 0 ? sp.usd : null,
-    lastRun
+    lastRun,
+    review: lastReviewOf(t.file),
+    runs: runsOf(t.name)
   };
 }
 function waitsFor(t, tasks, cfg) {

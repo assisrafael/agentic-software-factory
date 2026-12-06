@@ -29,6 +29,7 @@ import { restartFailure } from './selfupdate.ts';
 import { isHuman, CHECK_RESULTS, NOT_ALLOWED } from './human.ts';
 import { clean, short, age, readText, readTail, readUsage, recordsOf, LOG } from './view-format.ts';
 import { ciHealAlerts, parseEvents } from './view-notify.ts';
+import { auditNote } from './findings-view.ts';
 import { readBox } from './mem.ts';
 import { weeklySummary } from './view-weekly.ts';
 import type { Row, Metric, AttentionAction, AttentionItem } from './view-types.ts';
@@ -180,6 +181,9 @@ export function buildView(now = Date.now()) {
         info = info ? `${info} · overlap off` : 'overlap off';
       // An approved task whose PR GitHub reported as conflicting (see taskPhase).
       const conflict = ph.phase === 'resolving' ? (ph.resolverRunning ? 'resolving' : 'conflicts') : '';
+      // An audit task is marked with its lens and finding count (`audit security: 3 findings`).
+      if (t.fm.audit)
+        info = info ? `${info} · ${auditNote(t.file, String(t.fm.audit))}` : auditNote(t.file, String(t.fm.audit));
       // A human task whose dependencies are met is the person's turn: its own stage, and a line in the attention list.
       const yours = ph.phase === 'human_step';
       if (yours) {

@@ -5,10 +5,19 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { appendReviewText, redact, ts, updateTask } from '@software-factory/core';
-import type { TaskOp } from '@software-factory/core';
+import {
+  appendFindingsText,
+  appendReviewText,
+  parseFindings,
+  redact,
+  renderFindingsRun,
+  ts,
+  updateTask,
+} from '@software-factory/core';
+import { findingsSummary } from './findings-view.ts';
+import type { AuditFinding, FindingSeverity, TaskOp } from '@software-factory/core';
 
-export const ROLES = ['builder', 'reviewer', 'resolver', 'planner'] as const;
+export const ROLES = ['builder', 'reviewer', 'resolver', 'planner', 'auditor'] as const;
 export type Role = (typeof ROLES)[number];
 export const isRole = (s: unknown): s is Role => (ROLES as readonly string[]).includes(String(s));
 
@@ -17,9 +26,11 @@ export const MAX_TEXT = 2000; // any free-text field, in characters
 export const MAX_REF = 300; // file path, url, sha
 
 export const SEVERITIES = ['must-fix', 'nit', 'info'] as const;
+export const AUDIT_SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const;
+export const VALIDATION_STATES = ['confirmed', 'unverified'] as const;
 export const VERDICTS = ['approved', 'changes_requested'] as const;
 
-type FieldKind = 'text' | 'ref' | 'line' | 'severity' | 'verdict';
+type FieldKind = 'text' | 'ref' | 'line' | 'severity' | 'verdict' | 'state';
 interface Spec {
   required: string[];
   optional: string[];
@@ -39,6 +50,10 @@ export const ENTRY_TYPES: Record<string, Spec> = {
   assumption: { required: ['text'], optional: [] },
   decision: { required: ['text'], optional: [] },
   finding: { required: ['severity', 'text'], optional: ['file', 'line'] },
+  // an auditor's `finding` verb (VERB_TYPE): a structured finding that ends up in the task's `## Findings`
+  audit_finding: { required: ['severity', 'file', 'evidence', 'fix'], optional: ['line'] },
+  // a reviewer's `validate` verb (VERB_TYPE): the state of one audit finding, by its number in `## Findings`
+  finding_validation: { required: ['finding', 'state', 'reason'], optional: [] },
   verdict: { required: ['verdict', 'sha'], optional: [] },
   result: { required: ['summary'], optional: [] },
   blocked: { required: ['reason'], optional: [] },
@@ -48,10 +63,14 @@ const FIELD_KIND: Record<string, FieldKind> = {
   summary: 'text',
   reason: 'text',
   file: 'ref',
+  evidence: 'text',
+  fix: 'text',
   sha: 'ref',
   line: 'line',
   severity: 'severity',
   verdict: 'verdict',
+  finding: 'line',
+  state: 'state',
 };
 const ENVELOPE = ['type', 'ts', 'run', 'role'];
 // Fields an older CLI wrote that are accepted and ignored, never trusted: `result --pr` (the engine opens and records the PR).
@@ -60,10 +79,20 @@ const LEGACY: Record<string, string[]> = { result: ['pr'] };
 /** The verbs each role may use: the one place a role CLI declares what its agent can report. */
 export const ROLE_VERBS: Record<Role, string[]> = {
   builder: ['log', 'assumption', 'decision', 'result', 'blocked'],
-  reviewer: ['log', 'finding', 'verdict'],
+  reviewer: ['log', 'finding', 'validate', 'verdict'],
   resolver: ['log', 'blocked'],
   planner: ['log', 'assumption', 'decision'],
+  auditor: ['log', 'finding', 'assumption', 'decision', 'result', 'blocked'],
 };
+
+/** Verbs whose entry type differs from the verb (the auditor's `finding` is not the reviewer's). */
+export const VERB_TYPE: Partial<Record<Role, Record<string, string>>> = {
+  auditor: { finding: 'audit_finding' },
+  reviewer: { validate: 'finding_validation' },
+};
+export const entryTypeOf = (role: Role, verb: string): string => VERB_TYPE[role]?.[verb] ?? verb;
+/** The entry types a role may write. */
+export const roleTypes = (role: Role): string[] => ROLE_VERBS[role].map((v) => entryTypeOf(role, v));
 
 /**
  * Everything each role may use through its CLI: its journal verbs (ROLE_VERBS, read by the journal CLIs and the
@@ -76,6 +105,7 @@ export const ROLE_REGISTRY: Record<Role, { journal: string[]; direct: string[] }
   reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
   resolver: { journal: ROLE_VERBS.resolver, direct: [] },
   planner: { journal: ROLE_VERBS.planner, direct: ['task add'] },
+  auditor: { journal: ROLE_VERBS.auditor, direct: [] },
 };
 
 export interface Entry {
@@ -117,13 +147,22 @@ export function validateEntry(e: unknown): string | null {
         if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > 1e7) return 'line is not a positive integer';
         break;
       case 'severity':
-        if (!(SEVERITIES as readonly unknown[]).includes(v)) return `severity must be ${SEVERITIES.join('|')}`;
+        {
+          const allowed: readonly string[] = o.type === 'audit_finding' ? AUDIT_SEVERITIES : SEVERITIES;
+          if (!allowed.includes(v as string)) return `severity must be ${allowed.join('|')}`;
+        }
+        break;
+      case 'state':
+        if (!(VALIDATION_STATES as readonly unknown[]).includes(v))
+          return `state must be ${VALIDATION_STATES.join('|')}`;
         break;
       case 'verdict':
         if (!(VERDICTS as readonly unknown[]).includes(v)) return `verdict must be ${VERDICTS.join('|')}`;
         break;
     }
   }
+  if (o.type === 'audit_finding' && /[`\r\n]/.test(String(o.file)))
+    return 'file must not contain a backtick or a line break';
   return null;
 }
 
@@ -159,6 +198,12 @@ export interface RunInfo {
   sha?: string;
   /** The review round a reviewer was started for (1-based). */
   round?: number;
+  /** A reviewer started to validate the findings of an audit task (not to review a branch). */
+  findings?: boolean;
+  /** The audit run number (`### Run N` in `## Findings`) an auditor's findings go under; default: the next one. */
+  auditRun?: number;
+  /** The lens an auditor was started with, shown in the run heading. */
+  lens?: string;
 }
 export interface ConsolidateOptions {
   taskFile: string;
@@ -187,6 +232,27 @@ export function setSectionText(text: string, heading: string, body: string): str
   return `${text.slice(0, idx)}## ${heading}\n\n${body}\n${end < text.length ? '\n' : ''}${text.slice(end).replace(/^\n+/, '')}`;
 }
 
+/** Sets the validation of the `n`th finding (1-based, over all runs in document order); null when there is none. */
+export function setFindingValidation(
+  text: string,
+  n: number,
+  validation: { state: 'confirmed' | 'unverified'; reason: string },
+): string | null {
+  const runs = parseFindings(text);
+  let i = 0;
+  for (const r of runs)
+    for (const f of r.findings)
+      if (++i === n) {
+        f.validation = validation;
+        return setSectionText(text, 'Findings', runs.map(renderFindingsRun).join('\n\n'));
+      }
+  return null;
+}
+
+/** True when the task text has a finding that is still pending validation. */
+export const hasPendingFindings = (text: string): boolean =>
+  parseFindings(text).some((r) => r.findings.some((f) => f.validation.state === 'pending'));
+
 /** Appends a review line, under a `### Round N` heading the first time this run writes to `## Review`. */
 function reviewOp(e: Entry, round: number | undefined, line: string): TaskOp {
   const marker = `run ${e.run.slice(0, 8)}`;
@@ -198,7 +264,10 @@ function reviewOp(e: Entry, round: number | undefined, line: string): TaskOp {
   };
 }
 
-function toOps(e: Entry, run: RunInfo, hasRepo: boolean): TaskOp[] {
+function toOps(e: Entry, run: RunInfo, hasRepo: boolean, auditReview = false): TaskOp[] {
+  // an audit run is read-only and opens no pull request: its result ends the task, or sends it to a reviewer
+  // to validate its findings
+  if (run.role === 'auditor') hasRepo = auditReview;
   const s = (k: string): string => String(e[k]);
   switch (e.type) {
     case 'log':
@@ -211,6 +280,18 @@ function toOps(e: Entry, run: RunInfo, hasRepo: boolean): TaskOp[] {
       const where = e.file ? ` \`${s('file')}${e.line ? `:${s('line')}` : ''}\`` : '';
       return [reviewOp(e, run.round, `- **${s('severity')}**${where} ${oneLine(s('text'))}`)];
     }
+    case 'audit_finding':
+      return []; // grouped per run by consolidateJournal
+    case 'finding_validation':
+      return [
+        {
+          edit: (t) =>
+            setFindingValidation(t, Number(e.finding), {
+              state: e.state as 'confirmed' | 'unverified',
+              reason: oneLine(redact(s('reason'))),
+            }) ?? t,
+        },
+      ];
     case 'verdict':
       return [
         { set: { review_verdict: s('verdict'), reviewed_sha: s('sha'), updated: ts() } },
@@ -222,13 +303,13 @@ function toOps(e: Entry, run: RunInfo, hasRepo: boolean): TaskOp[] {
         {
           set: {
             status: hasRepo ? 'review' : 'done',
-            ...(hasRepo ? {} : { done_via: 'delivered' }),
+            ...(hasRepo ? { review_verdict: '' } : { done_via: 'delivered' }),
             updated: ts(),
           },
         },
       ];
     default: // blocked: a builder blocks its task, a resolver only reports (its task stays in review)
-      return run.role === 'builder'
+      return run.role === 'builder' || run.role === 'auditor'
         ? [
             {
               set: {
@@ -241,6 +322,16 @@ function toOps(e: Entry, run: RunInfo, hasRepo: boolean): TaskOp[] {
             { log: `blocked: ${oneLine(s('reason'))}` },
           ]
         : [{ log: `${run.role} blocked: ${oneLine(s('reason'))}` }];
+  }
+}
+
+// An audit result goes to review when the run reported findings, now or earlier, that nobody validated yet.
+function auditNeedsReview(taskFile: string, batch: Map<string, AuditFinding[]>, runId: string): boolean {
+  if (batch.get(runId)?.length) return true;
+  try {
+    return hasPendingFindings(fs.readFileSync(taskFile, 'utf8'));
+  } catch {
+    return false;
   }
 }
 
@@ -272,6 +363,8 @@ export function consolidateJournal(o: ConsolidateOptions): ConsolidateResult {
   const end = buf.lastIndexOf(10) + 1; // a half line at the end is still being written
   if (end <= start) return out;
   const ops: TaskOp[] = [];
+  let auditResult: { summary: string; lens?: string } | null = null;
+  const auditFindings = new Map<string, AuditFinding[]>();
   const drop = (why: string): void => {
     out.dropped++;
     if (!out.reasons.includes(why)) out.reasons.push(why);
@@ -298,14 +391,61 @@ export function consolidateJournal(o: ConsolidateOptions): ConsolidateResult {
     const run = o.runs[entry.run];
     if (!run) drop(`${entry.type} from run ${entry.run}, which the dispatcher did not start for this task`);
     else if (run.role !== entry.role) drop(`${entry.type} claims role ${entry.role}, the run was a ${run.role}`);
-    else if (!ROLE_VERBS[run.role].includes(entry.type)) drop(`${run.role} may not write ${entry.type}`);
+    else if (!roleTypes(run.role).includes(entry.type)) drop(`${run.role} may not write ${entry.type}`);
+    else if (entry.type === 'finding_validation' && !run.findings)
+      drop('validate from a reviewer that was not started to validate findings');
     else if (entry.type === 'verdict' && (!run.sha || entry.sha !== run.sha))
       drop(`verdict for ${String(entry.sha).slice(0, 7)}, the reviewer was started on ${(run.sha ?? '?').slice(0, 7)}`);
     else {
-      ops.push(...toOps(entry, run, !!o.hasRepo));
+      if (entry.type === 'audit_finding') {
+        const list = auditFindings.get(entry.run) ?? [];
+        list.push({
+          severity: entry.severity as FindingSeverity,
+          file: String(entry.file),
+          ...(entry.line !== undefined ? { line: Number(entry.line) } : {}),
+          evidence: redact(String(entry.evidence)),
+          fix: redact(String(entry.fix)),
+          validation: { state: 'pending' },
+        });
+        auditFindings.set(entry.run, list);
+      }
+      if (entry.type === 'result' && run.role === 'auditor')
+        auditResult = { summary: redact(String(entry.summary).trim()), ...(run.lens ? { lens: run.lens } : {}) };
+      ops.push(
+        ...toOps(
+          entry,
+          run,
+          !!o.hasRepo,
+          entry.type === 'result' && auditNeedsReview(o.taskFile, auditFindings, entry.run),
+        ),
+      );
       out.applied++;
     }
   }
+  // one `### Run N` entry per audit run and consolidation batch
+  for (const [runId, findings] of auditFindings) {
+    const info = o.runs[runId] as RunInfo;
+    ops.push({
+      edit: (t) =>
+        appendFindingsText(t, {
+          run: info.auditRun ?? Math.max(0, ...parseFindings(t).map((r) => r.run)) + 1,
+          date: ts(),
+          ...(info.lens ? { lens: info.lens } : {}),
+          findings,
+        }),
+    });
+  }
+  // an audit's result is its findings summary (the latest run's), then the auditor's own words
+  const ar = auditResult as { summary: string; lens?: string } | null;
+  if (ar)
+    ops.push({
+      edit: (t) =>
+        setSectionText(
+          t,
+          'Result',
+          [findingsSummary(parseFindings(t).at(-1), ar.lens), ar.summary].filter(Boolean).join('\n\n'),
+        ),
+    });
   if (out.dropped)
     ops.push({
       log: `journal: dropped ${out.dropped} entr${out.dropped === 1 ? 'y' : 'ies'} (${out.reasons.join('; ')})`,

@@ -103,6 +103,7 @@ var init_defaults = __esm({
         model: null,
         effort: null
       },
+      auditor: { model: "opus", effort: "high", max_minutes: 30, max_parallel_auditors: 1 },
       workers: {
         run_tests: true,
         on_ambiguity: "assume",

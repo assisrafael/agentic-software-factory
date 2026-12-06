@@ -55,7 +55,11 @@ export function checkAuditor(a: NonNullable<DoctorInput['auditor']>): Check {
   for (const k of ['max_minutes', 'max_parallel_auditors'] as const)
     if (!Number.isInteger(a[k]) || a[k] <= 0) bad.push(`auditor.${k} must be a positive whole number (got ${a[k]})`);
   if (bad.length) return { name, level: 'warn', message: bad.join('; ') };
-  return { name, level: 'ok', message: `model ${a.model ?? 'default'}, ${a.max_parallel_auditors} parallel, ${a.max_minutes} min` };
+  return {
+    name,
+    level: 'ok',
+    message: `model ${a.model ?? 'default'}, ${a.max_parallel_auditors} parallel, ${a.max_minutes} min`,
+  };
 }
 
 /** One warning per audit lens that has no rules file. */

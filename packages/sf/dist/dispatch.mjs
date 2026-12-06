@@ -10009,7 +10009,11 @@ function checkAuditor(a) {
   for (const k4 of ["max_minutes", "max_parallel_auditors"])
     if (!Number.isInteger(a[k4]) || a[k4] <= 0) bad.push(`auditor.${k4} must be a positive whole number (got ${a[k4]})`);
   if (bad.length) return { name, level: "warn", message: bad.join("; ") };
-  return { name, level: "ok", message: `model ${a.model ?? "default"}, ${a.max_parallel_auditors} parallel, ${a.max_minutes} min` };
+  return {
+    name,
+    level: "ok",
+    message: `model ${a.model ?? "default"}, ${a.max_parallel_auditors} parallel, ${a.max_minutes} min`
+  };
 }
 function checkLensFiles(lenses, pluginRoot) {
   return lenses.filter((l) => !fs54.existsSync(path39.join(pluginRoot, "rules", "lenses", `${l}.md`))).map((l) => ({

@@ -309,7 +309,10 @@ test('auditor settings and lens rules files', async () => {
   assert.match(checkAuditor({ ...good, model: 'Not A Model' }).message, /auditor.model "Not A Model"/);
   assert.match(checkAuditor({ ...good, effort: 'huge' }).message, /auditor.effort "huge"/);
   assert.match(checkAuditor({ ...good, max_minutes: 0 }).message, /max_minutes must be a positive/);
-  assert.match(checkAuditor({ ...good, max_parallel_auditors: -1 }).message, /max_parallel_auditors must be a positive/);
+  assert.match(
+    checkAuditor({ ...good, max_parallel_auditors: -1 }).message,
+    /max_parallel_auditors must be a positive/,
+  );
   assert.equal(checkAuditor({ ...good, max_minutes: 0 }).level, 'warn');
   const pr = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-lens-'));
   fs.mkdirSync(path.join(pr, 'rules', 'lenses'), { recursive: true });

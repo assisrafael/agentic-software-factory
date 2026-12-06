@@ -466,14 +466,14 @@ test('the add-a-task form submits its fields, shows a refusal, and clears on suc
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'add-toggle' });
-  expect(await side.find({ type: 'Text', text: /overlap and merge|Overlap and merge/i })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Title, description/ })).toBeDefined();
   // empty title: the refusal is shown and the form stays
   await side.press({ key: 'add-submit' });
   expect(actions).toEqual(['add-task {"title":"","description":""}']);
   expect(await side.find({ type: 'Text', text: /title is required/ })).toBeDefined();
   // fill the fields, pick the first project, submit
-  await (await side.find({ key: 'add-title' }))?.props.onChange('Fix it');
-  await (await side.find({ key: 'add-description' }))?.props.onChange('The goal');
+  await side.input({ key: 'add-title', text: 'Fix it', kind: 'change' });
+  await side.input({ key: 'add-description', text: 'The goal', kind: 'change' });
   await side.press({ key: 'add-project' });
   await side.press({ key: 'add-submit' });
   expect(actions[1]).toBe('add-task {"title":"Fix it","description":"The goal","project":"OPEN"}');

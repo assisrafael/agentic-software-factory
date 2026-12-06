@@ -776,7 +776,7 @@ export const register: Register = (on) => {
   });
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const ui = $.ui.resolve(e) as ReturnType<typeof $.ui.resolve> & { TextInput: any };
+    const ui = $.ui.resolve(e) as ReturnType<typeof $.ui.resolve> & { Input: any };
     const { Box, Text, Button } = ui;
     const v = await read($, view);
     const form = await read($, addForm);

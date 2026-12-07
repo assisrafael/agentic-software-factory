@@ -245,7 +245,7 @@ test('missing cost file yields zeros', async () => {
   fs.rmSync(path.join(control, '.dispatcher/events.jsonl'));
   write('projects/demo/project.md', '---\nid: DEMO\nstatus: active\npriority: high\nmax_usd: 8\n---\n\n# Demo\n');
   const demo = buildView(Date.now()).projects.find((p) => p.id === 'DEMO')!;
-  assert.deepEqual(demo.cost, { usd: 0, maxUsd: 8, remaining: 8, share: 0, perDay: [] });
+  assert.deepEqual(demo.cost, { usd: 0, maxUsd: 8, tokens: 0, maxTokens: null, remaining: 8, share: 0, perDay: [] });
 });
 
 test('heldPrs lists held approved PRs with CI, verdict, reason and queued flag; the merge action passes refusals through', async () => {

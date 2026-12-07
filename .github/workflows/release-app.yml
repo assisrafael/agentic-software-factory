@@ -1,0 +1,39 @@
+name: Release app
+
+# Packages the factory control app as an ad hoc signed macOS bundle (no notarization, no auto-update).
+# Runs on a version tag or by hand.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: package app (macos)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/factory-control
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Build the release app
+        run: cargo build --release -p factory-control --locked
+
+      # Assembles the bundle, signs it ad hoc and runs `codesign --verify`; the job fails if it is invalid.
+      - name: Package and sign
+        run: ./package.sh dist
+
+      # TODO(APP-0046): replace <SHA> with the full commit of the actions/upload-artifact release (pinned, like every action here).
+      - uses: actions/upload-artifact@<SHA> # vX.Y.Z
+        with:
+          name: factory-control-macos
+          path: apps/factory-control/dist/factory-control-macos.zip
+          if-no-files-found: error

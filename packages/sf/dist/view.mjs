@@ -287,9 +287,9 @@ function cleanName(name, max) {
   ).replace(/`/g, "\\'");
   return s.length > max ? `${s.slice(0, max)}\u2026` : s;
 }
-function logNames(list3, maxNames = 5, maxLen = 120) {
-  const shown = list3.slice(0, maxNames).map((n) => cleanName(n, maxLen));
-  const more = list3.length - shown.length;
+function logNames(list4, maxNames = 5, maxLen = 120) {
+  const shown = list4.slice(0, maxNames).map((n) => cleanName(n, maxLen));
+  const more = list4.length - shown.length;
   return shown.join(", ") + (more > 0 ? ` +${more} more` : "");
 }
 
@@ -376,7 +376,7 @@ function configureTaskWriter(o) {
   if (o.timeoutMs !== void 0) opts.timeoutMs = o.timeoutMs;
   if (o.staleMs !== void 0) opts.staleMs = o.staleMs;
 }
-var sleepMs = (ms) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+var sleepMs = (ms2) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms2);
 function alive(pid) {
   try {
     process.kill(pid, 0);
@@ -1744,6 +1744,344 @@ function buildGraph(ctx2, opts2 = {}) {
 var HEARTBEAT_FRESH_S = 90;
 var HEARTBEAT_INTERVAL_S = 10;
 
+// packages/core/src/eta/history.ts
+var DAY_MS = 864e5;
+function weightedMedian(items) {
+  const xs = items.filter((i) => Number.isFinite(i.value) && i.weight > 0).sort((a, b) => a.value - b.value);
+  if (!xs.length) return null;
+  const total = xs.reduce((s, i) => s + i.weight, 0);
+  const half = total / 2;
+  let acc = 0;
+  for (let i = 0; i < xs.length; i++) {
+    const cur = xs[i];
+    const next = xs[i + 1];
+    acc += cur.weight;
+    if (next && Math.abs(acc - half) < total * 1e-12) return (cur.value + next.value) / 2;
+    if (acc > half) return cur.value;
+  }
+  return xs[xs.length - 1].value;
+}
+var sum = (a) => a && a.length ? a.reduce((s, n) => s + n, 0) : null;
+function historyMedians(tasks, opts2 = {}) {
+  const now = opts2.now ?? Date.now();
+  const halfLife = (opts2.halfLifeDays ?? 14) * DAY_MS;
+  const builder = [];
+  const review = [];
+  const rounds = [];
+  const usd2 = [];
+  let taskCount = 0;
+  let agentTaskCount = 0;
+  for (const t of tasks ?? []) {
+    const at = typeof t.finishedAt === "number" ? t.finishedAt : Date.parse(t.finishedAt);
+    if (!Number.isFinite(at)) continue;
+    taskCount++;
+    const weight = Math.pow(0.5, Math.max(0, now - at) / halfLife);
+    if (typeof t.usd === "number") usd2.push({ value: t.usd, weight });
+    if (t.assignee === "human") continue;
+    agentTaskCount++;
+    const b = sum(t.builderRunsMs);
+    if (b != null) builder.push({ value: b, weight });
+    const r = sum(t.reviewRunsMs);
+    if (r != null) review.push({ value: r, weight });
+    if (typeof t.rounds === "number") rounds.push({ value: t.rounds, weight });
+  }
+  return {
+    builderMs: weightedMedian(builder),
+    reviewMs: weightedMedian(review),
+    rounds: weightedMedian(rounds),
+    usd: weightedMedian(usd2),
+    taskCount,
+    agentTaskCount
+  };
+}
+
+// packages/core/src/eta/simulate.ts
+var stem = (p) => p.split("*")[0] ?? "";
+var isGlob = (p) => p.includes("*");
+var clean = (p) => p.trim().replace(/^\.\//, "");
+function entriesOverlap(a, b) {
+  if (!isGlob(a) && !isGlob(b)) {
+    const x2 = a.replace(/\/$/, "");
+    const y2 = b.replace(/\/$/, "");
+    return x2 === y2 || x2.startsWith(`${y2}/`) || y2.startsWith(`${x2}/`);
+  }
+  const x = stem(a);
+  const y = stem(b);
+  return x.startsWith(y) || y.startsWith(x);
+}
+var footprintsOverlap = (a, b) => {
+  if ((a.repo ?? "") !== (b.repo ?? "")) return false;
+  const as = (a.touches ?? []).map(clean).filter(Boolean);
+  const bs = (b.touches ?? []).map(clean).filter(Boolean);
+  return as.some((x) => bs.some((y) => entriesOverlap(x, y)));
+};
+function simulateScenario(tasks, timing, limits) {
+  const maxWorkers = Math.max(1, Math.floor(limits.maxWorkers));
+  const maxReviewers = Math.max(1, Math.floor(limits.maxReviewers));
+  const serialize = limits.overlap !== "off";
+  const rounds = Math.max(0, Math.round(timing.rounds));
+  const states = /* @__PURE__ */ new Map();
+  for (const t of tasks) {
+    const share = t.inProgress ? Math.min(1, Math.max(0, t.inProgress.remaining)) : 1;
+    const stages = [];
+    for (let i = 0; i <= rounds; i++) {
+      stages.push({ kind: "build", ms: Math.max(0, timing.builderMs) * share });
+      stages.push({ kind: "review", ms: Math.max(0, timing.reviewMs) * share });
+    }
+    states.set(t.name, {
+      t,
+      stages,
+      next: 0,
+      running: false,
+      active: !!t.inProgress,
+      doneAt: null,
+      startAt: t.inProgress ? 0 : null
+    });
+  }
+  const order = [...states.values()];
+  const running = [];
+  let now = 0;
+  const depsDone = (s) => (s.t.dependsOn ?? []).every((d) => !states.has(d) || states.get(d).doneAt !== null);
+  const count = (k3) => running.filter((r) => r.s.stages[r.s.next].kind === k3).length;
+  const begin = (s) => {
+    const st = s.stages[s.next];
+    s.running = true;
+    running.push({ s, end: now + st.ms });
+  };
+  const schedule = () => {
+    for (const pass of ["review", "build", "new"]) {
+      for (const s of order) {
+        if (running.length >= maxWorkers) return;
+        if (s.running || s.doneAt !== null) continue;
+        if (pass === "new") {
+          if (s.active || !depsDone(s)) continue;
+          if (serialize && order.some((o) => o.active && o.doneAt === null && footprintsOverlap(s.t, o.t))) continue;
+          s.active = true;
+          s.startAt = now;
+          begin(s);
+        } else if (s.active) {
+          const kind = s.stages[s.next].kind;
+          if (kind !== pass) continue;
+          if (kind === "review" && count("review") >= maxReviewers) continue;
+          begin(s);
+        }
+      }
+    }
+  };
+  const finishedBy = /* @__PURE__ */ new Map();
+  for (; ; ) {
+    schedule();
+    if (!running.length) break;
+    const end = Math.min(...running.map((r) => r.end));
+    now = end;
+    for (let i = running.length - 1; i >= 0; i--) {
+      const r = running[i];
+      if (r.end > end) continue;
+      running.splice(i, 1);
+      r.s.running = false;
+      r.s.next++;
+      if (r.s.next >= r.s.stages.length) {
+        r.s.doneAt = now;
+        let via = null;
+        let at = -1;
+        for (const d of r.s.t.dependsOn ?? []) {
+          const ds = states.get(d);
+          if (ds && ds.doneAt !== null && ds.doneAt >= at) {
+            at = ds.doneAt;
+            via = d;
+          }
+        }
+        finishedBy.set(r.s.t.name, via);
+      }
+    }
+  }
+  const out = { finishMs: 0, byProject: {}, criticalPath: [], tasks: {}, unscheduled: [] };
+  let last = null;
+  for (const s of order) {
+    if (s.doneAt === null) {
+      out.unscheduled.push(s.t.name);
+      continue;
+    }
+    out.tasks[s.t.name] = { startMs: s.startAt ?? 0, finishMs: s.doneAt };
+    const p = s.t.project ?? "";
+    out.byProject[p] = Math.max(out.byProject[p] ?? 0, s.doneAt);
+    if (!last || s.doneAt > last.doneAt) last = s;
+  }
+  if (last) {
+    out.finishMs = last.doneAt;
+    const path29 = [];
+    for (let n = last.t.name; n && !path29.includes(n); n = finishedBy.get(n) ?? null) path29.unshift(n);
+    out.criticalPath = path29;
+  }
+  return out;
+}
+function simulate(tasks, timings, limits) {
+  return {
+    optimistic: simulateScenario(tasks, timings.optimistic, limits),
+    pessimistic: simulateScenario(tasks, timings.pessimistic, limits)
+  };
+}
+function weightedQuantile(items, q) {
+  const xs = items.filter((i) => Number.isFinite(i.value) && i.weight > 0).sort((a, b) => a.value - b.value);
+  if (!xs.length) return null;
+  const target = xs.reduce((s, i) => s + i.weight, 0) * q;
+  let acc = 0;
+  for (const x of xs) {
+    acc += x.weight;
+    if (acc >= target - 1e-12) return x.value;
+  }
+  return xs[xs.length - 1].value;
+}
+function timingSpread(tasks, opts2 = {}) {
+  const now = opts2.now ?? Date.now();
+  const halfLife = (opts2.halfLifeDays ?? 14) * 864e5;
+  const sum2 = (a) => a && a.length ? a.reduce((s, n2) => s + n2, 0) : null;
+  const b = [];
+  const r = [];
+  const n = [];
+  for (const t of tasks ?? []) {
+    if (t.assignee === "human") continue;
+    const at2 = typeof t.finishedAt === "number" ? t.finishedAt : Date.parse(t.finishedAt);
+    if (!Number.isFinite(at2)) continue;
+    const weight = Math.pow(0.5, Math.max(0, now - at2) / halfLife);
+    const bs = sum2(t.builderRunsMs);
+    if (bs != null) b.push({ value: bs, weight });
+    const rs = sum2(t.reviewRunsMs);
+    if (rs != null) r.push({ value: rs, weight });
+    if (typeof t.rounds === "number") n.push({ value: t.rounds, weight });
+  }
+  const lo = opts2.low ?? 0.25;
+  const hi = opts2.high ?? 0.75;
+  const at = (xs, q) => weightedQuantile(xs, q);
+  const mk = (q) => {
+    const bm = at(b, q);
+    const rm = at(r, q);
+    const rd = at(n, q);
+    return bm == null || rm == null ? null : { builderMs: bm, reviewMs: rm, rounds: rd ?? 0 };
+  };
+  const optimistic = mk(lo);
+  const pessimistic = mk(hi);
+  return optimistic && pessimistic ? { optimistic, pessimistic } : null;
+}
+
+// packages/core/src/eta/estimate.ts
+var MIN_FINISHED = 3;
+var MEDIUM_FINISHED = 10;
+var ms = (v) => {
+  if (v === void 0) return null;
+  const n = typeof v === "number" ? v : Date.parse(v);
+  return Number.isFinite(n) ? n : null;
+};
+function estimateEta(input) {
+  const now = input.now ?? Date.now();
+  const medians = historyMedians(input.finished, { now, halfLifeDays: input.halfLifeDays });
+  const paused = new Set(input.projects.filter((p) => p.paused).map((p) => p.id));
+  const waits = [];
+  const sim = [];
+  for (const id of paused) waits.push({ kind: "paused-project", project: id, waitsFor: `project ${id} to be resumed` });
+  for (const t of input.tasks) {
+    if (t.project && paused.has(t.project)) continue;
+    if (t.human) {
+      waits.push({ kind: "human-task", project: t.project, task: t.name, waitsFor: "a person to do the task" });
+    } else if (t.hold) {
+      waits.push({ kind: "hold", project: t.project, task: t.name, waitsFor: t.hold });
+    } else {
+      sim.push(t);
+      if (t.manualMerge)
+        waits.push({ kind: "manual-merge", project: t.project, task: t.name, waitsFor: "a person to merge the PR" });
+    }
+  }
+  for (const u of input.usageLimitWaits ?? []) {
+    const until = ms(u.until);
+    waits.push({
+      kind: "usage-limit",
+      project: u.project,
+      waitsFor: until === null ? u.reason : `${u.reason} (until ${new Date(until).toISOString()})`
+    });
+  }
+  const spread = medians.taskCount >= MIN_FINISHED ? timingSpread(input.finished, { now, halfLifeDays: input.halfLifeDays }) : null;
+  const known = new Set(input.tasks.map((t) => t.project ?? ""));
+  const projectIds = [.../* @__PURE__ */ new Set([...input.projects.map((p) => p.id), ...known])].filter((id) => id !== "");
+  const assumptions = [];
+  const base = (project, tasks) => ({
+    project,
+    timeMs: null,
+    usd: null,
+    stoppedByBudget: false,
+    budgetUsd: null,
+    tasks,
+    waits: waits.filter((w) => w.project === project)
+  });
+  if (!spread) {
+    assumptions.push(
+      medians.taskCount < MIN_FINISHED ? `Only ${medians.taskCount} finished task(s): at least ${MIN_FINISHED} are needed before the estimate gives numbers.` : "No finished agent task has builder and review durations to learn from."
+    );
+    return {
+      status: "no-data",
+      confidence: "none",
+      finishedTasks: medians.taskCount,
+      timeMs: null,
+      usd: null,
+      criticalPath: null,
+      projects: projectIds.map((id) => base(id, sim.filter((t) => t.project === id).length)),
+      waits,
+      unscheduled: [],
+      assumptions
+    };
+  }
+  const result = simulate(sim, spread, input.limits);
+  const usdItems = input.finished.filter((t) => typeof t.usd === "number").map((t) => {
+    const at = typeof t.finishedAt === "number" ? t.finishedAt : Date.parse(t.finishedAt);
+    return {
+      value: t.usd,
+      weight: Math.pow(0.5, Math.max(0, now - at) / ((input.halfLifeDays ?? 14) * 864e5))
+    };
+  }).filter((i) => Number.isFinite(i.weight));
+  const perTask = { optimistic: weightedQuantile(usdItems, 0.25), pessimistic: weightedQuantile(usdItems, 0.75) };
+  const haveUsd = perTask.optimistic !== null && perTask.pessimistic !== null;
+  const share = (t) => t.inProgress ? Math.min(1, Math.max(0, t.inProgress.remaining)) : 1;
+  const cost = (tasks) => haveUsd ? {
+    optimistic: tasks.reduce((s, t) => s + share(t) * perTask.optimistic, 0),
+    pessimistic: tasks.reduce((s, t) => s + share(t) * perTask.pessimistic, 0)
+  } : null;
+  const projects = projectIds.map((id) => {
+    const mine = sim.filter((t) => t.project === id);
+    const meta = input.projects.find((p) => p.id === id);
+    const usd2 = cost(mine);
+    const budgetUsd = meta?.maxUsd ?? input.defaultMaxUsd ?? null;
+    const spent = meta?.spentUsd ?? 0;
+    return {
+      ...base(id, mine.length),
+      timeMs: { optimistic: result.optimistic.byProject[id] ?? 0, pessimistic: result.pessimistic.byProject[id] ?? 0 },
+      usd: usd2,
+      budgetUsd,
+      stoppedByBudget: usd2 !== null && budgetUsd !== null && spent + usd2.pessimistic > budgetUsd
+    };
+  });
+  const total = cost(sim);
+  const confidence = medians.taskCount >= MEDIUM_FINISHED ? "medium" : "low";
+  assumptions.push(
+    `Based on ${medians.taskCount} finished task(s), recent ones weighing more; the range runs from the lower to the upper quartile of builder time, review time, rework rounds and cost per task.`,
+    `Confidence is low below ${MEDIUM_FINISHED} finished tasks.`,
+    `Up to ${input.limits.maxWorkers} agents and ${input.limits.maxReviewers} reviewers run at once; overlapping task footprints run one after another unless the scheduler allows overlap.`,
+    "Waits on people (human tasks, paused projects, manual merges, holds, usage limits) are listed apart and add no time to the range.",
+    "Human tasks, paused projects and held tasks are left out of the simulation; a dependency on one of them counts as met.",
+    haveUsd ? "Cost is the per-task cost of finished tasks times the pending tasks; a project is flagged when its spend so far plus the upper cost would exceed its budget." : "No finished task has a cost, so no cost range is given."
+  );
+  return {
+    status: "estimate",
+    confidence,
+    finishedTasks: medians.taskCount,
+    timeMs: { optimistic: result.optimistic.finishMs, pessimistic: result.pessimistic.finishMs },
+    usd: total,
+    criticalPath: { optimistic: result.optimistic.criticalPath, pessimistic: result.pessimistic.criticalPath },
+    projects,
+    waits,
+    unscheduled: result.pessimistic.unscheduled,
+    assumptions
+  };
+}
+
 // packages/sf/src/journal.ts
 import fs10 from "node:fs";
 import path8 from "node:path";
@@ -2069,8 +2407,8 @@ function consolidateJournal(o) {
       drop(`verdict for ${String(entry.sha).slice(0, 7)}, the reviewer was started on ${(run2.sha ?? "?").slice(0, 7)}`);
     else {
       if (entry.type === "audit_finding") {
-        const list3 = auditFindings.get(entry.run) ?? [];
-        list3.push({
+        const list4 = auditFindings.get(entry.run) ?? [];
+        list4.push({
           severity: entry.severity,
           file: String(entry.file),
           ...entry.line !== void 0 ? { line: Number(entry.line) } : {},
@@ -2078,7 +2416,7 @@ function consolidateJournal(o) {
           fix: redact(String(entry.fix)),
           validation: { state: "pending" }
         });
-        auditFindings.set(entry.run, list3);
+        auditFindings.set(entry.run, list4);
       }
       if (entry.type === "result" && run2.role === "auditor")
         auditResult = { summary: redact(String(entry.summary).trim()), ...run2.lens ? { lens: run2.lens } : {} };
@@ -2652,16 +2990,16 @@ function baseBranchSync(repo, cfg) {
 // packages/sf/src/overlap.ts
 var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
 var asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
-var stem = (p) => p.split("*")[0] ?? "";
-var isGlob = (p) => p.includes("*");
-function entriesOverlap(a, b) {
-  if (!isGlob(a) && !isGlob(b)) {
+var stem2 = (p) => p.split("*")[0] ?? "";
+var isGlob2 = (p) => p.includes("*");
+function entriesOverlap2(a, b) {
+  if (!isGlob2(a) && !isGlob2(b)) {
     const x2 = a.replace(/\/$/, "");
     const y2 = b.replace(/\/$/, "");
     return x2 === y2 || x2.startsWith(`${y2}/`) || y2.startsWith(`${x2}/`);
   }
-  const x = stem(a);
-  const y = stem(b);
+  const x = stem2(a);
+  const y = stem2(b);
   return x.startsWith(y) || y.startsWith(x);
 }
 var gitOp = (repo, ...args) => ({
@@ -2770,8 +3108,8 @@ function* dropGeneratedIo(t, cfg, entries) {
   const byConfig = (e) => res.some((r) => r.test(e) || r.test(e.endsWith("/") ? e : `${e}/`));
   const rest = entries.filter((e) => !byConfig(e));
   const probe = (e) => e.endsWith("/") ? `${e}x` : e;
-  const marked = yield* markedGenerated(t, rest.filter((e) => !isGlob(e)).map(probe));
-  return rest.filter((e) => isGlob(e) || !marked.has(probe(e)));
+  const marked = yield* markedGenerated(t, rest.filter((e) => !isGlob2(e)).map(probe));
+  return rest.filter((e) => isGlob2(e) || !marked.has(probe(e)));
 }
 var dropGenerated = (t, cfg, entries) => drive(dropGeneratedIo(t, cfg, entries));
 function* footprintIo(t, cfg, added) {
@@ -2801,7 +3139,7 @@ function overlapWith(mine, o) {
   for (const a of mine)
     for (const b of o.files) {
       if (a.endsWith("/") && added.has(b)) continue;
-      if (entriesOverlap(a, b)) return a === b ? a : `${a} ~ ${b}`;
+      if (entriesOverlap2(a, b)) return a === b ? a : `${a} ~ ${b}`;
     }
   return null;
 }
@@ -2970,8 +3308,8 @@ function describe(e) {
     case "planner_finished": {
       const role = e.type.replace(/_finished$/, "").replace("worker", "builder");
       const u = e.usage ?? null;
-      const secs = typeof e.wall_ms === "number" ? `${Math.round(e.wall_ms / 1e3)}s` : "?";
-      if (!u) return `${role} run ended after ${secs}`;
+      const secs2 = typeof e.wall_ms === "number" ? `${Math.round(e.wall_ms / 1e3)}s` : "?";
+      if (!u) return `${role} run ended after ${secs2}`;
       const models = u.models?.length ? u.models.join(",") : "unknown model";
       const extra = [
         u.is_error ? `ERROR${u.subtype ? ` (${u.subtype})` : ""}` : "",
@@ -2979,7 +3317,7 @@ function describe(e) {
         typeof u.cost_usd === "number" ? `$${u.cost_usd.toFixed(2)}` : "",
         u.result ? `result: ${u.result.replace(/\s+/g, " ").slice(0, 120)}` : ""
       ].filter(Boolean);
-      return `${role} run ended after ${secs}: ${models}, ${k(u.in ?? 0)} in / ${k(u.out ?? 0)} out tokens${extra.length ? `; ${extra.join("; ")}` : ""}`;
+      return `${role} run ended after ${secs2}: ${models}, ${k(u.in ?? 0)} in / ${k(u.out ?? 0)} out tokens${extra.length ? `; ${extra.join("; ")}` : ""}`;
     }
     default:
       return e.type.replace(/_/g, " ");
@@ -3051,10 +3389,10 @@ function saveUsage(raw) {
     else fs20.writeFileSync(USAGE, JSON.stringify({ at: Date.now(), limits }));
     return "ok";
   } catch (e) {
-    return clean(e.message);
+    return clean2(e.message);
   }
 }
-var clean = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
+var clean2 = (s) => String(s ?? "").replace(/[\x00-\x1f\x7f]/g, "");
 var short = (n) => (/^\d+/.exec(n) || [n])[0];
 var KIND = {
   builders: "builder",
@@ -3097,14 +3435,14 @@ var readTail = (f, bytes = 64 * 1024) => {
 };
 function recordsOf(file) {
   try {
-    return logRecords(fs20.readFileSync(file, "utf8")).map((r) => ({ ...r, text: clean(r.text) }));
+    return logRecords(fs20.readFileSync(file, "utf8")).map((r) => ({ ...r, text: clean2(r.text) }));
   } catch {
     return [];
   }
 }
 function timelineOf(name, file) {
   try {
-    return historyOf(name, fs20.readFileSync(file, "utf8")).slice(-100).map((i) => ({ at: i.at, source: i.source, text: clean(i.text).slice(0, 300) }));
+    return historyOf(name, fs20.readFileSync(file, "utf8")).slice(-100).map((i) => ({ at: i.at, source: i.source, text: clean2(i.text).slice(0, 300) }));
   } catch {
     return [];
   }
@@ -3643,7 +3981,7 @@ function limitHold() {
   }
   return null;
 }
-var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
+var hhmm = (ms2) => new Date(ms2).toISOString().slice(11, 16) + " UTC";
 var BREAKER_FILE = path22.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
@@ -4077,18 +4415,18 @@ var movedOn = (status) => status === "done" || status === "cancelled" || status 
 var CI_HEAL_EVENTS = ["ci_verdict", "ci_heal_rerun", "ci_heal_fix_filed", "ci_heal_waiting", "ci_heal_retry"];
 function ciHealLine(e) {
   const task = shortId(String(e.task));
-  const sig2 = e.signature ? ` (${clean(String(e.signature))})` : "";
+  const sig2 = e.signature ? ` (${clean2(String(e.signature))})` : "";
   switch (e.type) {
     case "ci_verdict":
-      return `CI verdict ${clean(String(e.verdict))} for ${task}: ${clean(String(e.why ?? ""))}`;
+      return `CI verdict ${clean2(String(e.verdict))} for ${task}: ${clean2(String(e.why ?? ""))}`;
     case "ci_heal_rerun":
-      return `CI re-ran failed jobs of ${task} for free (${clean(String(e.verdict))}, re-run ${Number(e.rerun) || 1})`;
+      return `CI re-ran failed jobs of ${task} for free (${clean2(String(e.verdict))}, re-run ${Number(e.rerun) || 1})`;
     case "ci_heal_fix_filed":
-      return `CI fix task filed for ${clean(String(e.for ?? task))}${sig2}, mode ${clean(String(e.mode))}: ${task}`;
+      return `CI fix task filed for ${clean2(String(e.for ?? task))}${sig2}, mode ${clean2(String(e.mode))}: ${task}`;
     case "ci_heal_waiting":
-      return `${task} waits on CI fix task ${clean(String(e.fix))}${sig2}`;
+      return `${task} waits on CI fix task ${clean2(String(e.fix))}${sig2}`;
     case "ci_heal_retry":
-      return `${task} retried once after CI fix task ${clean(String(e.fix))} was done${sig2}`;
+      return `${task} retried once after CI fix task ${clean2(String(e.fix))} was done${sig2}`;
     default:
       return null;
   }
@@ -4315,6 +4653,130 @@ function weeklySummary(events, owner, now, count = 12) {
   };
 }
 
+// packages/sf/src/eta-input.ts
+var REMAINING = { doing: 0.5, review: 0.2 };
+var PENDING = /* @__PURE__ */ new Set(["todo", "doing", "review", "blocked"]);
+var list3 = (v) => Array.isArray(v) ? v.map(String) : v ? [String(v)] : [];
+function finishedFromEvents(lines, tasks) {
+  const byTask = /* @__PURE__ */ new Map();
+  for (const l of lines) {
+    let e;
+    try {
+      e = JSON.parse(l);
+    } catch {
+      continue;
+    }
+    if (!e || typeof e !== "object" || !e.task || typeof e.type !== "string") continue;
+    let a = byTask.get(e.task);
+    if (!a) byTask.set(e.task, a = []);
+    a.push(e);
+  }
+  const file = new Map(tasks.map((t) => [t.name, t]));
+  const ms2 = (e) => typeof e.wall_ms === "number" && e.wall_ms >= 0 ? [e.wall_ms] : [];
+  const out = [];
+  for (const [name, ev] of byTask) {
+    const done = ev.filter((e) => e.type === "done").at(-1);
+    if (!done || typeof done.t !== "number") continue;
+    const t = file.get(name);
+    out.push({
+      name,
+      assignee: t && isHuman(t) ? "human" : void 0,
+      project: t?.project?.id,
+      builderRunsMs: ev.filter((e) => e.type === "worker_finished" || e.type === "builder_finished").flatMap(ms2),
+      reviewRunsMs: ev.filter((e) => e.type === "reviewer_finished").flatMap(ms2),
+      rounds: ev.filter((e) => e.type === "sent_back" && e.reason !== "conflict").length,
+      usd: ev.reduce((s, e) => s + (typeof e.usage?.cost_usd === "number" ? e.usage.cost_usd : 0), 0),
+      finishedAt: done.t
+    });
+  }
+  return out;
+}
+function gatherEstimateInput(cfg = loadConfig2(), now = Date.now()) {
+  const all = listTasks2();
+  const projects = listProjects2();
+  const spent = /* @__PURE__ */ new Map();
+  const finished = finishedFromEvents(readEventLines().lines, all);
+  for (const f of finished) if (f.project) spent.set(f.project, (spent.get(f.project) ?? 0) + (f.usd ?? 0));
+  const pending = all.filter((t) => PENDING.has(String(t.fm.status)));
+  const tasks = pending.map((t) => {
+    const status = String(t.fm.status);
+    const dependsOn = depRefs(t).map((r) => resolveDep(all, r)?.name ?? r);
+    const et = {
+      name: t.name,
+      project: t.project?.id,
+      dependsOn,
+      touches: list3(t.fm.touches),
+      repo: t.fm.repo ? String(t.fm.repo) : void 0
+    };
+    if (status in REMAINING) et.inProgress = { remaining: REMAINING[status] };
+    if (isHuman(t)) et.human = true;
+    else if (status === "blocked") et.hold = `blocked: ${String(t.fm.blocked_reason ?? "needs a person")}`;
+    else if (mergeModeOf(t, cfg) === "manual") et.manualMerge = true;
+    return et;
+  });
+  const estProjects = projects.map((p) => ({
+    id: p.id,
+    paused: p.fm.status === "paused",
+    maxUsd: typeof p.fm.max_usd === "number" ? p.fm.max_usd : null,
+    spentUsd: spent.get(p.id) ?? 0
+  }));
+  const hold = activeHold(cfg);
+  return {
+    tasks,
+    projects: estProjects,
+    finished,
+    limits: {
+      maxWorkers: cfg.dispatcher.max_parallel_workers,
+      maxReviewers: cfg.reviewer.max_parallel_reviewers,
+      overlap: cfg.scheduler.overlap
+    },
+    defaultMaxUsd: cfg.budget.default_max_usd ?? null,
+    usageLimitWaits: hold ? [{ reason: hold.why, until: hold.until }] : [],
+    now
+  };
+}
+
+// packages/sf/src/view-estimate.ts
+var secs = (r) => r ? {
+  optimistic: Math.round(r.optimistic / 1e3),
+  pessimistic: Math.round(r.pessimistic / 1e3)
+} : null;
+function summarizeEstimate(e, statuses) {
+  const noData = e.status === "no-data";
+  const projects = {};
+  for (const p of e.projects) {
+    const st = statuses.get(p.project) ?? "active";
+    const idle = st !== "active";
+    const cut = noData || idle;
+    projects[p.project] = {
+      noData,
+      timeSeconds: cut ? null : secs(p.timeMs),
+      usd: cut ? null : p.usd,
+      stoppedByBudget: !cut && p.stoppedByBudget,
+      needsPeople: p.waits.length > 0,
+      waits: p.waits.length
+    };
+  }
+  return {
+    all: {
+      noData,
+      timeSeconds: secs(e.timeMs),
+      usd: noData ? null : e.usd,
+      stoppedByBudget: !noData && e.projects.some((p) => p.stoppedByBudget && (statuses.get(p.project) ?? "active") === "active"),
+      needsPeople: e.waits.length > 0,
+      waits: e.waits.length
+    },
+    projects
+  };
+}
+function viewEstimate(statuses, now, compute = () => estimateEta(gatherEstimateInput(void 0, now))) {
+  try {
+    return summarizeEstimate(compute(), statuses);
+  } catch {
+    return null;
+  }
+}
+
 // packages/sf/src/view-build.ts
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
@@ -4329,7 +4791,7 @@ function metricsByTask() {
       out: Number(f[6]),
       usd: Number(f[12]) || 0
     };
-    by.set(clean(f[0]), m);
+    by.set(clean2(f[0]), m);
     total.work += m.work;
     total.turns += m.turns;
     total.in += m.in;
@@ -4405,7 +4867,7 @@ function buildView(now = Date.now()) {
       if (line.startsWith("## ")) sec = line;
       else if (sec === "## Log" && line.startsWith("- ")) last = line;
     }
-    return clean(last.replace(/^- [0-9-]+ [0-9:]+ /, ""));
+    return clean2(last.replace(/^- [0-9-]+ [0-9:]+ /, ""));
   };
   let checkResults = {};
   try {
@@ -4413,7 +4875,14 @@ function buildView(now = Date.now()) {
   } catch {
   }
   const humanLines = [];
-  const RANK = { doing: 1, review: 2, blocked: 3, todo: 4, done: 6, cancelled: 7 };
+  const RANK = {
+    doing: 1,
+    review: 2,
+    blocked: 3,
+    todo: 4,
+    done: 6,
+    cancelled: 7
+  };
   const rows = tasks.map((t) => {
     const st = String(t.fm.status ?? "");
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
@@ -4427,7 +4896,7 @@ function buildView(now = Date.now()) {
     const ph = phaseOf(t, { tasks, cfg, prStates, inflight, now });
     let info = describe2(t, ph, now, mtime, cfg);
     if (ph.phase === "blocked")
-      info = `! ${t.fm.blocked_reason ? `[${clean(String(t.fm.blocked_reason))}] ` : ""}${t.fm.blocked_detail ? clean(String(t.fm.blocked_detail)) : last}`;
+      info = `! ${t.fm.blocked_reason ? `[${clean2(String(t.fm.blocked_reason))}] ` : ""}${t.fm.blocked_detail ? clean2(String(t.fm.blocked_detail)) : last}`;
     else if (st === "todo" && t.project && t.project.status === "paused") info = "project paused";
     else if (ph.phase === "done") info = m && m.work > 0 ? `took ${age(m.work / 1e3)}` : "";
     else if (info == null) info = st;
@@ -4443,29 +4912,29 @@ function buildView(now = Date.now()) {
       const failing = t.fm.check && t.name in checkResults ? checkResults[t.name] : void 0;
       humanLines.push({
         name: t.name,
-        text: clean(
+        text: clean2(
           `${id} needs you: ${t.title || t.name} \xB7 /sf:task:done ${id}${t.fm.check ? ` \xB7 check: ${String(t.fm.check)}` : ""}${failing === NOT_ALLOWED ? ` \xB7 ${failing}` : failing != null ? ` \xB7 check failing${failing ? `: ${failing}` : ""}` : ""}`
         )
       });
       info = t.project && t.project.status === "paused" ? "project paused" : "your turn";
     }
     return {
-      name: clean(t.name),
-      project: t.project ? clean(t.project.id) : "",
+      name: clean2(t.name),
+      project: t.project ? clean2(t.project.id) : "",
       status: st,
       phase: ph.phase,
       stage: yours ? "you" : st,
       assignee: isHuman(t) ? "human" : "agent",
       rank: yours ? 0 : st === "todo" && unmet ? 5 : RANK[st] ?? 9,
       conflict,
-      humanMerge: clean(String(t.fm.human_merge ?? "")),
-      verdict: clean(t.fm.review_verdict ?? ""),
-      merge: clean(mergeMode(t, cfg)),
+      humanMerge: clean2(String(t.fm.human_merge ?? "")),
+      verdict: clean2(t.fm.review_verdict ?? ""),
+      merge: clean2(mergeMode(t, cfg)),
       overlap,
       unmet,
-      last: st === "blocked" && t.fm.blocked_detail ? clean(String(t.fm.blocked_detail)) : last,
-      blockedReason: st === "blocked" ? clean(String(t.fm.blocked_reason ?? "")) : "",
-      info: clean(info),
+      last: st === "blocked" && t.fm.blocked_detail ? clean2(String(t.fm.blocked_detail)) : last,
+      blockedReason: st === "blocked" ? clean2(String(t.fm.blocked_reason ?? "")) : "",
+      info: clean2(info),
       stats: m && m.turns > 0 ? `${m.turns}t ${usd(m.usd)}` : "",
       workSeconds: m ? m.work / 1e3 : 0,
       review: reviewOf(t.file),
@@ -4474,11 +4943,11 @@ function buildView(now = Date.now()) {
   }).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
   const logText = readTail(LOG);
   const logLinesAll = logText.split("\n");
-  const logTail2 = logLinesAll.filter((l) => l.trim()).slice(-7).map(clean);
+  const logTail2 = logLinesAll.filter((l) => l.trim()).slice(-7).map(clean2);
   const attention = [];
   const attentionItems = [];
   const addAttention = (text, action, target = "", kind = target ? "task" : "", front = false) => {
-    const pr = kind === "task" ? clean(String(tasks.find((t) => t.name === target)?.fm.pr ?? "")) : "";
+    const pr = kind === "task" ? clean2(String(tasks.find((t) => t.name === target)?.fm.pr ?? "")) : "";
     const item = { text, action, kind, target, pr };
     if (front) {
       attention.unshift(text);
@@ -4507,7 +4976,7 @@ function buildView(now = Date.now()) {
     else if (r.verdict === "failed")
       addAttention(`${r.name}: review failed, read its ## Review and Log`, "review", r.name);
     else if (r.verdict === "approved") {
-      const mine = logLinesAll.filter((l) => l.includes(`${r.name}:`)).slice(-4).map(clean);
+      const mine = logLinesAll.filter((l) => l.includes(`${r.name}:`)).slice(-4).map(clean2);
       let streak = 0;
       for (const l of mine) streak = l.includes("waiting to merge") ? streak + 1 : 0;
       const why = (mine[mine.length - 1] || "").split("waiting to merge: ")[1] ?? "";
@@ -4529,7 +4998,7 @@ function buildView(now = Date.now()) {
   const passError = readPassError();
   if (passError) addAttention(passErrorLine(passError), "dispatcher", "", "", true);
   const restartFailed = restartFailure(path26.join(STATE, "restart.json"), LOG, running, now);
-  if (restartFailed) addAttention(clean(restartFailed.join(" | ")), "dispatcher", "", "", true);
+  if (restartFailed) addAttention(clean2(restartFailed.join(" | ")), "dispatcher", "", "", true);
   if (paused) addAttention("dispatcher is paused (dispatcher.paused in config.yml)", "dispatcher");
   else if (!running && active > 0) addAttention("dispatcher is not running, work is waiting", "dispatcher");
   const openProjects = new Set(
@@ -4564,9 +5033,9 @@ function buildView(now = Date.now()) {
   };
   const projects = listProjects2().map((p) => ({
     cost: costOf(p.id, projectUsdLimit(p, cfg.budget.default_max_usd)),
-    id: clean(p.id),
-    name: clean(p.name),
-    status: clean(p.status),
+    id: clean2(p.id),
+    name: clean2(p.name),
+    status: clean2(p.status),
     priority: p.priority,
     planning: planningFor(p.name, now),
     counts: tally(rows.filter((r) => r.project === p.id)),
@@ -4581,7 +5050,7 @@ function buildView(now = Date.now()) {
     const dollars = spent.get(p.id)?.usd ?? 0;
     if (p.status === "paused" && usdLimit != null && dollars >= usdLimit)
       addAttention(
-        `${clean(p.name)} paused: dollar budget reached (${usd(dollars)} of ${usd(usdLimit)}); raise max_usd in its project.md, then /sf:project:resume ${clean(p.id)}`,
+        `${clean2(p.name)} paused: dollar budget reached (${usd(dollars)} of ${usd(usdLimit)}); raise max_usd in its project.md, then /sf:project:resume ${clean2(p.id)}`,
         "resume",
         p.id,
         "project"
@@ -4590,7 +5059,7 @@ function buildView(now = Date.now()) {
     const n2 = spent.get(p.id)?.tokens ?? 0;
     if (p.status === "paused" && limit != null && n2 >= limit)
       addAttention(
-        `${clean(p.name)} paused: token budget reached (${n2} of ${limit}); raise max_tokens in its project.md, then /sf:project:resume ${clean(p.id)}`,
+        `${clean2(p.name)} paused: token budget reached (${n2} of ${limit}); raise max_tokens in its project.md, then /sf:project:resume ${clean2(p.id)}`,
         "resume",
         p.id,
         "project"
@@ -4620,8 +5089,8 @@ function buildView(now = Date.now()) {
     return {
       task: r.name,
       project: r.project,
-      pr: clean(String(fm.pr ?? "")),
-      ci: clean(String(fm.ci_state ?? "")),
+      pr: clean2(String(fm.pr ?? "")),
+      ci: clean2(String(fm.ci_state ?? "")),
       verdict: r.verdict,
       why: r.humanMerge ? "protected path" : "merge: manual",
       paths: r.humanMerge,
@@ -4629,6 +5098,10 @@ function buildView(now = Date.now()) {
     };
   });
   const usageHold = limitHold();
+  const estimate = viewEstimate(
+    new Map(listProjects2().map((p) => [p.id, p.status])),
+    typeof now === "number" ? now : Date.now()
+  );
   return {
     at: now,
     usageLimits: readUsage(now),
@@ -4640,7 +5113,10 @@ function buildView(now = Date.now()) {
     maxAgents: String(cfg.dispatcher.max_parallel_workers ?? "?"),
     builders: rows.filter((r) => r.status === "doing").length,
     reviewers: reviewing,
-    agents: { ...agentCounts, total: Object.values(agentCounts).reduce((a, b) => a + b, 0) },
+    agents: {
+      ...agentCounts,
+      total: Object.values(agentCounts).reduce((a, b) => a + b, 0)
+    },
     counts: {
       total: openRows.length - n("cancelled"),
       cancelled: n("cancelled"),
@@ -4650,7 +5126,11 @@ function buildView(now = Date.now()) {
       todo: n("todo"),
       done: n("done")
     },
-    projects,
+    projects: estimate ? projects.map((p) => ({
+      ...p,
+      estimate: estimate.projects[p.id] ?? null
+    })) : projects,
+    estimate,
     rows,
     heldPrs,
     weekly: weeklySummary(
@@ -5115,14 +5595,14 @@ function auditOf2(file) {
   const f = findingsOfFile(file);
   if (!f) return null;
   return {
-    lens: clean(f.lens ?? ""),
+    lens: clean2(f.lens ?? ""),
     counts: formatCounts(f.counts),
     findings: f.runs.flatMap((r) => r.findings).slice(0, 50).map((x) => ({
       severity: x.severity,
-      where: clean(x.line !== void 0 ? `${x.file}:${x.line}` : x.file),
-      evidence: clean(x.evidence).slice(0, 300),
-      fix: clean(x.fix).slice(0, 300),
-      validation: clean(
+      where: clean2(x.line !== void 0 ? `${x.file}:${x.line}` : x.file),
+      evidence: clean2(x.evidence).slice(0, 300),
+      fix: clean2(x.fix).slice(0, 300),
+      validation: clean2(
         x.validation.state === "pending" ? "pending validation" : `${x.validation.state}${x.validation.reason ? ` - ${x.validation.reason}` : ""}`
       )
     }))
@@ -5134,11 +5614,11 @@ function lastReviewOf(file) {
     if (!r) return null;
     return {
       round: r.round,
-      verdict: clean(r.verdict),
+      verdict: clean2(r.verdict),
       findings: r.findings.slice(0, 30).map((f) => ({
         severity: f.severity,
-        where: f.file ? clean(f.line ? `${f.file}:${f.line}` : f.file) : "",
-        text: clean(f.text).replace(/\s+/g, " ").slice(0, 300)
+        where: f.file ? clean2(f.line ? `${f.file}:${f.line}` : f.file) : "",
+        text: clean2(f.text).replace(/\s+/g, " ").slice(0, 300)
       }))
     };
   } catch {
@@ -5157,7 +5637,7 @@ function runsOf(name) {
       }
       if (e.task !== name || !e.usage || !String(e.type).endsWith("_finished")) continue;
       out.push({
-        role: clean(
+        role: clean2(
           String(e.type).replace(/_finished$/, "").replace("worker", "builder")
         ),
         tokens: (e.usage.in || 0) + (e.usage.out || 0),
@@ -5176,7 +5656,7 @@ function factsOf(t) {
     const s = showTask(t.name);
     const r = s.last_run;
     if (r)
-      lastRun = clean(
+      lastRun = clean2(
         `${r.role}${r.is_error ? " (error)" : ""}: ${(r.result ?? "").replace(/\s+/g, " ").slice(0, 200)}`
       );
   } catch {
@@ -5184,8 +5664,8 @@ function factsOf(t) {
   const sp = spendBySubject().get(t.name);
   const blocked = fm.status === "blocked";
   return {
-    reason: blocked ? clean(fm.blocked_reason ?? "") : "",
-    detail: blocked ? clean(fm.blocked_detail ?? "").slice(0, 300) : "",
+    reason: blocked ? clean2(fm.blocked_reason ?? "") : "",
+    detail: blocked ? clean2(fm.blocked_detail ?? "").slice(0, 300) : "",
     rounds: { rework: n("rework_round"), ci: n("ci_round"), conflict: n("conflict_round") },
     retries: n("retries"),
     tokens: sp?.tokens ?? 0,
@@ -5200,16 +5680,16 @@ function waitsFor(t, tasks, cfg) {
   if (t.fm.status !== "todo") return [];
   const out = [];
   const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done");
-  if (unmet.length) out.push(`dependencies not done: ${unmet.map((d) => clean(String(d))).join(", ")}`);
+  if (unmet.length) out.push(`dependencies not done: ${unmet.map((d) => clean2(String(d))).join(", ")}`);
   const hold = blockedBySync(t, readFootprints(), cfg);
-  if (hold) out.push(`overlaps ${clean(hold.by)} on ${clean(hold.on)}`);
+  if (hold) out.push(`overlaps ${clean2(hold.by)} on ${clean2(hold.on)}`);
   const p = t.project;
   if (p && p.status === "paused") {
     const spent = projectSpend().get(p.id);
     const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
     const tokLimit = projectLimit(p, cfg.budget.default_max_tokens);
     const why = usdLimit != null && (spent?.usd ?? 0) >= usdLimit ? ` (dollar budget reached: ${usd(spent?.usd ?? 0)} of ${usd(usdLimit)})` : tokLimit != null && (spent?.tokens ?? 0) >= tokLimit ? ` (token budget reached: ${spent?.tokens ?? 0} of ${tokLimit})` : "";
-    out.push(`project ${clean(p.id)} is paused${why}`);
+    out.push(`project ${clean2(p.id)} is paused${why}`);
   }
   return out;
 }
@@ -5228,7 +5708,7 @@ function detail(kind, name, title, project, file) {
 ${m[1]}
 ---
 `) : {}))
-    frontmatter[clean(k3)] = clean(fmtValue(v));
+    frontmatter[clean2(k3)] = clean2(fmtValue(v));
   let body = cleanBody(m ? text.slice(m[0].length) : text);
   if (Buffer.byteLength(body) > MAX_BODY)
     body = `${Buffer.from(body).subarray(0, MAX_BODY).toString("utf8").replace(/\uFFFD$/, "")}
@@ -5236,9 +5716,9 @@ ${m[1]}
 [\u2026 cut: the file is larger than ${MAX_BODY / 1024} KB]`;
   return {
     kind,
-    name: clean(name),
-    title: clean(title),
-    project: clean(project),
+    name: clean2(name),
+    title: clean2(title),
+    project: clean2(project),
     frontmatter,
     body,
     updated: Math.floor(mtime)
@@ -5246,7 +5726,7 @@ ${m[1]}
 }
 var plainName = (q) => typeof q === "string" && q.length > 0 && q.length <= 200 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(q) && !q.includes("..");
 function taskDetail(query) {
-  if (!plainName(query)) return { error: `not a task name: "${clean(query)}"` };
+  if (!plainName(query)) return { error: `not a task name: "${clean2(query)}"` };
   const tasks = listTasks2();
   const q = query.toLowerCase();
   let hits = tasks.filter((t2) => t2.name.toLowerCase() === q);
@@ -5267,24 +5747,24 @@ function taskDetail(query) {
   return d;
 }
 function traceText(query) {
-  if (!plainName(query)) return { error: `not a task name: "${clean(query)}"` };
+  if (!plainName(query)) return { error: `not a task name: "${clean2(query)}"` };
   try {
     return { trace: formatTrace(traceOf(String(query))) };
   } catch (e) {
-    return { error: clean(e.message) };
+    return { error: clean2(e.message) };
   }
 }
 function failingCheck(t) {
   if (!t.fm.check) return "";
   try {
     const r = JSON.parse(readText(CHECK_RESULTS));
-    return t.name in r ? clean(r[t.name]) || "failed" : "";
+    return t.name in r ? clean2(r[t.name]) || "failed" : "";
   } catch {
     return "";
   }
 }
 function projectDetail(query) {
-  if (!plainName(query)) return { error: `not a project id or name: "${clean(query)}"` };
+  if (!plainName(query)) return { error: `not a project id or name: "${clean2(query)}"` };
   const q = query.toLowerCase();
   const ps = listProjects2();
   const p = ps.find((x) => x.id.toLowerCase() === q) ?? ps.find((x) => x.name.toLowerCase() === q);
@@ -5568,19 +6048,19 @@ function setPaused(paused) {
 function markDone(ref) {
   const tasks = listTasks2();
   const t = tasks.find((x) => x.name === ref);
-  if (!t) return `no task "${clean(ref ?? "")}"`;
+  if (!t) return `no task "${clean2(ref ?? "")}"`;
   try {
     if (isHuman(t) && !["done", "cancelled"].includes(String(t.fm.status)) && !canMarkDone(t, tasks))
       return `${t.name} is not your turn yet: its dependencies are not done`;
     return doneHumanTask(t.name);
   } catch (e) {
-    return clean(e.message);
+    return clean2(e.message);
   }
 }
 async function taskAction(action, ref) {
-  if (!OVERLAY_ACTIONS.includes(action)) return `unknown task action "${clean(action ?? "")}"`;
+  if (!OVERLAY_ACTIONS.includes(action)) return `unknown task action "${clean2(action ?? "")}"`;
   const t = findTask2(String(ref));
-  if (!t) return `no task "${clean(ref ?? "")}"`;
+  if (!t) return `no task "${clean2(ref ?? "")}"`;
   try {
     const live3 = liveOf(t);
     if (["retry", "review", "resolve", "cancel"].includes(action) && live3.length)
@@ -5597,21 +6077,21 @@ async function taskAction(action, ref) {
       case "merge":
         return await releaseTask(t.name, loadConfig2());
       case "pr":
-        return t.fm.pr ? clean(String(t.fm.pr)) : `${t.name} has no PR`;
+        return t.fm.pr ? clean2(String(t.fm.pr)) : `${t.name} has no PR`;
       default: {
         const l = taskLogs(t.name, {});
-        return clean(formatLogs(l.entries.slice(-1), []).slice(0, 1500));
+        return clean2(formatLogs(l.entries.slice(-1), []).slice(0, 1500));
       }
     }
   } catch (e) {
-    return clean(e.message);
+    return clean2(e.message);
   }
 }
 function projectAction(action, ref) {
-  if (!PROJECT_ACTIONS.includes(action)) return `unknown project action "${clean(action ?? "")}"`;
+  if (!PROJECT_ACTIONS.includes(action)) return `unknown project action "${clean2(action ?? "")}"`;
   const q = String(ref ?? "").toLowerCase();
   const p = listProjects2().find((x) => x.id.toLowerCase() === q || x.name.toLowerCase() === q);
-  if (!p) return `no project "${clean(ref ?? "")}"`;
+  if (!p) return `no project "${clean2(ref ?? "")}"`;
   try {
     const live3 = liveOfProject(p);
     if (live3.length) return `${p.name} has a live agent (${live3.join("; ")}); wait for it or stop it first`;
@@ -5626,7 +6106,7 @@ function projectAction(action, ref) {
         return doneProject(p.id);
     }
   } catch (e) {
-    return clean(e.message);
+    return clean2(e.message);
   }
 }
 function addTaskArgs(input) {
@@ -5649,9 +6129,9 @@ function addTaskArgs(input) {
 }
 function addTask2(input) {
   try {
-    return clean(taskAdd(addTaskArgs(input ?? {}), CONTROL, () => ""));
+    return clean2(taskAdd(addTaskArgs(input ?? {}), CONTROL, () => ""));
   } catch (e) {
-    return clean(e.message);
+    return clean2(e.message);
   }
 }
 function requestStop() {
@@ -5684,31 +6164,31 @@ function startDispatcher() {
 var SET_FIELDS = ["priority", "merge"];
 function setField(kind, ref, field, value) {
   if (!SET_FIELDS.includes(field))
-    return `cannot set "${clean(field ?? "")}" here: only ${SET_FIELDS.join(" and ")}`;
+    return `cannot set "${clean2(field ?? "")}" here: only ${SET_FIELDS.join(" and ")}`;
   const v = typeof value === "string" ? value.trim() : "";
   try {
     if (kind === "task") {
       const t = findTask2(String(ref));
-      if (!t) return `no task "${clean(ref ?? "")}"`;
+      if (!t) return `no task "${clean2(ref ?? "")}"`;
       const live3 = liveOf(t);
       if (live3.length) return `${t.name} has a live agent (${live3.join(", ")}); wait for it or stop it first`;
-      return clean(setTaskFields(t.name, [`${field}=${v}`]));
+      return clean2(setTaskFields(t.name, [`${field}=${v}`]));
     }
     if (kind === "project") {
       const q = String(ref ?? "").toLowerCase();
       const p = listProjects2().find((x) => x.id.toLowerCase() === q || x.name.toLowerCase() === q);
-      if (!p) return `no project "${clean(ref ?? "")}"`;
+      if (!p) return `no project "${clean2(ref ?? "")}"`;
       const live3 = liveOfProject(p);
       if (live3.length) return `${p.name} has a live agent (${live3.join("; ")}); wait for it or stop it first`;
       const spec = fieldSpec(field);
       if (!spec?.scope.includes("project")) return `unknown project field "${field}"`;
-      if (!spec.values?.includes(v)) return `${field} is one of ${spec.values?.join(", ")} (got "${clean(v)}")`;
+      if (!spec.values?.includes(v)) return `${field} is one of ${spec.values?.join(", ")} (got "${clean2(v)}")`;
       updateTask2(p.file, [{ set: { [field]: v } }, { history: `${field}: ${v}` }]);
       return `${p.name}: set ${field}`;
     }
-    return `unknown kind "${clean(kind ?? "")}"`;
+    return `unknown kind "${clean2(kind ?? "")}"`;
   } catch (e) {
-    return clean(e.message);
+    return clean2(e.message);
   }
 }
 
@@ -5773,7 +6253,7 @@ export {
   buildView,
   ciHealAlerts,
   ciHealLine,
-  clean,
+  clean2 as clean,
   createNotifier,
   factsOf,
   fit,

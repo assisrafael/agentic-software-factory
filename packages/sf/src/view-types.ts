@@ -46,3 +46,23 @@ export interface AttentionItem {
   target: string;
   pr: string;
 }
+
+/** The estimate of one project, or of all pending tasks: raw numbers (seconds, usd) for the sidebar to format. */
+export interface EstimateSummary {
+  /** fewer than 3 finished tasks: no numbers */
+  noData: boolean;
+  /** time to finish, null when there is no data or the project is paused or done */
+  timeSeconds: { optimistic: number; pessimistic: number } | null;
+  usd: { optimistic: number; pessimistic: number } | null;
+  /** the budget would stop the project */
+  stoppedByBudget: boolean;
+  /** people must act first (human tasks, manual merges, paused project, holds, usage limits) */
+  needsPeople: boolean;
+  /** how many such waits */
+  waits: number;
+}
+export interface ViewEstimate {
+  all: EstimateSummary;
+  /** by project id */
+  projects: Record<string, EstimateSummary>;
+}

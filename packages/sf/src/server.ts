@@ -7,10 +7,13 @@
 // /v1 and every request must carry `Authorization: Bearer <token>`. Other server tasks add routes with route().
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { currentGraph } from './graph.ts';
-import { listProjects, listTasks, loadConfig } from './lib.ts';
+import { EVENTS, ELIGIBLE, PROJECTS_DIR, TASKS_DIR, listProjects, listTasks, loadConfig } from './lib.ts';
+import { LOG, clean, readTail } from './view-format.ts';
 import { buildView } from './view-build.ts';
 import { projectDetail, taskDetail } from './view-detail.ts';
 
@@ -101,6 +104,177 @@ const found = (d: { error: string } | object, what: string): object => {
 route('/projects/:id', (_req, _url, p) => found(projectDetail(p.id), 'project'));
 route('/tasks/:name', (_req, _url, p) => found(taskDetail(p.name), 'task'));
 
+// ---------------------------------------------------------------- streams (server-sent events)
+// A handler may return a Stream to take over the response. Streams are read-only, end when the client leaves
+// (every timer and watcher is released then) and send a keep-alive comment while idle.
+export class Stream {
+  start: (req: http.IncomingMessage, res: http.ServerResponse) => void;
+  constructor(start: (req: http.IncomingMessage, res: http.ServerResponse) => void) {
+    this.start = start;
+  }
+}
+export const STREAM_TIMING = { pollMs: 1000, keepAliveMs: 15000 };
+const LOG_INITIAL_LINES = 200;
+
+function openSse(req: http.IncomingMessage, res: http.ServerResponse, onClose: () => void) {
+  res.writeHead(200, {
+    'content-type': 'text/event-stream; charset=utf-8',
+    'cache-control': 'no-store',
+    connection: 'keep-alive',
+    'x-accel-buffering': 'no',
+  });
+  res.write(': connected\n\n');
+  const keep = setInterval(() => res.write(': keep-alive\n\n'), STREAM_TIMING.keepAliveMs);
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(keep);
+    onClose();
+    if (!res.writableEnded) res.end();
+  };
+  req.on('close', close);
+  res.on('close', close);
+  res.on('error', close);
+  return {
+    event: (name: string, data: unknown) => {
+      if (!closed) res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+    },
+    close,
+  };
+}
+
+// The dispatcher log: the latest lines first, then each new line as it is written.
+export function logStream(file = LOG): Stream {
+  return new Stream((req, res) => {
+    let offset = 0;
+    let partial = '';
+    let watcher: fs.FSWatcher | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    const sse = openSse(req, res, () => {
+      watcher?.close();
+      clearInterval(timer);
+    });
+    const initial = readTail(file).split('\n');
+    if (initial.at(-1) === '') initial.pop();
+    for (const line of initial.slice(-LOG_INITIAL_LINES)) sse.event('log', { line: clean(line) });
+    try {
+      offset = fs.statSync(file).size;
+    } catch {}
+    const poll = () => {
+      let fd: number | undefined;
+      try {
+        fd = fs.openSync(file, 'r');
+        const size = fs.fstatSync(fd).size;
+        if (size < offset) {
+          offset = 0; // rotated or truncated: start over
+          partial = '';
+        }
+        if (size === offset) return;
+        const buf = Buffer.alloc(Math.min(size - offset, 1024 * 1024));
+        const n = fs.readSync(fd, buf, 0, buf.length, offset);
+        offset += n;
+        const parts = (partial + buf.toString('utf8', 0, n)).split('\n');
+        partial = parts.pop() ?? '';
+        for (const line of parts) sse.event('log', { line: clean(line) });
+      } catch {
+        // the file may not exist yet; try again on the next tick
+      } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+      }
+    };
+    try {
+      watcher = fs.watch(file, poll);
+      watcher.on('error', () => watcher?.close());
+    } catch {}
+    timer = setInterval(poll, STREAM_TIMING.pollMs); // the fallback when fs.watch is unavailable or misses a write
+  });
+}
+
+// Stat signature of everything the dashboard, tasks and projects are built from: path -> "mtime:size".
+function snapshot(): Map<string, string> {
+  const out = new Map<string, string>();
+  const add = (f: string) => {
+    try {
+      const st = fs.statSync(f);
+      out.set(f, `${st.mtimeMs}:${st.size}`);
+    } catch {}
+  };
+  const walk = (dir: string, depth: number) => {
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {}
+    for (const e of entries) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory() && depth < 3) walk(f, depth + 1);
+      else if (e.isFile() && e.name.endsWith('.md')) add(f);
+    }
+  };
+  walk(TASKS_DIR, 0);
+  walk(PROJECTS_DIR, 0);
+  add(EVENTS);
+  add(ELIGIBLE);
+  return out;
+}
+
+// What a changed file means to the app: the task or project to refetch (the dashboard always changes too).
+function describe(f: string): { kind: 'task' | 'project'; name: string } | undefined {
+  if (!f.endsWith('.md')) return undefined;
+  if (path.basename(f) === 'project.md' && f.startsWith(PROJECTS_DIR + path.sep))
+    return { kind: 'project', name: path.basename(path.dirname(f)) };
+  return { kind: 'task', name: path.basename(f, '.md') };
+}
+
+// One shared poller feeds every connected change stream, and stops when the last one leaves.
+const watchers = new Set<(changes: { kind: string; name?: string }[]) => void>();
+let pollTimer: NodeJS.Timeout | undefined;
+let last = new Map<string, string>();
+function subscribe(fn: (changes: { kind: string; name?: string }[]) => void): () => void {
+  if (!watchers.size) {
+    last = snapshot();
+    pollTimer = setInterval(() => {
+      const now = snapshot();
+      const changes: { kind: string; name?: string }[] = [];
+      for (const [f, sig] of now) if (last.get(f) !== sig) changes.push(describe(f) ?? { kind: 'dashboard' });
+      for (const f of last.keys()) if (!now.has(f)) changes.push(describe(f) ?? { kind: 'dashboard' });
+      last = now;
+      if (changes.length) for (const w of watchers) w(changes);
+    }, STREAM_TIMING.pollMs);
+  }
+  watchers.add(fn);
+  return () => {
+    watchers.delete(fn);
+    if (!watchers.size) {
+      clearInterval(pollTimer);
+      pollTimer = undefined;
+    }
+  };
+}
+export const activeWatchers = (): number => watchers.size;
+
+// Change events: `dashboard` whenever anything changed, plus `task` / `project` with the name to refetch.
+export function changesStream(): Stream {
+  return new Stream((req, res) => {
+    let off = () => {};
+    const sse = openSse(req, res, () => off());
+    off = subscribe((changes) => {
+      sse.event('change', { kind: 'dashboard' });
+      const seen = new Set<string>();
+      for (const c of changes) {
+        const key = `${c.kind}:${c.name ?? ''}`;
+        if (c.name && !seen.has(key)) {
+          seen.add(key);
+          sse.event('change', c);
+        }
+      }
+    });
+  });
+}
+
+route('/log/stream', () => logStream());
+route('/events', () => changesStream());
+
 // Constant-time comparison; hashing first makes both sides the same length.
 export function tokenMatches(given: string, expected: string): boolean {
   const h = (s: string) => crypto.createHash('sha256').update(s).digest();
@@ -144,7 +318,9 @@ export function createServer(token: string): http.Server {
           { allow: [...methods.keys()].join(', ') },
         );
       }
-      send(res, 200, await handler(req, url, hit!.params));
+      const out = await handler(req, url, hit!.params);
+      if (out instanceof Stream) return out.start(req, res);
+      send(res, 200, out);
     } catch (err) {
       if (err instanceof HttpError) return send(res, err.status, { error: err.code, message: err.message });
       send(res, 500, { error: 'internal_error', message: 'internal server error' }); // never echo the error: it could carry secrets

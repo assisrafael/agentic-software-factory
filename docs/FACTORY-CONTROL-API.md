@@ -115,3 +115,12 @@ Both take a JSON object whose values are all strings; an unknown field, a non-st
 |---|---|---|---|
 | `POST /v1/tasks` | **write** | Adds a task. Body: `title` (required), `goal`, `details`, `acceptance`, `project` (a project name or id; omit for an ad hoc task), `priority` (ad hoc only), `overlap`, `merge`. Returns `{ "ok": true, "message", "task": "<new task name>" }`. | `taskAdded` |
 | `POST /v1/set-field` | **write** | Sets a field. Body: `kind` (`task` or `project`), `name`, `field` (`priority` or `merge`), `value`. Refused when the task has a live agent or the value is not allowed. Returns `{ "ok": true, "message" }`. | `fieldSet` |
+
+### Project writes
+
+Same rules as the task writes: token required, JSON body checked first (`400`), and every refusal of the engine (a project with that name or id exists, a draft with open questions, a project with a live agent or unfinished tasks, a wrong status) comes back as `409` with `error: "refused"` and the engine's own message, changing nothing.
+
+| Route | Kind | Does | Schema |
+|---|---|---|---|
+| `POST /v1/projects` | **write** | Drafts a project (`project draft`). Body: `name` (lowercase kebab-case), `id` (2 to 6 capital letters), both required; `priority`, `goal`. Returns `{ "ok": true, "message", "project": "<id>" }`. | `projectDrafted` |
+| `POST /v1/projects/{id}/{action}` | **write** | Runs a project action by id or name, no body. `action` is `approve`, `pause`, `resume`, `cancel` or `done` (`close` is the same as `done`). Unknown project or action: `404`. Returns `{ "ok": true, "message" }`. | `fieldSet` |

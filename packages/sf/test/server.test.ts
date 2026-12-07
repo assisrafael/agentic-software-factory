@@ -353,3 +353,67 @@ test('task write routes: add, set field, refusals, validation and no argument in
   assert.equal((await post('/v1/set-field', {}, null)).status, 401);
   assert.equal((await get('/v1/set-field', TOKEN)).status, 405);
 });
+
+test('project write routes: draft, actions, refusals, validation and token', async () => {
+  const dir = process.env.FACTORY_CONTROL!;
+  fs.writeFileSync(path.join(dir, 'config.yml'), 'dispatcher:\n  paused: false\n');
+  const post = (p: string, body?: unknown, token: string | null = TOKEN) =>
+    fetch(base + p, {
+      method: 'POST',
+      headers: {
+        ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+        'content-type': 'application/json',
+      },
+      body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+    });
+  const pf = (n: string) => path.join(dir, 'projects', n, 'project.md');
+  // token required, nothing written
+  assert.equal((await post('/v1/projects', { name: 'pw-one', id: 'PWO' }, null)).status, 401);
+  assert.equal((await post('/v1/projects/PWO/approve', undefined, 'wrong')).status, 401);
+  assert.ok(!fs.existsSync(pf('pw-one')));
+  // validation
+  for (const bad of ['nope', {}, { name: 'pw-one' }, { name: 'pw-one', id: 'PWO', extra: 'x' }, { name: 5, id: 'PWO' }])
+    assert.equal((await post('/v1/projects', bad)).status, 400);
+  // draft refusals pass through
+  const badName = await post('/v1/projects', { name: 'Bad Name', id: 'PWO' });
+  assert.equal(badName.status, 409);
+  assert.match(((await badName.json()) as any).message, /kebab-case/);
+  assert.equal((await post('/v1/projects', { name: 'pw-one', id: 'PWO', goal: '# heading' })).status, 409);
+  assert.ok(!fs.existsSync(pf('pw-one')));
+  // draft
+  const ok = await post('/v1/projects', { name: 'pw-one', id: 'PWO', priority: 'high', goal: 'Do the thing' });
+  assert.equal(ok.status, 200);
+  assert.equal(((await ok.json()) as any).project, 'PWO');
+  assert.match(fs.readFileSync(pf('pw-one'), 'utf8'), /status: draft/);
+  assert.equal((await post('/v1/projects', { name: 'pw-one', id: 'PWO' })).status, 409);
+  // refusals of actions: draft cannot be paused; unknown project / action
+  const r = await post('/v1/projects/PWO/pause');
+  assert.equal(r.status, 409);
+  assert.match(((await r.json()) as any).message, /only an active project can be paused/);
+  assert.equal((await post('/v1/projects/NOPE/pause')).status, 404);
+  assert.equal((await post('/v1/projects/PWO/explode')).status, 404);
+  assert.equal((await get('/v1/projects/PWO/pause', TOKEN)).status, 405);
+  // approve
+  assert.equal((await post('/v1/projects/PWO/approve')).status, 200);
+  assert.match(fs.readFileSync(pf('pw-one'), 'utf8'), /status: planning/);
+  assert.equal((await post('/v1/projects/PWO/approve')).status, 409);
+  // an active project: pause, resume, done
+  fs.mkdirSync(path.join(dir, 'projects/pw-two/tasks'), { recursive: true });
+  fs.writeFileSync(pf('pw-two'), '---\nid: PWT\nstatus: active\n---\n\n# Pw two\n');
+  assert.equal((await post('/v1/projects/PWT/resume')).status, 409);
+  assert.equal((await post('/v1/projects/pw-two/pause')).status, 200);
+  assert.match(fs.readFileSync(pf('pw-two'), 'utf8'), /status: paused/);
+  assert.equal((await post('/v1/projects/PWT/resume')).status, 200);
+  assert.equal((await post('/v1/projects/PWT/done')).status, 200);
+  assert.match(fs.readFileSync(pf('pw-two'), 'utf8'), /status: done/);
+  assert.equal((await post('/v1/projects/PWT/cancel')).status, 409);
+  // an unfinished task refuses done and cancel
+  fs.mkdirSync(path.join(dir, 'projects/pw-three/tasks'), { recursive: true });
+  fs.writeFileSync(pf('pw-three'), '---\nid: PWH\nstatus: active\n---\n\n# Pw three\n');
+  fs.writeFileSync(path.join(dir, 'projects/pw-three/tasks/PWH-0001-a.md'), '---\nstatus: todo\n---\n\n# A\n');
+  const open = await post('/v1/projects/PWH/close');
+  assert.equal(open.status, 409);
+  assert.match(((await open.json()) as any).message, /unfinished/);
+  assert.match(fs.readFileSync(pf('pw-three'), 'utf8'), /status: active/);
+  assert.equal((await post('/v1/projects/PWH/cancel')).status, 409);
+});

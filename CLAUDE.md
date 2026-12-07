@@ -32,6 +32,7 @@ This repo must stay portable: everything an agent needs to work here lives in it
 ## Environment gotchas
 
 - Known claude-box issue, to be fixed there (https://github.com/assisrafael/claude-box/issues/9): on its workspace mount `sed -i` and shell-written files can end up mode 600 and lose the executable bit. Until then, prefer the editor tools, `chmod 644` new files, and check `git diff --summary` for mode changes before committing.
+- Known claude-box issue, to be fixed there (https://github.com/assisrafael/claude-box/issues/10): pid 1 (claude-code) does not reap orphaned children, so zombie processes pile up (about 26 per minute while the dispatcher runs and restarts). Harmless for memory; restarting the container clears them.
 
 ## Git hooks (keep `dist/` current)
 

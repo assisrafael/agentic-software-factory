@@ -1,0 +1,77 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import type { AddressInfo } from 'node:net';
+
+process.env.FACTORY_CONTROL = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-server-'));
+const { createServer, listen, route, tokenMatches, main, API_VERSION, DEFAULT_PORT } = await import('../src/server.ts');
+
+const TOKEN = 'correct-horse-battery-staple';
+const server = createServer(TOKEN);
+await listen(server, 0, '127.0.0.1');
+const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+const get = (p: string, token?: string, method = 'GET') =>
+  fetch(base + p, { method, headers: token === undefined ? {} : { authorization: `Bearer ${token}` } });
+test.after(() => server.close());
+
+test('health with the right token returns the API version', async () => {
+  const r = await get('/v1/health', TOKEN);
+  assert.equal(r.status, 200);
+  const body = (await r.json()) as any;
+  assert.equal(body.api_version, API_VERSION);
+  assert.equal(body.status, 'ok');
+});
+
+test('no token or a wrong token is refused with no data, and the token is never echoed', async () => {
+  for (const t of [undefined, '', 'wrong', TOKEN + 'x']) {
+    const r = await get('/v1/health', t);
+    assert.equal(r.status, 401);
+    const text = await r.text();
+    assert.ok(!text.includes('api_version'));
+    assert.ok(!text.includes(TOKEN));
+  }
+  assert.equal((await get('/nope')).status, 401); // unknown routes do not leak existence either
+});
+
+test('unknown routes and wrong methods give JSON errors', async () => {
+  const nf = await get('/v1/nothing', TOKEN);
+  assert.equal(nf.status, 404);
+  assert.equal(((await nf.json()) as any).error, 'not_found');
+  assert.equal((await get('/health', TOKEN)).status, 404); // no prefix
+  const bad = await get('/v1/health', TOKEN, 'POST');
+  assert.equal(bad.status, 405);
+  assert.equal(bad.headers.get('allow'), 'GET');
+  assert.equal(((await bad.json()) as any).error, 'method_not_allowed');
+});
+
+test('route() adds routes; a throwing handler gives a generic 500', async () => {
+  route('/echo', () => ({ ok: true }));
+  route('/boom', () => {
+    throw new Error(`secret ${TOKEN}`);
+  });
+  assert.deepEqual(await (await get('/v1/echo', TOKEN)).json(), { ok: true });
+  const r = await get('/v1/boom', TOKEN);
+  assert.equal(r.status, 500);
+  assert.ok(!(await r.text()).includes(TOKEN));
+});
+
+test('tokenMatches compares exactly', () => {
+  assert.ok(tokenMatches('a', 'a'));
+  assert.ok(!tokenMatches('a', 'ab'));
+  assert.ok(!tokenMatches('', 'a'));
+});
+
+test('starting without a token fails with a clear error', async () => {
+  assert.equal(await main({}), 1);
+  const r = spawnSync(process.execPath, [path.join(import.meta.dirname, '../src/server.ts')], {
+    env: { PATH: process.env.PATH },
+    encoding: 'utf8',
+  });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /FACTORY_SERVER_TOKEN/);
+});
+
+test('default port is fixed', () => assert.equal(DEFAULT_PORT, 8787));

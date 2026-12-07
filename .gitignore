@@ -8,3 +8,5 @@ node_modules/
 .claude/settings.local.json
 # pnpm content store, created when pnpm install runs in the checkout
 .pnpm-store/
+# Rust build output of the factory control app
+apps/factory-control/target/

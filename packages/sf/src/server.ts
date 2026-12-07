@@ -16,7 +16,9 @@ import { EVENTS, ELIGIBLE, PROJECTS_DIR, TASKS_DIR, listProjects, listTasks, loa
 import { LOG, clean, readTail } from './view-format.ts';
 import { buildView } from './view-build.ts';
 import { projectDetail, taskDetail } from './view-detail.ts';
-import { addTask, requestStop, setField, setPaused, SET_FIELDS } from './view-actions.ts';
+import { addTask, projectAction, requestStop, setField, setPaused, SET_FIELDS } from './view-actions.ts';
+import { newProject } from './projects.ts';
+import { PROJECT_ACTIONS } from './view-detail.ts';
 
 export const API_VERSION = 'v1';
 export const DEFAULT_PORT = 8787;
@@ -185,6 +187,47 @@ route(
       throw new HttpError(400, 'invalid_request', `"field" is one of ${SET_FIELDS.join(', ')}`);
     const message = setField(body.kind as string, body.name as string, body.field as string, body.value);
     if (!/: set /.test(message)) throw new HttpError(409, 'refused', message);
+    return { ok: true, message };
+  },
+  'POST',
+);
+
+// ---------------------------------------------------------------- project writes (POST)
+// Draft runs `project draft`; the actions run `projectAction` (the sidebar's), whose refusal messages come back
+// as 409 unchanged. A refusal is told from success by the project file: an action that worked changed it.
+route(
+  '/projects',
+  async (req) => {
+    const body = await readJson(req);
+    checkFields(body, ['name', 'id', 'priority', 'goal'], ['name', 'id']);
+    let message: string;
+    try {
+      message = newProject(
+        body.name as string,
+        body.id as string,
+        body.priority as string | undefined,
+        true,
+        body.goal as string | undefined,
+      );
+    } catch (e) {
+      throw new HttpError(409, 'refused', clean((e as Error).message));
+    }
+    return { ok: true, message, project: body.id };
+  },
+  'POST',
+);
+route(
+  '/projects/:id/:action',
+  (_req, _url, p) => {
+    const action = p.action === 'done' ? 'close' : p.action; // `done` is the command's name for close
+    if (!PROJECT_ACTIONS.includes(action as never))
+      throw new HttpError(404, 'not_found', `unknown project action "${clean(p.action ?? '')}"`);
+    const q = (p.id ?? '').toLowerCase();
+    const proj = listProjects().find((x) => x.id.toLowerCase() === q || x.name.toLowerCase() === q);
+    if (!proj) throw new HttpError(404, 'not_found', 'unknown project');
+    const before = fs.readFileSync(proj.file, 'utf8');
+    const message = projectAction(action, proj.id);
+    if (fs.readFileSync(proj.file, 'utf8') === before) throw new HttpError(409, 'refused', message);
     return { ok: true, message };
   },
   'POST',

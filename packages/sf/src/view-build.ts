@@ -32,6 +32,7 @@ import { ciHealAlerts, parseEvents } from './view-notify.ts';
 import { auditNote } from './findings-view.ts';
 import { readBox } from './mem.ts';
 import { weeklySummary } from './view-weekly.ts';
+import { viewEstimate } from './view-estimate.ts';
 import type { Row, Metric, AttentionAction, AttentionItem } from './view-types.ts';
 
 function metricsByTask() {
@@ -147,7 +148,14 @@ export function buildView(now = Date.now()) {
     /* none yet */
   }
   const humanLines: { name: string; text: string }[] = [];
-  const RANK: Record<string, number> = { doing: 1, review: 2, blocked: 3, todo: 4, done: 6, cancelled: 7 };
+  const RANK: Record<string, number> = {
+    doing: 1,
+    review: 2,
+    blocked: 3,
+    todo: 4,
+    done: 6,
+    cancelled: 7,
+  };
   const rows: Row[] = tasks
     .map((t): Row => {
       const st = String(t.fm.status ?? '');
@@ -408,6 +416,10 @@ export function buildView(now = Date.now()) {
       };
     });
   const usageHold = limitHold();
+  const estimate = viewEstimate(
+    new Map(listProjects().map((p) => [p.id, p.status])),
+    typeof now === 'number' ? now : Date.now(),
+  );
   return {
     at: now,
     usageLimits: readUsage(now),
@@ -419,7 +431,10 @@ export function buildView(now = Date.now()) {
     maxAgents: String(cfg.dispatcher.max_parallel_workers ?? '?'),
     builders: rows.filter((r) => r.status === 'doing').length,
     reviewers: reviewing,
-    agents: { ...agentCounts, total: Object.values(agentCounts).reduce((a, b) => a + b, 0) },
+    agents: {
+      ...agentCounts,
+      total: Object.values(agentCounts).reduce((a, b) => a + b, 0),
+    },
     counts: {
       total: openRows.length - n('cancelled'),
       cancelled: n('cancelled'),
@@ -429,7 +444,13 @@ export function buildView(now = Date.now()) {
       todo: n('todo'),
       done: n('done'),
     },
-    projects,
+    projects: estimate
+      ? projects.map((p) => ({
+          ...p,
+          estimate: estimate.projects[p.id] ?? null,
+        }))
+      : projects,
+    estimate,
     rows,
     heldPrs,
     weekly: weeklySummary(

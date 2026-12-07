@@ -67,6 +67,18 @@ export type ViewProject = {
   counts: { total: number; doing: number; review: number; blocked: number; todo: number; done: number; cancelled: number }
   /** dollars spent, the project's max_usd (null = none), and the spend per day (buildView's projects[].cost) */
   cost?: { usd: number; maxUsd: number | null; share: number | null; perDay: { day: string; usd: number }[] }
+  /** the project's estimate (buildView's projects[].estimate); absent or null when it could not be computed */
+  estimate?: EstimateSummary | null
+}
+
+/** An estimate as raw numbers (seconds, usd) for the sidebar to format. */
+export type EstimateSummary = {
+  noData: boolean // fewer than 3 finished tasks: no numbers
+  timeSeconds: { optimistic: number; pessimistic: number } | null // null: no data, or the project is paused or done
+  usd: { optimistic: number; pessimistic: number } | null
+  stoppedByBudget: boolean
+  needsPeople: boolean // people must act first
+  waits: number
 }
 
 /** A PR a reviewer approved that waits for a person to merge it (buildView's heldPrs). */
@@ -110,6 +122,8 @@ export type DispatcherView = {
   agents: { total: number; builders: number; reviewers: number; scouts: number; resolvers: number; planners: number }
   counts: { total: number; doing: number; review: number; blocked: number; todo: number; done: number; cancelled: number }
   projects: ViewProject[]
+  /** the estimate for all pending tasks; null when it could not be computed */
+  estimate?: { all: EstimateSummary; projects: Record<string, EstimateSummary> } | null
   rows: ViewRow[]
   heldPrs: HeldPr[]
   weekly?: WeeklyView

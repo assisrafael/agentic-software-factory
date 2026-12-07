@@ -102,3 +102,47 @@ test('dashboard returns the same snapshot as buildView, only with the token', as
   assert.deepEqual(body.attention, expected.attention);
   assert.equal((await get('/v1/dashboard', TOKEN, 'POST')).status, 405);
 });
+
+test('projects and tasks: list, detail, not found and path escapes', async () => {
+  const w = (rel: string, text: string) => {
+    const f = path.join(process.env.FACTORY_CONTROL!, rel);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, text);
+  };
+  w('config.yml', 'dispatcher:\n  paused: false\n');
+  w('projects/AAA/project.md', '---\nid: AAA\nstatus: active\n---\n\n# Aaa\n');
+  w('projects/AAA/tasks/AAA-0001-x.md', '---\nstatus: todo\n---\n\n# X\n\n## Goal\nDo x\n');
+  w('secret.md', '---\nstatus: todo\n---\n\n# Secret\n');
+  assert.equal((await get('/v1/tasks')).status, 401);
+  const list = (await (await get('/v1/tasks', TOKEN)).json()) as any;
+  assert.ok(list.tasks.some((t: any) => t.name === 'AAA-0001-x'));
+  assert.ok(!list.tasks.some((t: any) => t.name === 'secret'));
+  const plist = (await (await get('/v1/projects', TOKEN)).json()) as any;
+  assert.equal(plist.projects[0].id, 'AAA');
+  const t = await get('/v1/tasks/AAA-0001-x', TOKEN);
+  assert.equal(t.status, 200);
+  const tb = (await t.json()) as any;
+  assert.equal(tb.name, 'AAA-0001-x');
+  assert.ok(tb.body.includes('Do x'));
+  assert.equal(tb.frontmatter.status, 'todo');
+  const p = await get('/v1/projects/AAA', TOKEN);
+  assert.equal(p.status, 200);
+  assert.equal(((await p.json()) as any).kind, 'project');
+  for (const bad of [
+    '/v1/tasks/nope',
+    '/v1/projects/nope',
+    '/v1/tasks/..%2F..%2Fsecret',
+    '/v1/tasks/%2e%2e%2fsecret',
+    '/v1/tasks/..%5Csecret',
+    '/v1/tasks/%2Fetc%2Fpasswd',
+    '/v1/projects/..%2F..%2Fconfig.yml',
+    '/v1/tasks/%00',
+    '/v1/tasks/%E0%A4%A',
+    '/v1/tasks/secret',
+  ]) {
+    const r = await get(bad, TOKEN);
+    assert.equal(r.status, 404, bad);
+    assert.equal(((await r.json()) as any).error, 'not_found');
+  }
+  assert.equal((await get('/v1/tasks/AAA-0001-x', TOKEN, 'POST')).status, 405);
+});

@@ -9,14 +9,28 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { listProjects, listTasks } from './lib.ts';
 import { buildView } from './view-build.ts';
+import { projectDetail, taskDetail } from './view-detail.ts';
 
 export const API_VERSION = 'v1';
 export const DEFAULT_PORT = 8787;
 export const DEFAULT_HOST = '0.0.0.0';
 const PREFIX = `/${API_VERSION}`;
 
-export type Handler = (req: http.IncomingMessage, url: URL) => unknown | Promise<unknown>;
+export type Params = Record<string, string>;
+export type Handler = (req: http.IncomingMessage, url: URL, params: Params) => unknown | Promise<unknown>;
+
+// A handler throws this to answer with a JSON error other than 200.
+export class HttpError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
 const routes = new Map<string, Map<string, Handler>>(); // path (under the prefix) -> method -> handler
 
 // Register a route: `path` is relative to the version prefix (for example `/health`).
@@ -26,10 +40,62 @@ export function route(path: string, handler: Handler, method = 'GET'): void {
   routes.set(path, methods);
 }
 
+// Find the route for a path: an exact path first, then patterns with `:name` segments (one segment each).
+function match(path: string): { methods: Map<string, Handler>; params: Params } | undefined {
+  const exact = routes.get(path);
+  if (exact) return { methods: exact, params: {} };
+  const parts = path.split('/');
+  for (const [pattern, methods] of routes) {
+    if (!pattern.includes('/:')) continue;
+    const pp = pattern.split('/');
+    if (pp.length !== parts.length) continue;
+    const params: Params = {};
+    let ok = true;
+    for (let i = 0; i < pp.length && ok; i++) {
+      if (pp[i]!.startsWith(':')) {
+        try {
+          params[pp[i]!.slice(1)] = decodeURIComponent(parts[i]!);
+        } catch {
+          ok = false;
+        }
+        if (!parts[i]) ok = false;
+      } else ok = pp[i] === parts[i];
+    }
+    if (ok) return { methods, params };
+  }
+  return undefined;
+}
+
 route('/health', () => ({ status: 'ok', server: 'sf-engine', api_version: API_VERSION }));
 
 // The dashboard snapshot: exactly what `view json` prints, computed by the engine's view code.
 route('/dashboard', () => buildView());
+
+// Lists and details of projects and tasks. A detail name is never turned into a path: detail code looks it up
+// among the names the engine already lists, and anything unknown or oddly spelled is "not found".
+route('/projects', () => ({
+  projects: listProjects().map((p) => ({
+    id: p.id,
+    name: p.name,
+    title: p.title,
+    status: p.status,
+    priority: p.priority,
+  })),
+}));
+route('/tasks', () => ({
+  tasks: listTasks().map((t) => ({
+    name: t.name,
+    title: t.title,
+    project: t.project ? t.project.id : '',
+    status: String(t.fm.status ?? ''),
+  })),
+}));
+const found = (d: { error: string } | object, what: string): object => {
+  if ('error' in d) throw new HttpError(404, 'not_found', `unknown ${what}`);
+  return d;
+};
+route('/projects/:id', (_req, _url, p) => found(projectDetail(p.id), 'project'));
+route('/tasks/:name', (_req, _url, p) => found(taskDetail(p.name), 'task'));
 
 // Constant-time comparison; hashing first makes both sides the same length.
 export function tokenMatches(given: string, expected: string): boolean {
@@ -62,7 +128,8 @@ export function createServer(token: string): http.Server {
       }
       const url = new URL(req.url ?? '/', 'http://localhost');
       const p = url.pathname.replace(/\/+$/, '') || '/';
-      const methods = p.startsWith(`${PREFIX}/`) ? routes.get(p.slice(PREFIX.length)) : undefined;
+      const hit = p.startsWith(`${PREFIX}/`) ? match(p.slice(PREFIX.length)) : undefined;
+      const methods = hit?.methods;
       if (!methods) return send(res, 404, { error: 'not_found', message: 'unknown route' });
       const handler = methods.get((req.method ?? 'GET').toUpperCase());
       if (!handler) {
@@ -73,8 +140,9 @@ export function createServer(token: string): http.Server {
           { allow: [...methods.keys()].join(', ') },
         );
       }
-      send(res, 200, await handler(req, url));
-    } catch {
+      send(res, 200, await handler(req, url, hit!.params));
+    } catch (err) {
+      if (err instanceof HttpError) return send(res, err.status, { error: err.code, message: err.message });
       send(res, 500, { error: 'internal_error', message: 'internal server error' }); // never echo the error: it could carry secrets
     }
   }

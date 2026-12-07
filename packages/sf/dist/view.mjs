@@ -5035,19 +5035,26 @@ function buildView(now = Date.now()) {
   };
   const byDay = spendByDay();
   const days = (id) => [...byDay.get(id) ?? []].sort(([a], [b]) => a.localeCompare(b)).map(([day, dollars]) => ({ day, usd: dollars }));
-  const costOf = (id, maxUsd) => {
+  const tokenSpend = projectSpend();
+  const costOf = (id, maxUsd, maxTokens = null) => {
     const perDay = days(id);
     const spend = perDay.reduce((a, d) => a + d.usd, 0);
     return {
       usd: spend,
       maxUsd,
+      tokens: tokenSpend.get(id)?.tokens ?? 0,
+      maxTokens,
       remaining: maxUsd == null ? null : Math.max(0, maxUsd - spend),
       share: maxUsd == null ? null : spend / maxUsd,
       perDay
     };
   };
   const projects = listProjects2().map((p) => ({
-    cost: costOf(p.id, projectUsdLimit(p, cfg.budget.default_max_usd)),
+    cost: costOf(
+      p.id,
+      projectUsdLimit(p, cfg.budget.default_max_usd),
+      projectLimit(p, cfg.budget.default_max_tokens)
+    ),
     id: clean2(p.id),
     name: clean2(p.name),
     status: clean2(p.status),

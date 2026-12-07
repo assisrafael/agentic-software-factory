@@ -1175,3 +1175,57 @@ test('Projects tab: a project without plan text shows a no-plan note', async ($,
   expect(await side.find({ type: 'Text', text: 'Goal' })).toBeUndefined();
   await side.unmount();
 });
+
+const costView = (project: Record<string, unknown>) => {
+  const [open, old] = VIEW.projects as Record<string, unknown>[];
+  return { ...VIEW, projects: [{ ...open, ...project }, old] };
+};
+const detailCase = (
+  title: string,
+  project: Record<string, unknown>,
+  present: RegExp[],
+  absent: RegExp[] = [],
+  cols = 30,
+) =>
+  test(`Project detail: ${title}`, async ($, on) => {
+    engine(on, () => DETAIL, [], [], costView(project));
+    await start($);
+    const side = await $.ui.mount({ ...SIDEBAR, props: { ...SIDEBAR.props, bodyColumns: cols } });
+    await side.press({ key: 'tab:projects' });
+    if (project.status === 'done') await side.press({ key: 'closed' });
+    await side.press({ key: 'pick:OPEN' });
+    for (const re of present) expect(await side.find({ type: 'Text', text: re })).toBeDefined();
+    for (const re of absent) expect(await side.find({ type: 'Text', text: re })).toBeUndefined();
+    await side.unmount();
+  });
+detailCase(
+  'shows spend against both budgets, and the estimate range, cost and waits',
+  {
+    cost: { usd: 4.5, maxUsd: 20, tokens: 1500000, maxTokens: 5000000, share: 0.2, perDay: [] },
+    estimate: EST({ waits: 2 }),
+  },
+  [/spent \$4\.50 of \$20/, /tokens 1\.5M of 5M/, /time 1\.5–3h/, /cost \$3–8/, /waits 2/],
+);
+detailCase(
+  'says no limit without budgets',
+  { cost: { usd: 1, maxUsd: null, tokens: 10, maxTokens: null, share: null, perDay: [] }, estimate: null },
+  [/of no limit/, /tokens 10 of no limit/],
+  [/time /],
+);
+detailCase(
+  'says no data yet with too little history',
+  { estimate: EST({ noData: true, timeSeconds: null, usd: null }) },
+  [/no data yet/],
+);
+detailCase(
+  'shows no estimate for a paused project',
+  { status: 'paused', estimate: EST() },
+  [/spent \$/],
+  [/time /, /cost \$3/],
+);
+detailCase(
+  'shows no estimate for a done project',
+  { status: 'done', estimate: EST() },
+  [/spent \$/],
+  [/time /, /cost \$3/],
+);

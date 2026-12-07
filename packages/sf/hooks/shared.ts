@@ -167,12 +167,15 @@ const short = (sec: number): [number, string] => {
   return [Math.round((h / 24) * 10) / 10, 'd'];
 };
 // 45–90m, 1.5–3h, 2h–1.5d: the unit is written once when both ends share it
-const timeRange = (r: { optimistic: number; pessimistic: number }) => {
+export const timeRange = (r: { optimistic: number; pessimistic: number }) => {
   const [a, ua] = short(r.optimistic);
   const [b, ub] = short(r.pessimistic);
   return ua === ub ? `${a}–${b}${ub}` : `${a}${ua}–${b}${ub}`;
 };
-const usdRange = (r: { optimistic: number; pessimistic: number }) =>
+// 1234 -> 1.2k, 2500000 -> 2.5M
+export const tokenCount = (n: number) =>
+  n >= 1e6 ? `${Math.round(n / 1e5) / 10}M` : n >= 1e3 ? `${Math.round(n / 100) / 10}k` : String(n);
+export const usdRange = (r: { optimistic: number; pessimistic: number }) =>
   `$${Math.round(r.optimistic)}–${Math.round(r.pessimistic)}`;
 
 // The estimate shown beside a project's activity, or '' when it has none (only active projects have one).

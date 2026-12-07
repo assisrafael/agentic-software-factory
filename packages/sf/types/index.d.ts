@@ -71,7 +71,7 @@ export type ViewProject = {
   goal: string
   milestones: string
   /** dollars spent, the project's max_usd (null = none), and the spend per day (buildView's projects[].cost) */
-  cost?: { usd: number; maxUsd: number | null; share: number | null; perDay: { day: string; usd: number }[] }
+  cost?: { usd: number; maxUsd: number | null; tokens?: number; maxTokens?: number | null; share: number | null; perDay: { day: string; usd: number }[] }
   /** the project's estimate (buildView's projects[].estimate); absent or null when it could not be computed */
   estimate?: EstimateSummary | null
 }

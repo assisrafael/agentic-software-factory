@@ -342,12 +342,15 @@ export function buildView(now = Date.now()) {
   const byDay = spendByDay();
   const days = (id: string) =>
     [...(byDay.get(id) ?? [])].sort(([a], [b]) => a.localeCompare(b)).map(([day, dollars]) => ({ day, usd: dollars }));
-  const costOf = (id: string, maxUsd: number | null) => {
+  const tokenSpend = projectSpend();
+  const costOf = (id: string, maxUsd: number | null, maxTokens: number | null = null) => {
     const perDay = days(id);
     const spend = perDay.reduce((a, d) => a + d.usd, 0);
     return {
       usd: spend,
       maxUsd,
+      tokens: tokenSpend.get(id)?.tokens ?? 0,
+      maxTokens,
       remaining: maxUsd == null ? null : Math.max(0, maxUsd - spend),
       share: maxUsd == null ? null : spend / maxUsd,
       perDay,
@@ -355,7 +358,11 @@ export function buildView(now = Date.now()) {
   };
   const projects = listProjects()
     .map((p) => ({
-      cost: costOf(p.id, projectUsdLimit(p, cfg.budget.default_max_usd)),
+      cost: costOf(
+        p.id,
+        projectUsdLimit(p, cfg.budget.default_max_usd),
+        projectLimit(p, cfg.budget.default_max_tokens),
+      ),
       id: clean(p.id),
       name: clean(p.name),
       status: clean(p.status),

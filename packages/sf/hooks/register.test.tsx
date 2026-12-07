@@ -551,21 +551,6 @@ test('the first click on Stop asks to confirm and does not stop; the second stop
   await side.unmount();
 });
 
-test('closed projects appear only after the toggle', async ($, on) => {
-  engine(on, () => DETAIL, []);
-  await start($);
-  const side = await $.ui.mount(SIDEBAR);
-  await side.press({ key: 'tab:projects' });
-  expect(await side.find({ type: 'Text', text: /OLD/ })).toBeUndefined();
-  expect(await labels(side)).toContain('Show closed projects');
-  await side.press({ key: 'closed' });
-  expect(await side.find({ type: 'Text', text: /OLD.*3\/3.*took 10m/ })).toBeDefined();
-  expect(await labels(side)).toContain('Hide closed projects');
-  await side.press({ key: 'closed' });
-  expect(await side.find({ type: 'Text', text: /OLD/ })).toBeUndefined();
-  await side.unmount();
-});
-
 test('Overview: the projects table sits below the stage counters and its toggle works', async ($, on) => {
   engine(on, () => DETAIL, []);
   await start($);
@@ -637,23 +622,20 @@ overviewCase(
   30,
 );
 
-test('projects tab: an active project shows its time and cost range', async ($, on) => {
+test('Overview table: an active project shows its time and cost range', async ($, on) => {
   engine(on, () => DETAIL, [], [], withEstimate(EST()));
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  await side.press({ key: 'tab:projects' });
-  console.log(JSON.stringify((await side.findAll({ type: 'Text' })).map((t: any) => t.props?.text ?? t.text)));
   expect(await side.find({ type: 'Text', text: /OPEN.*1\.5–3h \$3–8/ })).toBeDefined();
   await side.unmount();
 });
 
 const estimateCase = (title: string, est: unknown, re: RegExp, gone?: RegExp) =>
-  test(`projects tab: ${title}`, async ($, on) => {
+  test(`Overview table: ${title}`, async ($, on) => {
     engine(on, () => DETAIL, [], [], withEstimate(est));
     await start($);
     const side = await $.ui.mount(SIDEBAR);
-    await side.press({ key: 'tab:projects' });
-    expect(await side.find({ type: 'Text', text: re })).toBeDefined();
+      expect(await side.find({ type: 'Text', text: re })).toBeDefined();
     if (gone) expect(await side.find({ type: 'Text', text: gone })).toBeUndefined();
     await side.unmount();
   });
@@ -671,11 +653,10 @@ estimateCase(
 );
 estimateCase('a project over budget is marked', EST({ stoppedByBudget: true }), /OPEN.*\$3–8!/);
 
-test('projects tab: paused and done projects show no estimate', async ($, on) => {
+test('Overview table: paused and done projects show no estimate', async ($, on) => {
   engine(on, () => DETAIL, [], [], withEstimate(EST(), 'paused'));
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  await side.press({ key: 'tab:projects' });
   expect(await side.find({ type: 'Text', text: /OPEN/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /1\.5h|\$3/ })).toBeUndefined();
   await side.press({ key: 'closed' });
@@ -683,11 +664,10 @@ test('projects tab: paused and done projects show no estimate', async ($, on) =>
   await side.unmount();
 });
 
-test('projects tab: on a narrow pane the estimate is dropped and rows keep one width', async ($, on) => {
+test('Overview table: on a narrow pane the estimate is dropped and rows keep one width', async ($, on) => {
   engine(on, () => DETAIL, [], [], withEstimate(EST()));
   await start($);
   const side = await $.ui.mount({ ...SIDEBAR, props: { ...SIDEBAR.props, bodyColumns: 30 } });
-  await side.press({ key: 'tab:projects' });
   expect(await side.find({ type: 'Text', text: /1\.5h|\$3/ })).toBeUndefined();
   const rows = (await side.findAll({ type: 'Text', text: /OPEN|ID +│/ })).map(
     (t: any) => String(t.props.text ?? t.text ?? '').length,
@@ -702,7 +682,6 @@ test('the project overlay shows the buttons of its status; one click confirms, t
   actions.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  await side.press({ key: 'tab:projects' });
   await side.press({ key: 'project:OPEN' });
   const ui = await $.ui.mount({ ...OVERLAY, props: { ...OVERLAY.props, title: 'Open' } });
   expect(await labels(ui)).toEqual(expect.arrayContaining(['Pause', 'Close']));
@@ -969,7 +948,6 @@ test('the project overlay has a button per priority and merge value, marks the c
   actions.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  await side.press({ key: 'tab:projects' });
   await side.press({ key: 'project:OPEN' });
   const ui = await $.ui.mount({ ...OVERLAY, props: { ...OVERLAY.props, title: 'Open' } });
   expect(await labels(ui)).toEqual(expect.arrayContaining(['low', '[medium]', 'high', 'critical', '[auto]', 'manual']));
@@ -1130,4 +1108,70 @@ test('status line: the usage hold marker still shows', () => {
   expect(statusLine({ ...(SL_VIEW as object), usageHold: '14:05 UTC' } as never, 0)).toContain(
     '⏸ usage hold until 14:05 UTC',
   );
+});
+
+const row = (name: string, status: string, over: Record<string, unknown> = {}) => ({
+  name,
+  project: 'OPEN',
+  status,
+  stage: status,
+  assignee: 'agent',
+  info: '',
+  stats: '',
+  ...over,
+});
+const planView = (goal: string, milestones: string) => {
+  const [open, old] = VIEW.projects as Record<string, unknown>[];
+  return {
+    ...VIEW,
+    projects: [{ ...open, goal, milestones }, old],
+    rows: [
+      row('OPEN-1-a', 'blocked', { blockedReason: 'needs a key' }),
+      row('OPEN-2-b', 'doing'),
+      row('OPEN-3-c', 'done'),
+      row('OPEN-4-d', 'done'),
+      row('OTHER-1-z', 'todo', { project: 'OTHER' }),
+    ],
+  };
+};
+
+test('Projects tab: lists the projects and asks to pick one; the table is not shown', async ($, on) => {
+  engine(on, () => DETAIL, [], [], planView('Ship it.', 'M1 first'));
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'tab:projects' });
+  expect(await side.find({ key: 'pick:OPEN' })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /Pick a project/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^ID +│|┌/ })).toBeUndefined();
+  await side.unmount();
+});
+
+test('Projects tab: selecting a project shows goal, milestones and its tasks by status with the blocked reason', async ($, on) => {
+  engine(on, () => DETAIL, [], [], planView('Ship it.', 'M1 first'));
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'tab:projects' });
+  await side.press({ key: 'pick:OPEN' });
+  expect(await side.find({ type: 'Text', text: /Pick a project/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: 'Ship it.' })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: 'M1 first' })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^blocked ─+ 1$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^doing ─+ 1$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^done ─+ 2$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^todo ─+/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /OPEN-1-a/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /needs a key/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /OTHER-1-z/ })).toBeUndefined();
+  await side.unmount();
+});
+
+test('Projects tab: a project without plan text shows a no-plan note', async ($, on) => {
+  engine(on, () => DETAIL, [], [], planView('', ''));
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'tab:projects' });
+  await side.press({ key: 'pick:OPEN' });
+  expect(await side.find({ type: 'Text', text: 'no plan' })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: 'Goal' })).toBeUndefined();
+  await side.unmount();
 });

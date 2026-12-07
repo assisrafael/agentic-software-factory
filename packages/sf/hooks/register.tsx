@@ -88,12 +88,13 @@ const empty: DispatcherView = {
   mergeConfirm: '',
   mergeNotice: {},
   showClosed: false,
+  selectedProject: '',
   showAllAttention: false,
   tab: 'overview',
 };
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-16' });
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-17' });
 
 const noItem: TaskViewState = {
   open: false,
@@ -192,6 +193,7 @@ async function pollOnce($: EngineInterface) {
     mergeConfirm: keep.mergeConfirm,
     mergeNotice: keep.mergeNotice,
     showClosed: keep.showClosed,
+    selectedProject: keep.selectedProject,
     showAllAttention: keep.showAllAttention,
     tab: keep.tab,
   };

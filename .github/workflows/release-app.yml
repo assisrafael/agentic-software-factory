@@ -31,8 +31,7 @@ jobs:
       - name: Package and sign
         run: ./package.sh dist
 
-      # TODO(APP-0046): replace <SHA> with the full commit of the actions/upload-artifact release (pinned, like every action here).
-      - uses: actions/upload-artifact@<SHA> # vX.Y.Z
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: factory-control-macos
           path: apps/factory-control/dist/factory-control-macos.zip

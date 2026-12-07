@@ -1,7 +1,7 @@
 // packages/sf/src/server.ts
 import crypto from "node:crypto";
-import fs21 from "node:fs";
-import path16 from "node:path";
+import fs22 from "node:fs";
+import path17 from "node:path";
 import http from "node:http";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -1536,9 +1536,9 @@ function simulateScenario(tasks, timing, limits) {
   }
   if (last2) {
     out.finishMs = last2.doneAt;
-    const path17 = [];
-    for (let n = last2.t.name; n && !path17.includes(n); n = finishedBy.get(n) ?? null) path17.unshift(n);
-    out.criticalPath = path17;
+    const path18 = [];
+    for (let n = last2.t.name; n && !path18.includes(n); n = finishedBy.get(n) ?? null) path18.unshift(n);
+    out.criticalPath = path18;
   }
   return out;
 }
@@ -3571,6 +3571,27 @@ function projectDetail(query) {
   return d;
 }
 
+// packages/sf/src/view-actions.ts
+import fs21 from "node:fs";
+import path16 from "node:path";
+var STOP = path16.join(STATE, "stop");
+function setPaused(paused) {
+  const file = CONFIG_FILE;
+  const src = readText(file);
+  const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
+  if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
+    return `could not find dispatcher.paused in ${CONFIG_FILE}`;
+  fs21.writeFileSync(file, out);
+  return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
+}
+function requestStop() {
+  const v = buildView();
+  if (!v.running) return "dispatcher is not running";
+  fs21.mkdirSync(STATE, { recursive: true });
+  fs21.writeFileSync(STOP, String(Date.now()));
+  return "stop requested (within 15 s); running agents keep going";
+}
+
 // packages/sf/src/server.ts
 var API_VERSION = "v1";
 var DEFAULT_PORT = 8787;
@@ -3586,15 +3607,15 @@ var HttpError = class extends Error {
   }
 };
 var routes = /* @__PURE__ */ new Map();
-function route(path17, handler, method = "GET") {
-  const methods = routes.get(path17) ?? /* @__PURE__ */ new Map();
+function route(path18, handler, method = "GET") {
+  const methods = routes.get(path18) ?? /* @__PURE__ */ new Map();
   methods.set(method.toUpperCase(), handler);
-  routes.set(path17, methods);
+  routes.set(path18, methods);
 }
-function match(path17) {
-  const exact = routes.get(path17);
+function match(path18) {
+  const exact = routes.get(path18);
   if (exact) return { methods: exact, params: {} };
-  const parts = path17.split("/");
+  const parts = path18.split("/");
   for (const [pattern, methods] of routes) {
     if (!pattern.includes("/:")) continue;
     const pp = pattern.split("/");
@@ -3641,6 +3662,25 @@ var found = (d, what) => {
 };
 route("/projects/:id", (_req, _url, p) => found(projectDetail(p.id), "project"));
 route("/tasks/:name", (_req, _url, p) => found(taskDetail(p.name), "task"));
+function dispatcherState() {
+  const v = buildView();
+  return { running: v.running, paused: v.paused, heartbeatAge: v.heartbeatAge };
+}
+function act(message) {
+  if (/^(dispatcher is not running|could not find)/.test(message)) throw new HttpError(409, "refused", message);
+  return { ok: true, message, state: dispatcherState() };
+}
+route("/dispatcher", () => dispatcherState());
+route("/dispatcher/pause", () => act(setPaused(true)), "POST");
+route(
+  "/dispatcher/resume",
+  () => {
+    if (!dispatcherState().running) throw new HttpError(409, "refused", "dispatcher is not running");
+    return act(setPaused(false));
+  },
+  "POST"
+);
+route("/dispatcher/stop", () => act(requestStop()), "POST");
 var Stream = class {
   start;
   constructor(start) {
@@ -3693,32 +3733,32 @@ function logStream(file = LOG) {
     if (initial.at(-1) === "") initial.pop();
     for (const line of initial.slice(-LOG_INITIAL_LINES)) sse.event("log", { line: clean2(line) });
     try {
-      offset = fs21.statSync(file).size;
+      offset = fs22.statSync(file).size;
     } catch {
     }
     const poll = () => {
       let fd;
       try {
-        fd = fs21.openSync(file, "r");
-        const size = fs21.fstatSync(fd).size;
+        fd = fs22.openSync(file, "r");
+        const size = fs22.fstatSync(fd).size;
         if (size < offset) {
           offset = 0;
           partial = "";
         }
         if (size === offset) return;
         const buf = Buffer.alloc(Math.min(size - offset, 1024 * 1024));
-        const n = fs21.readSync(fd, buf, 0, buf.length, offset);
+        const n = fs22.readSync(fd, buf, 0, buf.length, offset);
         offset += n;
         const parts = (partial + buf.toString("utf8", 0, n)).split("\n");
         partial = parts.pop() ?? "";
         for (const line of parts) sse.event("log", { line: clean2(line) });
       } catch {
       } finally {
-        if (fd !== void 0) fs21.closeSync(fd);
+        if (fd !== void 0) fs22.closeSync(fd);
       }
     };
     try {
-      watcher = fs21.watch(file, poll);
+      watcher = fs22.watch(file, poll);
       watcher.on("error", () => watcher?.close());
     } catch {
     }
@@ -3729,7 +3769,7 @@ function snapshot() {
   const out = /* @__PURE__ */ new Map();
   const add = (f) => {
     try {
-      const st = fs21.statSync(f);
+      const st = fs22.statSync(f);
       out.set(f, `${st.mtimeMs}:${st.size}`);
     } catch {
     }
@@ -3737,11 +3777,11 @@ function snapshot() {
   const walk = (dir, depth) => {
     let entries = [];
     try {
-      entries = fs21.readdirSync(dir, { withFileTypes: true });
+      entries = fs22.readdirSync(dir, { withFileTypes: true });
     } catch {
     }
     for (const e of entries) {
-      const f = path16.join(dir, e.name);
+      const f = path17.join(dir, e.name);
       if (e.isDirectory() && depth < 3) walk(f, depth + 1);
       else if (e.isFile() && e.name.endsWith(".md")) add(f);
     }
@@ -3754,9 +3794,9 @@ function snapshot() {
 }
 function describe3(f) {
   if (!f.endsWith(".md")) return void 0;
-  if (path16.basename(f) === "project.md" && f.startsWith(PROJECTS_DIR + path16.sep))
-    return { kind: "project", name: path16.basename(path16.dirname(f)) };
-  return { kind: "task", name: path16.basename(f, ".md") };
+  if (path17.basename(f) === "project.md" && f.startsWith(PROJECTS_DIR + path17.sep))
+    return { kind: "project", name: path17.basename(path17.dirname(f)) };
+  return { kind: "task", name: path17.basename(f, ".md") };
 }
 var watchers = /* @__PURE__ */ new Set();
 var pollTimer;

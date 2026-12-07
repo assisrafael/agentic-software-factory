@@ -1,4 +1,4 @@
-// The engine's local HTTP server, the foundation for the control app. Read-only: health and the dashboard snapshot.
+// The engine's local HTTP server, the foundation for the control app: reads, streams and dispatcher controls.
 //
 //   FACTORY_SERVER_TOKEN=<secret> node dist/server.mjs     (refuses to start without a token)
 //
@@ -16,6 +16,7 @@ import { EVENTS, ELIGIBLE, PROJECTS_DIR, TASKS_DIR, listProjects, listTasks, loa
 import { LOG, clean, readTail } from './view-format.ts';
 import { buildView } from './view-build.ts';
 import { projectDetail, taskDetail } from './view-detail.ts';
+import { requestStop, setPaused } from './view-actions.ts';
 
 export const API_VERSION = 'v1';
 export const DEFAULT_PORT = 8787;
@@ -103,6 +104,29 @@ const found = (d: { error: string } | object, what: string): object => {
 };
 route('/projects/:id', (_req, _url, p) => found(projectDetail(p.id), 'project'));
 route('/tasks/:name', (_req, _url, p) => found(taskDetail(p.name), 'task'));
+
+// ---------------------------------------------------------------- dispatcher control (writes, POST only)
+// The same actions as the sidebar commands. Starting the dispatcher is the box's job (container control): the
+// server only reports whether it runs. An action the engine refuses answers 409 with the engine's own message.
+function dispatcherState() {
+  const v = buildView();
+  return { running: v.running, paused: v.paused, heartbeatAge: v.heartbeatAge };
+}
+function act(message: string): { ok: true; message: string; state: ReturnType<typeof dispatcherState> } {
+  if (/^(dispatcher is not running|could not find)/.test(message)) throw new HttpError(409, 'refused', message);
+  return { ok: true, message, state: dispatcherState() };
+}
+route('/dispatcher', () => dispatcherState());
+route('/dispatcher/pause', () => act(setPaused(true)), 'POST');
+route(
+  '/dispatcher/resume',
+  () => {
+    if (!dispatcherState().running) throw new HttpError(409, 'refused', 'dispatcher is not running');
+    return act(setPaused(false));
+  },
+  'POST',
+);
+route('/dispatcher/stop', () => act(requestStop()), 'POST');
 
 // ---------------------------------------------------------------- streams (server-sent events)
 // A handler may return a Stream to take over the response. Streams are read-only, end when the client leaves

@@ -1,6 +1,6 @@
 # Factory control server API
 
-The factory control server is a small local HTTP server that lets the control app (and other tools) read the factory's state. It is **read-only** so far. The machine-readable shape of every JSON response is in [factory-control-api.schema.json](factory-control-api.schema.json); a test (`packages/sf/test/server-schema.test.ts`) fetches each route from a running server and fails when a response no longer matches the schema.
+The factory control server is a small local HTTP server that lets the control app (and other tools) read the factory's state. It serves reads, streams and a few **write** routes that control the dispatcher. The machine-readable shape of every JSON response is in [factory-control-api.schema.json](factory-control-api.schema.json); a test (`packages/sf/test/server-schema.test.ts`) fetches each route from a running server and fails when a response no longer matches the schema.
 
 ## Running it in the box
 
@@ -29,7 +29,7 @@ curl -H "Authorization: Bearer $FACTORY_SERVER_TOKEN" http://127.0.0.1:8787/v1/h
 - **Token.** Every request, including unknown routes, must send `Authorization: Bearer <token>`. A missing or wrong token gets `401` and no data. The token is compared in constant time and never echoed in a response. Pick a long random secret and keep it out of the repository.
 - **Loopback-only publishing.** The server binds `0.0.0.0` inside the box because the box's network is not the host's. Publish the port on the host's loopback address only (for example `127.0.0.1:8787:8787`), never on a public interface. The token is a second layer, not a substitute.
 - **No transport encryption.** The traffic is plain HTTP on the loopback; do not forward the port over an untrusted network.
-- **Read-only.** Every route is `GET`; any other method gets `405`. Detail names are looked up among the tasks and projects the engine already lists and are never turned into file paths, so a name such as `../secret` is "not found". Unexpected errors give a generic `500` without details.
+- **Writes.** Only the dispatcher routes under "Write routes" are `POST` and change anything; every other route is `GET`. A wrong method gets `405`. Detail names are looked up among the tasks and projects the engine already lists and are never turned into file paths, so a name such as `../secret` is "not found". Unexpected errors give a generic `500` without details.
 
 ## Versioning
 
@@ -47,7 +47,8 @@ Every error is JSON with the same shape:
 |---|---|---|
 | 401 | `unauthorized` | Missing or wrong token (also sets `WWW-Authenticate: Bearer`). |
 | 404 | `not_found` | Unknown route, or an unknown project or task name. |
-| 405 | `method_not_allowed` | A method other than `GET` (the `Allow` header lists the allowed ones). |
+| 405 | `method_not_allowed` | A method the route does not accept (the `Allow` header lists the allowed ones). |
+| 409 | `refused` | A write the engine refuses, for example resuming or stopping a dispatcher that is not running; `message` says why. |
 | 500 | `internal_error` | An unexpected failure; the message is always generic. |
 
 ## Routes
@@ -95,4 +96,13 @@ data: {"kind":"task","name":"APP-0010-document-the-server-api-and-how-to-run-it-
 
 ## Write routes
 
-Not available yet. When they arrive they will be added to this document and to the schema file, under the same token and version rules.
+Write routes use `POST` with no body, need the same token (without it: `401` and nothing changes) and run the same actions as the sidebar commands. Starting the dispatcher is done in the box through the container control, so the server only reports whether it runs.
+
+| Route | Kind | Does | Schema |
+|---|---|---|---|
+| `GET /v1/dispatcher` | read | `{ "running", "paused", "heartbeatAge" }`: whether the dispatcher's heartbeat is fresh, whether `dispatcher.paused` is set, and the heartbeat age in seconds (-1 if none). | `dispatcherState` |
+| `POST /v1/dispatcher/pause` | **write** | Sets `dispatcher.paused: true`: running agents finish, no new ones start. | `dispatcherAction` |
+| `POST /v1/dispatcher/resume` | **write** | Sets `dispatcher.paused: false`. Refused (`409`) when the dispatcher is not running. | `dispatcherAction` |
+| `POST /v1/dispatcher/stop` | **write** | Asks the dispatcher to stop (honored within about 15 seconds); running agents keep going. Refused (`409`) when it is not running. | `dispatcherAction` |
+
+A successful write returns `{ "ok": true, "message": "<what the engine said>", "state": { ... } }`; a refusal returns the error shape with `error: "refused"` and the engine's message.

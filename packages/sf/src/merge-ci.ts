@@ -157,7 +157,7 @@ export async function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say
   if (heal.enabled && (num(t.fm.ci_heal_reruns) < heal.max_reruns || heal.daily_limit > 0)) {
     let ev: RedEvidence | null = null;
     try {
-      ev = await readEvidence(repo, pr, await baseBranch(repo, cfg), ci.failed);
+      ev = await readEvidence(repo, pr, await baseBranch(repo, cfg), ci.failed, cfg);
     } catch {
       /* unreadable: counts as real */
     }
@@ -187,7 +187,7 @@ export async function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say
       updated: ts(),
     });
     appendLog(t.file, why);
-    await logVerdict(t, ci, async () => readEvidence(repo, pr, await baseBranch(repo, cfg), ci.failed));
+    await logVerdict(t, ci, async () => readEvidence(repo, pr, await baseBranch(repo, cfg), ci.failed, cfg));
     return;
   }
   appendReview(t.file, await ciEntry(repo, pr, ci, nextReviewRound(t)));

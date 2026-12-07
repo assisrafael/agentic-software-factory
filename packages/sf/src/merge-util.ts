@@ -2,7 +2,7 @@
 // tip push. Imports nothing from the other merge-* modules.
 
 import type { Config } from '@software-factory/core';
-import { globRe, dropGenerated } from './overlap.ts';
+import { globRe } from './overlap.ts';
 import type { Task } from './lib.ts';
 import { appendLogOnce, git, pushBranch, readRecord, isAlive } from './lib.ts';
 
@@ -16,9 +16,24 @@ export const live = (kind: string, name: string): boolean => {
 };
 
 // The files of the PR that sit on a protected path: `merge.protected_paths` plus the project's and the task's own
-// `protected_paths:`. What the branch changed against the base (generated files ignored) is matched against the globs.
+// `protected_paths:`. What the branch changed against the base (the raw list, generated files included) is matched against the globs.
 const asGlobs = (v: unknown): string[] =>
   (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, '')).filter(Boolean);
+
+// Every path a diff touches, unfiltered (no `scheduler.ignore`, no `linguist-generated`): the raw list the security
+// matches run on. `-z` output is NUL-split so quoting never applies; a rename or copy yields both its old and new path.
+export async function rawChanged(repo: string, range: string): Promise<string[]> {
+  const parts = (await git(repo, 'diff', '--name-status', '-z', '--no-renames', range)).split('\0');
+  const out = new Set<string>();
+  for (let i = 0; i < parts.length; i++) {
+    const status = parts[i];
+    if (!status) continue;
+    const n = /^[RC]/.test(status) ? 2 : 1;
+    for (const f of parts.slice(i + 1, i + 1 + n)) if (f) out.add(f);
+    i += n;
+  }
+  return [...out];
+}
 
 export async function pushTip(t: Task, worktree: string, branch: string): Promise<string> {
   try {
@@ -45,6 +60,6 @@ export async function protectedHits(
   ];
   if (!globs.length) return [];
   const res = globs.map(globRe);
-  const changed = names(await git(repo, 'diff', '--name-only', `${base}...${branch}`));
-  return (await dropGenerated(t, cfg, changed)).filter((f) => res.some((r) => r.test(f)));
+  const changed = await rawChanged(repo, `${base}...${branch}`);
+  return changed.filter((f) => res.some((r) => r.test(f)));
 }

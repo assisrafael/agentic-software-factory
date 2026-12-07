@@ -35,6 +35,30 @@ jobs:
       - name: Check internal links
         run: pnpm --filter docs check-links .vitepress/dist
 
+  # Pull requests: markdown style and spelling over the whole repo. Informational (not a
+  # required check), read-only token, outside the Pages concurrency group's deploy path.
+  lint:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    concurrency:
+      group: docs-lint-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Markdown lint
+        run: pnpm lint:md
+      - name: Spell check
+        uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
+
   build:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest

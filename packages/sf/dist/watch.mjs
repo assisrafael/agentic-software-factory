@@ -3344,6 +3344,8 @@ function describe(e) {
       ].filter(Boolean);
       return `${role} run ended after ${secs}: ${models}, ${k(u.in ?? 0)} in / ${k(u.out ?? 0)} out tokens${extra.length ? `; ${extra.join("; ")}` : ""}`;
     }
+    case "cmd":
+      return `${e.kind ?? "command"} failed after ${Math.round(Number(e.ms ?? 0) / 1e3)} s`;
     default:
       return e.type.replace(/_/g, " ");
   }
@@ -3381,7 +3383,7 @@ function logOf(text) {
 }
 function historyOf(name, taskText, eventsFile = EVENTS) {
   const items = [
-    ...eventsOf(name, eventsFile).map((e) => ({
+    ...eventsOf(name, eventsFile).filter(inTimeline).map((e) => ({
       at: e.t,
       source: "event",
       text: describe(e)
@@ -3393,12 +3395,13 @@ function historyOf(name, taskText, eventsFile = EVENTS) {
     (a, b) => key2(a.it) - key2(b.it) || (a.it.source === b.it.source ? a.n - b.n : a.it.source === "event" ? -1 : 1)
   ).map((x) => x.it);
 }
-var k;
+var k, inTimeline;
 var init_history2 = __esm({
   "packages/sf/src/history.ts"() {
     "use strict";
     init_lib();
     k = (n) => n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+    inTimeline = (e) => e.type === "cmd" ? e.ok === false : e.type !== "pass";
   }
 });
 

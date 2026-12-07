@@ -635,7 +635,7 @@ const estimateCase = (title: string, est: unknown, re: RegExp, gone?: RegExp) =>
     engine(on, () => DETAIL, [], [], withEstimate(est));
     await start($);
     const side = await $.ui.mount(SIDEBAR);
-      expect(await side.find({ type: 'Text', text: re })).toBeDefined();
+    expect(await side.find({ type: 'Text', text: re })).toBeDefined();
     if (gone) expect(await side.find({ type: 'Text', text: gone })).toBeUndefined();
     await side.unmount();
   });

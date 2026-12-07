@@ -18,8 +18,7 @@ export function ProjectsTab(ctx: TabCtx) {
         return (
           <Button key={`pick:${p.id}`} plain onPress={() => setView((s) => ({ ...s, selectedProject: p.id }))}>
             <Text bold={on}>
-              {on ? '>' : ' '} <Text {...look(si.status)}>{si.icon}</Text>{' '}
-              {fit(`${p.id} ${p.name}`, cols - 4)}
+              {on ? '>' : ' '} <Text {...look(si.status)}>{si.icon}</Text> {fit(`${p.id} ${p.name}`, cols - 4)}
             </Text>
           </Button>
         );

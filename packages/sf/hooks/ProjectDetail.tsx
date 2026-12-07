@@ -46,9 +46,7 @@ export function ProjectDetail({ ui, v, cols, openItem, project }: TabCtx & { pro
                     {ICON[status] ?? '○'} {fit(t.name, cols - 3)}
                   </Text>
                 </Button>
-                {status === 'blocked' && (
-                  <Text dimColor>{fit(`  ${t.blockedReason || 'no reason given'}`, cols)}</Text>
-                )}
+                {status === 'blocked' && <Text dimColor>{fit(`  ${t.blockedReason || 'no reason given'}`, cols)}</Text>}
               </Box>
             ))}
           </Box>

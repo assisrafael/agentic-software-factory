@@ -16,7 +16,7 @@ import { EVENTS, ELIGIBLE, PROJECTS_DIR, TASKS_DIR, listProjects, listTasks, loa
 import { LOG, clean, readTail } from './view-format.ts';
 import { buildView } from './view-build.ts';
 import { projectDetail, taskDetail } from './view-detail.ts';
-import { requestStop, setPaused } from './view-actions.ts';
+import { addTask, requestStop, setField, setPaused, SET_FIELDS } from './view-actions.ts';
 
 export const API_VERSION = 'v1';
 export const DEFAULT_PORT = 8787;
@@ -127,6 +127,68 @@ route(
   'POST',
 );
 route('/dispatcher/stop', () => act(requestStop()), 'POST');
+
+// ---------------------------------------------------------------- task writes (POST, JSON body)
+// The same engine functions as the command line (addTask, setField). Input is checked here first: a JSON object
+// with only known keys and string values, so nothing but plain values reaches the engine. The engine builds its
+// arguments as `--key=value` array entries (never a shell), so a value cannot add an argument. A refusal by the
+// engine answers 409 with its message unchanged and nothing is written.
+const MAX_BODY = 64 * 1024;
+async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > MAX_BODY) throw new HttpError(413, 'invalid_request', 'request body is too large');
+    chunks.push(c as Buffer);
+  }
+  let v: unknown;
+  try {
+    v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new HttpError(400, 'invalid_request', 'the body must be a JSON object');
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v))
+    throw new HttpError(400, 'invalid_request', 'the body must be a JSON object');
+  return v as Record<string, unknown>;
+}
+function checkFields(body: Record<string, unknown>, allowed: readonly string[], required: readonly string[]): void {
+  for (const [k, v] of Object.entries(body)) {
+    if (!allowed.includes(k)) throw new HttpError(400, 'invalid_request', `unknown field "${k.slice(0, 40)}"`);
+    if (typeof v !== 'string') throw new HttpError(400, 'invalid_request', `"${k}" must be a string`);
+  }
+  for (const k of required)
+    if (typeof body[k] !== 'string' || !(body[k] as string).trim())
+      throw new HttpError(400, 'invalid_request', `"${k}" is required`);
+}
+const ADD_FIELDS = ['title', 'goal', 'details', 'acceptance', 'project', 'overlap', 'merge', 'priority'] as const;
+route(
+  '/tasks',
+  async (req) => {
+    const body = await readJson(req);
+    checkFields(body, ADD_FIELDS, ['title']);
+    const message = addTask(body);
+    const m = /^added (\S+):/.exec(message);
+    if (!m) throw new HttpError(409, 'refused', message);
+    return { ok: true, message, task: m[1] };
+  },
+  'POST',
+);
+route(
+  '/set-field',
+  async (req) => {
+    const body = await readJson(req);
+    checkFields(body, ['kind', 'name', 'field', 'value'], ['kind', 'name', 'field', 'value']);
+    if (!['task', 'project'].includes(body.kind as string))
+      throw new HttpError(400, 'invalid_request', '"kind" is task or project');
+    if (!SET_FIELDS.includes(body.field as never))
+      throw new HttpError(400, 'invalid_request', `"field" is one of ${SET_FIELDS.join(', ')}`);
+    const message = setField(body.kind as string, body.name as string, body.field as string, body.value);
+    if (!/: set /.test(message)) throw new HttpError(409, 'refused', message);
+    return { ok: true, message };
+  },
+  'POST',
+);
 
 // ---------------------------------------------------------------- streams (server-sent events)
 // A handler may return a Stream to take over the response. Streams are read-only, end when the client leaves

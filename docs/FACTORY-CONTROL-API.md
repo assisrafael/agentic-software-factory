@@ -96,7 +96,7 @@ data: {"kind":"task","name":"APP-0010-document-the-server-api-and-how-to-run-it-
 
 ## Write routes
 
-Write routes use `POST` with no body, need the same token (without it: `401` and nothing changes) and run the same actions as the sidebar commands. Starting the dispatcher is done in the box through the container control, so the server only reports whether it runs.
+Write routes use `POST` (the dispatcher routes with no body, the task routes below with a JSON body), need the same token (without it: `401` and nothing changes) and run the same actions as the sidebar commands. Starting the dispatcher is done in the box through the container control, so the server only reports whether it runs.
 
 | Route | Kind | Does | Schema |
 |---|---|---|---|
@@ -106,3 +106,12 @@ Write routes use `POST` with no body, need the same token (without it: `401` and
 | `POST /v1/dispatcher/stop` | **write** | Asks the dispatcher to stop (honored within about 15 seconds); running agents keep going. Refused (`409`) when it is not running. | `dispatcherAction` |
 
 A successful write returns `{ "ok": true, "message": "<what the engine said>", "state": { ... } }`; a refusal returns the error shape with `error: "refused"` and the engine's message.
+
+### Task writes
+
+Both take a JSON object whose values are all strings; an unknown field, a non-string value, a missing required field or a body over 64 KB gives `400` (or `413`) with `error: "invalid_request"` and changes nothing. They run the same engine commands as the command line (`task add`, `task set`), so every refusal comes back as `409` with `error: "refused"` and the engine's own message, and nothing is written. Values are passed as single arguments, never through a shell: a value such as `--project=X` is plain text.
+
+| Route | Kind | Does | Schema |
+|---|---|---|---|
+| `POST /v1/tasks` | **write** | Adds a task. Body: `title` (required), `goal`, `details`, `acceptance`, `project` (a project name or id; omit for an ad hoc task), `priority` (ad hoc only), `overlap`, `merge`. Returns `{ "ok": true, "message", "task": "<new task name>" }`. | `taskAdded` |
+| `POST /v1/set-field` | **write** | Sets a field. Body: `kind` (`task` or `project`), `name`, `field` (`priority` or `merge`), `value`. Refused when the task has a live agent or the value is not allowed. Returns `{ "ok": true, "message" }`. | `fieldSet` |

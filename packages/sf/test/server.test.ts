@@ -286,3 +286,70 @@ test('dispatcher routes: state, pause, resume, stop, refusals and token', async 
   assert.equal((await post('/v1/dispatcher/stop', TOKEN)).status, 200);
   assert.ok(fs.existsSync(path.join(STATE, 'stop')));
 });
+
+test('task write routes: add, set field, refusals, validation and no argument injection', async () => {
+  const dir = process.env.FACTORY_CONTROL!;
+  fs.writeFileSync(path.join(dir, 'config.yml'), 'dispatcher:\n  paused: false\n');
+  fs.mkdirSync(path.join(dir, 'projects/WWW/tasks'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'projects/WWW/project.md'), '---\nid: WWW\nstatus: active\n---\n\n# Www\n');
+  const post = (p: string, body: unknown, token: string | null = TOKEN) =>
+    fetch(base + p, {
+      method: 'POST',
+      headers: {
+        ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+        'content-type': 'application/json',
+      },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+  const files = () => fs.readdirSync(path.join(dir, 'projects/WWW/tasks')).sort();
+  const good = { project: 'WWW', title: 'Do it', goal: 'g', details: 'd', acceptance: 'a' };
+  // token required, nothing changes
+  assert.equal((await post('/v1/tasks', good, null)).status, 401);
+  assert.equal((await post('/v1/tasks', good, 'wrong')).status, 401);
+  assert.deepEqual(files(), []);
+  // valid
+  const ok = await post('/v1/tasks', good);
+  assert.equal(ok.status, 200);
+  const made = (await ok.json()) as any;
+  assert.equal(made.ok, true);
+  assert.match(made.task, /^WWW-0001/);
+  assert.equal(files().length, 1);
+  // invalid input: nothing is written
+  for (const bad of ['nope', '[]', { ...good, extra: 'x' }, { ...good, title: 5 }, { project: 'WWW' }]) {
+    assert.equal((await post('/v1/tasks', bad)).status, 400);
+  }
+  // engine refusals pass through
+  const r = await post('/v1/tasks', { ...good, project: 'NOPE' });
+  assert.equal(r.status, 409);
+  const rb = (await r.json()) as any;
+  assert.equal(rb.error, 'refused');
+  assert.match(rb.message, /no project/);
+  assert.equal(files().length, 1);
+  // injection: values that look like flags or shell are plain text
+  const inj = await post('/v1/tasks', {
+    ...good,
+    title: 'x',
+    goal: '--adhoc --project=OTHER; rm -rf /',
+    details: '$(id)',
+  });
+  assert.equal(inj.status, 200);
+  assert.match(((await inj.json()) as any).task, /^WWW-0002/);
+  const text = fs.readFileSync(path.join(dir, 'projects/WWW/tasks', files()[1]!), 'utf8');
+  assert.ok(text.includes('--adhoc --project=OTHER; rm -rf /'));
+  assert.equal((await post('/v1/tasks', { ...good, priority: 'high --adhoc' })).status, 409);
+  assert.equal(files().length, 2);
+  assert.equal((await post('/v1/tasks', { ...good, 'title --adhoc': 'x' })).status, 400);
+  // set field
+  const name = made.task as string;
+  const sf = (b: unknown) => post('/v1/set-field', b);
+  assert.equal((await sf({ kind: 'task', name, field: 'merge', value: 'manual' })).status, 200);
+  assert.match(fs.readFileSync(path.join(dir, 'projects/WWW/tasks', `${name}.md`), 'utf8'), /merge: manual/);
+  assert.equal((await sf({ kind: 'task', name, field: 'merge', value: 'bogus' })).status, 409);
+  assert.equal((await sf({ kind: 'task', name: 'nothing', field: 'merge', value: 'manual' })).status, 409);
+  assert.equal((await sf({ kind: 'task', name, field: 'status', value: 'done' })).status, 400);
+  assert.equal((await sf({ kind: 'task', name, field: 'merge', value: 'manual status=done' })).status, 409);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'projects/WWW/tasks', `${name}.md`), 'utf8'), /status: done/);
+  assert.equal((await sf({ kind: 'oops', name, field: 'merge', value: 'manual' })).status, 400);
+  assert.equal((await post('/v1/set-field', {}, null)).status, 401);
+  assert.equal((await get('/v1/set-field', TOKEN)).status, 405);
+});

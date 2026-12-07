@@ -252,6 +252,8 @@ export type TabCtx = {
   /** put text in the prompt box without running it */
   fillPrompt: (text: string) => unknown;
   setView: (fn: (s: DispatcherView) => DispatcherView) => unknown;
+  /** run a project command (approve, resume, pause, close, cancel) and show its answer */
+  projectAction: (action: string, id: string) => unknown;
 };
 
 // The box part of the status line: `mem 0.8/2.9 GB · cpu 1.2/3`, '' when unreadable. Yellow when free memory is

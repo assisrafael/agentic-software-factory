@@ -156,6 +156,10 @@ export type DispatcherView = {
   showClosed: boolean
   /** the project open in the Projects tab, by id; '' = none */
   selectedProject: string
+  /** the project action waiting for a second press (done, cancel), '' when none */
+  projectConfirm: string
+  /** the answer or refusal of the last project action */
+  projectNotice: string
   showAllAttention: boolean
   /** the selected sidebar tab; kept for the session, Overview after a restart */
   tab: 'overview' | 'projects' | 'metrics'

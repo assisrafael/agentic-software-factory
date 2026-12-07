@@ -66,7 +66,7 @@ export function actionsOf(t: Task): string[] {
   return out;
 }
 
-export const PROJECT_ACTIONS = ['approve', 'resume', 'pause', 'close'] as const;
+export const PROJECT_ACTIONS = ['approve', 'resume', 'pause', 'close', 'cancel'] as const;
 
 // Which project actions apply to a status; the action itself checks again and refuses.
 export function projectActionsOf(p: Project): string[] {

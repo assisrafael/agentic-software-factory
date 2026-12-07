@@ -14,6 +14,7 @@ First release of the `sf` plugin and the monorepo that publishes it.
 - Repo resolution by name (`.repos/<name>`), GitHub URL or absolute path; one shared `.worktrees/`; the planner and init clone missing repos.
 - Agents read the plugin's rules plus an optional `RULES.md` in the factory folder.
 - Estimate: `dispatch.mjs eta [--project <id>] [--json]` gives a time and cost range for the pending work from the history of finished tasks, with confidence (`no data yet` below 3 finished tasks), waits on people and limits listed apart, budget stops and assumptions. The sidebar shows it per project in the Projects tab and combined next to the tasks counter in the Overview tab; the view data carries it too.
+- Sidebar and status line: the status line now starts with a task bar (`█` done, `▓` review, `▒` doing, `░` todo, `✗` blocked) and `done/total`, then agent slots, counters, plan usage, memory and CPU, and shrinks the bar first on a narrow terminal. The Overview tab is slimmer (Next, stage counters, status grid, projects table), and the Projects tab is a project explorer with the goal, milestones, cost, estimate, tasks by status and action buttons (Done and Cancel confirm).
 
 ### Auditor
 

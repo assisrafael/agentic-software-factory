@@ -2403,6 +2403,15 @@ var init_findings_view = __esm({
   }
 });
 
+// packages/sf/src/pr-summary.ts
+var nestHeadings;
+var init_pr_summary = __esm({
+  "packages/sf/src/pr-summary.ts"() {
+    "use strict";
+    nestHeadings = (text) => text.replace(/^## /gm, "### ");
+  }
+});
+
 // packages/sf/src/journal.ts
 import fs11 from "node:fs";
 import path9 from "node:path";
@@ -2522,7 +2531,13 @@ function toOps(e, run2, hasRepo, auditReview = false) {
       ];
     case "result":
       return [
-        { edit: (t) => setSectionText(t, "Result", redact(s("summary").trim())) },
+        {
+          edit: (t) => setSectionText(
+            t,
+            "Result",
+            hasRepo ? nestHeadings(redact(s("summary").trim())) : redact(s("summary").trim())
+          )
+        },
         {
           set: {
             status: hasRepo ? "review" : "done",
@@ -2669,6 +2684,7 @@ var init_journal = __esm({
     "use strict";
     init_src();
     init_findings_view();
+    init_pr_summary();
     ROLES = ["builder", "reviewer", "resolver", "planner", "auditor"];
     isRole = (s) => ROLES.includes(String(s));
     MAX_LINE_BYTES = 4096;
@@ -4366,6 +4382,7 @@ var init_publish = __esm({
     "use strict";
     init_src();
     init_lib();
+    init_pr_summary();
     init_repocmds();
   }
 });
@@ -4507,6 +4524,7 @@ function spawnClaude({
   addDirs,
   logName,
   meta = {},
+  env: extraEnv = {},
   resumeSession,
   onError
 }) {
@@ -4528,6 +4546,7 @@ function spawnClaude({
     FACTORY_RUN: run2,
     FACTORY_JOURNAL: journalFile(name),
     FACTORY_CONTROL: CONTROL,
+    ...extraEnv,
     PATH: `${roleBin()}${path23.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
   let snapHash = null;

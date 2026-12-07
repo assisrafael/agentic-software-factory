@@ -2,7 +2,6 @@
 // it pushes, creates the pull request (or updates the one the task has) and records `pr`.
 
 import fs from 'node:fs';
-import path from 'node:path';
 import { redact } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
 import {
@@ -15,10 +14,11 @@ import {
   setFields,
   appendLog,
   appendLogOnce,
-  portablePath,
   ts,
 } from '../lib.ts';
 import type { Task } from '../lib.ts';
+import { parseSummary } from '../pr-summary.ts';
+import type { ParsedSummary } from '../pr-summary.ts';
 import { runFixups } from './repocmds.ts';
 
 const firstLine = (e: unknown): string =>
@@ -29,23 +29,38 @@ const section = (text: string, heading: string): string => {
   return (m?.[1] ?? '').trim();
 };
 
-/** The pull request title (the task's `# ` heading) and body (Result, assumptions, a link to the task file). */
+/** The pull request title (the task's `# ` heading) and body: Goal, the builder's sections, assumptions, task line. */
 export function prText(t: Task, repo: string): { title: string; body: string } {
+  void repo;
   const text = fs.readFileSync(t.file, 'utf8');
   const title = /^# (.+)$/m.exec(text)?.[1]?.trim() || t.name;
   const assumptions = section(text, 'Log')
     .split('\n')
     .filter((l) => /^- \S+ \S+ assumption: /.test(l))
     .map((l) => `- ${l.replace(/^- \S+ \S+ assumption: /, '')}`);
-  const rel = path.relative(repo, t.file);
-  const link = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : portablePath(t.file);
+  const result = section(text, 'Result');
+  const parsed = parseSummary(result);
+  // an old or free-form result (before this format) goes whole under "What changed"
+  const s: ParsedSummary = 'ok' in parsed ? parsed.ok : { 'What changed': result || '(no result text)' };
+  const id = /^[A-Z]{2,6}-\d{4}/.exec(t.name)?.[0] ?? t.name;
   const body = [
-    `Task file: \`${link}\``,
+    '## Goal',
     '',
-    '## Result',
+    section(text, 'Goal') || '(no goal text)',
     '',
-    section(text, 'Result') || '(no result text)',
+    '## What changed',
+    '',
+    s['What changed'] ?? '',
+    '',
+    '## How it was checked',
+    '',
+    s['How it was checked'] || '(not reported)',
+    ...(s['Notes for the reviewer'] ? ['', '## Notes for the reviewer', '', s['Notes for the reviewer']] : []),
     ...(assumptions.length ? ['', '## Assumptions', '', ...assumptions] : []),
+    '',
+    '## Task',
+    '',
+    `${id}: ${title}`,
   ].join('\n');
   return { title, body: redact(body) };
 }

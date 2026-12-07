@@ -61,6 +61,8 @@ export interface SpawnOptions {
   addDirs: string[];
   logName: string;
   meta?: Record<string, unknown>;
+  /** Extra environment for the agent (e.g. FACTORY_PR_SUMMARY=1 for a builder of a task with a repo). */
+  env?: Record<string, string>;
   /** Continue this earlier session (`claude -p --resume <id>`); `prompt` is then the follow-up message. */
   resumeSession?: string;
   onError: (e: Error) => void;
@@ -154,6 +156,7 @@ export function spawnClaude({
   addDirs,
   logName,
   meta = {},
+  env: extraEnv = {},
   resumeSession,
   onError,
 }: SpawnOptions): string {
@@ -179,6 +182,7 @@ export function spawnClaude({
         FACTORY_RUN: run,
         FACTORY_JOURNAL: journalFile(name),
         FACTORY_CONTROL: CONTROL,
+        ...extraEnv,
         PATH: `${roleBin()}${path.delimiter}${process.env.PATH ?? ''}`,
       }
     : process.env;

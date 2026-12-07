@@ -1,6 +1,6 @@
 // packages/sf/src/agents/builder.ts
 import fs16 from "node:fs";
-import path16 from "node:path";
+import path15 from "node:path";
 
 // packages/sf/src/journal.ts
 import fs6 from "node:fs";
@@ -1259,6 +1259,36 @@ function findingsSummary(run2, lens) {
   return [head, ...lines].join("\n");
 }
 
+// packages/sf/src/pr-summary.ts
+var SUMMARY_SECTIONS = ["What changed", "How it was checked", "Notes for the reviewer"];
+var REQUIRED = ["What changed", "How it was checked"];
+var SUMMARY_FORMAT = 'a summary for a task with a repo has the sections "## What changed" (a few bullets), "## How it was checked" (the commands run and their results, and anything not run) and optionally "## Notes for the reviewer", in this order, with no text before the first heading; give it with `--summary -` on stdin';
+function parseSummary(text) {
+  const out = {};
+  let key = null;
+  let last = -1;
+  const fail = (why) => ({ error: `${why}; ${SUMMARY_FORMAT}` });
+  for (const line of text.split("\n")) {
+    const h = /^#{2,3}[ \t]+(.*?)[ \t]*$/.exec(line);
+    if (h) {
+      const i = SUMMARY_SECTIONS.indexOf(h[1]);
+      if (i < 0) return fail(`unknown heading "## ${h[1]}"`);
+      if (i <= last) return fail(`heading "## ${h[1]}" is repeated or out of order`);
+      last = i;
+      key = h[1];
+      out[key] = "";
+    } else if (key) out[key] += `${line}
+`;
+    else if (line.trim()) return fail(`text before the first heading: "${line.trim().slice(0, 40)}"`);
+  }
+  for (const r of REQUIRED) {
+    if (!(r in out)) return fail(`missing section "## ${r}"`);
+    if (!out[r]?.trim()) return fail(`section "## ${r}" is empty`);
+  }
+  return { ok: Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.trim()])) };
+}
+var nestHeadings = (text) => text.replace(/^## /gm, "### ");
+
 // packages/sf/src/journal.ts
 var ROLES = ["builder", "reviewer", "resolver", "planner", "auditor"];
 var isRole = (s) => ROLES.includes(String(s));
@@ -1436,7 +1466,13 @@ function toOps(e, run2, hasRepo, auditReview = false) {
       ];
     case "result":
       return [
-        { edit: (t) => setSectionText(t, "Result", redact(s("summary").trim())) },
+        {
+          edit: (t) => setSectionText(
+            t,
+            "Result",
+            hasRepo ? nestHeadings(redact(s("summary").trim())) : redact(s("summary").trim())
+          )
+        },
         {
           set: {
             status: hasRepo ? "review" : "done",
@@ -2154,7 +2190,6 @@ async function fixBranchProvenance(repo, branch, base, task, baseBranch2) {
 
 // packages/sf/src/agents/publish.ts
 import fs13 from "node:fs";
-import path12 from "node:path";
 
 // packages/sf/src/agents/repocmds.ts
 import path11 from "node:path";
@@ -2256,18 +2291,32 @@ var section = (text, heading) => {
   return (m?.[1] ?? "").trim();
 };
 function prText(t, repo) {
+  void repo;
   const text = fs13.readFileSync(t.file, "utf8");
   const title = /^# (.+)$/m.exec(text)?.[1]?.trim() || t.name;
   const assumptions = section(text, "Log").split("\n").filter((l) => /^- \S+ \S+ assumption: /.test(l)).map((l) => `- ${l.replace(/^- \S+ \S+ assumption: /, "")}`);
-  const rel = path12.relative(repo, t.file);
-  const link = rel && !rel.startsWith("..") && !path12.isAbsolute(rel) ? rel : portablePath(t.file);
+  const result = section(text, "Result");
+  const parsed = parseSummary(result);
+  const s = "ok" in parsed ? parsed.ok : { "What changed": result || "(no result text)" };
+  const id = /^[A-Z]{2,6}-\d{4}/.exec(t.name)?.[0] ?? t.name;
   const body = [
-    `Task file: \`${link}\``,
+    "## Goal",
     "",
-    "## Result",
+    section(text, "Goal") || "(no goal text)",
     "",
-    section(text, "Result") || "(no result text)",
-    ...assumptions.length ? ["", "## Assumptions", "", ...assumptions] : []
+    "## What changed",
+    "",
+    s["What changed"] ?? "",
+    "",
+    "## How it was checked",
+    "",
+    s["How it was checked"] || "(not reported)",
+    ...s["Notes for the reviewer"] ? ["", "## Notes for the reviewer", "", s["Notes for the reviewer"]] : [],
+    ...assumptions.length ? ["", "## Assumptions", "", ...assumptions] : [],
+    "",
+    "## Task",
+    "",
+    `${id}: ${title}`
   ].join("\n");
   return { title, body: redact(body) };
 }
@@ -2353,32 +2402,32 @@ async function publishTask(t, cfg) {
 
 // packages/sf/src/agents/trailerhook.ts
 import fs14 from "node:fs";
-import path13 from "node:path";
+import path12 from "node:path";
 var HOOKS = "sf-hooks";
 var ORIG = "orig-hooks-path";
 var sq = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 async function installTrailerHook(wt, trailers) {
-  const gitDir = path13.resolve(wt, await git(wt, "rev-parse", "--absolute-git-dir"));
-  const dir = path13.join(gitDir, HOOKS);
+  const gitDir = path12.resolve(wt, await git(wt, "rev-parse", "--absolute-git-dir"));
+  const dir = path12.join(gitDir, HOOKS);
   fs14.mkdirSync(dir, { recursive: true });
-  const origFile = path13.join(dir, ORIG);
+  const origFile = path12.join(dir, ORIG);
   let orig;
   if (fs14.existsSync(origFile)) orig = fs14.readFileSync(origFile, "utf8").trim();
   else {
     const configured = await gitOk(wt, "config", "--get", "core.hooksPath") ? await git(wt, "config", "--get", "core.hooksPath") : "";
-    orig = path13.resolve(wt, configured || await git(wt, "rev-parse", "--git-path", "hooks"));
+    orig = path12.resolve(wt, configured || await git(wt, "rev-parse", "--git-path", "hooks"));
     fs14.writeFileSync(origFile, `${orig}
 `);
   }
   const write = (name, body) => {
-    const f = path13.join(dir, name);
+    const f = path12.join(dir, name);
     fs14.writeFileSync(f, `#!/bin/sh
 ${body}
 `);
     fs14.chmodSync(f, 493);
   };
   const delegate = (name) => {
-    const o = path13.join(orig, name);
+    const o = path12.join(orig, name);
     return fs14.existsSync(o) ? `[ -x ${sq(o)} ] && exec ${sq(o)} "$@"
 exit 0` : "exit 0";
   };
@@ -2391,7 +2440,7 @@ ${delegate("prepare-commit-msg")}`
   if (fs14.existsSync(orig)) {
     for (const name of fs14.readdirSync(orig)) {
       if (name === "prepare-commit-msg" || name.endsWith(".sample")) continue;
-      if (!fs14.statSync(path13.join(orig, name)).isFile()) continue;
+      if (!fs14.statSync(path12.join(orig, name)).isFile()) continue;
       write(name, delegate(name));
     }
   }
@@ -2401,7 +2450,7 @@ ${delegate("prepare-commit-msg")}`
 
 // packages/sf/src/agents/run.ts
 import fs15 from "node:fs";
-import path15 from "node:path";
+import path14 from "node:path";
 import { spawn as spawn2 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
@@ -2410,16 +2459,16 @@ var RECORD_FORMAT = 1;
 var RESTART_STALE_MS = 2 * 6e4;
 
 // packages/sf/src/agents/guard.ts
-import path14 from "node:path";
+import path13 from "node:path";
 var CONTROL_PATHS = ["projects", "tasks", "config.yml", ".dispatcher"];
-var abs = (p) => `/${path14.resolve(p)}`;
+var abs = (p) => `/${path13.resolve(p)}`;
 function denyRules(control, role) {
   const rules = [];
   for (const p of CONTROL_PATHS) {
-    const target = abs(path14.join(control, p));
+    const target = abs(path13.join(control, p));
     rules.push(`Edit(${target})`, `Edit(${target}/**)`);
   }
-  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path14.resolve(ROOT)}/dist/*)`);
+  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path13.resolve(ROOT)}/dist/*)`);
   for (const r of ROLES) if (r !== role) rules.push(`Bash(sf-${r}:*)`, `Bash(sf-${r} *)`);
   return rules;
 }
@@ -2431,12 +2480,12 @@ var agentExits = new EventEmitter();
 // packages/sf/src/agents/run.ts
 var ROLE_CLIS = ["builder", "reviewer", "resolver", "planner", "auditor"];
 function roleBin() {
-  const dir = path15.join(STATE, "bin");
+  const dir = path14.join(STATE, "bin");
   fs15.mkdirSync(dir, { recursive: true });
   for (const r of ROLE_CLIS) {
-    const file = path15.join(dir, `sf-${r}`);
+    const file = path14.join(dir, `sf-${r}`);
     const body = `#!/bin/sh
-exec "${process.execPath}" "${path15.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
+exec "${process.execPath}" "${path14.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
 `;
     let cur = "";
     try {
@@ -2490,12 +2539,13 @@ function spawnClaude({
   addDirs,
   logName,
   meta = {},
+  env: extraEnv = {},
   resumeSession,
   onError
 }) {
-  fs15.mkdirSync(path15.join(STATE, kind), { recursive: true });
+  fs15.mkdirSync(path14.join(STATE, kind), { recursive: true });
   fs15.mkdirSync(LOGS, { recursive: true });
-  const logPath = path15.join(LOGS, logName);
+  const logPath = path14.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
   const run2 = randomUUID();
   const transcript = outPath.replace(/\.out\.json$/, `.${run2}.jsonl`);
@@ -2511,7 +2561,8 @@ function spawnClaude({
     FACTORY_RUN: run2,
     FACTORY_JOURNAL: journalFile(name),
     FACTORY_CONTROL: CONTROL,
-    PATH: `${roleBin()}${path15.delimiter}${process.env.PATH ?? ""}`
+    ...extraEnv,
+    PATH: `${roleBin()}${path14.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
   let snapHash = null;
   if (role) {
@@ -2564,11 +2615,11 @@ function spawnClaude({
 }
 var RUN_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 function transcriptsOf(outPath) {
-  const dir = path15.dirname(outPath);
-  const base = path15.basename(outPath).replace(/\.out\.json$/, "");
+  const dir = path14.dirname(outPath);
+  const base = path14.basename(outPath).replace(/\.out\.json$/, "");
   const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.${RUN_ID}\\.jsonl$`);
   try {
-    return fs15.readdirSync(dir).filter((f) => re.test(f)).map((f) => path15.join(dir, f)).map((f) => [f, fs15.statSync(f).mtimeMs]).sort((a, b) => a[1] - b[1]).map((x) => x[0]);
+    return fs15.readdirSync(dir).filter((f) => re.test(f)).map((f) => path14.join(dir, f)).map((f) => [f, fs15.statSync(f).mtimeMs]).sort((a, b) => a[1] - b[1]).map((x) => x[0]);
   } catch {
     return [];
   }
@@ -2656,7 +2707,7 @@ function keepFailedOutput(outPath) {
     return null;
   }
 }
-var LIMIT_FILE = path15.join(STATE, "limit");
+var LIMIT_FILE = path14.join(STATE, "limit");
 var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
 var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
@@ -2717,7 +2768,7 @@ function holdForLimit(msg) {
   return until;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path15.join(STATE, "breaker.json");
+var BREAKER_FILE = path14.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
     return JSON.parse(fs15.readFileSync(BREAKER_FILE, "utf8"));
@@ -2750,6 +2801,7 @@ function breakerSuccess() {
 
 // packages/sf/src/agents/builder.ts
 var readBuilder = (name) => readRecord("builders", name);
+var SUMMARY_FORMAT_PROMPT = '"## What changed" (a few bullets), "## How it was checked" (the commands you ran and their results; say plainly what you did not run) and optionally "## Notes for the reviewer" (risks, follow-ups, what to look at first), in this order, no text before the first heading, up to 2000 characters in all. A report after review feedback uses the same format.';
 function workerPrompt(task, cfg, wt) {
   const repo = repoOf(task);
   const lines = [
@@ -2768,7 +2820,7 @@ function workerPrompt(task, cfg, wt) {
       "Commit your work on the task branch with clear messages.",
       provenanceLine("builder", task.name, cfg.workers.model, cfg.workers.effort),
       "You only commit: the dispatcher publishes the branch after you report.",
-      'When done, run `sf-builder result --summary "<what you did, how you checked it>"`.'
+      `When done, report with \`sf-builder result --summary -\` and the summary on stdin, in exactly this format (it becomes the pull request description; the command refuses anything else): ${SUMMARY_FORMAT_PROMPT}`
     );
     if (task.resuming) {
       lines.push(
@@ -2806,7 +2858,7 @@ function workerPrompt(task, cfg, wt) {
   return lines.join("\n");
 }
 function worktreePlan(workspace, cfg, name) {
-  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path16.resolve(workspace, cfg.git.worktree_dir, name) };
+  return { branch: `${cfg.git.branch_prefix}${name}`, wt: path15.resolve(workspace, cfg.git.worktree_dir, name) };
 }
 function builderExitDecision(cls, cfg, t) {
   return retryable(cls) && retriesLeft(cfg, t) ? "retry" : "blocked";
@@ -2834,7 +2886,7 @@ async function startBuilder(task, cfg) {
     const branchExists = await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`);
     let from = base;
     if (!fs16.existsSync(wt)) {
-      fs16.mkdirSync(path16.dirname(wt), { recursive: true });
+      fs16.mkdirSync(path15.dirname(wt), { recursive: true });
       if (branchExists) await git(repo, "worktree", "add", wt, branch);
       else {
         const sp = await startPoint(repo, cfg, base);
@@ -2870,6 +2922,7 @@ async function startBuilder(task, cfg) {
     prompt: workerPrompt(task, cfg, wt),
     addDirs: repo ? [ROOT, CONTROL, repo] : [ROOT, CONTROL],
     logName: `${name}.log`,
+    ...repo ? { env: { FACTORY_PR_SUMMARY: "1" } } : {},
     onError: (e) => {
       const why = `builder failed to start: ${e.message}`;
       setFields2(task.file, {
@@ -2993,9 +3046,10 @@ async function collectBuilders(tasks, cfg, say, act) {
             cfg,
             model: cfg.workers.model,
             effort: cfg.workers.effort,
-            prompt: 'You ended without reporting. Call `sf-builder result --summary "<what you did, how you checked it>"` if the work is done, or `sf-builder blocked --reason "<why>"` if progress is impossible. Do nothing else.',
+            prompt: "You ended without reporting. Call `sf-builder result --summary -` (summary on stdin, " + (repoOf(t) ? SUMMARY_FORMAT_PROMPT : "free-form") + ') if the work is done, or `sf-builder blocked --reason "<why>"` if progress is impossible. Do nothing else.',
             addDirs: repoOf(t) ? [ROOT, CONTROL, repoOf(t)] : [ROOT, CONTROL],
             logName: `${t.name}.log`,
+            ...repoOf(t) ? { env: { FACTORY_PR_SUMMARY: "1" } } : {},
             resumeSession: session,
             onError: (e) => {
               const why = `builder failed to resume: ${e.message}`;
@@ -3059,7 +3113,7 @@ async function recoverFailures(tasks, cfg, say, act) {
     const n = (Number(t.fm.retries) || 0) + 1;
     if (t.fm.status === "blocked") {
       if (readBuilder(t.name)) continue;
-      const out = path16.join(LOGS, `${t.name}.out.json`);
+      const out = path15.join(LOGS, `${t.name}.out.json`);
       const cls = fs16.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const startFailure = /dispatcher could not start the task|builder failed to start/.test(lastLog(t));
       if (cls.kind === "limit" && untouched(t, ranAt(out))) {
@@ -3082,7 +3136,7 @@ async function recoverFailures(tasks, cfg, say, act) {
       }
     } else if (t.fm.status === "review" && t.fm.review_verdict === "failed") {
       if (readRecord("reviewers", t.name)) continue;
-      const out = path16.join(LOGS, `${t.name}.review.out.json`);
+      const out = path15.join(LOGS, `${t.name}.review.out.json`);
       const cls = fs16.existsSync(out) ? classifyRun(out) : { kind: "error", message: "" };
       const r = (Number(t.fm.review_retries) || 0) + 1;
       if (!(cls.kind === "limit" || retryable(cls) && retriesLeft(cfg, t, "review_retries")) || !untouched(t, ranAt(out)))

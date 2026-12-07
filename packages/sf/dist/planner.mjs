@@ -1124,6 +1124,9 @@ function findingsSummary(run2, lens) {
   return [head, ...lines].join("\n");
 }
 
+// packages/sf/src/pr-summary.ts
+var nestHeadings = (text) => text.replace(/^## /gm, "### ");
+
 // packages/sf/src/journal.ts
 var ROLES = ["builder", "reviewer", "resolver", "planner", "auditor"];
 var isRole = (s) => ROLES.includes(String(s));
@@ -1301,7 +1304,13 @@ function toOps(e, run2, hasRepo, auditReview = false) {
       ];
     case "result":
       return [
-        { edit: (t) => setSectionText(t, "Result", redact(s("summary").trim())) },
+        {
+          edit: (t) => setSectionText(
+            t,
+            "Result",
+            hasRepo ? nestHeadings(redact(s("summary").trim())) : redact(s("summary").trim())
+          )
+        },
         {
           set: {
             status: hasRepo ? "review" : "done",
@@ -1798,6 +1807,7 @@ function spawnClaude({
   addDirs,
   logName,
   meta = {},
+  env: extraEnv = {},
   resumeSession,
   onError
 }) {
@@ -1819,6 +1829,7 @@ function spawnClaude({
     FACTORY_RUN: run2,
     FACTORY_JOURNAL: journalFile(name),
     FACTORY_CONTROL: CONTROL,
+    ...extraEnv,
     PATH: `${roleBin()}${path12.delimiter}${process.env.PATH ?? ""}`
   } : process.env;
   let snapHash = null;

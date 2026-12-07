@@ -929,6 +929,37 @@ function addTask(ctx, projectName, input) {
 // packages/sf/src/journal.ts
 import fs4 from "node:fs";
 import path4 from "node:path";
+
+// packages/sf/src/pr-summary.ts
+var SUMMARY_SECTIONS = ["What changed", "How it was checked", "Notes for the reviewer"];
+var REQUIRED = ["What changed", "How it was checked"];
+var SUMMARY_FORMAT = 'a summary for a task with a repo has the sections "## What changed" (a few bullets), "## How it was checked" (the commands run and their results, and anything not run) and optionally "## Notes for the reviewer", in this order, with no text before the first heading; give it with `--summary -` on stdin';
+function parseSummary(text) {
+  const out = {};
+  let key = null;
+  let last = -1;
+  const fail = (why) => ({ error: `${why}; ${SUMMARY_FORMAT}` });
+  for (const line of text.split("\n")) {
+    const h = /^#{2,3}[ \t]+(.*?)[ \t]*$/.exec(line);
+    if (h) {
+      const i = SUMMARY_SECTIONS.indexOf(h[1]);
+      if (i < 0) return fail(`unknown heading "## ${h[1]}"`);
+      if (i <= last) return fail(`heading "## ${h[1]}" is repeated or out of order`);
+      last = i;
+      key = h[1];
+      out[key] = "";
+    } else if (key) out[key] += `${line}
+`;
+    else if (line.trim()) return fail(`text before the first heading: "${line.trim().slice(0, 40)}"`);
+  }
+  for (const r2 of REQUIRED) {
+    if (!(r2 in out)) return fail(`missing section "## ${r2}"`);
+    if (!out[r2]?.trim()) return fail(`section "## ${r2}" is empty`);
+  }
+  return { ok: Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.trim()])) };
+}
+
+// packages/sf/src/journal.ts
 var ROLES = ["builder", "reviewer", "resolver", "planner", "auditor"];
 var isRole = (s) => ROLES.includes(String(s));
 var MAX_LINE_BYTES = 4096;
@@ -1121,6 +1152,10 @@ ${usage(role)}`);
   const textField = TEXT_FIELDS.find((f) => spec.required.includes(f));
   if (plain.length && textField && fields[textField] === void 0) fields[textField] = plain.join(" ");
   else if (plain.length) return refuse(`unexpected argument "${plain[0]}"`);
+  if (role === "builder" && verb === "result" && io.env.FACTORY_PR_SUMMARY === "1") {
+    const p = parseSummary(String(fields.summary ?? ""));
+    if ("error" in p) return refuse(`--summary: ${p.error}`);
+  }
   for (const f of [...TEXT_FIELDS, "file"]) if (typeof fields[f] === "string") fields[f] = redact(fields[f]);
   const entry = { type, ts: (io.now?.() ?? /* @__PURE__ */ new Date()).toISOString(), run, role, ...fields };
   const bad = validateEntry(entry);

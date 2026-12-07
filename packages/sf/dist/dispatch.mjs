@@ -45,7 +45,8 @@ var DEFAULTS = {
       "package.json",
       "pnpm-lock.yaml",
       "**/CODEOWNERS",
-      ".oxlintrc.json"
+      ".oxlintrc.json",
+      "**/.gitattributes"
     ],
     pr_method: "squash"
   },
@@ -6424,6 +6425,18 @@ var live = (kind, name) => {
   return !!r && isAlive(r);
 };
 var asGlobs = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
+async function rawChanged(repo, range) {
+  const parts = (await git(repo, "diff", "--name-status", "-z", "--no-renames", range)).split("\0");
+  const out = /* @__PURE__ */ new Set();
+  for (let i = 0; i < parts.length; i++) {
+    const status = parts[i];
+    if (!status) continue;
+    const n = /^[RC]/.test(status) ? 2 : 1;
+    for (const f of parts.slice(i + 1, i + 1 + n)) if (f) out.add(f);
+    i += n;
+  }
+  return [...out];
+}
 async function pushTip(t, worktree, branch) {
   try {
     await pushBranch(worktree, branch);
@@ -6442,8 +6455,8 @@ async function protectedHits(t, cfg, repo, branch, base) {
   ];
   if (!globs.length) return [];
   const res = globs.map(globRe);
-  const changed = names(await git(repo, "diff", "--name-only", `${base}...${branch}`));
-  return (await dropGenerated(t, cfg, changed)).filter((f) => res.some((r) => r.test(f)));
+  const changed = await rawChanged(repo, `${base}...${branch}`);
+  return changed.filter((f) => res.some((r) => r.test(f)));
 }
 
 // packages/sf/src/merge-conflicts.ts
@@ -6677,10 +6690,11 @@ async function syncBranch(t, cfg, target, why, say, budget) {
   const onBranch = new Set(
     await dropGenerated(t, cfg, names(await git(repo, "diff", "--name-only", mb, branch)))
   );
-  const baseChanged = await dropGenerated(t, cfg, names(await git(repo, "diff", "--name-only", mb, target)));
+  const baseRaw = await rawChanged(repo, `${mb}..${target}`);
+  const baseChanged = await dropGenerated(t, cfg, baseRaw);
   const overlap = baseChanged.filter((f) => onBranch.has(f));
   const sensitiveRes = (cfg.merge.rereview_paths ?? []).map(globRe);
-  const sensitive = baseChanged.filter((f) => sensitiveRes.some((re) => re.test(f)));
+  const sensitive = baseRaw.filter((f) => sensitiveRes.some((re) => re.test(f)));
   let autoNote = "";
   try {
     await heavyGit(cfg, worktree, "merge", "--no-edit", target);
@@ -7796,7 +7810,7 @@ function applyFixGate(t, g, tip, say) {
 async function gateFixPr(t, cfg, repo, branch, base, tip, say) {
   if (!wantsFixGate(t, tip)) return false;
   try {
-    const files = names(await git(repo, "diff", "--name-only", `${base}...${branch}`));
+    const files = await rawChanged(repo, `${base}...${branch}`);
     const patch = await git(repo, "diff", `${base}...${branch}`);
     const hits = await protectedHits(t, cfg, repo, branch, base);
     return applyFixGate(t, evaluateFixPr(files, patch, hits), tip, say);

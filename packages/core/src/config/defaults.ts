@@ -41,6 +41,7 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
       'pnpm-lock.yaml',
       '**/CODEOWNERS',
       '.oxlintrc.json',
+      '**/.gitattributes',
     ],
     pr_method: 'squash',
   },

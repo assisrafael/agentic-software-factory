@@ -41,7 +41,8 @@ var DEFAULTS = {
       "package.json",
       "pnpm-lock.yaml",
       "**/CODEOWNERS",
-      ".oxlintrc.json"
+      ".oxlintrc.json",
+      "**/.gitattributes"
     ],
     pr_method: "squash"
   },

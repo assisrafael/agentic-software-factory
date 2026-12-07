@@ -11,4 +11,5 @@ ok    factory format: version 1 is current
 ok    config.yml: parses with no warnings
 warn  config keys: config.yml lacks 6 key(s) of config.example.yml (defaults apply): dispatcher.max_network_calls, dispatcher.max_heavy_commands, auditor.model, auditor.effort, auditor.max_minutes, auditor.max_parallel_auditors; run `migrate --add-missing-keys`
 warn  box size: <memory> and <cpus> for max_parallel_workers
+ok    auditor settings: model opus, 1 parallel, 30 min
 ok    dispatcher: not running

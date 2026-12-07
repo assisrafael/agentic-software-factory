@@ -40,6 +40,7 @@ import {
   setCmdTask,
 } from './lib.ts';
 import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
+import { collectAuditors, isAuditTask, startAuditor, auditorSlots } from './agents/auditor.ts';
 import { collectReviews, startReviews } from './agents/reviewer.ts';
 import { collectResolvers } from './agents/resolver.ts';
 import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.ts';
@@ -100,6 +101,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   // 1. builders that ended (or ran too long)
   await collectBuilders(tasks, cfg, say, act);
   await recoverFailures(tasks, cfg, say, act);
+  await collectAuditors(tasks, cfg, say, act);
   if (stopped()) return report;
   tasks = listTasks();
 
@@ -278,6 +280,9 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   const heldNames: string[] = [];
   const inflight = await inflightFootprints(tasks, cfg);
   if (!dry) writeFootprints(inflight);
+  // a started auditor already counts through its record; only a dry run has to count its own would-starts
+  let auditorsStarted = 0;
+  const auditorFree = (): number => auditorSlots(cfg) - (dry ? auditorsStarted : 0);
   let scoutSlots = Math.max(0, cfg.scheduler.max_parallel_scouts - liveScouts());
 
   // Dependents of a cancelled task need a human re-plan: block them (and name the cancelled task);
@@ -394,6 +399,35 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       });
       continue;
     }
+    if (isAuditTask(t)) {
+      // read-only: no branch, no footprint, no overlap hold; its own parallelism limit and a shared agent slot
+      notePassEligible(t.name);
+      if (auditorFree() <= 0 || budget.left <= 0) {
+        say(`${t.name}: eligible, waiting for ${auditorFree() <= 0 ? 'an auditor' : 'a free agent'} slot`);
+        continue;
+      }
+      auditorsStarted++;
+      budget.left--;
+      say(`${t.name}: ${dry ? 'would start' : 'starting'} auditor`);
+      act(() => event('auditor_started', t.name, { lens: String(t.fm.audit) }));
+      if (!dry) {
+        try {
+          await startAuditor(t, cfg);
+        } catch (e) {
+          breakerFailure(cfg, `could not start ${t.name}: ${errMessage(e)}`);
+          const why = `dispatcher could not start the task: ${errMessage(e)}`;
+          setFields(t.file, {
+            status: 'blocked',
+            blocked_reason: 'start_failed',
+            blocked_detail: blockedDetail(why),
+            updated: ts(),
+          });
+          appendLogOnce(t.file, why);
+          say(`${t.name}: could not start -> blocked (${errMessage(e)})`);
+        }
+      }
+      continue;
+    }
     const held = await blockedBy(t, inflight, cfg);
     if (held) {
       say(`${t.name}: held, overlaps ${held.by} (${logNames([held.on])})`);
@@ -406,10 +440,17 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
     }
     budget.left--;
     if (t.fm.repo && overlapMode(t, cfg) !== 'off')
-      inflight.push({ name: t.name, repo: repoOf(t) as string, files: await footprint(t, cfg) });
+      inflight.push({
+        name: t.name,
+        repo: repoOf(t) as string,
+        files: await footprint(t, cfg),
+      });
     say(`${t.name}: ${dry ? 'would start' : 'starting'} builder`);
     act(() =>
-      event('builder_started', t.name, { round: Number(t.fm.rework_round) || 0, reason: t.fm.rework_reason ?? null }),
+      event('builder_started', t.name, {
+        round: Number(t.fm.rework_round) || 0,
+        reason: t.fm.rework_reason ?? null,
+      }),
     );
     if (!dry) {
       try {

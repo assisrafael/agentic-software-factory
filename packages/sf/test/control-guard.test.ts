@@ -45,7 +45,7 @@ const cli = (name: string, role: string, run: string, argv: string[]) =>
 
 test('the registry lists the verbs of each role', async () => {
   assert.deepEqual(ROLE_REGISTRY.builder.journal, ['log', 'assumption', 'decision', 'result', 'blocked']);
-  assert.deepEqual(ROLE_REGISTRY.reviewer.journal, ['log', 'finding', 'verdict']);
+  assert.deepEqual(ROLE_REGISTRY.reviewer.journal, ['log', 'finding', 'validate', 'verdict']);
   assert.deepEqual(ROLE_REGISTRY.resolver.journal, ['log', 'blocked']);
   assert.deepEqual(ROLE_REGISTRY.planner.direct, ['task add']);
   for (const r of ROLES) assert.deepEqual(ROLE_REGISTRY[r].journal, ROLE_VERBS[r]);

@@ -7,6 +7,8 @@ import { redact } from '@software-factory/core';
 import { AGENT_KINDS, EVENTS, LOGS, findTask, isAlive, listTasks, loadConfig, readRecord, worktreeOf } from './lib.ts';
 import { runSync } from './cli-sync.ts';
 import { ensureOut, transcriptsOf } from './agents/run.ts';
+import { findingsOfText, formatCounts, formatFinding } from './findings-view.ts';
+import type { FindingsRun } from '@software-factory/core';
 import { phaseLabel, phaseOf, readPrStates } from './phase.ts';
 
 type Ev = Record<string, unknown> & { t: number; type: string };
@@ -40,6 +42,8 @@ export interface TaskShow {
   live_agents: { kind: string; pid: number | null }[];
   worktree: { path: string; exists: boolean; dirty: number | null };
   last_run: LastRun | null;
+  /** audit tasks only: the lens, the counts and every run with its findings */
+  audit?: { lens: string | null; counts: string; runs: FindingsRun[] };
 }
 
 function eventsOf(name: string, file: string): Ev[] {
@@ -88,6 +92,12 @@ export function blockedLogLine(text: string): string | null {
   return lines.length ? lines[lines.length - 1]!.slice(2) : null;
 }
 
+const redactRuns = (runs: FindingsRun[]): FindingsRun[] =>
+  runs.map((r) => ({
+    ...r,
+    findings: r.findings.map((f) => ({ ...f, evidence: redact(f.evidence), fix: redact(f.fix) })),
+  }));
+
 export function showTask(ref: string | undefined): TaskShow {
   const t = findTask(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
@@ -118,6 +128,7 @@ export function showTask(ref: string | undefined): TaskShow {
     }
   }
   const status = String(fm.status ?? '');
+  const fnd = findingsOfText(text);
   return {
     task: t.name,
     status,
@@ -139,6 +150,7 @@ export function showTask(ref: string | undefined): TaskShow {
     live_agents: live,
     worktree: { path: wt, exists, dirty },
     last_run: lastRunOf(t.name),
+    ...(fnd ? { audit: { lens: fnd.lens, counts: formatCounts(fnd.counts), runs: redactRuns(fnd.runs) } } : {}),
   };
 }
 
@@ -167,6 +179,14 @@ export function formatShow(s: TaskShow): string {
     );
     o.push(`  permission denials: ${l.permission_denials.length ? l.permission_denials.join('; ') : 'none'}`);
     o.push(`  result: ${l.result ? l.result.replace(/\s+/g, ' ') : '-'}`);
+  }
+  if (s.audit) {
+    o.push(`audit: ${s.audit.lens ?? '-'}, ${s.audit.counts}`);
+    for (const r of s.audit.runs) {
+      o.push(`  run ${r.run} (${r.date})${r.lens ? ` - ${r.lens}` : ''}:`);
+      if (!r.findings.length) o.push('    no findings');
+      for (const f of r.findings) o.push(...formatFinding(f, '   '));
+    }
   }
   return o.join('\n');
 }

@@ -46,3 +46,5 @@ export { PRIORITIES, PROJECT_STATUSES } from './types.ts';
 export type { FactoryContext, Frontmatter, Priority, Project, ProjectStatus, Task } from './types.ts';
 export { addTask, nextTaskNumber, slugify, validateNewTask } from './validate.ts';
 export type { NewTask, NewTaskInput } from './validate.ts';
+export { appendFindingsText, parseFindings, renderFindingsRun } from './findings.ts';
+export type { AuditFinding, FindingSeverity, FindingValidation, FindingsRun, ValidationState } from './findings.ts';

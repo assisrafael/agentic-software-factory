@@ -15,6 +15,7 @@ const entries = [
   'sf-reviewer',
   'sf-resolver',
   'sf-planner',
+  'sf-auditor',
 ]; // sf-<role> = one CLI per role over the same library; agent = the generic agent CLI (dist/agent.mjs <role> <verb>); role CLIs reuse src/agent-cli.ts
 const agents = ['builder', 'reviewer', 'scout', 'resolver', 'planner'];
 

@@ -282,7 +282,16 @@ function fresh(rows: ViewRow[], text: string) {
         alertKey: `review:${name}`,
         at: e.t,
       });
-    }
+    } else if (e.type === 'auditor_finished')
+      found.push({
+        key: `audit:${e.task}:${e.t}`,
+        kind: 'audit',
+        task: e.task,
+        message: `audit finished: ${e.task}`,
+        alert: `${shortId(e.task)} audit finished`,
+        alertKey: `audit:${e.task}`,
+        at: e.t,
+      });
   }
   const yours = new Set(rows.filter((r) => r.assignee === 'human' && r.stage === 'you').map((r) => r.name));
   for (const name of yours)

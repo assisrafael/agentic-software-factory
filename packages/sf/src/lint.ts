@@ -2,7 +2,8 @@
 // (@software-factory/core) and the graph rules. Pure: reads files, writes nothing. `project list` reuses it.
 
 import fs from 'node:fs';
-import { loadConfig, repoOf } from './lib.ts';
+import path from 'node:path';
+import { loadConfig, repoOf, ROOT } from './lib.ts';
 import { baseBranchSync, gitSync } from './cli-sync.ts';
 import {
   FIELDS,
@@ -66,7 +67,7 @@ function rawKeys(file: string): string[] {
 
 const isList = (v: unknown): v is unknown[] => Array.isArray(v);
 
-export function lint(ctx: FactoryContext): Finding[] {
+export function lint(ctx: FactoryContext, root: string = ROOT): Finding[] {
   const out: Finding[] = [];
   const add = (level: LintLevel, where: string, message: string) => out.push({ level, where, message });
   const projects = listProjects(ctx);
@@ -132,6 +133,13 @@ export function lint(ctx: FactoryContext): Finding[] {
         `pr "${t.fm.pr}" is not a GitHub pull request URL (https://github.com/<owner>/<repo>/pull/<n>)`,
       );
     if (t.fm.assignee === 'human' && t.fm.repo) add('error', where, 'a human task has no repo');
+    if (t.fm.audit !== undefined && t.fm.audit !== null && t.fm.audit !== '') {
+      const lens = String(t.fm.audit);
+      if (!t.fm.repo) add('error', where, 'an audit task needs a repo');
+      if (t.fm.assignee === 'human') add('error', where, 'an audit task cannot be a human task');
+      if (!fs.existsSync(path.join(root, 'rules', 'lenses', `${lens}.md`)))
+        add('error', where, `audit lens "${lens}" has no rules file (rules/lenses/${lens}.md)`);
+    }
     const raw = t.fm.depends_on;
     if (raw !== undefined && !isList(raw) && typeof raw !== 'string') add('error', where, 'depends_on must be a list');
     for (const ref of depRefs(t)) {

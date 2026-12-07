@@ -13,8 +13,13 @@ First release of the `sf` plugin and the monorepo that publishes it.
 - Repo resolution by name (`.repos/<name>`), GitHub URL or absolute path; one shared `.worktrees/`; the planner and init clone missing repos.
 - Agents read the plugin's rules plus an optional `RULES.md` in the factory folder.
 
+### Auditor
+- Audit tasks: `audit: <lens>` on a task with a repo runs a read-only **auditor** (new role, `sf-auditor` command, `auditor:` settings) instead of a builder. The `security` lens ships; a lens is one rules file.
+- Findings (severity, file and line, evidence, fix) are stored in the task's `## Findings` section; the reviewer validates each one (`confirmed` or `unverified`) before the task is done. Report only: no fix task is created.
+- Shown in `status`, `task show`, the trace, the sidebar, notifications, metrics and cost; checked by `doctor` and `lint`; bounded by a timeout and the retry limit; covered by the smoke test.
+
 ### Monorepo
 - `packages/core` (`@software-factory/core`): shared parsing, config and location library, bundled into the plugin.
 - `packages/docs`: VitePress docs site generated from the READMEs, commands and config reference, published with GitHub Pages.
-- `examples/factory`: neutral sample factory including the factory's own improvement project.
+- `examples/factory`: neutral sample factory with the sample-app projects. The projects that built the factory itself were moved out as finished history into the control repository.
 - CI: type check, lint, format, tests, `dist/` freshness, plugin validation, smoke test and clean-workspace install test.

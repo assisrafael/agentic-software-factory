@@ -27,7 +27,7 @@ enum Screen {
     Main,
 }
 
-struct App {
+struct AppShell {
     screen: Screen,
     page: Page,
     state: ConnectionState,
@@ -40,7 +40,7 @@ struct App {
     busy: bool,
 }
 
-impl App {
+impl AppShell {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let secrets = Rc::new(keychain::Keychain::new());
         let saved = load_settings(&settings_file(), secrets.as_ref());
@@ -77,9 +77,9 @@ impl App {
 
     fn form(&self, cx: &App) -> Form {
         Form {
-            host: self.host.read(cx).value(cx).to_string(),
-            port: self.port.read(cx).value(cx).to_string(),
-            token: self.token.read(cx).value(cx).to_string(),
+            host: self.host.read(cx).value().to_string(),
+            port: self.port.read(cx).value().to_string(),
+            token: self.token.read(cx).value().to_string(),
         }
     }
 
@@ -219,7 +219,7 @@ impl App {
     }
 }
 
-impl Render for App {
+impl Render for AppShell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.screen {
             Screen::Connect => self.render_connect(cx),
@@ -239,7 +239,7 @@ fn main() {
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, |window, cx| {
-            let view = cx.new(|cx| App::new(window, cx));
+            let view = cx.new(|cx| AppShell::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx))
         })
         .expect("failed to open the window");

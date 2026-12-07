@@ -40,7 +40,8 @@ var DEFAULTS = {
       "package.json",
       "pnpm-lock.yaml",
       "**/CODEOWNERS",
-      ".oxlintrc.json"
+      ".oxlintrc.json",
+      "**/.gitattributes"
     ],
     pr_method: "squash"
   },
@@ -3033,19 +3034,6 @@ function driveSync(g) {
   }
   return step.value;
 }
-async function drive(g) {
-  let step = g.next();
-  while (!step.done) {
-    const op = step.value;
-    try {
-      const v = op.k === "base" ? await baseBranch(op.repo, op.cfg) : op.k === "ok" ? await gitOk(op.repo, ...op.args) : await git(op.repo, ...op.args);
-      step = g.next(v);
-    } catch (e) {
-      step = g.throw(e);
-    }
-  }
-  return step.value;
-}
 function* changedFiles(t, cfg, added) {
   const { branch } = t.fm;
   const repo = repoOf(t);
@@ -3119,7 +3107,6 @@ function* dropGeneratedIo(t, cfg, entries) {
   const marked = yield* markedGenerated(t, rest.filter((e) => !isGlob2(e)).map(probe));
   return rest.filter((e) => isGlob2(e) || !marked.has(probe(e)));
 }
-var dropGenerated = (t, cfg, entries) => drive(dropGeneratedIo(t, cfg, entries));
 function* footprintIo(t, cfg, added) {
   const all = [.../* @__PURE__ */ new Set([...asList(t.fm.touches), ...yield* changedFiles(t, cfg, added)])];
   return dropSoft(cfg, yield* dropGeneratedIo(t, cfg, all));
@@ -3583,6 +3570,18 @@ var live2 = (kind, name) => {
   return !!r && isAlive(r);
 };
 var asGlobs = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
+async function rawChanged(repo, range) {
+  const parts = (await git(repo, "diff", "--name-status", "-z", "--no-renames", range)).split("\0");
+  const out = /* @__PURE__ */ new Set();
+  for (let i = 0; i < parts.length; i++) {
+    const status = parts[i];
+    if (!status) continue;
+    const n = /^[RC]/.test(status) ? 2 : 1;
+    for (const f of parts.slice(i + 1, i + 1 + n)) if (f) out.add(f);
+    i += n;
+  }
+  return [...out];
+}
 async function protectedHits(t, cfg, repo, branch, base) {
   const globs = [
     ...cfg.merge.protected_paths ?? [],
@@ -3591,8 +3590,8 @@ async function protectedHits(t, cfg, repo, branch, base) {
   ];
   if (!globs.length) return [];
   const res = globs.map(globRe);
-  const changed = names(await git(repo, "diff", "--name-only", `${base}...${branch}`));
-  return (await dropGenerated(t, cfg, changed)).filter((f) => res.some((r) => r.test(f)));
+  const changed = await rawChanged(repo, `${base}...${branch}`);
+  return changed.filter((f) => res.some((r) => r.test(f)));
 }
 
 // packages/sf/src/merge-conflicts.ts

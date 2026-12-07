@@ -3,8 +3,7 @@ git -C <tmp>/r4 rev-parse --verify refs/heads/task/P-0005-t
 git -C <tmp>/r4 rev-parse task/P-0005-t
 git -C <tmp>/r4 symbolic-ref --short refs/remotes/origin/HEAD
 git -C <tmp>/r4 rev-parse --verify refs/heads/main
-git -C <tmp>/r4 diff --name-only main...task/P-0005-t
-git -C <tmp>/.worktrees/P-0005-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/r4 diff --name-status -z --no-renames main...task/P-0005-t
 git -C <tmp>/r4 rev-parse --verify refs/heads/task/P-0005-t
 git -C <tmp>/r4 rev-parse task/P-0005-t
 git -C <tmp>/.worktrees/P-0005-t rev-parse -q --verify MERGE_HEAD
@@ -16,7 +15,7 @@ git -C <tmp>/.worktrees/P-0005-t rev-parse --verify refs/remotes/origin/main
 git -C <tmp>/r4 merge-base origin/main task/P-0005-t
 git -C <tmp>/r4 diff --name-only <sha1> task/P-0005-t
 git -C <tmp>/.worktrees/P-0005-t check-attr -z linguist-generated -- f.txt
-git -C <tmp>/r4 diff --name-only <sha1> origin/main
+git -C <tmp>/r4 diff --name-status -z --no-renames <sha1>..origin/main
 git -C <tmp>/.worktrees/P-0005-t check-attr -z linguist-generated -- f.txt
 git -C <tmp>/.worktrees/P-0005-t merge --no-edit origin/main
 git -C <tmp>/.worktrees/P-0005-t diff --name-only --diff-filter=U

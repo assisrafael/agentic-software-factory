@@ -35,7 +35,7 @@ const { listTasks } = await import('../src/lib.ts');
 const sh = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8' }).trim();
 let seq = 0;
 // an approved task with a PR whose branch changes `files`
-function world(files: string[], fm = '') {
+function world(files: string[], fm = '', opts: { base?: string[]; prep?: (wt: string) => void } = {}) {
   const n = ++seq;
   const name = `P-000${n}-t`;
   const origin = path.join(root, `origin${n}`);
@@ -45,6 +45,10 @@ function world(files: string[], fm = '') {
   sh(repo, 'config', 'user.email', 'a@b.c');
   sh(repo, 'config', 'user.name', 'a');
   fs.writeFileSync(path.join(repo, 'f.txt'), 'one\n');
+  for (const f of opts.base ?? []) {
+    fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true });
+    fs.writeFileSync(path.join(repo, f), 'x\n');
+  }
   sh(repo, 'add', '.');
   sh(repo, 'commit', '-qm', 'init');
   sh(repo, 'push', '-q', 'origin', 'main');
@@ -55,7 +59,8 @@ function world(files: string[], fm = '') {
     fs.mkdirSync(path.dirname(path.join(wt, f)), { recursive: true });
     fs.writeFileSync(path.join(wt, f), 'x\n');
   }
-  sh(wt, 'add', '.');
+  opts.prep?.(wt);
+  sh(wt, 'add', '-A');
   sh(wt, 'commit', '-qm', 'task');
   const tip = sh(repo, 'rev-parse', branch);
   process.env.FAKE_HEAD = tip;
@@ -195,4 +200,40 @@ test('an empty label setting records the hold without any label call', async () 
   await run(manualCfg({ pr_label_human: '' }));
   assert.doesNotMatch(calls(), /needs-human-merge/);
   assert.equal(task(w.name).fm.human_hold, 'merge: manual');
+});
+
+test('a protected file marked linguist-generated is still held', async () => {
+  const w = world(['.github/workflows/ci.yml', 'src/a.ts'], '', {
+    prep: (wt) => fs.writeFileSync(path.join(wt, '.gitattributes'), '.github/** linguist-generated\n'),
+  });
+  await run();
+  assert.doesNotMatch(calls(), /pr merge/);
+  assert.match(String(task(w.name).fm.human_merge), /\.github\/workflows\/ci\.yml/);
+});
+
+test('a rename out of a protected folder is held', async () => {
+  const w = world([], '', {
+    base: ['.github/workflows/ci.yml'],
+    prep: (wt) => {
+      fs.mkdirSync(path.join(wt, 'src'), { recursive: true });
+      fs.renameSync(path.join(wt, '.github/workflows/ci.yml'), path.join(wt, 'src/ci.yml'));
+    },
+  });
+  await run();
+  assert.doesNotMatch(calls(), /pr merge/);
+  assert.equal(task(w.name).fm.human_merge, '.github/workflows/ci.yml');
+});
+
+test('a protected file with a non-ASCII name is held', async () => {
+  const w = world(['.github/workflows/é.yml']);
+  await run();
+  assert.doesNotMatch(calls(), /pr merge/);
+  assert.equal(task(w.name).fm.human_merge, '.github/workflows/é.yml');
+});
+
+test('.gitattributes is protected by default', async () => {
+  const w = world(['sub/.gitattributes']);
+  await run();
+  assert.doesNotMatch(calls(), /pr merge/);
+  assert.equal(task(w.name).fm.human_merge, 'sub/.gitattributes');
 });

@@ -4,14 +4,12 @@ git -C <tmp>/r3 rev-parse --verify refs/heads/task/P-0003-t
 git -C <tmp>/r3 rev-parse task/P-0003-t
 git -C <tmp>/r3 symbolic-ref --short refs/remotes/origin/HEAD
 git -C <tmp>/r3 rev-parse --verify refs/heads/main
-git -C <tmp>/r3 diff --name-only main...task/P-0003-t
-git -C <tmp>/.worktrees/P-0003-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/r3 diff --name-status -z --no-renames main...task/P-0003-t
 git -C <tmp>/r3 rev-parse --verify refs/heads/task/P-0004-t
 git -C <tmp>/r3 rev-parse task/P-0004-t
 git -C <tmp>/r3 symbolic-ref --short refs/remotes/origin/HEAD
 git -C <tmp>/r3 rev-parse --verify refs/heads/main
-git -C <tmp>/r3 diff --name-only main...task/P-0004-t
-git -C <tmp>/.worktrees/P-0004-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/r3 diff --name-status -z --no-renames main...task/P-0004-t
 git -C <tmp>/r3 rev-parse --verify refs/heads/task/P-0003-t
 git -C <tmp>/r3 rev-parse task/P-0003-t
 git -C <tmp>/r3 rev-parse --verify refs/heads/task/P-0004-t
@@ -23,8 +21,7 @@ git -C <tmp>/r3 rev-parse --verify refs/heads/task/P-0003-t
 git -C <tmp>/r3 rev-parse task/P-0003-t
 git -C <tmp>/r3 symbolic-ref --short refs/remotes/origin/HEAD
 git -C <tmp>/r3 rev-parse --verify refs/heads/main
-git -C <tmp>/r3 diff --name-only main...task/P-0003-t
-git -C <tmp>/.worktrees/P-0003-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/r3 diff --name-status -z --no-renames main...task/P-0003-t
 git -C <tmp>/r3 merge-base --is-ancestor main task/P-0003-t
 git -C <tmp>/r3 rev-parse main
 git -C <tmp>/r3 push origin task/P-0003-t

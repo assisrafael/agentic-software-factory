@@ -2,6 +2,8 @@
 
 A pool of tasks and projects written in markdown and built by background Claude agents, scheduled by a plain, dependency-free Node dispatcher. It ships as one Claude Code plugin, `sf`.
 
+Documentation: <https://assisrafael.github.io/agentic-software-factory/>
+
 Reports on the factory's own delivery, cost, quality and review live in [`packages/meta`](packages/meta/README.md): `node packages/meta/dist/overview.mjs`.
 
 ## Install
@@ -54,8 +56,6 @@ Run the commands from inside a *factory folder* (a folder with `config.yml` and 
 4. Plan a project: `/sf:project:plan <concept>`, then answer the short interview.
 5. Review the draft and approve it: `/sf:project:approve <id>`. The planner writes the tasks.
 6. Start the dispatcher: `/sf:dispatcher:start`. Follow progress with `/sf:status`.
-
-Documentation: <https://assisrafael.github.io/agentic-software-factory/>
 
 ## Layout
 

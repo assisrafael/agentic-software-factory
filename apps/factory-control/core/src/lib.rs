@@ -1,13 +1,17 @@
 //! Logic of the factory control app. No UI dependencies, so it builds and
 //! tests on any platform.
 
+pub mod board;
 pub mod client;
+pub mod deps;
 pub mod error;
 pub mod markdown;
 pub mod models;
 pub mod stream;
 
+pub use board::{group, Column, Filter, Order};
 pub use client::{Client, ConnectionSettings, SUPPORTED_API_VERSION};
+pub use deps::{dependencies, DepLink, Dependencies};
 pub use error::ClientError;
 pub use models::*;
 pub use stream::{ChangeEvent, StreamConfig, StreamKind, StreamMessage, StreamReader};

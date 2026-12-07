@@ -5,6 +5,7 @@
 First release of the `sf` plugin and the monorepo that publishes it.
 
 ### Plugin (`packages/sf`)
+
 - Installable from the repo's marketplace: `/plugin install sf --marketplace assisrafael/agentic-software-factory`; the sidebar mod ships inside the plugin.
 - Commands `/sf:<scope>:<action>`: `factory:init`, `factory:migrate`, `project:*` (new, plan, approve, pause, resume, done, cancel), `task:*` (add, cancel, done, resolve), `dispatcher:*` (start, stop, pause, resume, restart), `doctor` and `status`.
 - Engine and agents (scout, planner, builder, reviewer, resolver) in TypeScript, bundled by esbuild into dependency-free `dist/*.mjs` (committed).
@@ -14,11 +15,13 @@ First release of the `sf` plugin and the monorepo that publishes it.
 - Agents read the plugin's rules plus an optional `RULES.md` in the factory folder.
 
 ### Auditor
+
 - Audit tasks: `audit: <lens>` on a task with a repo runs a read-only **auditor** (new role, `sf-auditor` command, `auditor:` settings) instead of a builder. The `security` lens ships; a lens is one rules file.
 - Findings (severity, file and line, evidence, fix) are stored in the task's `## Findings` section; the reviewer validates each one (`confirmed` or `unverified`) before the task is done. Report only: no fix task is created.
 - Shown in `status`, `task show`, the trace, the sidebar, notifications, metrics and cost; checked by `doctor` and `lint`; bounded by a timeout and the retry limit; covered by the smoke test.
 
 ### Monorepo
+
 - `packages/core` (`@software-factory/core`): shared parsing, config and location library, bundled into the plugin.
 - `packages/docs`: VitePress docs site generated from the READMEs, commands and config reference, published with GitHub Pages.
 - `examples/factory`: neutral sample factory with the sample-app projects. The projects that built the factory itself were moved out as finished history into the control repository.

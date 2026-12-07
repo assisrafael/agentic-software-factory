@@ -50,6 +50,7 @@ const writeRoutes: Record<string, string> = {
   'POST /v1/dispatcher/stop': '',
   'POST /v1/tasks': '',
   'POST /v1/set-field': '',
+  'POST /v1/tasks/{name}/{action}': '',
   'POST /v1/projects': '',
   'POST /v1/projects/{id}/{action}': '',
 };

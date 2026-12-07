@@ -124,3 +124,11 @@ Same rules as the task writes: token required, JSON body checked first (`400`), 
 |---|---|---|---|
 | `POST /v1/projects` | **write** | Drafts a project (`project draft`). Body: `name` (lowercase kebab-case), `id` (2 to 6 capital letters), both required; `priority`, `goal`. Returns `{ "ok": true, "message", "project": "<id>" }`. | `projectDrafted` |
 | `POST /v1/projects/{id}/{action}` | **write** | Runs a project action by id or name, no body. `action` is `approve`, `pause`, `resume`, `cancel` or `done` (`close` is the same as `done`). Unknown project or action: `404`. Returns `{ "ok": true, "message" }`. | `fieldSet` |
+
+### Task actions
+
+Token required, no body. The action is the same as the matching command; a refusal of the engine (a task with a live agent, a task that is not blocked, a human task whose dependencies are not done, a finished task) comes back as `409` with `error: "refused"` and the engine's own message, changing nothing.
+
+| Route | Kind | Does | Schema |
+|---|---|---|---|
+| `POST /v1/tasks/{name}/{action}` | **write** | Runs a task action by task name. `action` is `retry` (a blocked task back to todo), `cancel` or `done` (closes a human task). Unknown task or action: `404`. Returns `{ "ok": true, "message" }`. | `fieldSet` |

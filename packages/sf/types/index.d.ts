@@ -153,7 +153,6 @@ export type DispatcherView = {
   /** the held PR whose MERGE waits for its second press, and the last answer per task */
   mergeConfirm: string
   mergeNotice: Record<string, string>
-  showClosed: boolean
   /** the project open in the Projects tab, by id; '' = none */
   selectedProject: string
   /** the project action waiting for a second press (done, cancel), '' when none */

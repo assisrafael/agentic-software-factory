@@ -5,11 +5,10 @@ import { PROJECT_ICON, age, colorOf, estimateText, fit, isClosed, look } from '.
 import type { TabCtx } from './shared.ts';
 import { sectionHeader } from './SectionHeader.tsx';
 
-// The projects table with progress, estimates and the closed-projects toggle; shared by the Overview and Projects tabs.
-export function ProjectsTable({ ui, v, cols, openItem, setView }: TabCtx) {
+// The projects table with progress and estimates, for the Overview (closed projects only while they still have open tasks).
+export function ProjectsTable({ ui, v, cols, openItem }: TabCtx) {
   const { Box, Text, Button } = ui;
-  const closedCount = v.projects.filter((p) => isClosed(p.status)).length;
-  const projs = v.projects.filter((p) => !isClosed(p.status) || v.showClosed || p.counts.total > p.counts.done);
+  const projs = v.projects.filter((p) => !isClosed(p.status) || p.counts.total > p.counts.done);
   return (
     <Box flexDirection="column">
       {projs.length > 0 && (
@@ -119,13 +118,6 @@ export function ProjectsTable({ ui, v, cols, openItem, setView }: TabCtx) {
             );
           })()}
         </Box>
-      )}
-      {closedCount > 0 && (
-        <Button
-          key="closed"
-          label={v.showClosed ? 'Hide closed projects' : 'Show closed projects'}
-          onPress={() => setView((s) => ({ ...s, showClosed: !s.showClosed }))}
-        />
       )}
     </Box>
   );

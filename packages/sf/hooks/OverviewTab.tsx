@@ -42,64 +42,13 @@ export function OverviewTab(ctx: TabCtx) {
   const inProgress = visible.filter((r) => r.status === 'doing' || r.status === 'review');
   const upcoming = visible.filter((r) => r.status === 'blocked' || r.status === 'todo').slice(0, NEXT);
   const shown = [...inProgress, ...upcoming].slice(0, Math.max(room, inProgress.length));
-  // Status grid: one block per non-cancelled task, stable order (project, then name = task number).
-  const gridRows = v.rows
-    .filter((r) => r.status !== 'cancelled')
-    .sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
-  const perRow = Math.max(1, Math.floor(cols / 2));
-  const gridLines: (typeof gridRows)[] = [];
-  for (let i = 0; i < gridRows.length; i += perRow) gridLines.push(gridRows.slice(i, i + perRow));
-  const gridCount = (s: string) => gridRows.filter((r) => r.status === s).length;
   // Next: the first attention item (the list's own order) with the command or button for it.
   const first = v.attentionItems[0];
   const step = first ? nextStep(first) : null;
-  const nextSection = (
-    <Box flexDirection="column">
-      {sectionHeader(ui, cols, 'Next')}
-      {first && step ? (
-        <Box flexDirection="column">
-          <Text color={ORANGE}>{fit(`! ${first.text}`, cols)}</Text>
-          {step.command !== '' && (
-            <Button key="next-command" plain onPress={() => fillPrompt(step.command)}>
-              {fit(`  ${step.command}`, cols)}
-            </Button>
-          )}
-          {step.opens && (
-            <Button
-              key="next-open"
-              label={first.pr ? `Open ${first.target} · ${first.pr}` : `Open ${first.target}`}
-              onPress={() => openItem('task', first.target)}
-            />
-          )}
-        </Box>
-      ) : (
-        <Text dimColor>Nothing needs you</Text>
-      )}
-      <Text> </Text>
-    </Box>
-  );
   return (
     <Box flexDirection="column">
-      {nextSection}
       <Text dimColor>{fit(sideBySide ? `${counts} · ${est}` : counts, cols)}</Text>
       {est !== '' && !sideBySide && <Text dimColor>{fit(est, cols)}</Text>}
-      <Text> </Text>
-      {gridLines.map((line, i) => (
-        <Box key={`gridrow:${i}`}>
-          {line.map((r) => (
-            <Button key={`grid:${r.name}`} plain onPress={() => openItem('task', r.name)}>
-              <Text {...look(r.status)}>{'■ '}</Text>
-            </Button>
-          ))}
-        </Box>
-      ))}
-      {gridRows.length > 0 && (
-        <Text>
-          {(['done', 'doing', 'review', 'blocked', 'todo'] as const).map((s) => (
-            <Text {...look(s)}>{`■ ${gridCount(s)} ${s}  `}</Text>
-          ))}
-        </Text>
-      )}
       <Text> </Text>
       <ProjectsTable {...ctx} />
       <Text> </Text>
@@ -107,6 +56,23 @@ export function OverviewTab(ctx: TabCtx) {
       {v.attention.length > 0 ? (
         <Box flexDirection="column">
           {sectionHeader(ui, cols, 'Attention', v.attention.length, 'yellow')}
+          {first && step && (
+            <Box flexDirection="column">
+              <Text color={ORANGE}>{fit(`Next: ${first.text}`, cols)}</Text>
+              {step.command !== '' && (
+                <Button key="next-command" plain onPress={() => fillPrompt(step.command)}>
+                  {fit(`  ${step.command}`, cols)}
+                </Button>
+              )}
+              {step.opens && (
+                <Button
+                  key="next-open"
+                  label={first.pr ? `Open ${first.target} · ${first.pr}` : `Open ${first.target}`}
+                  onPress={() => openItem('task', first.target)}
+                />
+              )}
+            </Box>
+          )}
           {ATTENTION_GROUPS.map(([action, label]) => {
             const items = (v.showAllAttention ? v.attentionItems : v.attentionItems.slice(0, 3)).filter(
               (a) => a.action === action,
@@ -151,7 +117,7 @@ export function OverviewTab(ctx: TabCtx) {
           )}
         </Box>
       ) : (
-        <Text dimColor>✓ nothing needs you</Text>
+        <Text dimColor>Nothing needs you</Text>
       )}
       {v.notes.map((n) => (
         <Text dimColor>{fit(`~ ${n}`, cols)}</Text>

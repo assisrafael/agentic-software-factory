@@ -215,29 +215,14 @@ test('Overview: the stage counters stay', async ($, on) => {
   await side.unmount();
 });
 
-test('Overview: the status grid has one block per non-cancelled task in stable order, a legend, and opens the overlay', async ($, on) => {
-  const opened: string[] = [];
-  const row = (name: string, status: string) => ({
-    ...(VIEW.rows as any[])[0],
-    name,
-    project: 'SF',
-    status,
-    stage: status,
-  });
-  const rows = [
-    row('SF-0002-b', 'blocked'),
-    row('SF-0001-x', 'done'),
-    row('SF-0003-c', 'cancelled'),
-    row('SF-0004-d', 'todo'),
-  ];
-  engine(on, () => DETAIL, opened, [], { ...VIEW, rows });
+test('Overview: no grid of squares and no closed-projects action', async ($, on) => {
+  engine(on, () => DETAIL, [], []);
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  for (const n of ['SF-0001-x', 'SF-0002-b', 'SF-0004-d']) expect(await side.find({ key: `grid:${n}` })).toBeDefined();
-  expect(await side.find({ key: 'grid:SF-0003-c' })).toBeUndefined();
-  expect(await side.find({ type: 'Text', text: /1 blocked/ })).toBeDefined();
-  await side.press({ key: 'grid:SF-0002-b' });
-  expect(opened).toContain('task-view');
+  expect(await side.find({ key: 'grid:SF-0001-x' })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /■/ })).toBeUndefined();
+  expect(await side.find({ key: 'closed' })).toBeUndefined();
+  expect(await labels(side)).not.toContain('Show closed projects');
   await side.unmount();
 });
 
@@ -361,9 +346,10 @@ test('sf-dispatcher-reset returns the sidebar to the Overview tab', async ($, on
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'tab:metrics' });
-  expect(await side.find({ key: 'closed' })).toBeUndefined();
+  expect(await side.find({ key: 'tab:overview' })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Projects ─+ \d+$/ })).toBeUndefined();
   await $.command.run({ command: 'sf-dispatcher-reset', args: '' });
-  expect(await side.find({ key: 'closed' })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Projects ─+ \d+$/ })).toBeDefined();
   await side.unmount();
 });
 
@@ -557,17 +543,11 @@ test('the first click on Stop asks to confirm and does not stop; the second stop
   await side.unmount();
 });
 
-test('Overview: the projects table sits below the stage counters and its toggle works', async ($, on) => {
+test('Overview: the projects table sits below the stage counters and omits closed projects', async ($, on) => {
   engine(on, () => DETAIL, []);
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   expect(await side.find({ type: 'Text', text: /^Projects ─+ \d+$/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /OLD/ })).toBeUndefined();
-  expect(await labels(side)).toContain('Show closed projects');
-  await side.press({ key: 'closed' });
-  expect(await side.find({ type: 'Text', text: /OLD.*3\/3.*took 10m/ })).toBeDefined();
-  expect(await labels(side)).toContain('Hide closed projects');
-  await side.press({ key: 'closed' });
   expect(await side.find({ type: 'Text', text: /OLD/ })).toBeUndefined();
   await side.unmount();
 });
@@ -665,8 +645,7 @@ test('Overview table: paused and done projects show no estimate', async ($, on) 
   const side = await $.ui.mount(SIDEBAR);
   expect(await side.find({ type: 'Text', text: /OPEN/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /1\.5h|\$3/ })).toBeUndefined();
-  await side.press({ key: 'closed' });
-  expect(await side.find({ type: 'Text', text: /OLD.*took/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /OLD/ })).toBeUndefined();
   await side.unmount();
 });
 
@@ -992,14 +971,14 @@ test('tabs: Overview is first, one tab shows only its sections, the count stays 
   expect(await labels(side)).toContain('Overview (3)');
   expect(await labels(side)).toContain('Projects');
   expect(await labels(side)).toContain('Metrics');
-  expect(await side.find({ key: 'closed' })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Projects ─+ \d+$/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^Cost ─+ \d+$/ })).toBeUndefined();
   await side.press({ key: 'tab:projects' });
-  expect(await side.find({ key: 'closed' })).toBeDefined();
+  expect(await side.find({ key: 'pick:OPEN' })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^Attention ─+ \d+$/ })).toBeUndefined();
   expect(await labels(side)).toContain('Overview (3)');
   await side.press({ key: 'tab:metrics' });
-  expect(await side.find({ key: 'closed' })).toBeUndefined();
+  expect(await side.find({ key: 'pick:OPEN' })).toBeUndefined();
   expect(await labels(side)).toContain('Overview (3)');
   await side.press({ key: 'tab:overview' });
   expect(await side.find({ type: 'Text', text: /^Attention ─+ \d+$/ })).toBeDefined();
@@ -1023,7 +1002,7 @@ test('section header keeps the count at every supported width', () => {
   }
 });
 
-test('Next: the first attention item with its command, a button for a held PR, and the empty line', async ($, on) => {
+test('Next (merged into Attention): the first attention item with its command, a button for a held PR, and the empty line', async ($, on) => {
   const item = (action: string, target: string, text: string) => ({ text, action, kind: 'task', target, pr: '' });
   const blocked = [item('unblock', 'SF-0009-b', 'SF-0009-b blocked (CI): x'), item('merge', 'SF-0003-z', 'held')];
   const opened: string[] = [];
@@ -1031,7 +1010,8 @@ test('Next: the first attention item with its command, a button for a held PR, a
   filled.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  expect(await side.find({ type: 'Text', text: /^Next ─+$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Attention ─+ 2$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Next ─+$/ })).toBeUndefined();
   expect(await side.find({ type: 'Text', text: /SF-0009-b blocked/ })).toBeDefined();
   await side.press({ key: 'next-command' });
   expect(filled).toEqual(['/sf:task:retry SF-0009-b']);
@@ -1056,6 +1036,7 @@ test('Next: with nothing needing the person it says so', async ($, on) => {
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   expect(await side.find({ type: 'Text', text: 'Nothing needs you' })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Attention/ })).toBeUndefined();
   await side.unmount();
 });
 
@@ -1141,14 +1122,16 @@ const planView = (goal: string, milestones: string) => {
   };
 };
 
-test('Projects tab: lists the projects and asks to pick one; the table is not shown', async ($, on) => {
+test('Projects tab: a table with every project, closed ones too, and asks to pick one', async ($, on) => {
   engine(on, () => DETAIL, [], [], planView('Ship it.', 'M1 first'));
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'tab:projects' });
   expect(await side.find({ key: 'pick:OPEN' })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /Pick a project/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /^ID +│|┌/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /ID .*NAME .*STATUS .*PROGRESS/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /OLD.*done.*3\/3/ })).toBeDefined();
+  expect(await side.find({ key: 'closed' })).toBeUndefined();
   await side.unmount();
 });
 
@@ -1198,7 +1181,6 @@ const detailCase = (
     await start($);
     const side = await $.ui.mount({ ...SIDEBAR, props: { ...SIDEBAR.props, bodyColumns: cols } });
     await side.press({ key: 'tab:projects' });
-    if (project.status === 'done') await side.press({ key: 'closed' });
     await side.press({ key: 'pick:OPEN' });
     for (const re of present) expect(await side.find({ type: 'Text', text: re })).toBeDefined();
     for (const re of absent) expect(await side.find({ type: 'Text', text: re })).toBeUndefined();

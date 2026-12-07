@@ -113,6 +113,7 @@ node dist/dispatch.mjs start     # start `run` detached (survives the session), 
 node dist/dispatch.mjs restart [--wait 30]   # stop, wait up to --wait seconds for the lock to free, start, confirm by heartbeat; exit 1 if the old one stays or the new one does not come up (`/sf:dispatcher:restart`)
 node dist/dispatch.mjs stop      # stop the dispatcher (running builders keep going)
 node dist/metrics.mjs            # metrics report (see "Metrics")
+node dist/dispatch.mjs eta [--project <id>] [--json]   # time and cost estimate of the pending work (see "Estimate")
 node dist/watch.mjs [seconds]      # live dashboard for a terminal sidebar (see "Dashboard")
 ```
 
@@ -254,6 +255,24 @@ node dist/metrics.mjs --json      # the same numbers as JSON
 ```
 
 Per task: lead time (eligible to done), queue wait, builder and reviewer time, runs, rework rounds, conflicts, turns, tokens (input includes cache reads and writes) and size. The summary adds the first-pass approval rate, averages and token totals. The dispatcher rewrites `.dispatcher/metrics.md` (the report) and `.dispatcher/metrics.tsv` (what the dashboard reads) after every pass, so you can read the report on the host without node: `cat ~/ai-workspace/software-factory-poc/factory-control/.dispatcher/metrics.md`. `metrics.md` also has a **Token budget by project** table: tokens used, the limit and its share. Tasks that ran before metrics existed have no history.
+
+## Estimate
+
+The estimate says how long the pending work will take and what it will cost, as a **range**, never a single number. It is read-only: it writes nothing and starts no agent.
+
+- **What the range means:** the lower end is the optimistic case, the upper end the pessimistic one (the lower and upper quartile of what finished tasks took and cost). Real work usually lands inside it; it is not a promise. Time follows the task graph with the dispatcher's own limits (agents and reviewers at once, tasks that overlap in files run one after another); cost is the per-task cost of finished tasks times the pending tasks.
+- **How it is computed:** from the history of finished tasks: builder time, review time, rework rounds and cost. Recent tasks count more than old ones. A task already running counts only for the share still left.
+- **Confidence:** `no data yet` below 3 finished tasks (no numbers are given), `low` from 3 up to 9, `medium` from 10. `--json` carries the same value as `confidence`.
+- **Waits, not guesses:** what depends on a person or a limit is listed apart and adds no time to the range: human tasks, paused projects, PRs held for a manual merge, tasks the scheduler holds and usage limits. A project whose spend so far plus the upper cost would exceed its budget (`max_usd`) is flagged as stopped by the budget.
+- **Assumptions:** every report ends with the assumptions it used, so a surprising number can be traced.
+
+```sh
+node dist/dispatch.mjs eta                     # all projects: range, per-project ranges, critical path, waits, assumptions
+node dist/dispatch.mjs eta --project <id>      # one project (id or name)
+node dist/dispatch.mjs eta --json              # the same as JSON, for scripts
+```
+
+Where the sidebar shows it: the **Projects** tab writes each active project's range beside its activity (`1.5–3h $3–8`; `no data yet`, `waiting` when people hold it up, and a trailing `!` when the budget would stop it; dropped on a narrow pane), and the **Overview** tab writes the combined range next to the tasks counter, with the number of waits (`1.5–3h $3–8! · 2 waits`). Paused, done and cancelled projects show none. The estimate comes with the view data (`view.mjs json`, key `estimate`); if it cannot be computed it is left out and the rest of the view is unaffected.
 
 ## Sidebar
 

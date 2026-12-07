@@ -13,6 +13,7 @@ First release of the `sf` plugin and the monorepo that publishes it.
 - Factory folder: format version, `/sf:factory:migrate`, refusal to run on an unsupported format, self-restart on a plugin version change.
 - Repo resolution by name (`.repos/<name>`), GitHub URL or absolute path; one shared `.worktrees/`; the planner and init clone missing repos.
 - Agents read the plugin's rules plus an optional `RULES.md` in the factory folder.
+- Estimate: `dispatch.mjs eta [--project <id>] [--json]` gives a time and cost range for the pending work from the history of finished tasks, with confidence (`no data yet` below 3 finished tasks), waits on people and limits listed apart, budget stops and assumptions. The sidebar shows it per project in the Projects tab and combined next to the tasks counter in the Overview tab; the view data carries it too.
 
 ### Auditor
 

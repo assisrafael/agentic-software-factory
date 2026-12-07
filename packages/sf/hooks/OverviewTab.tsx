@@ -18,9 +18,11 @@ import {
 } from './shared.ts';
 import type { TabCtx } from './shared.ts';
 import { sectionHeader } from './SectionHeader.tsx';
+import { ProjectsTable } from './ProjectsTable.tsx';
 
 // The Overview tab: stage counters, NEXT, alerts, the task list, held PRs, the add-a-task form, the log.
-export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fillPrompt, setView }: TabCtx) {
+export function OverviewTab(ctx: TabCtx) {
+  const { after, ui, v, cols, rows, openItem, mergeHeld, fillPrompt, setView } = ctx;
   const { Box, Text, Button } = ui;
   const c = v.counts;
 
@@ -98,6 +100,8 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
           ))}
         </Text>
       )}
+      <Text> </Text>
+      <ProjectsTable {...ctx} />
       <Text> </Text>
 
       {v.attention.length > 0 ? (

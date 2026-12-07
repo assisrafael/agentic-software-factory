@@ -6766,7 +6766,7 @@ var init_view_detail = __esm({
     cleanBody = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").replace(/\r\n?/g, "\n");
     OVERLAY_ACTIONS = ["retry", "review", "resolve", "cancel", "merge", "pr", "lastrun"];
     FINISHED = ["done", "cancelled"];
-    PROJECT_ACTIONS = ["approve", "resume", "pause", "close"];
+    PROJECT_ACTIONS = ["approve", "resume", "pause", "close", "cancel"];
     plainName = (q) => typeof q === "string" && q.length > 0 && q.length <= 200 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(q) && !q.includes("..");
   }
 });
@@ -7022,7 +7022,7 @@ function approveProject(ref) {
     `${p.name} is ${p.status}${p.status === "planning" ? " (already approved, waiting for the planner)" : ""}; only a draft project, or one with change: draft in project.md, can be approved`
   );
 }
-var FINISHED2, errMessage3, errStderr3, tasksOf, liveAgentsOf, RETRY_COUNTERS, RETRY_CLEARED, doneProject;
+var FINISHED2, errMessage3, errStderr3, tasksOf, liveAgentsOf, RETRY_COUNTERS, RETRY_CLEARED, doneProject, cancelProject;
 var init_projects = __esm({
   "packages/sf/src/projects.ts"() {
     "use strict";
@@ -7043,6 +7043,7 @@ var init_projects = __esm({
     RETRY_COUNTERS = ["rework_round", "ci_round", "conflict_round", "merge_attempts", "retries"];
     RETRY_CLEARED = ["blocked_reason", "blocked_detail", "blocked_dep", "retry_after"];
     doneProject = (ref) => closeProject(ref, "done");
+    cancelProject = (ref) => closeProject(ref, "cancelled");
   }
 });
 
@@ -7117,6 +7118,8 @@ function projectAction(action, ref) {
         return pauseProject(p.id);
       case "resume":
         return resumeProject(p.id);
+      case "cancel":
+        return cancelProject(p.id);
       default:
         return doneProject(p.id);
     }
@@ -7264,7 +7267,7 @@ async function runCli() {
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
     console.error(
-      "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>|usage <json>|set-field task|project <name> priority|merge <value>]"
+      "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close|cancel <project>|add-task <json>|usage <json>|set-field task|project <name> priority|merge <value>]"
     );
     process.exit(2);
   }

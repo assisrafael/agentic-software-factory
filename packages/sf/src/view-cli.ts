@@ -57,7 +57,7 @@ export async function runCli(): Promise<void> {
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
     console.error(
-      'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>|usage <json>|set-field task|project <name> priority|merge <value>]',
+      'usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close|cancel <project>|add-task <json>|usage <json>|set-field task|project <name> priority|merge <value>]',
     );
     process.exit(2);
   }

@@ -5603,7 +5603,7 @@ function actionsOf(t) {
   if (!["todo", ""].includes(st) || fm.rework_round || fm.retries) out.push("lastrun");
   return out;
 }
-var PROJECT_ACTIONS = ["approve", "resume", "pause", "close"];
+var PROJECT_ACTIONS = ["approve", "resume", "pause", "close", "cancel"];
 function projectActionsOf(p) {
   switch (p.status) {
     case "draft":
@@ -6059,6 +6059,7 @@ function approveProject(ref) {
   );
 }
 var doneProject = (ref) => closeProject(ref, "done");
+var cancelProject = (ref) => closeProject(ref, "cancelled");
 
 // packages/sf/src/view-actions.ts
 var STOP = path28.join(STATE, "stop");
@@ -6128,6 +6129,8 @@ function projectAction(action, ref) {
         return pauseProject(p.id);
       case "resume":
         return resumeProject(p.id);
+      case "cancel":
+        return cancelProject(p.id);
       default:
         return doneProject(p.id);
     }
@@ -6257,7 +6260,7 @@ async function runCli() {
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {
     console.error(
-      "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close <project>|add-task <json>|usage <json>|set-field task|project <name> priority|merge <value>]"
+      "usage: view [json|graph|pause|resume|start|stop|task <name>|trace <task>|done <task>|retry|review|resolve|cancel|merge|pr|lastrun <task>|project <id or name>|project-action approve|resume|pause|close|cancel <project>|add-task <json>|usage <json>|set-field task|project <name> priority|merge <value>]"
     );
     process.exit(2);
   }

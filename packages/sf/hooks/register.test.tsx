@@ -89,6 +89,7 @@ const toasts: string[] = [];
 const statuses: (string | undefined)[] = [];
 let eventsText = '';
 let REFUSAL = 'Open has a live agent';
+let ANSWER = ''; // when set, project-action answers with it instead of the refusal
 // What the engine's session.usage answers; a test sets it before start().
 let usageLimits: { kind: string; percentUsed: number; resetsAt: string }[] = [];
 
@@ -121,8 +122,8 @@ function engine(
       return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'merge queued' }), stderr: '' } };
     }
     if (cmd[0] === 'project-action') {
-      actions.push(`project-action ${cmd[1]}`);
-      return { value: { exitCode: 0, stdout: JSON.stringify({ message: REFUSAL }), stderr: '' } };
+      actions.push(`project-action ${cmd[1]} ${cmd[2]}`);
+      return { value: { exitCode: 0, stdout: JSON.stringify({ message: ANSWER || REFUSAL }), stderr: '' } };
     }
     if (cmd[0] === 'set-field') {
       actions.push(`set-field ${cmd.slice(1).join(' ')}`);
@@ -154,6 +155,11 @@ function engine(
   o('prompt.fill', (_: unknown, e: { text: string }) => {
     filled.push(e.text);
     return { isFilled: true };
+  });
+  // the engine holds the callback and runs it when this answer comes: a shortened wait stands for CONFIRM_MS
+  o('clock.after', async (_: unknown, e: { ms: number }) => {
+    await new Promise((r) => setTimeout(r, Math.min(e.ms, 300)));
+    return { value: undefined };
   });
   o('clock.every', () => ({ value: () => {} }));
   o('command.register', () => ({ value: { command: 'sf-dispatcher-sidebar' } }));
@@ -690,7 +696,7 @@ test('the project overlay shows the buttons of its status; one click confirms, t
   expect(actions).toEqual([]);
   expect(await labels(ui)).toContain('Pause? Click to confirm');
   await ui.press({ key: 'project-pause' });
-  expect(actions).toEqual(['project-action pause']);
+  expect(actions).toEqual(['project-action pause Open']);
   expect(await ui.find({ type: 'Text', text: /live agent/ })).toBeDefined();
   await ui.unmount();
   await side.unmount();
@@ -1229,3 +1235,80 @@ detailCase(
   [/spent \$/],
   [/time /, /cost \$3/],
 );
+
+// Project action buttons in the Projects tab detail.
+const actionCase = (status: string, shown: string[]) =>
+  test(`Project detail buttons: a ${status} project shows ${shown.join(', ') || 'none'}`, async ($, on) => {
+    engine(on, () => DETAIL, [], [], costView({ status }));
+    await start($);
+    const side = await $.ui.mount(SIDEBAR);
+    await side.press({ key: 'tab:projects' });
+    await side.press({ key: 'pick:OPEN' });
+    for (const a of ['approve', 'resume', 'pause', 'close', 'cancel'])
+      expect(!!(await side.find({ key: `pact:${a}` }))).toBe(shown.includes(a));
+    await side.unmount();
+  });
+actionCase('draft', ['approve', 'cancel']);
+actionCase('planning', []);
+actionCase('active', ['pause', 'close', 'cancel']);
+actionCase('paused', ['resume', 'close', 'cancel']);
+
+for (const [key, action] of [
+  ['approve', 'approve'],
+  ['resume', 'resume'],
+  ['pause', 'pause'],
+] as const)
+  test(`Project detail: ${key} runs on the first press and shows the answer`, async ($, on) => {
+    const status = key === 'approve' ? 'draft' : key === 'resume' ? 'paused' : 'active';
+    engine(on, () => DETAIL, [], [], costView({ status }));
+    actions.length = 0;
+    ANSWER = `Open ${key} ok`;
+    await start($);
+    const side = await $.ui.mount(SIDEBAR);
+    await side.press({ key: 'tab:projects' });
+    await side.press({ key: 'pick:OPEN' });
+    await side.press({ key: `pact:${key}` });
+    expect(actions).toEqual([`project-action ${action} OPEN`]);
+    expect(await side.find({ type: 'Text', text: `Open ${key} ok` })).toBeDefined();
+    ANSWER = '';
+    await side.unmount();
+  });
+
+for (const [key, label] of [
+  ['close', 'Done'],
+  ['cancel', 'Cancel'],
+] as const)
+  test(`Project detail: ${label} asks first, then runs, and an unconfirmed ask goes away`, async ($, on) => {
+    engine(on, () => DETAIL, [], [], costView({ status: 'active' }));
+    actions.length = 0;
+    ANSWER = 'Open done';
+    await start($);
+    const side = await $.ui.mount(SIDEBAR);
+    await side.press({ key: 'tab:projects' });
+    await side.press({ key: 'pick:OPEN' });
+    await side.press({ key: `pact:${key}` });
+    expect(actions).toEqual([]);
+    expect(await labels(side)).toContain(`${label}? Press to confirm`);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(await labels(side)).not.toContain(`${label}? Press to confirm`);
+    expect(await labels(side)).toContain(label);
+    await side.press({ key: `pact:${key}` });
+    await side.press({ key: `pact:${key}` });
+    expect(actions).toEqual([`project-action ${key} OPEN`]);
+    expect(await side.find({ type: 'Text', text: 'Open done' })).toBeDefined();
+    ANSWER = '';
+    await side.unmount();
+  });
+
+test('Project detail: a refusal of the command is shown under the buttons', async ($, on) => {
+  engine(on, () => DETAIL, [], [], costView({ status: 'paused' }));
+  actions.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'tab:projects' });
+  await side.press({ key: 'pick:OPEN' });
+  await side.press({ key: 'pact:resume' });
+  expect(await side.find({ type: 'Text', text: /live agent/ })).toBeDefined();
+  expect(await side.find({ key: 'pact:resume' })).toBeDefined();
+  await side.unmount();
+});

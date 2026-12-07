@@ -89,6 +89,8 @@ const empty: DispatcherView = {
   mergeNotice: {},
   showClosed: false,
   selectedProject: '',
+  projectConfirm: '',
+  projectNotice: '',
   showAllAttention: false,
   tab: 'overview',
 };
@@ -194,6 +196,8 @@ async function pollOnce($: EngineInterface) {
     mergeNotice: keep.mergeNotice,
     showClosed: keep.showClosed,
     selectedProject: keep.selectedProject,
+    projectConfirm: keep.projectConfirm,
+    projectNotice: keep.projectNotice,
     showAllAttention: keep.showAllAttention,
     tab: keep.tab,
   };
@@ -414,6 +418,19 @@ async function projectAction($: EngineInterface, action: string, id: string) {
   }
   await update($, taskView, (s) => ({ ...s, confirmProject: '', actionNotice: String(message).slice(0, 600) }));
   await loadItem($);
+}
+
+// Run a project action from the Projects tab detail; the answer or refusal is shown under its buttons.
+async function sidebarProjectAction($: EngineInterface, action: string, id: string) {
+  const ran = await runView($, ['project-action', action, id], 60000);
+  let message = ran.stderr.trim().slice(0, 300);
+  try {
+    message = JSON.parse(ran.stdout).message;
+  } catch {
+    /* keep stderr */
+  }
+  await update($, view, (s) => ({ ...s, projectConfirm: '', projectNotice: String(message).slice(0, 600) }));
+  await poll($);
 }
 
 // Set priority or merge on the open task or project; the engine's refusal (live agent, bad value) comes back as the message.
@@ -778,6 +795,7 @@ export const register: Register = (on) => {
       mergeHeld: (task) => mergeHeld($, task),
       fillPrompt: (text) => $.prompt.fill({ text }),
       setView: (fn) => update($, view, fn),
+      projectAction: (action, id) => sidebarProjectAction($, action, id),
     };
     const tab = TABS.some(([t]) => t === v.tab) ? v.tab : 'overview';
 

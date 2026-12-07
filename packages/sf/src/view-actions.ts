@@ -16,6 +16,7 @@ import {
   pauseProject,
   resumeProject,
   doneProject,
+  cancelProject,
   setTaskFields,
 } from './projects.ts';
 import { resolveNow, releaseTask } from './merge.ts';
@@ -103,6 +104,8 @@ export function projectAction(action: string | undefined, ref: string | undefine
         return pauseProject(p.id);
       case 'resume':
         return resumeProject(p.id);
+      case 'cancel':
+        return cancelProject(p.id);
       default:
         return doneProject(p.id);
     }

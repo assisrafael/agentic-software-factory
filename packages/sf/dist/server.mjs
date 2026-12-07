@@ -3,6 +3,9 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
+// packages/sf/src/graph.ts
+import path10 from "node:path";
+
 // packages/core/src/config/defaults.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 var AGENT_CONFIG_PATHS = [
@@ -1292,6 +1295,77 @@ function locate(o) {
   return { pluginRoot: locatePluginRoot(o), factory, workspaceRoot: locateWorkspace(factory, o.env) };
 }
 
+// packages/core/src/graph/index.ts
+var str = (v) => v === void 0 || v === null ? "" : String(v);
+var list = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim()).filter(Boolean);
+function buildGraph(ctx2, opts2 = {}) {
+  const nodes = /* @__PURE__ */ new Map();
+  const edges = [];
+  const node = (type, key, label, extra = {}) => {
+    const id = `${type}:${key}`;
+    if (!nodes.has(id)) nodes.set(id, { id, type, label, ...extra });
+    return id;
+  };
+  const edge = (from, to, type, extra = {}) => {
+    edges.push({ from, to, type, ...extra });
+  };
+  const projects = listProjects(ctx2);
+  const tasks = listTasks(ctx2);
+  for (const p of projects)
+    node("project", p.name, p.title, { projectId: p.id, status: p.status, priority: p.priority });
+  const taskIds = /* @__PURE__ */ new Map();
+  for (const t of tasks) taskIds.set(t.name, node("task", t.name, t.title, { status: str(t.fm.status) }));
+  for (const t of tasks) {
+    const id = taskIds.get(t.name);
+    const fm = t.fm;
+    const n = nodes.get(id);
+    if (t.project) edge(id, `project:${t.project.name}`, "member_of");
+    if (fm.assignee) n.assignee = str(fm.assignee);
+    const repo = str(fm.repo);
+    if (repo) edge(id, node("repo", repo, repo), "in_repo");
+    const branch = str(fm.branch);
+    if (branch) edge(id, node("branch", `${repo}:${branch}`, branch, { repo }), "on_branch");
+    const worktree = str(fm.worktree);
+    if (worktree) edge(id, node("worktree", worktree, worktree), "in_worktree");
+    const pr = str(fm.pr);
+    if (pr) edge(id, node("pr", pr, pr), "has_pr");
+    for (const [field, type] of [
+      ["base_sha", "based_on"],
+      ["reviewed_sha", "reviewed_at"]
+    ]) {
+      const sha = str(fm[field]);
+      if (sha) edge(id, node("commit", sha, sha.slice(0, 7), { repo }), type);
+    }
+    for (const f of list(fm.touches)) edge(id, node("file", `${repo}:${f}`, f, { repo }), "touches");
+    for (const ref of depRefs(t)) {
+      const target = resolveDep(tasks, ref);
+      if (target) edge(id, taskIds.get(target.name), "depends_on");
+      else edge(id, `task:${ref}`, "depends_on", { dangling: true });
+    }
+    const bd = str(fm.blocked_dep);
+    if (bd) {
+      const target = resolveDep(tasks, bd);
+      if (target) edge(id, taskIds.get(target.name), "blocked_by");
+      else edge(id, `task:${bd}`, "blocked_by", { dangling: true });
+    }
+    if (opts2.phaseOf) {
+      const ph = opts2.phaseOf(t);
+      n.phase = ph.phase;
+      if (ph.by) {
+        const target = resolveDep(tasks, ph.by);
+        if (target) edge(id, taskIds.get(target.name), "held_by", { computed: true });
+        else edge(id, `task:${ph.by}`, "held_by", { computed: true, dangling: true });
+      }
+      for (const d of ph.deps ?? []) {
+        const target = resolveDep(tasks, d);
+        if (target) edge(id, taskIds.get(target.name), "waiting_on", { computed: true });
+        else edge(id, `task:${d}`, "waiting_on", { computed: true, dangling: true });
+      }
+    }
+  }
+  return { nodes: [...nodes.values()], edges, computedAt: (opts2.now ?? /* @__PURE__ */ new Date()).toISOString() };
+}
+
 // packages/core/src/heartbeat.ts
 var HEARTBEAT_FRESH_S = 90;
 
@@ -1460,9 +1534,9 @@ function simulateScenario(tasks, timing, limits) {
   }
   if (last) {
     out.finishMs = last.doneAt;
-    const path15 = [];
-    for (let n = last.t.name; n && !path15.includes(n); n = finishedBy.get(n) ?? null) path15.unshift(n);
-    out.criticalPath = path15;
+    const path16 = [];
+    for (let n = last.t.name; n && !path16.includes(n); n = finishedBy.get(n) ?? null) path16.unshift(n);
+    out.criticalPath = path16;
   }
   return out;
 }
@@ -1814,10 +1888,6 @@ function commandTimeoutMs(long = false) {
 }
 var cmdTaskStore = new AsyncLocalStorage();
 
-// packages/sf/src/view-build.ts
-import fs18 from "node:fs";
-import path14 from "node:path";
-
 // packages/sf/src/overlap.ts
 import fs8 from "node:fs";
 import path7 from "node:path";
@@ -2095,9 +2165,22 @@ function phaseLabel(p) {
   }
 }
 
+// packages/sf/src/graph.ts
+var GRAPH_FILE = path10.join(STATE, "graph.json");
+function currentGraph(cfg) {
+  const tasks = listTasks2();
+  const prStates = readPrStates();
+  const inflight = inflightFootprintsSync(tasks, cfg);
+  return buildGraph({ control: CONTROL }, { phaseOf: (t) => phaseOf(t, { tasks, cfg, prStates, inflight }) });
+}
+
+// packages/sf/src/view-build.ts
+import fs18 from "node:fs";
+import path15 from "node:path";
+
 // packages/sf/src/prune.ts
 import fs10 from "node:fs";
-import path10 from "node:path";
+import path11 from "node:path";
 import zlib from "node:zlib";
 var ARCHIVE = /^events-\d{4}-\d{2}-\d{2}(-\d+)?\.jsonl\.gz$/;
 var archives = () => {
@@ -2113,7 +2196,7 @@ function readEventLines() {
   for (const f of archives()) {
     try {
       lines.push(
-        ...zlib.gunzipSync(fs10.readFileSync(path10.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
+        ...zlib.gunzipSync(fs10.readFileSync(path11.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
       );
     } catch {
       skipped.push(f);
@@ -2209,7 +2292,7 @@ var usd = (n) => `$${n.toFixed(2)}`;
 
 // packages/sf/src/agents/run.ts
 import fs12 from "node:fs";
-import path11 from "node:path";
+import path12 from "node:path";
 
 // packages/sf/src/selfupdate.ts
 import fs11 from "node:fs";
@@ -2248,7 +2331,7 @@ import { EventEmitter } from "node:events";
 var agentExits = new EventEmitter();
 
 // packages/sf/src/agents/run.ts
-var LIMIT_FILE = path11.join(STATE, "limit");
+var LIMIT_FILE = path12.join(STATE, "limit");
 function limitHold() {
   try {
     const h = JSON.parse(fs12.readFileSync(LIMIT_FILE, "utf8"));
@@ -2258,7 +2341,7 @@ function limitHold() {
   return null;
 }
 var hhmm = (ms2) => new Date(ms2).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path11.join(STATE, "breaker.json");
+var BREAKER_FILE = path12.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
     return JSON.parse(fs12.readFileSync(BREAKER_FILE, "utf8"));
@@ -2300,8 +2383,8 @@ var isReleased = (task) => task in loadReleases();
 
 // packages/sf/src/passerror.ts
 import fs14 from "node:fs";
-import path12 from "node:path";
-var ERROR_FILE = path12.join(STATE, "error.json");
+import path13 from "node:path";
+var ERROR_FILE = path13.join(STATE, "error.json");
 function readPassError(file = ERROR_FILE) {
   try {
     const e = JSON.parse(fs14.readFileSync(file, "utf8"));
@@ -2314,7 +2397,7 @@ var passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 
 
 // packages/sf/src/view-format.ts
 import fs16 from "node:fs";
-import path13 from "node:path";
+import path14 from "node:path";
 
 // packages/sf/src/history.ts
 import fs15 from "node:fs";
@@ -2420,9 +2503,9 @@ function historyOf(name, taskText, eventsFile = EVENTS) {
 }
 
 // packages/sf/src/view-format.ts
-var USAGE = path13.join(STATE, "usage.json");
+var USAGE = path14.join(STATE, "usage.json");
 var USAGE_FRESH_MS = 2 * 3600 * 1e3;
-var LOG = path13.join(STATE, "dispatcher.log");
+var LOG = path14.join(STATE, "dispatcher.log");
 function readUsage(now = Date.now()) {
   try {
     const u = JSON.parse(fs16.readFileSync(USAGE, "utf8"));
@@ -2651,7 +2734,7 @@ function weeklySummary(events, owner, now, count = 12) {
 // packages/sf/src/eta-input.ts
 var REMAINING = { doing: 0.5, review: 0.2 };
 var PENDING = /* @__PURE__ */ new Set(["todo", "doing", "review", "blocked"]);
-var list = (v) => Array.isArray(v) ? v.map(String) : v ? [String(v)] : [];
+var list2 = (v) => Array.isArray(v) ? v.map(String) : v ? [String(v)] : [];
 function finishedFromEvents(lines, tasks) {
   const byTask = /* @__PURE__ */ new Map();
   for (const l of lines) {
@@ -2700,7 +2783,7 @@ function gatherEstimateInput(cfg = loadConfig2(), now = Date.now()) {
       name: t.name,
       project: t.project?.id,
       dependsOn,
-      touches: list(t.fm.touches),
+      touches: list2(t.fm.touches),
       repo: t.fm.repo ? String(t.fm.repo) : void 0
     };
     if (status in REMAINING) et.inProgress = { remaining: REMAINING[status] };
@@ -2788,7 +2871,7 @@ function sectionText(file, heading) {
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
   const total = { work: 0, turns: 0, in: 0, out: 0, usd: 0 };
-  for (const l of readText(path14.join(STATE, "metrics.tsv")).split("\n")) {
+  for (const l of readText(path15.join(STATE, "metrics.tsv")).split("\n")) {
     const f = l.split("	");
     if (f.length < 7) continue;
     const m = {
@@ -3011,7 +3094,7 @@ function buildView(now = Date.now()) {
   if (hold) addAttention(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`, "dispatcher");
   const passError = readPassError();
   if (passError) addAttention(passErrorLine(passError), "dispatcher", "", "", true);
-  const restartFailed = restartFailure(path14.join(STATE, "restart.json"), LOG, running, now);
+  const restartFailed = restartFailure(path15.join(STATE, "restart.json"), LOG, running, now);
   if (restartFailed) addAttention(clean2(restartFailed.join(" | ")), "dispatcher", "", "", true);
   if (paused) addAttention("dispatcher is paused (dispatcher.paused in config.yml)", "dispatcher");
   else if (!running && active > 0) addAttention("dispatcher is not running, work is waiting", "dispatcher");
@@ -3501,15 +3584,15 @@ var HttpError = class extends Error {
   }
 };
 var routes = /* @__PURE__ */ new Map();
-function route(path15, handler, method = "GET") {
-  const methods = routes.get(path15) ?? /* @__PURE__ */ new Map();
+function route(path16, handler, method = "GET") {
+  const methods = routes.get(path16) ?? /* @__PURE__ */ new Map();
   methods.set(method.toUpperCase(), handler);
-  routes.set(path15, methods);
+  routes.set(path16, methods);
 }
-function match(path15) {
-  const exact = routes.get(path15);
+function match(path16) {
+  const exact = routes.get(path16);
   if (exact) return { methods: exact, params: {} };
-  const parts = path15.split("/");
+  const parts = path16.split("/");
   for (const [pattern, methods] of routes) {
     if (!pattern.includes("/:")) continue;
     const pp = pattern.split("/");
@@ -3532,6 +3615,7 @@ function match(path15) {
 }
 route("/health", () => ({ status: "ok", server: "sf-engine", api_version: API_VERSION }));
 route("/dashboard", () => buildView());
+route("/graph", () => currentGraph(loadConfig2()));
 route("/projects", () => ({
   projects: listProjects2().map((p) => ({
     id: p.id,

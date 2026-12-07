@@ -6,6 +6,7 @@
 import { redact } from '@software-factory/core';
 import { appendEntry, ENTRY_TYPES, entryTypeOf, isRole, MAX_LINE_BYTES, ROLE_VERBS, validateEntry } from './journal.ts';
 import type { Entry, Role } from './journal.ts';
+import { parseSummary } from './pr-summary.ts';
 
 export { ROLE_VERBS };
 
@@ -95,6 +96,12 @@ export function runAgentCli(argv: string[], io: CliIo): CliResult {
   const textField = TEXT_FIELDS.find((f) => spec.required.includes(f));
   if (plain.length && textField && fields[textField] === undefined) fields[textField] = plain.join(' ');
   else if (plain.length) return refuse(`unexpected argument "${plain[0]}"`);
+
+  // a task with a repo reports its summary as the pull request sections (the dispatcher sets FACTORY_PR_SUMMARY)
+  if (role === 'builder' && verb === 'result' && io.env.FACTORY_PR_SUMMARY === '1') {
+    const p = parseSummary(String(fields.summary ?? ''));
+    if ('error' in p) return refuse(`--summary: ${p.error}`);
+  }
 
   // secrets never reach the journal: scrub every free-text field here, before it is written
   for (const f of [...TEXT_FIELDS, 'file']) if (typeof fields[f] === 'string') fields[f] = redact(fields[f] as string);

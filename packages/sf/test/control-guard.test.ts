@@ -378,3 +378,53 @@ test('a reviewer is not started while a dead builder record is kept (branch not 
   assert.equal(lib.readRecord('reviewers', name), null);
   assert.ok(!lines.some((l) => l.includes('starting reviewer')));
 });
+
+test('each role has its own git and gh limits; none can push or merge', async () => {
+  const { agentEnv } = await import('../src/agents/guard.ts');
+  assert.equal(typeof agentEnv, 'function');
+  for (const role of [...ROLES, null] as const) {
+    const rules = denyRules(control, role);
+    for (const cmd of [
+      'git push origin HEAD',
+      'git -C /w push',
+      'gh pr merge 3',
+      'gh pr review 3',
+      'gh pr comment 3',
+      'gh pr edit 3',
+      'gh api repos/x/y',
+    ])
+      assert.ok(denied(rules, 'Bash', cmd), `${role}: ${cmd}`);
+  }
+  // builder and resolver: local git yes, gh no
+  for (const role of ['builder', 'resolver'] as const) {
+    const rules = denyRules(control, role);
+    for (const cmd of ['git status', 'git diff', 'git add -A', 'git commit -m x', 'git branch x', 'git log'])
+      assert.ok(!denied(rules, 'Bash', cmd), `${role}: ${cmd}`);
+    for (const cmd of ['gh pr view 3', 'gh run view 1']) assert.ok(denied(rules, 'Bash', cmd), `${role}: ${cmd}`);
+  }
+  // reviewer, auditor, planner, scout: read-only git and gh
+  for (const role of ['reviewer', 'auditor', 'planner', null] as const) {
+    const rules = denyRules(control, role);
+    for (const cmd of ['git diff', 'git log -3', 'git show HEAD', 'git status', 'gh pr view 3', 'gh pr diff 3'])
+      assert.ok(!denied(rules, 'Bash', cmd), `${role}: ${cmd}`);
+    for (const cmd of ['git add -A', 'git commit -m x', 'git reset --hard', 'git checkout main', 'git branch -D x'])
+      assert.ok(denied(rules, 'Bash', cmd), `${role}: ${cmd}`);
+  }
+});
+
+test('agents get a filtered environment without token variables', async () => {
+  const { agentEnv } = await import('../src/agents/guard.ts');
+  const env = agentEnv({
+    PATH: '/bin',
+    HOME: '/h',
+    GH_TOKEN: 'a',
+    GITHUB_TOKEN: 'b',
+    NPM_TOKEN: 'c',
+    AWS_SECRET_ACCESS_KEY: 'd',
+    ANTHROPIC_API_KEY: 'k',
+    CLAUDE_CODE_FOO: '1',
+    CLAUDE_SECRET_THING: 'x',
+    LC_CTYPE: 'C',
+  });
+  assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_FOO', 'HOME', 'LC_CTYPE', 'PATH']);
+});

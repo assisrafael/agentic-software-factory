@@ -4429,6 +4429,17 @@ var init_selfupdate = __esm({
 
 // packages/sf/src/agents/guard.ts
 import path22 from "node:path";
+function commandRules(role) {
+  const rules = [];
+  for (const c of PUBLISH) rules.push(...bash(c));
+  if (READ_ONLY_ROLES.includes(role)) {
+    for (const c of GIT_WRITE) rules.push(...bash(`git ${c}`));
+    for (const c of GH_WRITE) rules.push(...bash(`gh ${c}`));
+  } else {
+    rules.push(...bash("gh"));
+  }
+  return rules;
+}
 function denyRules(control, role) {
   const rules = [];
   for (const p of CONTROL_PATHS) {
@@ -4437,9 +4448,19 @@ function denyRules(control, role) {
   }
   rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path22.resolve(ROOT)}/dist/*)`);
   for (const r of ROLES) if (r !== role) rules.push(`Bash(sf-${r}:*)`, `Bash(sf-${r} *)`);
+  rules.push(...commandRules(role));
   return rules;
 }
-var CONTROL_PATHS, abs;
+function agentEnv(src = process.env) {
+  const env = {};
+  for (const [k3, v] of Object.entries(src)) {
+    if (v == null) continue;
+    if (ENV_OWN_LOGIN.test(k3) || ENV_KEEP.includes(k3)) env[k3] = v;
+    else if (ENV_KEEP_PREFIX.some((p) => k3.startsWith(p)) && !SECRET_NAME.test(k3)) env[k3] = v;
+  }
+  return env;
+}
+var CONTROL_PATHS, abs, PUBLISH, GIT_WRITE, GH_WRITE, READ_ONLY_ROLES, bash, ENV_KEEP, ENV_KEEP_PREFIX, ENV_OWN_LOGIN, SECRET_NAME;
 var init_guard = __esm({
   "packages/sf/src/agents/guard.ts"() {
     "use strict";
@@ -4447,6 +4468,111 @@ var init_guard = __esm({
     init_lib();
     CONTROL_PATHS = ["projects", "tasks", "config.yml", ".dispatcher"];
     abs = (p) => `/${path22.resolve(p)}`;
+    PUBLISH = [
+      "git push",
+      "git -C * push",
+      "git remote add",
+      "git remote set-url",
+      "gh pr merge",
+      "gh pr review",
+      "gh pr comment",
+      "gh pr edit",
+      "gh pr create",
+      "gh pr close",
+      "gh pr reopen",
+      "gh pr ready",
+      "gh api",
+      "gh auth",
+      "gh secret",
+      "gh release",
+      "gh issue",
+      "gh workflow",
+      "gh run rerun",
+      "gh run cancel"
+    ];
+    GIT_WRITE = [
+      "add",
+      "commit",
+      "reset",
+      "checkout",
+      "switch",
+      "restore",
+      "merge",
+      "rebase",
+      "cherry-pick",
+      "revert",
+      "apply",
+      "am",
+      "clean",
+      "rm",
+      "mv",
+      "stash",
+      "tag",
+      "pull",
+      "branch -d",
+      "branch -D",
+      "branch -m",
+      "branch -M",
+      "branch -f",
+      "branch -c",
+      "branch -C",
+      "worktree"
+    ];
+    GH_WRITE = [
+      "repo",
+      "pr checkout",
+      "run delete",
+      "cache",
+      "label",
+      "ssh-key",
+      "gpg-key",
+      "extension",
+      "alias",
+      "config"
+    ];
+    READ_ONLY_ROLES = ["reviewer", "auditor", "planner", null];
+    bash = (cmd) => [`Bash(${cmd})`, `Bash(${cmd}:*)`, `Bash(${cmd} *)`];
+    ENV_KEEP = [
+      "PATH",
+      "HOME",
+      "LANG",
+      "LANGUAGE",
+      "LC_ALL",
+      "TZ",
+      "USER",
+      "LOGNAME",
+      "SHELL",
+      "TERM",
+      "TMPDIR",
+      "PWD",
+      "COLORTERM",
+      "NODE_OPTIONS",
+      "NODE_EXTRA_CA_CERTS",
+      "SSL_CERT_FILE",
+      "SSL_CERT_DIR",
+      "PNPM_HOME",
+      "CI",
+      "EDITOR",
+      "HTTP_PROXY",
+      "HTTPS_PROXY",
+      "NO_PROXY",
+      "http_proxy",
+      "https_proxy",
+      "no_proxy"
+    ];
+    ENV_KEEP_PREFIX = [
+      "LC_",
+      "XDG_",
+      "CLAUDE_",
+      "ANTHROPIC_",
+      "GIT_AUTHOR_",
+      "GIT_COMMITTER_",
+      "COREPACK_",
+      "NVM_",
+      "VOLTA_"
+    ];
+    ENV_OWN_LOGIN = /^(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN)$/;
+    SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_KEY)/i;
   }
 });
 
@@ -4540,7 +4666,7 @@ function spawnClaude({
   const role = AGENT_ROLES[kind];
   const args2 = claudeArgs({ kind, cfg, model, effort, addDirs, resumeSession });
   const env = role ? {
-    ...process.env,
+    ...agentEnv(),
     FACTORY_TASK: name,
     FACTORY_ROLE: role,
     FACTORY_RUN: run2,
@@ -4548,7 +4674,7 @@ function spawnClaude({
     FACTORY_CONTROL: CONTROL,
     ...extraEnv,
     PATH: `${roleBin()}${path23.delimiter}${process.env.PATH ?? ""}`
-  } : process.env;
+  } : { ...agentEnv(), ...extraEnv };
   let snapHash = null;
   if (role) {
     try {

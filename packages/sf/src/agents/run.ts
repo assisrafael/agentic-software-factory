@@ -23,7 +23,7 @@ import {
 } from '../lib.ts';
 import type { AgentRecord, Task } from '../lib.ts';
 import { RECORD_FORMAT } from '../selfupdate.ts';
-import { denyRules } from './guard.ts';
+import { agentEnv, denyRules } from './guard.ts';
 import { agentExits } from '../wake.ts';
 import { redact } from '@software-factory/core';
 import type { Config, EventType } from '@software-factory/core';
@@ -176,7 +176,7 @@ export function spawnClaude({
   // The journal binding: the agent's role CLI takes its task from here, never from an argument.
   const env = role
     ? {
-        ...process.env,
+        ...agentEnv(),
         FACTORY_TASK: name,
         FACTORY_ROLE: role,
         FACTORY_RUN: run,
@@ -185,7 +185,7 @@ export function spawnClaude({
         ...extraEnv,
         PATH: `${roleBin()}${path.delimiter}${process.env.PATH ?? ''}`,
       }
-    : process.env;
+    : { ...agentEnv(), ...extraEnv };
   // Snapshot and lock first: a failure here leaves no child. The record is written right after the spawn; if
   // that fails the child is killed and no record remains.
   let snapHash: string | null = null;

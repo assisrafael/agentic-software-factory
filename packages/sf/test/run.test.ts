@@ -289,6 +289,7 @@ if (msg) console.log(JSON.stringify({ type: 'result', is_error: msg !== 'fine', 
       cfg: c,
       addDirs: [],
       logName: `${name}.scout.log`,
+      env: { FAKE_RESULT: res },
       onError: (e: Error) => assert.fail(String(e)),
     });
     const rec = JSON.parse(fs.readFileSync(path.join(STATE, 'scouts', `${name}.json`), 'utf8'));

@@ -77,6 +77,8 @@ function describe(e: Ev): string {
       ].filter(Boolean);
       return `${role} run ended after ${secs}: ${models}, ${k(u.in ?? 0)} in / ${k(u.out ?? 0)} out tokens${extra.length ? `; ${extra.join('; ')}` : ''}`;
     }
+    case 'cmd':
+      return `${e.kind ?? 'command'} failed after ${Math.round(Number(e.ms ?? 0) / 1000)} s`;
     default:
       return e.type.replace(/_/g, ' ');
   }
@@ -126,14 +128,19 @@ function logOf(text: string): HistoryItem[] {
   return out;
 }
 
+/** Command timings and scheduling passes only feed the reports; a failed command stays visible. */
+const inTimeline = (e: Ev): boolean => (e.type === 'cmd' ? e.ok === false : e.type !== 'pass');
+
 /** Events and Log lines merged oldest first; at equal times events come first, and each source keeps its order. */
 export function historyOf(name: string, taskText: string, eventsFile = EVENTS): HistoryItem[] {
   const items: HistoryItem[] = [
-    ...eventsOf(name, eventsFile).map((e) => ({
-      at: e.t,
-      source: 'event' as const,
-      text: describe(e),
-    })),
+    ...eventsOf(name, eventsFile)
+      .filter(inTimeline)
+      .map((e) => ({
+        at: e.t,
+        source: 'event' as const,
+        text: describe(e),
+      })),
     ...logOf(taskText),
   ];
   // Log lines have minute resolution: an event within the same minute sorts before the Log line.

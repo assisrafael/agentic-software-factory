@@ -19,6 +19,8 @@ export type ViewRow = {
   last: string
   info: string // the task's state as one line
   stats: string // "6t 196k/3k", '' = none
+  /** why a blocked task is blocked; '' otherwise */
+  blockedReason?: string
   workSeconds: number
 }
 
@@ -152,6 +154,8 @@ export type DispatcherView = {
   mergeConfirm: string
   mergeNotice: Record<string, string>
   showClosed: boolean
+  /** the project open in the Projects tab, by id; '' = none */
+  selectedProject: string
   showAllAttention: boolean
   /** the selected sidebar tab; kept for the session, Overview after a restart */
   tab: 'overview' | 'projects' | 'metrics'

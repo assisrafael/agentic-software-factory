@@ -1,4 +1,4 @@
-// The engine's local HTTP server, the foundation for the control app. Read-only so far, no factory data.
+// The engine's local HTTP server, the foundation for the control app. Read-only: health and the dashboard snapshot.
 //
 //   FACTORY_SERVER_TOKEN=<secret> node dist/server.mjs     (refuses to start without a token)
 //
@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { buildView } from './view-build.ts';
 
 export const API_VERSION = 'v1';
 export const DEFAULT_PORT = 8787;
@@ -26,6 +27,9 @@ export function route(path: string, handler: Handler, method = 'GET'): void {
 }
 
 route('/health', () => ({ status: 'ok', server: 'sf-engine', api_version: API_VERSION }));
+
+// The dashboard snapshot: exactly what `view json` prints, computed by the engine's view code.
+route('/dashboard', () => buildView());
 
 // Constant-time comparison; hashing first makes both sides the same length.
 export function tokenMatches(given: string, expected: string): boolean {

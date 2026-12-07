@@ -75,3 +75,30 @@ test('starting without a token fails with a clear error', async () => {
 });
 
 test('default port is fixed', () => assert.equal(DEFAULT_PORT, 8787));
+
+test('dashboard returns the same snapshot as buildView, only with the token', async () => {
+  const w = (rel: string, text: string) => {
+    const f = path.join(process.env.FACTORY_CONTROL!, rel);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, text);
+  };
+  w('config.yml', 'dispatcher:\n  paused: false\n');
+  w('projects/AAA/project.md', '---\nid: AAA\nstatus: active\n---\n\n# Aaa\n');
+  w('projects/AAA/tasks/AAA-0001-x.md', '---\nstatus: blocked\nblocked_reason: boom\n---\n\n# X\n');
+  w('projects/AAA/tasks/AAA-0002-y.md', '---\nstatus: todo\n---\n\n# Y\n');
+  const { buildView } = await import('../src/view-build.ts');
+  assert.equal((await get('/v1/dashboard')).status, 401);
+  assert.equal((await get('/v1/dashboard', 'wrong')).status, 401);
+  const r = await get('/v1/dashboard', TOKEN);
+  assert.equal(r.status, 200);
+  const body = (await r.json()) as any;
+  for (const k of ['rows', 'projects', 'attention', 'heldPrs', 'weekly']) assert.ok(k in body, `missing ${k}`);
+  assert.equal(body.rows.length, 2);
+  assert.equal(body.projects.length, 1);
+  const expected = JSON.parse(JSON.stringify(buildView()));
+  assert.deepEqual(Object.keys(body).sort(), Object.keys(expected).sort());
+  assert.deepEqual(body.rows, expected.rows);
+  assert.deepEqual(body.projects, expected.projects);
+  assert.deepEqual(body.attention, expected.attention);
+  assert.equal((await get('/v1/dashboard', TOKEN, 'POST')).status, 405);
+});

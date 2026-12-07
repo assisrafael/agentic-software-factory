@@ -75,14 +75,6 @@ export const PROJECT_ICON: Record<string, { icon: string; status: string }> = {
   done: { icon: '✓', status: 'done' },
   cancelled: { icon: '✕', status: 'cancelled' },
 };
-// 'agents 2/3 · 1 builder · 1 resolver': running agent processes of every kind against the slot limit.
-export const KIND = {
-  builders: 'builder',
-  reviewers: 'reviewer',
-  scouts: 'scout',
-  resolvers: 'resolver',
-  planners: 'planner',
-} as const;
 // The attention list's groups, in display order: what each entry asks the person to do.
 export const ATTENTION_GROUPS: [string, string][] = [
   ['merge', 'merge'],
@@ -110,12 +102,6 @@ export const nextStep = (a: { action: string; target: string }) => {
   };
 };
 
-export const agentsLine = (v: DispatcherView) => {
-  const parts = (Object.keys(KIND) as (keyof typeof KIND)[])
-    .filter((k) => v.agents[k] > 0)
-    .map((k) => `${v.agents[k]} ${KIND[k]}${v.agents[k] > 1 ? 's' : ''}`);
-  return [`agents ${v.agents.total}/${v.maxAgents}`, ...parts].join(' · ');
-};
 export const TASK_ID = /^(?:[A-Z][A-Z0-9]*-\d+|T\d+)(?=-|$)/;
 export const PR_URL = /(?:\bPR )?https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/(\d+)\S*/g;
 // Display-only shortening of a log line (a copy of src/logline.ts): [<time-or-date> <task-id>] <message>.

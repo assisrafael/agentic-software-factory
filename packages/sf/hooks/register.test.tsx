@@ -189,21 +189,23 @@ test('a click on a task row opens the overlay with the fetched content, the X cl
   await side.unmount();
 });
 
-test('Overview: a progress bar shows done out of non-cancelled tasks as a rounded percentage', async ($, on) => {
+test('Overview: the task bar, the percent-done bar and the agents line are gone', async ($, on) => {
   const counts = { total: 3, doing: 0, review: 1, blocked: 0, todo: 1, done: 1, cancelled: 4 };
   engine(on, () => DETAIL, [], [], { ...VIEW, counts });
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  expect(await side.find({ type: 'Text', text: /33% done/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /% done/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /^agents \d+\/\d+/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /█/ })).toBeUndefined();
   await side.unmount();
 });
 
-test('Overview: with no tasks the progress bar is empty and reads 0% done', async ($, on) => {
-  const counts = { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 };
-  engine(on, () => DETAIL, [], [], { ...VIEW, counts, rows: [], projects: [] });
+test('Overview: the stage counters stay', async ($, on) => {
+  const counts = { total: 3, doing: 0, review: 1, blocked: 0, todo: 1, done: 1, cancelled: 4 };
+  engine(on, () => DETAIL, [], [], { ...VIEW, counts });
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  expect(await side.find({ type: 'Text', text: /0% done/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /1 review · 1 todo/ })).toBeDefined();
   await side.unmount();
 });
 

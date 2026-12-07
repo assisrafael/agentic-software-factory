@@ -10,7 +10,6 @@ import {
   NEXT,
   ATTENTION_GROUPS,
   age,
-  agentsLine,
   fit,
   localDate,
   logParts,
@@ -20,25 +19,11 @@ import {
 import type { TabCtx } from './shared.ts';
 import { sectionHeader } from './SectionHeader.tsx';
 
-// The Overview tab: agents and counts, NEEDS YOU, alerts, the task list, held PRs, the add-a-task form, the log.
+// The Overview tab: stage counters, NEXT, alerts, the task list, held PRs, the add-a-task form, the log.
 export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fillPrompt, setView }: TabCtx) {
   const { Box, Text, Button } = ui;
   const c = v.counts;
 
-  // Progress bar: each stage at least one cell when present.
-  const bw = Math.max(10, cols - 11);
-  const cell = (n: number) => (n > 0 ? Math.max(1, Math.floor((n * bw) / Math.max(1, c.total))) : 0);
-  const cDone = cell(c.done),
-    cReview = cell(c.review),
-    cDoing = cell(c.doing),
-    cBlocked = cell(c.blocked);
-  const cTodo = Math.max(0, bw - cDone - cReview - cDoing - cBlocked);
-  const seg = (n: number, status: string, ch: string) => (n > 0 ? <Text {...look(status)}>{ch.repeat(n)}</Text> : null);
-  // Finished share of all non-cancelled tasks (counts.total already leaves cancelled ones out).
-  const pct = c.total > 0 ? Math.round((c.done / c.total) * 100) : 0;
-  const pctLabel = ` ${pct}% done`;
-  const pw = Math.max(1, cols - pctLabel.length);
-  const pFilled = c.total > 0 ? Math.min(pw, Math.round((c.done / c.total) * pw)) : 0;
   const counts = (['doing', 'review', 'blocked', 'todo'] as const)
     .filter((s) => c[s] > 0)
     .map((s) => `${c[s]} ${s}`)
@@ -94,21 +79,6 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
   return (
     <Box flexDirection="column">
       {nextSection}
-      <Text>
-        <Text {...look('doing')}>{'█'.repeat(pFilled)}</Text>
-        <Text dimColor>{'░'.repeat(pw - pFilled)}</Text>
-        {pctLabel}
-      </Text>
-      <Text dimColor>{fit(agentsLine(v), cols)}</Text>
-      <Text>
-        {c.total > 0 && seg(cDone, 'done', '█')}
-        {c.total > 0 && seg(cReview, 'review', '█')}
-        {c.total > 0 && seg(cDoing, 'doing', '█')}
-        {c.total > 0 && seg(cBlocked, 'blocked', '█')}
-        {c.total > 0 && seg(cTodo, 'todo', '░')}
-        {c.total > 0 ? ' ' : ''}
-        {c.done}/{c.total}
-      </Text>
       <Text dimColor>{fit(sideBySide ? `${counts} · ${est}` : counts, cols)}</Text>
       {est !== '' && !sideBySide && <Text dimColor>{fit(est, cols)}</Text>}
       <Text> </Text>

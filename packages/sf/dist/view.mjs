@@ -2981,6 +2981,8 @@ function describe(e) {
       ].filter(Boolean);
       return `${role} run ended after ${secs}: ${models}, ${k(u.in ?? 0)} in / ${k(u.out ?? 0)} out tokens${extra.length ? `; ${extra.join("; ")}` : ""}`;
     }
+    case "cmd":
+      return `${e.kind ?? "command"} failed after ${Math.round(Number(e.ms ?? 0) / 1e3)} s`;
     default:
       return e.type.replace(/_/g, " ");
   }
@@ -3016,9 +3018,10 @@ function logOf(text) {
   }
   return out;
 }
+var inTimeline = (e) => e.type === "cmd" ? e.ok === false : e.type !== "pass";
 function historyOf(name, taskText, eventsFile = EVENTS) {
   const items = [
-    ...eventsOf(name, eventsFile).map((e) => ({
+    ...eventsOf(name, eventsFile).filter(inTimeline).map((e) => ({
       at: e.t,
       source: "event",
       text: describe(e)

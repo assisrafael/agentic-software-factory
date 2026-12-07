@@ -32,7 +32,7 @@ Show the finished task in chat: file name, frontmatter and body. Wait for the us
 
 Format (README, "Task file format"):
 
-```
+```markdown
 ---
 status: todo
 repo: <name or .>           # a folder under .repos/, or . for the workspace root; never a path; omit for research or writing tasks
@@ -52,6 +52,7 @@ priority: medium            # ad hoc tasks only
 ```
 
 Rules:
+
 - One coherent change a builder can finish and a reviewer can check on its own (roughly 15 to 90 minutes). If it is bigger, propose splitting it into several tasks and add them one by one.
 - What each section is for and may contain is defined in the plugin's `rules/common.md` ("Task sections"); follow it.
 - A human task is written like any other (same naming, numbering and sections); its Details are the steps for the person. The dispatcher never starts an agent for it and its dependents wait until it is `done`.

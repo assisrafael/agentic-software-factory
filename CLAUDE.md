@@ -30,7 +30,7 @@ This repo must stay portable: everything an agent needs to work here lives in it
 
 ## Environment gotchas
 
-- Known claude-box issue, to be fixed there (https://github.com/assisrafael/claude-box/issues/9): on its workspace mount `sed -i` and shell-written files can end up mode 600 and lose the executable bit. Until then, prefer the editor tools, `chmod 644` new files, and check `git diff --summary` for mode changes before committing.
+- Known claude-box issue, to be fixed there (<https://github.com/assisrafael/claude-box/issues/9>): on its workspace mount `sed -i` and shell-written files can end up mode 600 and lose the executable bit. Until then, prefer the editor tools, `chmod 644` new files, and check `git diff --summary` for mode changes before committing.
 
 ## Git hooks (keep `dist/` current)
 

@@ -1,6 +1,112 @@
 // packages/sf/src/sf-reviewer.ts
 import fs2 from "node:fs";
 
+// packages/core/src/config/defaults.ts
+var AGENT_CONFIG_PATHS = [
+  ".claude/**",
+  ".mcp.json",
+  "**/CLAUDE.md",
+  "**/CLAUDE.local.md",
+  "packages/sf/rules/**"
+];
+var DEFAULTS = {
+  dispatcher: {
+    poll_interval_minutes: 1,
+    max_parallel_workers: 3,
+    stale_doing_hours: 2,
+    paused: false,
+    command_timeout_seconds: 120,
+    min_free_mb: 256,
+    max_pass_failures: 10,
+    exit_when_idle: false,
+    max_network_calls: 4,
+    max_heavy_commands: 1
+  },
+  git: { branch_prefix: "task/", worktree_dir: ".worktrees", open_pr: true, draft_pr: false, base_branch: null },
+  recovery: {
+    enabled: true,
+    max_retries: 3,
+    backoff_minutes: 10,
+    breaker_failures: 3,
+    breaker_minutes: 30,
+    ci_heal: { enabled: true, mode: "propose", daily_limit: 3, max_reruns: 2 }
+  },
+  merge: {
+    mode: "auto",
+    rereview: "overlap",
+    rereview_paths: ["packages/*/src/**"],
+    max_attempts: 3,
+    max_conflict_rounds: 5,
+    pr_label: "approved",
+    pr_label_hold: "do-not-merge",
+    pr_label_human: "needs-human-merge",
+    protected_paths: [
+      ".github/**",
+      ".githooks/**",
+      "package.json",
+      "pnpm-lock.yaml",
+      "**/CODEOWNERS",
+      ".oxlintrc.json",
+      "**/.gitattributes",
+      ...AGENT_CONFIG_PATHS
+    ],
+    pr_method: "squash"
+  },
+  feedback: { authors: "collaborators" },
+  human: {
+    check_timeout_seconds: 20,
+    check_allow: [
+      "gh api",
+      "gh repo view",
+      "gh run list",
+      "git ls-remote",
+      "test ",
+      "[ ",
+      "curl -fsS",
+      "dig",
+      "nslookup"
+    ]
+  },
+  planner: { model: null, effort: null, max_minutes: 20 },
+  resolver: { model: null, effort: null, max_minutes: 20 },
+  scheduler: {
+    overlap: "serialize",
+    scout: true,
+    max_parallel_scouts: 2,
+    scout_minutes: 5,
+    scout_model: null,
+    scout_effort: null,
+    ignore: ["**/dist/**"],
+    soft_paths: ["**/README.md", "**/*.md", "**/test/**"]
+  },
+  ci: { max_rounds: 3 },
+  quality: { gating_workflows: ["CI"] },
+  setup: {},
+  fixups: {},
+  budget: { default_max_tokens: null, default_max_usd: null },
+  retention: { logs_days: 30, events_max_mb: 20 },
+  reviewer: {
+    enabled: true,
+    max_parallel_reviewers: 2,
+    max_rework_rounds: 2,
+    max_review_minutes: 30,
+    run_checks: "when_no_ci",
+    model: null,
+    effort: null
+  },
+  auditor: { model: "opus", effort: "high", max_minutes: 30, max_parallel_auditors: 1 },
+  workers: {
+    run_tests: true,
+    on_ambiguity: "assume",
+    max_task_hours: 4,
+    claude_command: "claude",
+    model: null,
+    effort: null,
+    permission_mode: "auto",
+    allowed_tools: null
+  }
+};
+
 // packages/core/src/redact.ts
 var R = "[redacted]";
 var PATTERNS = [

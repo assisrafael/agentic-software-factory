@@ -323,3 +323,12 @@ test('auditor settings and lens rules files', async () => {
   assert.equal(w[0]!.level, 'warn');
   assert.match(w[0]!.message, /no rules file rules\/lenses\/perf.md/);
 });
+
+test('checkProtectedPaths warns when the agent configuration paths are not protected', async () => {
+  const { checkProtectedPaths } = await import('../src/doctor.ts');
+  const { DEFAULTS } = await import('@software-factory/core');
+  assert.equal(checkProtectedPaths(DEFAULTS.merge.protected_paths).level, 'ok');
+  const w = checkProtectedPaths(['.github/**']);
+  assert.equal(w.level, 'warn');
+  assert.match(w.message, /\.claude\/\*\*/);
+});

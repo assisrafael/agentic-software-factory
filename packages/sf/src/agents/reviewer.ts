@@ -31,7 +31,9 @@ import {
   blockedDetail,
   setCmdTask,
 } from '../lib.ts';
-import { parseFindings } from '@software-factory/core';
+import { parseFindings, AGENT_CONFIG_PATHS } from '@software-factory/core';
+import { rawChanged } from '../merge-util.ts';
+import { globRe } from '../overlap.ts';
 import { isAuditTask, releaseWorktree } from './auditor.ts';
 import { hasPendingFindings } from '../journal.ts';
 import { classifyChecks, nextReviewRound, readView } from '../ci.ts';
@@ -186,12 +188,35 @@ async function startFindingsReviewer(task: Task, cfg: Config): Promise<void> {
   });
 }
 
+/** The files the branch changes (against its base) that configure agents: `AGENT_CONFIG_PATHS`. */
+export async function agentConfigHits(task: Task, repo: string, branch: string): Promise<string[]> {
+  const base = String(task.fm.base_sha ?? '');
+  if (!base) return [];
+  const res = AGENT_CONFIG_PATHS.map(globRe);
+  return (await rawChanged(repo, `${base}...${branch}`)).filter((f) => res.some((r) => r.test(f)));
+}
+
 async function startReviewer(task: Task, cfg: Config): Promise<void> {
   const { branch } = task.fm as { branch: string };
   const repo = repoOf(task) as string;
   const worktree = worktreeOf(task, cfg);
   if (!fs.existsSync(worktree)) throw new Error('worktree missing: <worktree>');
   const tip = await git(repo, 'rev-parse', branch);
+  // A branch that changes what configures agents (settings, hooks, MCP, CLAUDE.md, the plugin rules) is not reviewed by
+  // an agent that would load it: it goes to a person.
+  const hits = await agentConfigHits(task, repo, branch);
+  if (hits.length) {
+    const why = `the diff changes agent configuration (${hits.slice(0, 5).join(', ')}${hits.length > 5 ? ', ...' : ''}); a reviewer would load it, so a person must review this`;
+    setFields(task.file, {
+      status: 'blocked',
+      blocked_reason: 'agent_config',
+      blocked_detail: blockedDetail(why),
+      reviewed_sha: tip,
+      updated: ts(),
+    });
+    appendLog(task.file, why);
+    return;
+  }
   setFields(task.file, { review_verdict: 'pending', updated: ts() });
   appendLog(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
   event('review_started', task.name, { round: nextReviewRound(task), sha: tip });

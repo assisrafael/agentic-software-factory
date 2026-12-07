@@ -2,6 +2,15 @@ import type { Config } from './types.ts';
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
+/** Files that configure the agents that run in a checkout (settings, hooks, MCP servers, instructions, the plugin's rules). */
+export const AGENT_CONFIG_PATHS = [
+  '.claude/**',
+  '.mcp.json',
+  '**/CLAUDE.md',
+  '**/CLAUDE.local.md',
+  'packages/sf/rules/**',
+];
+
 /** Values used for any key missing from config.yml. */
 export const DEFAULTS: Omit<Config, 'warnings'> = {
   dispatcher: {
@@ -42,6 +51,7 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
       '**/CODEOWNERS',
       '.oxlintrc.json',
       '**/.gitattributes',
+      ...AGENT_CONFIG_PATHS,
     ],
     pr_method: 'squash',
   },

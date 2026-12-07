@@ -15,11 +15,18 @@ var __export = (target, all) => {
 };
 
 // packages/core/src/config/defaults.ts
-var EFFORTS, DEFAULTS;
+var EFFORTS, AGENT_CONFIG_PATHS, DEFAULTS;
 var init_defaults = __esm({
   "packages/core/src/config/defaults.ts"() {
     "use strict";
     EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+    AGENT_CONFIG_PATHS = [
+      ".claude/**",
+      ".mcp.json",
+      "**/CLAUDE.md",
+      "**/CLAUDE.local.md",
+      "packages/sf/rules/**"
+    ];
     DEFAULTS = {
       dispatcher: {
         poll_interval_minutes: 1,
@@ -58,7 +65,8 @@ var init_defaults = __esm({
           "pnpm-lock.yaml",
           "**/CODEOWNERS",
           ".oxlintrc.json",
-          "**/.gitattributes"
+          "**/.gitattributes",
+          ...AGENT_CONFIG_PATHS
         ],
         pr_method: "squash"
       },
@@ -4450,6 +4458,36 @@ exec "${process.execPath}" "${path23.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
   }
   return dir;
 }
+function claudeArgs({
+  kind,
+  cfg,
+  model,
+  effort,
+  addDirs,
+  resumeSession
+}) {
+  const args2 = [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--permission-mode",
+    cfg.workers.permission_mode,
+    "--setting-sources",
+    AGENT_SETTING_SOURCES,
+    "--strict-mcp-config"
+    // no MCP servers from the branch's `.mcp.json`
+  ];
+  if (resumeSession) args2.push("--resume", resumeSession);
+  for (const d of addDirs) args2.push("--add-dir", d);
+  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
+    args2.push("--allowedTools", cfg.workers.allowed_tools.join(","));
+  const role = AGENT_ROLES[kind];
+  args2.push("--disallowedTools", denyRules(CONTROL, role ?? null).join(","));
+  if (model) args2.push("--model", String(model));
+  if (effort) args2.push("--effort", String(effort));
+  return args2;
+}
 function spawnClaude({
   kind,
   name,
@@ -4473,22 +4511,8 @@ function spawnClaude({
   fs26.writeFileSync(outPath, "");
   const err = fs26.openSync(logPath, "a");
   const out = fs26.openSync(transcript, "w", 384);
-  const args2 = [
-    "-p",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--permission-mode",
-    cfg.workers.permission_mode
-  ];
-  if (resumeSession) args2.push("--resume", resumeSession);
-  for (const d of addDirs) args2.push("--add-dir", d);
-  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
-    args2.push("--allowedTools", cfg.workers.allowed_tools.join(","));
   const role = AGENT_ROLES[kind];
-  args2.push("--disallowedTools", denyRules(CONTROL, role ?? null).join(","));
-  if (model) args2.push("--model", String(model));
-  if (effort) args2.push("--effort", String(effort));
+  const args2 = claudeArgs({ kind, cfg, model, effort, addDirs, resumeSession });
   const env = role ? {
     ...process.env,
     FACTORY_TASK: name,
@@ -4680,7 +4704,7 @@ function activeHold(cfg) {
   const b = breakerHold(cfg);
   return b ? { ...b, why: "circuit breaker open after repeated failures" } : null;
 }
-var ROLE_CLIS, RUN_ID, LIMIT_FILE, TRANSIENT_RE, LIMIT_RE, hhmm, BREAKER_FILE, readBreaker, writeBreaker;
+var ROLE_CLIS, AGENT_SETTING_SOURCES, RUN_ID, LIMIT_FILE, TRANSIENT_RE, LIMIT_RE, hhmm, BREAKER_FILE, readBreaker, writeBreaker;
 var init_run = __esm({
   "packages/sf/src/agents/run.ts"() {
     "use strict";
@@ -4690,6 +4714,7 @@ var init_run = __esm({
     init_wake();
     init_src();
     ROLE_CLIS = ["builder", "reviewer", "resolver", "planner", "auditor"];
+    AGENT_SETTING_SOURCES = "user";
     RUN_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     LIMIT_FILE = path23.join(STATE, "limit");
     TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;

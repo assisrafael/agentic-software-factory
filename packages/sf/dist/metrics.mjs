@@ -3,6 +3,13 @@ import fs5 from "node:fs";
 
 // packages/core/src/config/defaults.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+var AGENT_CONFIG_PATHS = [
+  ".claude/**",
+  ".mcp.json",
+  "**/CLAUDE.md",
+  "**/CLAUDE.local.md",
+  "packages/sf/rules/**"
+];
 var DEFAULTS = {
   dispatcher: {
     poll_interval_minutes: 1,
@@ -41,7 +48,8 @@ var DEFAULTS = {
       "pnpm-lock.yaml",
       "**/CODEOWNERS",
       ".oxlintrc.json",
-      "**/.gitattributes"
+      "**/.gitattributes",
+      ...AGENT_CONFIG_PATHS
     ],
     pr_method: "squash"
   },

@@ -105,6 +105,42 @@ export function roleBin(): string {
   return dir;
 }
 
+// Sources of Claude Code settings an agent may load. A branch checkout carries its own `.claude/settings.json`
+// (hooks, permissions) and `.mcp.json`; `user` leaves only the user's and the managed settings, so a branch cannot
+// configure the agent that runs in it (a hook could otherwise report a verdict as the reviewer).
+export const AGENT_SETTING_SOURCES = 'user';
+
+/** The `claude -p` arguments of one agent run (the prompt goes on stdin). */
+export function claudeArgs({
+  kind,
+  cfg,
+  model,
+  effort,
+  addDirs,
+  resumeSession,
+}: Pick<SpawnOptions, 'kind' | 'cfg' | 'model' | 'effort' | 'addDirs' | 'resumeSession'>): string[] {
+  const args: string[] = [
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--permission-mode',
+    cfg.workers.permission_mode,
+    '--setting-sources',
+    AGENT_SETTING_SOURCES,
+    '--strict-mcp-config', // no MCP servers from the branch's `.mcp.json`
+  ];
+  if (resumeSession) args.push('--resume', resumeSession);
+  for (const d of addDirs) args.push('--add-dir', d);
+  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
+    args.push('--allowedTools', cfg.workers.allowed_tools.join(','));
+  const role = AGENT_ROLES[kind];
+  args.push('--disallowedTools', denyRules(CONTROL, role ?? null).join(','));
+  if (model) args.push('--model', String(model));
+  if (effort) args.push('--effort', String(effort));
+  return args;
+}
+
 // Starts a detached headless `claude -p` process (prompt on stdin) and writes its
 // record to .dispatcher/<kind>/<name>.json. `meta` is stored in the record.
 export function spawnClaude({
@@ -132,22 +168,8 @@ export function spawnClaude({
   fs.writeFileSync(outPath, '');
   const err = fs.openSync(logPath, 'a');
   const out = fs.openSync(transcript, 'w', 0o600);
-  const args: string[] = [
-    '-p',
-    '--output-format',
-    'stream-json',
-    '--verbose',
-    '--permission-mode',
-    cfg.workers.permission_mode,
-  ];
-  if (resumeSession) args.push('--resume', resumeSession);
-  for (const d of addDirs) args.push('--add-dir', d);
-  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
-    args.push('--allowedTools', cfg.workers.allowed_tools.join(','));
   const role = AGENT_ROLES[kind];
-  args.push('--disallowedTools', denyRules(CONTROL, role ?? null).join(','));
-  if (model) args.push('--model', String(model));
-  if (effort) args.push('--effort', String(effort));
+  const args = claudeArgs({ kind, cfg, model, effort, addDirs, resumeSession });
   // The journal binding: the agent's role CLI takes its task from here, never from an argument.
   const env = role
     ? {

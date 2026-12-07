@@ -8,6 +8,13 @@ import path5 from "node:path";
 
 // packages/core/src/config/defaults.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+var AGENT_CONFIG_PATHS = [
+  ".claude/**",
+  ".mcp.json",
+  "**/CLAUDE.md",
+  "**/CLAUDE.local.md",
+  "packages/sf/rules/**"
+];
 var DEFAULTS = {
   dispatcher: {
     poll_interval_minutes: 1,
@@ -46,7 +53,8 @@ var DEFAULTS = {
       "pnpm-lock.yaml",
       "**/CODEOWNERS",
       ".oxlintrc.json",
-      "**/.gitattributes"
+      "**/.gitattributes",
+      ...AGENT_CONFIG_PATHS
     ],
     pr_method: "squash"
   },
@@ -2432,6 +2440,37 @@ exec "${process.execPath}" "${path15.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
   }
   return dir;
 }
+var AGENT_SETTING_SOURCES = "user";
+function claudeArgs({
+  kind,
+  cfg,
+  model,
+  effort,
+  addDirs,
+  resumeSession
+}) {
+  const args = [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--permission-mode",
+    cfg.workers.permission_mode,
+    "--setting-sources",
+    AGENT_SETTING_SOURCES,
+    "--strict-mcp-config"
+    // no MCP servers from the branch's `.mcp.json`
+  ];
+  if (resumeSession) args.push("--resume", resumeSession);
+  for (const d of addDirs) args.push("--add-dir", d);
+  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
+    args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
+  const role = AGENT_ROLES[kind];
+  args.push("--disallowedTools", denyRules(CONTROL, role ?? null).join(","));
+  if (model) args.push("--model", String(model));
+  if (effort) args.push("--effort", String(effort));
+  return args;
+}
 function spawnClaude({
   kind,
   name,
@@ -2455,22 +2494,8 @@ function spawnClaude({
   fs15.writeFileSync(outPath, "");
   const err = fs15.openSync(logPath, "a");
   const out = fs15.openSync(transcript, "w", 384);
-  const args = [
-    "-p",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--permission-mode",
-    cfg.workers.permission_mode
-  ];
-  if (resumeSession) args.push("--resume", resumeSession);
-  for (const d of addDirs) args.push("--add-dir", d);
-  if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
-    args.push("--allowedTools", cfg.workers.allowed_tools.join(","));
   const role = AGENT_ROLES[kind];
-  args.push("--disallowedTools", denyRules(CONTROL, role ?? null).join(","));
-  if (model) args.push("--model", String(model));
-  if (effort) args.push("--effort", String(effort));
+  const args = claudeArgs({ kind, cfg, model, effort, addDirs, resumeSession });
   const env = role ? {
     ...process.env,
     FACTORY_TASK: name,

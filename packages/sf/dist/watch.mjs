@@ -5141,22 +5141,23 @@ var init_task_add = __esm({
   }
 });
 
-// packages/sf/src/ci-heal.ts
-var init_ci_heal = __esm({
-  "packages/sf/src/ci-heal.ts"() {
-    "use strict";
-    init_lib();
-    init_task_add();
-    init_ci();
-  }
-});
-
 // packages/sf/src/feedback.ts
 var init_feedback = __esm({
   "packages/sf/src/feedback.ts"() {
     "use strict";
     init_ci();
     init_lib();
+  }
+});
+
+// packages/sf/src/ci-heal.ts
+var init_ci_heal = __esm({
+  "packages/sf/src/ci-heal.ts"() {
+    "use strict";
+    init_lib();
+    init_task_add();
+    init_feedback();
+    init_ci();
   }
 });
 

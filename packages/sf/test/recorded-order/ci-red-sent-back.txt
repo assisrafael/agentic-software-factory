@@ -9,7 +9,7 @@ git -C <tmp>/r5 rev-parse --verify refs/heads/main
 gh run view 1 --log-failed
 gh run view 1 --json attempt
 gh run list --workflow ci --branch main --status completed --limit 1 --json databaseId,conclusion
-gh pr list --state open --json number,statusCheckRollup --limit 20
+gh pr list --state open --json number,statusCheckRollup,isCrossRepository,author,headRefName --limit 20
 gh pr diff 6 --name-only
 gh pr edit https://example/pr/6 --remove-label approved
 gh run view 1 --json jobs

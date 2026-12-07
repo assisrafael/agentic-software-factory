@@ -416,15 +416,16 @@ test('the status line is cleared with no factory reading and carries no hold mar
   await side.unmount();
 });
 
-test('the status line leads with the task bar, done/total, agents and counters, then usage', async ($, on) => {
+test('the status line leads with the task bar, done/total, and agents, then usage', async ($, on) => {
   engine(on, () => DETAIL, [], [], { ...VIEW, maxAgents: '3' });
   usageLimits = [{ kind: 'five_hour', percentUsed: 62, resetsAt: '' }];
   statuses.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   const last = statuses[statuses.length - 1] ?? '';
-  expect(last).toMatch(/^\S+ 0\/1 · agents 0\/3 · 1 review · /);
-  expect(last.indexOf('1 review')).toBeLessThan(last.indexOf('5h'));
+  expect(last).toMatch(/^\S+ 0\/1 · agents 0\/3 · /);
+  expect(last).not.toMatch(/working|review|need you/);
+  expect(last).toContain('5h');
   await side.unmount();
 });
 
@@ -1056,15 +1057,14 @@ test('status line: the bar has one symbol per stage and marks blocked', () => {
   for (const s of ['█', '▓', '▒', '░', '✗']) expect(bar).toContain(s);
 });
 
-test('status line: bar, done/total, agents, counters, usage, then memory/CPU, in that order', () => {
+test('status line: bar, done/total, agents, usage, then memory/CPU, in that order', () => {
   const t = statusLine(SL_VIEW, 0);
-  const at = ['3/10', 'agents 2/3', '2 working', '1 review', '! 2 need you', '5h', 'mem 0.8/2.8 GB', 'cpu 1.2/3'].map(
-    (s) => t.indexOf(s),
-  );
+  const at = ['3/10', 'agents 2/3', '5h', 'mem 0.8/2.8 GB', 'cpu 1.2/3'].map((s) => t.indexOf(s));
   expect(at.every((i) => i >= 0)).toBe(true);
   expect([...at].sort((a, b) => a - b)).toEqual(at);
   expect(t.indexOf('█')).toBeLessThan(at[0]);
   expect(t).not.toMatch(/\u001b/);
+  expect(t).not.toMatch(/working|review|need you/);
 });
 
 test('status line: no tasks leaves no bar and keeps the rest', () => {

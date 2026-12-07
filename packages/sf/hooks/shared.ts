@@ -303,14 +303,13 @@ export const taskBar = (counts: Partial<Record<keyof typeof BAR_SYMBOL, number>>
   return BAR_ORDER.map((k) => BAR_SYMBOL[k].repeat(alloc[k] ?? 0)).join('');
 };
 
-// The whole factory status line, plain text: `▒▒░░ 3/9 · agents 1/3 · 1 working · 1 review · ! 2 need you · 5h … · mem … · cpu …`.
-// Order: task bar, done/total, agent slots, counters, plan usage (with the hold marker), memory and CPU. Too wide for
+// The whole factory status line, plain text: `▒▒░░ 3/9 · agents 1/3 · 5h … · mem … · cpu …`.
+// Order: task bar, done/total, agent slots, plan usage (with the hold marker), memory and CPU. Too wide for
 // `width`: the bar shrinks first (full, a few cells, none), everything else stays.
 export const BAR_FULL = 20;
 export const BAR_SHORT = 5;
 export const statusLine = (
   v: Pick<DispatcherView, 'counts' | 'agents' | 'maxAgents' | 'limits' | 'box'> & {
-    attention?: unknown[];
     usageHold?: string;
   },
   now: number,
@@ -318,16 +317,11 @@ export const statusLine = (
 ) => {
   const c = v.counts;
   const strip = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
-  const counters = [
-    c.doing ? `${c.doing} working` : '',
-    c.review ? `${c.review} review` : '',
-    v.attention?.length ? `! ${v.attention.length} need you` : '',
-  ].filter(Boolean);
   const tail = [usageLine(v.limits ?? [], v.usageHold ?? '', now), strip(boxLine(v.box))].filter(Boolean);
   const build = (cells: number) => {
     const bar = taskBar(c, cells);
     const head = `${bar ? `${bar} ` : ''}${c.done}/${c.total}`;
-    return [head, `agents ${v.agents.total}/${v.maxAgents}`, ...counters, ...tail].join(' · ');
+    return [head, `agents ${v.agents.total}/${v.maxAgents}`, ...tail].join(' · ');
   };
   for (const cells of [BAR_FULL, BAR_SHORT]) {
     const s = build(cells);

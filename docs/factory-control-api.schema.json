@@ -14,7 +14,9 @@
     "GET /v1/dispatcher": { "$ref": "#/$defs/dispatcherState" },
     "POST /v1/dispatcher/pause": { "$ref": "#/$defs/dispatcherAction" },
     "POST /v1/dispatcher/resume": { "$ref": "#/$defs/dispatcherAction" },
-    "POST /v1/dispatcher/stop": { "$ref": "#/$defs/dispatcherAction" }
+    "POST /v1/dispatcher/stop": { "$ref": "#/$defs/dispatcherAction" },
+    "POST /v1/tasks": { "$ref": "#/$defs/taskAdded" },
+    "POST /v1/set-field": { "$ref": "#/$defs/fieldSet" }
   },
   "x-errors": { "$ref": "#/$defs/error" },
   "$defs": {
@@ -23,7 +25,7 @@
       "required": ["error", "message"],
       "properties": {
         "error": {
-          "enum": ["unauthorized", "not_found", "method_not_allowed", "refused", "internal_error"]
+          "enum": ["unauthorized", "not_found", "method_not_allowed", "refused", "invalid_request", "internal_error"]
         },
         "message": { "type": "string" }
       }
@@ -35,6 +37,23 @@
         "running": { "type": "boolean" },
         "paused": { "type": "boolean" },
         "heartbeatAge": { "type": "number" }
+      }
+    },
+    "taskAdded": {
+      "type": "object",
+      "required": ["ok", "message", "task"],
+      "properties": {
+        "ok": { "enum": [true] },
+        "message": { "type": "string" },
+        "task": { "type": "string" }
+      }
+    },
+    "fieldSet": {
+      "type": "object",
+      "required": ["ok", "message"],
+      "properties": {
+        "ok": { "enum": [true] },
+        "message": { "type": "string" }
       }
     },
     "dispatcherAction": {

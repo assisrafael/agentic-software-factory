@@ -45,7 +45,12 @@ const routes: Record<string, string> = {
   'GET /v1/dispatcher': '/v1/dispatcher',
   'POST /v1/dispatcher/pause': '/v1/dispatcher/pause',
 };
-const writeRoutes: Record<string, string> = { 'POST /v1/dispatcher/resume': '', 'POST /v1/dispatcher/stop': '' };
+const writeRoutes: Record<string, string> = {
+  'POST /v1/dispatcher/resume': '',
+  'POST /v1/dispatcher/stop': '',
+  'POST /v1/tasks': '',
+  'POST /v1/set-field': '',
+};
 
 test('the schema covers every documented route and nothing else', () => {
   assert.deepEqual(
@@ -61,6 +66,26 @@ for (const [key, url] of Object.entries(routes)) {
     assert.deepEqual(validate(schema, schema['x-routes'][key], await r.json()), []);
   });
 }
+
+test('task write responses match the schema, refusals match the error schema', async () => {
+  const post = (p: string, body: object) =>
+    fetch(base + p, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const add = await post('/v1/tasks', { project: 'AAA', title: 'New one', goal: 'g', details: 'd', acceptance: 'a' });
+  assert.equal(add.status, 200);
+  const added = await add.json();
+  assert.deepEqual(validate(schema, schema['x-routes']['POST /v1/tasks'], added), []);
+  const set = await post('/v1/set-field', { kind: 'task', name: added.task, field: 'merge', value: 'manual' });
+  assert.equal(set.status, 200);
+  assert.deepEqual(validate(schema, schema['x-routes']['POST /v1/set-field'], await set.json()), []);
+  for (const r of [await post('/v1/tasks', { project: 'NOPE', title: 'x' }), await post('/v1/tasks', {})]) {
+    assert.ok([400, 409].includes(r.status));
+    assert.deepEqual(validate(schema, schema['x-errors'], await r.json()), []);
+  }
+});
 
 test('a refused write matches the error schema', async () => {
   const r = await get('/v1/dispatcher/stop', TOKEN, 'POST');

@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory-control-api.schema.json",
+  "title": "Factory control server API v1",
+  "description": "Response shapes of the JSON routes of the factory control server. `x-routes` maps each route to its success schema; `x-errors` is the shape of every error. Streams are described in FACTORY-CONTROL-API.md. Objects accept extra properties: the server may add fields within v1.",
+  "x-routes": {
+    "GET /v1/health": { "$ref": "#/$defs/health" },
+    "GET /v1/dashboard": { "$ref": "#/$defs/dashboard" },
+    "GET /v1/graph": { "$ref": "#/$defs/graph" },
+    "GET /v1/projects": { "$ref": "#/$defs/projectList" },
+    "GET /v1/tasks": { "$ref": "#/$defs/taskList" },
+    "GET /v1/projects/{id}": { "$ref": "#/$defs/detail" },
+    "GET /v1/tasks/{name}": { "$ref": "#/$defs/detail" }
+  },
+  "x-errors": { "$ref": "#/$defs/error" },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["error", "message"],
+      "properties": {
+        "error": {
+          "enum": ["unauthorized", "not_found", "method_not_allowed", "internal_error"]
+        },
+        "message": { "type": "string" }
+      }
+    },
+    "health": {
+      "type": "object",
+      "required": ["status", "server", "api_version"],
+      "properties": {
+        "status": { "enum": ["ok"] },
+        "server": { "type": "string" },
+        "api_version": { "type": "string" }
+      }
+    },
+    "projectList": {
+      "type": "object",
+      "required": ["projects"],
+      "properties": {
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "title", "status", "priority"],
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "title": { "type": "string" },
+              "status": { "type": "string" },
+              "priority": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "taskList": {
+      "type": "object",
+      "required": ["tasks"],
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "title", "project", "status"],
+            "properties": {
+              "name": { "type": "string" },
+              "title": { "type": "string" },
+              "project": { "type": "string" },
+              "status": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "detail": {
+      "type": "object",
+      "required": ["kind", "name", "title", "project", "frontmatter", "body", "updated"],
+      "properties": {
+        "kind": { "enum": ["task", "project"] },
+        "name": { "type": "string" },
+        "title": { "type": "string" },
+        "project": { "type": "string" },
+        "frontmatter": { "type": "object", "additionalProperties": { "type": "string" } },
+        "body": { "type": "string" },
+        "updated": { "type": "integer" },
+        "canDone": { "type": "boolean" },
+        "phase": { "type": "string" },
+        "waitsFor": { "type": "array", "items": { "type": "string" } },
+        "checkFailing": { "type": "string" },
+        "records": { "type": "array", "items": { "type": "object" } },
+        "timeline": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["at", "source", "text"],
+            "properties": {
+              "at": { "type": "number" },
+              "source": { "enum": ["event", "log"] },
+              "text": { "type": "string" }
+            }
+          }
+        },
+        "facts": {
+          "type": "object",
+          "required": ["reason", "detail", "rounds", "retries", "tokens", "lastRun", "runs"],
+          "properties": {
+            "reason": { "type": "string" },
+            "detail": { "type": "string" },
+            "rounds": {
+              "type": "object",
+              "required": ["rework", "ci", "conflict"],
+              "properties": {
+                "rework": { "type": "number" },
+                "ci": { "type": "number" },
+                "conflict": { "type": "number" }
+              }
+            },
+            "retries": { "type": "number" },
+            "tokens": { "type": "number" },
+            "cost": { "type": ["number", "null"] },
+            "lastRun": { "type": "string" },
+            "review": { "type": ["object", "null"] },
+            "audit": { "type": ["object", "null"] },
+            "runs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["role", "tokens", "cost"],
+                "properties": {
+                  "role": { "type": "string" },
+                  "tokens": { "type": "number" },
+                  "cost": { "type": ["number", "null"] }
+                }
+              }
+            }
+          }
+        },
+        "actions": { "type": "array", "items": { "type": "string" } },
+        "projectActions": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": ["total", "doing", "review", "blocked", "todo", "done", "cancelled"],
+      "properties": {
+        "total": { "type": "number" },
+        "doing": { "type": "number" },
+        "review": { "type": "number" },
+        "blocked": { "type": "number" },
+        "todo": { "type": "number" },
+        "done": { "type": "number" },
+        "cancelled": { "type": "number" }
+      }
+    },
+    "dashboard": {
+      "type": "object",
+      "required": [
+        "at", "usageLimits", "usageHold", "box", "running", "paused", "heartbeatAge", "maxAgents", "builders",
+        "reviewers", "agents", "counts", "projects", "rows", "heldPrs", "weekly", "attention", "attentionItems",
+        "notes", "logTail", "totals"
+      ],
+      "properties": {
+        "at": { "type": "number" },
+        "usageLimits": { "type": "array" },
+        "usageHold": { "type": "string" },
+        "box": { "type": ["object", "null"] },
+        "running": { "type": "boolean" },
+        "paused": { "type": "boolean" },
+        "heartbeatAge": { "type": "number" },
+        "maxAgents": { "type": "string" },
+        "builders": { "type": "number" },
+        "reviewers": { "type": "number" },
+        "agents": { "type": "object", "required": ["total"], "properties": { "total": { "type": "number" } } },
+        "counts": { "$ref": "#/$defs/counts" },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "status", "priority", "planning", "counts", "workSeconds", "goal", "milestones", "cost"],
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "status": { "type": "string" },
+              "priority": { "type": "string" },
+              "planning": { "type": "string" },
+              "counts": { "$ref": "#/$defs/counts" },
+              "workSeconds": { "type": "number" },
+              "goal": { "type": "string" },
+              "milestones": { "type": "string" },
+              "cost": {
+                "type": "object",
+                "required": ["usd", "maxUsd", "tokens", "maxTokens", "remaining", "share", "perDay"],
+                "properties": {
+                  "usd": { "type": "number" },
+                  "maxUsd": { "type": ["number", "null"] },
+                  "tokens": { "type": "number" },
+                  "maxTokens": { "type": ["number", "null"] },
+                  "remaining": { "type": ["number", "null"] },
+                  "share": { "type": ["number", "null"] },
+                  "perDay": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["day", "usd"],
+                      "properties": { "day": { "type": "string" }, "usd": { "type": "number" } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "estimate": { "type": ["object", "null"] },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name", "project", "status", "phase", "stage", "assignee", "rank", "conflict", "humanMerge", "verdict",
+              "merge", "overlap", "unmet", "last", "blockedReason", "info", "stats", "workSeconds", "review", "records"
+            ],
+            "properties": {
+              "name": { "type": "string" },
+              "project": { "type": "string" },
+              "status": { "type": "string" },
+              "phase": { "type": "string" },
+              "stage": { "type": "string" },
+              "assignee": { "enum": ["agent", "human"] },
+              "rank": { "type": "number" },
+              "conflict": { "type": "string" },
+              "humanMerge": { "type": "string" },
+              "verdict": { "type": "string" },
+              "merge": { "type": "string" },
+              "overlap": { "type": "string" },
+              "unmet": { "type": "string" },
+              "last": { "type": "string" },
+              "blockedReason": { "type": "string" },
+              "info": { "type": "string" },
+              "stats": { "type": "string" },
+              "workSeconds": { "type": "number" },
+              "review": {
+                "type": "object",
+                "required": ["mustFix", "nits", "rounds"],
+                "properties": {
+                  "mustFix": { "type": "number" },
+                  "nits": { "type": "number" },
+                  "rounds": { "type": "array" }
+                }
+              },
+              "records": { "type": "array" }
+            }
+          }
+        },
+        "heldPrs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["task", "project", "pr", "ci", "verdict", "why", "paths", "queued"],
+            "properties": {
+              "task": { "type": "string" },
+              "project": { "type": "string" },
+              "pr": { "type": "string" },
+              "ci": { "type": "string" },
+              "verdict": { "type": "string" },
+              "why": { "type": "string" },
+              "paths": { "type": "string" },
+              "queued": { "type": "boolean" }
+            }
+          }
+        },
+        "weekly": { "type": "object" },
+        "attention": { "type": "array", "items": { "type": "string" } },
+        "attentionItems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["text", "action", "kind", "target", "pr"],
+            "properties": {
+              "text": { "type": "string" },
+              "action": { "type": "string" },
+              "kind": { "enum": ["task", "project", ""] },
+              "target": { "type": "string" },
+              "pr": { "type": "string" }
+            }
+          }
+        },
+        "notes": { "type": "array", "items": { "type": "string" } },
+        "logTail": { "type": "array", "items": { "type": "string" } },
+        "totals": { "type": "string" }
+      }
+    },
+    "graph": {
+      "type": "object",
+      "required": ["nodes", "edges", "computedAt"],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "type", "label"],
+            "properties": {
+              "id": { "type": "string" },
+              "type": { "enum": ["project", "task", "repo", "branch", "worktree", "pr", "commit", "file"] },
+              "label": { "type": "string" }
+            }
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from", "to", "type"],
+            "properties": {
+              "from": { "type": "string" },
+              "to": { "type": "string" },
+              "type": {
+                "enum": [
+                  "member_of", "depends_on", "blocked_by", "in_repo", "on_branch", "in_worktree", "has_pr", "based_on",
+                  "reviewed_at", "touches", "held_by", "waiting_on"
+                ]
+              },
+              "dangling": { "enum": [true] },
+              "computed": { "enum": [true] }
+            }
+          }
+        },
+        "computedAt": { "type": "string" }
+      }
+    }
+  }
+}

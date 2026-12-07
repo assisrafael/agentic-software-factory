@@ -134,7 +134,10 @@ process.stdin.on('end', () => {
   fs.writeFileSync('smoke.txt', 'built by the fake agent\\n');
   execFileSync('git', ['add', 'smoke.txt']);
   execFileSync('git', ['commit', '-q', '-m', 'fake agent work']);
-  execFileSync('sf-builder', ['result', '--summary', 'fake agent done']); // on PATH, bound by FACTORY_*
+  // on PATH, bound by FACTORY_*; the summary has the sections a task with a repo requires
+  execFileSync('sf-builder', ['result', '--summary', '-'], {
+    input: '## What changed\\n- added smoke.txt\\n\\n## How it was checked\\n- the smoke test\\n',
+  });
   fs.writeFileSync(${JSON.stringify(path.join(ws, 'fake-ran'))}, process.argv.slice(2).join(' '));
   done();
 });

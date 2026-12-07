@@ -53,6 +53,9 @@ type TaskWithResume = Task & { resuming?: boolean };
 
 export const readBuilder = (name: string) => readRecord('builders', name);
 
+const SUMMARY_FORMAT_PROMPT =
+  '"## What changed" (a few bullets), "## How it was checked" (the commands you ran and their results; say plainly what you did not run) and optionally "## Notes for the reviewer" (risks, follow-ups, what to look at first), in this order, no text before the first heading, up to 2000 characters in all. A report after review feedback uses the same format.';
+
 export function workerPrompt(task: TaskWithResume, cfg: Config, wt: string | null): string {
   const repo = repoOf(task);
   const lines: string[] = [
@@ -73,7 +76,7 @@ export function workerPrompt(task: TaskWithResume, cfg: Config, wt: string | nul
       'Commit your work on the task branch with clear messages.',
       provenanceLine('builder', task.name, cfg.workers.model, cfg.workers.effort),
       'You only commit: the dispatcher publishes the branch after you report.',
-      'When done, run `sf-builder result --summary "<what you did, how you checked it>"`.',
+      `When done, report with \`sf-builder result --summary -\` and the summary on stdin, in exactly this format (it becomes the pull request description; the command refuses anything else): ${SUMMARY_FORMAT_PROMPT}`,
     );
     if (task.resuming) {
       lines.push(
@@ -186,6 +189,7 @@ export async function startBuilder(task: TaskWithResume, cfg: Config): Promise<v
     prompt: workerPrompt(task, cfg, wt),
     addDirs: repo ? [ROOT, CONTROL, repo] : [ROOT, CONTROL],
     logName: `${name}.log`,
+    ...(repo ? { env: { FACTORY_PR_SUMMARY: '1' } } : {}),
     onError: (e: Error) => {
       const why = `builder failed to start: ${e.message}`;
       setFields(task.file, {
@@ -316,9 +320,12 @@ export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act:
             model: cfg.workers.model,
             effort: cfg.workers.effort,
             prompt:
-              'You ended without reporting. Call `sf-builder result --summary "<what you did, how you checked it>"` if the work is done, or `sf-builder blocked --reason "<why>"` if progress is impossible. Do nothing else.',
+              'You ended without reporting. Call `sf-builder result --summary -` (summary on stdin, ' +
+              (repoOf(t) ? SUMMARY_FORMAT_PROMPT : 'free-form') +
+              ') if the work is done, or `sf-builder blocked --reason "<why>"` if progress is impossible. Do nothing else.',
             addDirs: repoOf(t) ? [ROOT, CONTROL, repoOf(t) as string] : [ROOT, CONTROL],
             logName: `${t.name}.log`,
+            ...(repoOf(t) ? { env: { FACTORY_PR_SUMMARY: '1' } } : {}),
             resumeSession: session,
             onError: (e: Error) => {
               const why = `builder failed to resume: ${e.message}`;

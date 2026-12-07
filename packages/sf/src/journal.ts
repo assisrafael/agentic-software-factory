@@ -15,6 +15,7 @@ import {
   updateTask,
 } from '@software-factory/core';
 import { findingsSummary } from './findings-view.ts';
+import { nestHeadings } from './pr-summary.ts';
 import type { AuditFinding, FindingSeverity, TaskOp } from '@software-factory/core';
 
 export const ROLES = ['builder', 'reviewer', 'resolver', 'planner', 'auditor'] as const;
@@ -299,7 +300,14 @@ function toOps(e: Entry, run: RunInfo, hasRepo: boolean, auditReview = false): T
       ];
     case 'result':
       return [
-        { edit: (t) => setSectionText(t, 'Result', redact(s('summary').trim())) },
+        {
+          edit: (t) =>
+            setSectionText(
+              t,
+              'Result',
+              hasRepo ? nestHeadings(redact(s('summary').trim())) : redact(s('summary').trim()),
+            ),
+        },
         {
           set: {
             status: hasRepo ? 'review' : 'done',

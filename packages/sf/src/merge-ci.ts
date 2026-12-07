@@ -20,7 +20,7 @@ import {
   baseBranch,
   blockedDetail,
 } from './lib.ts';
-import { errMessage, num, names, protectedHits } from './merge-util.ts';
+import { errMessage, num, rawChanged, protectedHits } from './merge-util.ts';
 
 // Log-only verdict on a red PR at the CI round limit: the verdict and its evidence go to a log line and an event. Nothing
 // acts on it, and a failed read gives `real`.
@@ -108,7 +108,7 @@ export async function gateFixPr(
 ): Promise<boolean> {
   if (!wantsFixGate(t, tip)) return false;
   try {
-    const files = names(await git(repo, 'diff', '--name-only', `${base}...${branch}`));
+    const files = await rawChanged(repo, `${base}...${branch}`);
     const patch = await git(repo, 'diff', `${base}...${branch}`);
     const hits = await protectedHits(t, cfg, repo, branch, base);
     return applyFixGate(t, evaluateFixPr(files, patch, hits), tip, say);

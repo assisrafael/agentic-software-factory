@@ -3,16 +3,14 @@ git -C <tmp>/r2 rev-parse --verify refs/heads/task/P-0002-t
 git -C <tmp>/r2 rev-parse task/P-0002-t
 git -C <tmp>/r2 symbolic-ref --short refs/remotes/origin/HEAD
 git -C <tmp>/r2 rev-parse --verify refs/heads/main
-git -C <tmp>/r2 diff --name-only main...task/P-0002-t
-git -C <tmp>/.worktrees/P-0002-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/r2 diff --name-status -z --no-renames main...task/P-0002-t
 git -C <tmp>/r2 rev-parse --verify refs/heads/task/P-0002-t
 git -C <tmp>/r2 rev-parse task/P-0002-t
 git -C <tmp>/r2 rev-parse --verify refs/heads/task/P-0002-t
 git -C <tmp>/r2 rev-parse task/P-0002-t
 git -C <tmp>/r2 symbolic-ref --short refs/remotes/origin/HEAD
 git -C <tmp>/r2 rev-parse --verify refs/heads/main
-git -C <tmp>/r2 diff --name-only main...task/P-0002-t
-git -C <tmp>/.worktrees/P-0002-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/r2 diff --name-status -z --no-renames main...task/P-0002-t
 git -C <tmp>/r2 merge-base --is-ancestor main task/P-0002-t
 git -C <tmp>/r2 rev-parse main
 git -C <tmp>/r2 push origin task/P-0002-t

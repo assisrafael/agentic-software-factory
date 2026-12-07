@@ -25,7 +25,7 @@ import {
 import fs from 'node:fs';
 import { abortMerge } from './agents/resolver.ts';
 import { resolveConflict, autoResolveGenerated, heavyGit } from './merge-conflicts.ts';
-import { errMessage, num, names, pushTip } from './merge-util.ts';
+import { errMessage, num, names, pushTip, rawChanged } from './merge-util.ts';
 
 // The one place the base is merged into a task branch (the PR pass and the merge stage both use it). A conflict goes to a
 // resolver ('conflict'); a clean merge is pushed when the task has a PR, then `merge.rereview` decides whether the approval
@@ -69,10 +69,12 @@ export async function syncBranch(
   const onBranch = new Set(
     await dropGenerated(t, cfg, names(await git(repo, 'diff', '--name-only', mb, branch as string))),
   );
-  const baseChanged = await dropGenerated(t, cfg, names(await git(repo, 'diff', '--name-only', mb, target)));
+  const baseRaw = await rawChanged(repo, `${mb}..${target}`);
+  const baseChanged = await dropGenerated(t, cfg, baseRaw);
   const overlap = baseChanged.filter((f) => onBranch.has(f));
   const sensitiveRes = (cfg.merge.rereview_paths ?? []).map(globRe);
-  const sensitive = baseChanged.filter((f) => sensitiveRes.some((re) => re.test(f)));
+  // matched against the raw list: a base-side file marked generated still needs a re-review when it is on a sensitive path
+  const sensitive = baseRaw.filter((f) => sensitiveRes.some((re) => re.test(f)));
   let autoNote = '';
   try {
     await heavyGit(cfg, worktree, 'merge', '--no-edit', target);

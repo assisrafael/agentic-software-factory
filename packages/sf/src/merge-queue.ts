@@ -121,12 +121,42 @@ function announceQueues(q: Queues, say: Say, act: Act): void {
   }
 }
 
+// Why an approved PR waits for a person: `merge: manual`, protected paths, or both (the text the views show).
+export function holdReason(manual: boolean, hits: string[]): string {
+  return [manual && 'merge: manual', hits.length && 'protected path'].filter(Boolean).join(', ');
+}
+
+// Take the human-merge label and fields off a task whose hold ended. A failed label call keeps `human_hold`, so a
+// later pass retries; it never blocks anything.
+async function releaseHold(t: Task, cfg: Config, repo: string, say: Say): Promise<void> {
+  const label = cfg.merge.pr_label_human;
+  const err = t.fm.pr ? await setApprovedLabel(repo, t.fm.pr as string, label, false) : '';
+  if (err) {
+    say(`${t.name}: could not remove the ${label} label: ${err}`);
+    appendLogOnce(t.file, `could not remove the ${label} label from the PR (retried on a later pass): ${err}`);
+    return;
+  }
+  setFields(t.file, { human_merge: '', human_hold: '', updated: ts() });
+}
+
+// A task that is no longer an approved, open review (merged by hand, cancelled, sent back to rework) loses its label.
+async function dropStaleHolds(cfg: Config, say: Say, act: Act): Promise<void> {
+  if (act.dry) return;
+  for (const t of listTasks()) {
+    if (!t.fm.human_hold && !t.fm.human_merge) continue;
+    if (t.fm.status === 'review' && t.fm.review_verdict === 'approved') continue;
+    const repo = repoOf(t);
+    if (repo) await releaseHold(t, cfg, repo, say);
+  }
+}
+
 async function holdForHuman(
   t: Task,
   cfg: Config,
   repo: string,
   branch: string,
   base: string,
+  manual: boolean,
   say: Say,
   act: Act,
 ): Promise<boolean> {
@@ -137,24 +167,24 @@ async function holdForHuman(
     say(`${t.name}: could not check the protected paths: ${String(errMessage(e)).split('\n')[0]}`);
     return true; // cannot tell: do not merge
   }
-  const was = String(t.fm.human_merge ?? '');
+  const why = holdReason(manual, hits);
   const label = cfg.merge.pr_label_human;
-  if (!hits.length) {
-    if (was && !act.dry) {
-      setFields(t.file, { human_merge: '', updated: ts() });
-      if (t.fm.pr) await setApprovedLabel(repo, t.fm.pr as string, label, false);
-    }
+  const list = logNames(hits);
+  if (!why) {
+    if ((t.fm.human_merge || t.fm.human_hold) && !act.dry) await releaseHold(t, cfg, repo, say);
     return false;
   }
-  const list = logNames(hits);
-  say(`${t.name}: approved, but touches protected path(s) ${list}: a person merges it`);
-  if (act.dry || was === list) return true;
+  if (hits.length)
+    say(`${t.name}: approved, held for a person (${why}${hits.length ? `: ${list}` : ''}): a person merges it`);
+  if (act.dry) return true;
+  const wasHold = String(t.fm.human_hold ?? (t.fm.human_merge ? 'protected path' : ''));
+  if (wasHold === why && String(t.fm.human_merge ?? '') === (hits.length ? list : '')) return true;
   const err = t.fm.pr ? await setApprovedLabel(repo, t.fm.pr as string, label, true) : '';
-  setFields(t.file, { human_merge: list, updated: ts() });
-  appendLog(
-    t.file,
-    `touches protected path(s) ${list}; not merged by the dispatcher, a person must merge it${label && t.fm.pr ? ` (PR labeled ${label}${err ? `, but: ${err}` : ''})` : ''}`,
-  );
+  // a failed label call leaves human_hold unset, so the next pass tries again
+  setFields(t.file, { human_merge: hits.length ? list : '', human_hold: err ? '' : why, updated: ts() });
+  const note = `${manual ? 'merge: manual' : ''}${manual && hits.length ? '; ' : ''}${hits.length ? `touches protected path(s) ${list}` : ''}; not merged by the dispatcher, a person must merge it${label && t.fm.pr ? ` (PR ${err ? 'not labeled' : 'labeled'} ${label}${err ? `: ${err}` : ''})` : ''}`;
+  if (err) appendLogOnce(t.file, note);
+  else appendLog(t.file, note);
   return true;
 }
 
@@ -164,6 +194,7 @@ export async function mergeApproved(cfg: Config, say: Say, act: Act, budget: Bud
   if (!act.dry) pruneReleases();
   const handled = await prSignals(cfg, say, act, budget, queues);
   if (cfg.dispatcher.paused) return;
+  await dropStaleHolds(cfg, say, act);
   for (const t of listTasks()) {
     setCmdTask(t.name);
     if (handled.has(t.name)) continue;
@@ -182,7 +213,7 @@ export async function mergeApproved(cfg: Config, say: Say, act: Act, budget: Bud
       if (await gateFixPr(t, cfg, repo, branch, b, await git(repo, 'rev-parse', branch), say)) continue;
     }
     const released = isReleased(t.name);
-    if (mergeModeOf(t, cfg) !== 'auto' && !released) continue;
+    const manual = mergeModeOf(t, cfg) !== 'auto';
     if (t.fm.review_verdict !== 'approved') continue;
     if (!fs.existsSync(repo) || !(await gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) continue;
     const tip = await git(repo, 'rev-parse', branch);
@@ -190,7 +221,7 @@ export async function mergeApproved(cfg: Config, say: Say, act: Act, budget: Bud
     if (live('reviewers', t.name) || live('builders', t.name) || live('resolvers', t.name)) continue;
 
     const base = await baseBranch(repo, cfg);
-    if (!released && (await holdForHuman(t, cfg, repo, branch, base, say, act))) continue;
+    if (!released && (await holdForHuman(t, cfg, repo, branch, base, manual, say, act))) continue;
     if (!t.fm.pr) {
       const current = await git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
       if (current !== base) {

@@ -231,7 +231,8 @@ export function traceTask(t: Task, deps: TraceDeps, repoPath: string | undefined
   }
   for (const e of events)
     if (e.type === 'done' && e.via === 'done_by_hand') people.push('task closed by a person (task done)');
-  if (fm.human_merge) people.push('PR held for a human merge (protected paths)');
+  if (fm.human_merge || fm.human_hold)
+    people.push(`PR held for a human merge (${str('human_hold') || 'protected path'})`);
   if (str('done_via') === 'merged_by_person') people.push(`PR merged by ${merge?.by ?? 'a person'} on GitHub`);
 
   return {

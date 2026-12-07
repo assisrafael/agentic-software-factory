@@ -374,6 +374,14 @@ var FIELDS = [
     description: "Protected files that hold the PR for a human merge."
   },
   {
+    name: "human_hold",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Why the approved PR waits for a person (`merge: manual`, `protected path` or both); set once the PR carries the human-merge label."
+  },
+  {
     name: "ci_state",
     scope: T,
     type: "enum",

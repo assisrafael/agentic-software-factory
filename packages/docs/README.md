@@ -6,7 +6,7 @@ The pages are not hand-written copies: `scripts/generate.mjs` builds them from t
 
 ## Layout
 
-The navigation is Tutorial, How-to guides, Concepts and Reference (Commands, Config). Landing is `index.md`. `tutorial.md`, `guides/index.md` and `concepts/index.md` are placeholders for later tasks. The generated rules page is `concepts/rules.md`; the old Getting started page stays at `/getting-started`, linked from the Tutorial sidebar group. Each `guides/*.md` page (except `index.md`) is added to the How-to guides sidebar automatically, titled by its first heading.
+The navigation is Tutorial, How-to guides, Concepts and Reference (Commands, Config). Landing is `index.md`. `guides/index.md` is a placeholder for a later task. The generated rules page is `concepts/rules.md`; the old Getting started page stays at `/getting-started`, linked from the Tutorial sidebar group. Each `guides/*.md` page (except `index.md`) is added to the How-to guides sidebar automatically, titled by its first heading.
 
 ## Run it
 

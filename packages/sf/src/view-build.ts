@@ -35,6 +35,20 @@ import { weeklySummary } from './view-weekly.ts';
 import { viewEstimate } from './view-estimate.ts';
 import type { Row, Metric, AttentionAction, AttentionItem } from './view-types.ts';
 
+// The text of a `## <heading>` section of a markdown file, trimmed and unparsed; '' when the file or section is missing.
+function sectionText(file: string, heading: string): string {
+  const lines = readText(file).split('\n');
+  const out: string[] = [];
+  let inside = false;
+  for (const l of lines) {
+    if (/^## /.test(l)) {
+      if (inside) break;
+      inside = l.slice(3).trim() === heading;
+    } else if (inside) out.push(l);
+  }
+  return out.join('\n').trim();
+}
+
 function metricsByTask() {
   // name, status, work_ms, review_ms, turns, tokens_in, tokens_out, ... (metrics.ts renderTsv)
   const by = new Map<string, Metric>();
@@ -349,6 +363,8 @@ export function buildView(now = Date.now()) {
       planning: planningFor(p.name, now),
       counts: tally(rows.filter((r) => r.project === p.id)),
       workSeconds: rows.filter((r) => r.project === p.id).reduce((a, r) => a + r.workSeconds, 0),
+      goal: sectionText(p.file, 'Goal'),
+      milestones: sectionText(p.file, 'Milestones'),
     }))
     // highest priority first (critical, high, medium, low), then by name; the ad hoc row is added last
     .sort(
@@ -396,6 +412,8 @@ export function buildView(now = Date.now()) {
       planning: '',
       counts: tally(adhoc),
       workSeconds: adhoc.reduce((a, r) => a + r.workSeconds, 0),
+      goal: '',
+      milestones: '',
     });
   const reviewing = rows.filter((r) => r.status === 'review' && r.verdict === 'pending').length;
   // PRs a reviewer approved that wait for a person: merge: manual, or protected paths matched (human_merge).

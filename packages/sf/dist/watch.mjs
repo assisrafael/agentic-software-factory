@@ -5682,6 +5682,18 @@ var init_view_estimate = __esm({
 // packages/sf/src/view-build.ts
 import fs32 from "node:fs";
 import path27 from "node:path";
+function sectionText(file, heading) {
+  const lines = readText(file).split("\n");
+  const out = [];
+  let inside = false;
+  for (const l of lines) {
+    if (/^## /.test(l)) {
+      if (inside) break;
+      inside = l.slice(3).trim() === heading;
+    } else if (inside) out.push(l);
+  }
+  return out.join("\n").trim();
+}
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
   const total = { work: 0, turns: 0, in: 0, out: 0, usd: 0 };
@@ -5942,7 +5954,9 @@ function buildView(now = Date.now()) {
     priority: p.priority,
     planning: planningFor(p.name, now),
     counts: tally(rows.filter((r) => r.project === p.id)),
-    workSeconds: rows.filter((r) => r.project === p.id).reduce((a, r) => a + r.workSeconds, 0)
+    workSeconds: rows.filter((r) => r.project === p.id).reduce((a, r) => a + r.workSeconds, 0),
+    goal: sectionText(p.file, "Goal"),
+    milestones: sectionText(p.file, "Milestones")
   })).sort(
     (a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name)
   );
@@ -5983,7 +5997,9 @@ function buildView(now = Date.now()) {
       priority: "",
       planning: "",
       counts: tally(adhoc),
-      workSeconds: adhoc.reduce((a, r) => a + r.workSeconds, 0)
+      workSeconds: adhoc.reduce((a, r) => a + r.workSeconds, 0),
+      goal: "",
+      milestones: ""
     });
   const reviewing = rows.filter((r) => r.status === "review" && r.verdict === "pending").length;
   const heldPrs = rows.filter((r) => r.status === "review" && r.verdict === "approved" && (r.humanMerge || r.merge !== "auto")).map((r) => {

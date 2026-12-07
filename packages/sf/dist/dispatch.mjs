@@ -292,9 +292,9 @@ function cleanName(name, max) {
   ).replace(/`/g, "\\'");
   return s.length > max ? `${s.slice(0, max)}\u2026` : s;
 }
-function logNames(list3, maxNames = 5, maxLen = 120) {
-  const shown = list3.slice(0, maxNames).map((n) => cleanName(n, maxLen));
-  const more = list3.length - shown.length;
+function logNames(list4, maxNames = 5, maxLen = 120) {
+  const shown = list4.slice(0, maxNames).map((n) => cleanName(n, maxLen));
+  const more = list4.length - shown.length;
   return shown.join(", ") + (more > 0 ? ` +${more} more` : "");
 }
 
@@ -392,7 +392,7 @@ function configureTaskWriter(o) {
   if (o.timeoutMs !== void 0) opts.timeoutMs = o.timeoutMs;
   if (o.staleMs !== void 0) opts.staleMs = o.staleMs;
 }
-var sleepMs = (ms) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+var sleepMs = (ms2) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms2);
 function alive(pid) {
   try {
     process.kill(pid, 0);
@@ -1927,6 +1927,344 @@ function graphToDot(g) {
 var HEARTBEAT_FRESH_S = 90;
 var HEARTBEAT_INTERVAL_S = 10;
 
+// packages/core/src/eta/history.ts
+var DAY_MS = 864e5;
+function weightedMedian(items) {
+  const xs = items.filter((i) => Number.isFinite(i.value) && i.weight > 0).sort((a, b) => a.value - b.value);
+  if (!xs.length) return null;
+  const total = xs.reduce((s, i) => s + i.weight, 0);
+  const half = total / 2;
+  let acc = 0;
+  for (let i = 0; i < xs.length; i++) {
+    const cur = xs[i];
+    const next = xs[i + 1];
+    acc += cur.weight;
+    if (next && Math.abs(acc - half) < total * 1e-12) return (cur.value + next.value) / 2;
+    if (acc > half) return cur.value;
+  }
+  return xs[xs.length - 1].value;
+}
+var sum = (a) => a && a.length ? a.reduce((s, n) => s + n, 0) : null;
+function historyMedians(tasks, opts2 = {}) {
+  const now = opts2.now ?? Date.now();
+  const halfLife = (opts2.halfLifeDays ?? 14) * DAY_MS;
+  const builder = [];
+  const review = [];
+  const rounds = [];
+  const usd2 = [];
+  let taskCount = 0;
+  let agentTaskCount = 0;
+  for (const t of tasks ?? []) {
+    const at = typeof t.finishedAt === "number" ? t.finishedAt : Date.parse(t.finishedAt);
+    if (!Number.isFinite(at)) continue;
+    taskCount++;
+    const weight = Math.pow(0.5, Math.max(0, now - at) / halfLife);
+    if (typeof t.usd === "number") usd2.push({ value: t.usd, weight });
+    if (t.assignee === "human") continue;
+    agentTaskCount++;
+    const b = sum(t.builderRunsMs);
+    if (b != null) builder.push({ value: b, weight });
+    const r = sum(t.reviewRunsMs);
+    if (r != null) review.push({ value: r, weight });
+    if (typeof t.rounds === "number") rounds.push({ value: t.rounds, weight });
+  }
+  return {
+    builderMs: weightedMedian(builder),
+    reviewMs: weightedMedian(review),
+    rounds: weightedMedian(rounds),
+    usd: weightedMedian(usd2),
+    taskCount,
+    agentTaskCount
+  };
+}
+
+// packages/core/src/eta/simulate.ts
+var stem = (p) => p.split("*")[0] ?? "";
+var isGlob = (p) => p.includes("*");
+var clean = (p) => p.trim().replace(/^\.\//, "");
+function entriesOverlap(a, b) {
+  if (!isGlob(a) && !isGlob(b)) {
+    const x2 = a.replace(/\/$/, "");
+    const y2 = b.replace(/\/$/, "");
+    return x2 === y2 || x2.startsWith(`${y2}/`) || y2.startsWith(`${x2}/`);
+  }
+  const x = stem(a);
+  const y = stem(b);
+  return x.startsWith(y) || y.startsWith(x);
+}
+var footprintsOverlap = (a, b) => {
+  if ((a.repo ?? "") !== (b.repo ?? "")) return false;
+  const as = (a.touches ?? []).map(clean).filter(Boolean);
+  const bs = (b.touches ?? []).map(clean).filter(Boolean);
+  return as.some((x) => bs.some((y) => entriesOverlap(x, y)));
+};
+function simulateScenario(tasks, timing, limits) {
+  const maxWorkers = Math.max(1, Math.floor(limits.maxWorkers));
+  const maxReviewers = Math.max(1, Math.floor(limits.maxReviewers));
+  const serialize = limits.overlap !== "off";
+  const rounds = Math.max(0, Math.round(timing.rounds));
+  const states = /* @__PURE__ */ new Map();
+  for (const t of tasks) {
+    const share = t.inProgress ? Math.min(1, Math.max(0, t.inProgress.remaining)) : 1;
+    const stages = [];
+    for (let i = 0; i <= rounds; i++) {
+      stages.push({ kind: "build", ms: Math.max(0, timing.builderMs) * share });
+      stages.push({ kind: "review", ms: Math.max(0, timing.reviewMs) * share });
+    }
+    states.set(t.name, {
+      t,
+      stages,
+      next: 0,
+      running: false,
+      active: !!t.inProgress,
+      doneAt: null,
+      startAt: t.inProgress ? 0 : null
+    });
+  }
+  const order = [...states.values()];
+  const running = [];
+  let now = 0;
+  const depsDone = (s) => (s.t.dependsOn ?? []).every((d) => !states.has(d) || states.get(d).doneAt !== null);
+  const count = (k4) => running.filter((r) => r.s.stages[r.s.next].kind === k4).length;
+  const begin = (s) => {
+    const st = s.stages[s.next];
+    s.running = true;
+    running.push({ s, end: now + st.ms });
+  };
+  const schedule = () => {
+    for (const pass2 of ["review", "build", "new"]) {
+      for (const s of order) {
+        if (running.length >= maxWorkers) return;
+        if (s.running || s.doneAt !== null) continue;
+        if (pass2 === "new") {
+          if (s.active || !depsDone(s)) continue;
+          if (serialize && order.some((o) => o.active && o.doneAt === null && footprintsOverlap(s.t, o.t))) continue;
+          s.active = true;
+          s.startAt = now;
+          begin(s);
+        } else if (s.active) {
+          const kind = s.stages[s.next].kind;
+          if (kind !== pass2) continue;
+          if (kind === "review" && count("review") >= maxReviewers) continue;
+          begin(s);
+        }
+      }
+    }
+  };
+  const finishedBy = /* @__PURE__ */ new Map();
+  for (; ; ) {
+    schedule();
+    if (!running.length) break;
+    const end = Math.min(...running.map((r) => r.end));
+    now = end;
+    for (let i = running.length - 1; i >= 0; i--) {
+      const r = running[i];
+      if (r.end > end) continue;
+      running.splice(i, 1);
+      r.s.running = false;
+      r.s.next++;
+      if (r.s.next >= r.s.stages.length) {
+        r.s.doneAt = now;
+        let via = null;
+        let at = -1;
+        for (const d of r.s.t.dependsOn ?? []) {
+          const ds = states.get(d);
+          if (ds && ds.doneAt !== null && ds.doneAt >= at) {
+            at = ds.doneAt;
+            via = d;
+          }
+        }
+        finishedBy.set(r.s.t.name, via);
+      }
+    }
+  }
+  const out = { finishMs: 0, byProject: {}, criticalPath: [], tasks: {}, unscheduled: [] };
+  let last = null;
+  for (const s of order) {
+    if (s.doneAt === null) {
+      out.unscheduled.push(s.t.name);
+      continue;
+    }
+    out.tasks[s.t.name] = { startMs: s.startAt ?? 0, finishMs: s.doneAt };
+    const p = s.t.project ?? "";
+    out.byProject[p] = Math.max(out.byProject[p] ?? 0, s.doneAt);
+    if (!last || s.doneAt > last.doneAt) last = s;
+  }
+  if (last) {
+    out.finishMs = last.doneAt;
+    const path42 = [];
+    for (let n = last.t.name; n && !path42.includes(n); n = finishedBy.get(n) ?? null) path42.unshift(n);
+    out.criticalPath = path42;
+  }
+  return out;
+}
+function simulate(tasks, timings, limits) {
+  return {
+    optimistic: simulateScenario(tasks, timings.optimistic, limits),
+    pessimistic: simulateScenario(tasks, timings.pessimistic, limits)
+  };
+}
+function weightedQuantile(items, q) {
+  const xs = items.filter((i) => Number.isFinite(i.value) && i.weight > 0).sort((a, b) => a.value - b.value);
+  if (!xs.length) return null;
+  const target = xs.reduce((s, i) => s + i.weight, 0) * q;
+  let acc = 0;
+  for (const x of xs) {
+    acc += x.weight;
+    if (acc >= target - 1e-12) return x.value;
+  }
+  return xs[xs.length - 1].value;
+}
+function timingSpread(tasks, opts2 = {}) {
+  const now = opts2.now ?? Date.now();
+  const halfLife = (opts2.halfLifeDays ?? 14) * 864e5;
+  const sum3 = (a) => a && a.length ? a.reduce((s, n2) => s + n2, 0) : null;
+  const b = [];
+  const r = [];
+  const n = [];
+  for (const t of tasks ?? []) {
+    if (t.assignee === "human") continue;
+    const at2 = typeof t.finishedAt === "number" ? t.finishedAt : Date.parse(t.finishedAt);
+    if (!Number.isFinite(at2)) continue;
+    const weight = Math.pow(0.5, Math.max(0, now - at2) / halfLife);
+    const bs = sum3(t.builderRunsMs);
+    if (bs != null) b.push({ value: bs, weight });
+    const rs = sum3(t.reviewRunsMs);
+    if (rs != null) r.push({ value: rs, weight });
+    if (typeof t.rounds === "number") n.push({ value: t.rounds, weight });
+  }
+  const lo = opts2.low ?? 0.25;
+  const hi = opts2.high ?? 0.75;
+  const at = (xs, q) => weightedQuantile(xs, q);
+  const mk = (q) => {
+    const bm = at(b, q);
+    const rm = at(r, q);
+    const rd = at(n, q);
+    return bm == null || rm == null ? null : { builderMs: bm, reviewMs: rm, rounds: rd ?? 0 };
+  };
+  const optimistic = mk(lo);
+  const pessimistic = mk(hi);
+  return optimistic && pessimistic ? { optimistic, pessimistic } : null;
+}
+
+// packages/core/src/eta/estimate.ts
+var MIN_FINISHED = 3;
+var MEDIUM_FINISHED = 10;
+var ms = (v) => {
+  if (v === void 0) return null;
+  const n = typeof v === "number" ? v : Date.parse(v);
+  return Number.isFinite(n) ? n : null;
+};
+function estimateEta(input) {
+  const now = input.now ?? Date.now();
+  const medians = historyMedians(input.finished, { now, halfLifeDays: input.halfLifeDays });
+  const paused = new Set(input.projects.filter((p) => p.paused).map((p) => p.id));
+  const waits = [];
+  const sim = [];
+  for (const id of paused) waits.push({ kind: "paused-project", project: id, waitsFor: `project ${id} to be resumed` });
+  for (const t of input.tasks) {
+    if (t.project && paused.has(t.project)) continue;
+    if (t.human) {
+      waits.push({ kind: "human-task", project: t.project, task: t.name, waitsFor: "a person to do the task" });
+    } else if (t.hold) {
+      waits.push({ kind: "hold", project: t.project, task: t.name, waitsFor: t.hold });
+    } else {
+      sim.push(t);
+      if (t.manualMerge)
+        waits.push({ kind: "manual-merge", project: t.project, task: t.name, waitsFor: "a person to merge the PR" });
+    }
+  }
+  for (const u of input.usageLimitWaits ?? []) {
+    const until = ms(u.until);
+    waits.push({
+      kind: "usage-limit",
+      project: u.project,
+      waitsFor: until === null ? u.reason : `${u.reason} (until ${new Date(until).toISOString()})`
+    });
+  }
+  const spread = medians.taskCount >= MIN_FINISHED ? timingSpread(input.finished, { now, halfLifeDays: input.halfLifeDays }) : null;
+  const known = new Set(input.tasks.map((t) => t.project ?? ""));
+  const projectIds = [.../* @__PURE__ */ new Set([...input.projects.map((p) => p.id), ...known])].filter((id) => id !== "");
+  const assumptions = [];
+  const base = (project, tasks) => ({
+    project,
+    timeMs: null,
+    usd: null,
+    stoppedByBudget: false,
+    budgetUsd: null,
+    tasks,
+    waits: waits.filter((w) => w.project === project)
+  });
+  if (!spread) {
+    assumptions.push(
+      medians.taskCount < MIN_FINISHED ? `Only ${medians.taskCount} finished task(s): at least ${MIN_FINISHED} are needed before the estimate gives numbers.` : "No finished agent task has builder and review durations to learn from."
+    );
+    return {
+      status: "no-data",
+      confidence: "none",
+      finishedTasks: medians.taskCount,
+      timeMs: null,
+      usd: null,
+      criticalPath: null,
+      projects: projectIds.map((id) => base(id, sim.filter((t) => t.project === id).length)),
+      waits,
+      unscheduled: [],
+      assumptions
+    };
+  }
+  const result = simulate(sim, spread, input.limits);
+  const usdItems = input.finished.filter((t) => typeof t.usd === "number").map((t) => {
+    const at = typeof t.finishedAt === "number" ? t.finishedAt : Date.parse(t.finishedAt);
+    return {
+      value: t.usd,
+      weight: Math.pow(0.5, Math.max(0, now - at) / ((input.halfLifeDays ?? 14) * 864e5))
+    };
+  }).filter((i) => Number.isFinite(i.weight));
+  const perTask = { optimistic: weightedQuantile(usdItems, 0.25), pessimistic: weightedQuantile(usdItems, 0.75) };
+  const haveUsd = perTask.optimistic !== null && perTask.pessimistic !== null;
+  const share = (t) => t.inProgress ? Math.min(1, Math.max(0, t.inProgress.remaining)) : 1;
+  const cost = (tasks) => haveUsd ? {
+    optimistic: tasks.reduce((s, t) => s + share(t) * perTask.optimistic, 0),
+    pessimistic: tasks.reduce((s, t) => s + share(t) * perTask.pessimistic, 0)
+  } : null;
+  const projects = projectIds.map((id) => {
+    const mine = sim.filter((t) => t.project === id);
+    const meta = input.projects.find((p) => p.id === id);
+    const usd2 = cost(mine);
+    const budgetUsd = meta?.maxUsd ?? input.defaultMaxUsd ?? null;
+    const spent = meta?.spentUsd ?? 0;
+    return {
+      ...base(id, mine.length),
+      timeMs: { optimistic: result.optimistic.byProject[id] ?? 0, pessimistic: result.pessimistic.byProject[id] ?? 0 },
+      usd: usd2,
+      budgetUsd,
+      stoppedByBudget: usd2 !== null && budgetUsd !== null && spent + usd2.pessimistic > budgetUsd
+    };
+  });
+  const total = cost(sim);
+  const confidence = medians.taskCount >= MEDIUM_FINISHED ? "medium" : "low";
+  assumptions.push(
+    `Based on ${medians.taskCount} finished task(s), recent ones weighing more; the range runs from the lower to the upper quartile of builder time, review time, rework rounds and cost per task.`,
+    `Confidence is low below ${MEDIUM_FINISHED} finished tasks.`,
+    `Up to ${input.limits.maxWorkers} agents and ${input.limits.maxReviewers} reviewers run at once; overlapping task footprints run one after another unless the scheduler allows overlap.`,
+    "Waits on people (human tasks, paused projects, manual merges, holds, usage limits) are listed apart and add no time to the range.",
+    "Human tasks, paused projects and held tasks are left out of the simulation; a dependency on one of them counts as met.",
+    haveUsd ? "Cost is the per-task cost of finished tasks times the pending tasks; a project is flagged when its spend so far plus the upper cost would exceed its budget." : "No finished task has a cost, so no cost range is given."
+  );
+  return {
+    status: "estimate",
+    confidence,
+    finishedTasks: medians.taskCount,
+    timeMs: { optimistic: result.optimistic.finishMs, pessimistic: result.pessimistic.finishMs },
+    usd: total,
+    criticalPath: { optimistic: result.optimistic.criticalPath, pessimistic: result.pessimistic.criticalPath },
+    projects,
+    waits,
+    unscheduled: result.pessimistic.unscheduled,
+    assumptions
+  };
+}
+
 // packages/sf/src/journal.ts
 import fs11 from "node:fs";
 import path9 from "node:path";
@@ -2248,8 +2586,8 @@ function consolidateJournal(o) {
       drop(`verdict for ${String(entry.sha).slice(0, 7)}, the reviewer was started on ${(run2.sha ?? "?").slice(0, 7)}`);
     else {
       if (entry.type === "audit_finding") {
-        const list3 = auditFindings.get(entry.run) ?? [];
-        list3.push({
+        const list4 = auditFindings.get(entry.run) ?? [];
+        list4.push({
           severity: entry.severity,
           file: String(entry.file),
           ...entry.line !== void 0 ? { line: Number(entry.line) } : {},
@@ -2257,7 +2595,7 @@ function consolidateJournal(o) {
           fix: redact(String(entry.fix)),
           validation: { state: "pending" }
         });
-        auditFindings.set(entry.run, list3);
+        auditFindings.set(entry.run, list4);
       }
       if (entry.type === "result" && run2.role === "auditor")
         auditResult = { summary: redact(String(entry.summary).trim()), ...run2.lens ? { lens: run2.lens } : {} };
@@ -4115,7 +4453,7 @@ function limitHold() {
   }
   return null;
 }
-var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
+var hhmm = (ms2) => new Date(ms2).toISOString().slice(11, 16) + " UTC";
 var BREAKER_FILE = path21.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
@@ -5459,16 +5797,16 @@ function pushBranchSync(repo, branch, opts2 = {}) {
 // packages/sf/src/overlap.ts
 var overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
 var asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
-var stem = (p) => p.split("*")[0] ?? "";
-var isGlob = (p) => p.includes("*");
-function entriesOverlap(a, b) {
-  if (!isGlob(a) && !isGlob(b)) {
+var stem2 = (p) => p.split("*")[0] ?? "";
+var isGlob2 = (p) => p.includes("*");
+function entriesOverlap2(a, b) {
+  if (!isGlob2(a) && !isGlob2(b)) {
     const x2 = a.replace(/\/$/, "");
     const y2 = b.replace(/\/$/, "");
     return x2 === y2 || x2.startsWith(`${y2}/`) || y2.startsWith(`${x2}/`);
   }
-  const x = stem(a);
-  const y = stem(b);
+  const x = stem2(a);
+  const y = stem2(b);
   return x.startsWith(y) || y.startsWith(x);
 }
 var gitOp = (repo, ...args) => ({
@@ -5577,8 +5915,8 @@ function* dropGeneratedIo(t, cfg, entries) {
   const byConfig = (e) => res.some((r) => r.test(e) || r.test(e.endsWith("/") ? e : `${e}/`));
   const rest = entries.filter((e) => !byConfig(e));
   const probe = (e) => e.endsWith("/") ? `${e}x` : e;
-  const marked2 = yield* markedGenerated(t, rest.filter((e) => !isGlob(e)).map(probe));
-  return rest.filter((e) => isGlob(e) || !marked2.has(probe(e)));
+  const marked2 = yield* markedGenerated(t, rest.filter((e) => !isGlob2(e)).map(probe));
+  return rest.filter((e) => isGlob2(e) || !marked2.has(probe(e)));
 }
 var dropGenerated = (t, cfg, entries) => drive(dropGeneratedIo(t, cfg, entries));
 function* footprintIo(t, cfg, added) {
@@ -5610,7 +5948,7 @@ function overlapWith(mine, o) {
   for (const a of mine)
     for (const b of o.files) {
       if (a.endsWith("/") && added.has(b)) continue;
-      if (entriesOverlap(a, b)) return a === b ? a : `${a} ~ ${b}`;
+      if (entriesOverlap2(a, b)) return a === b ? a : `${a} ~ ${b}`;
     }
   return null;
 }
@@ -5690,8 +6028,8 @@ function parseTouches(text2) {
     return [];
   }
   if (!Array.isArray(arr)) return [];
-  const clean = arr.filter((s) => typeof s === "string").map((s) => s.trim().replace(/^\.\//, "")).filter((s) => s && !s.startsWith("/") && !s.includes("..") && !/[,\]\[#"']/.test(s));
-  return [...new Set(clean)].slice(0, 30);
+  const clean2 = arr.filter((s) => typeof s === "string").map((s) => s.trim().replace(/^\.\//, "")).filter((s) => s && !s.startsWith("/") && !s.includes("..") && !/[,\]\[#"']/.test(s));
+  return [...new Set(clean2)].slice(0, 30);
 }
 function answerOf(outPath) {
   try {
@@ -6114,11 +6452,11 @@ var rebuild = { command: "pnpm build", timeoutMs: 6e5 };
 async function resolveConflict(t, cfg, files, say, budget) {
   const worktree = worktreeOf(t, cfg);
   const n = num2(t.fm.conflict_round);
-  const list3 = logNames(files) || "(see git)";
+  const list4 = logNames(files) || "(see git)";
   if (n >= cfg.merge.max_conflict_rounds) {
     await git(worktree, "merge", "--abort");
     say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
-    const why = `merging the base branch conflicted in ${list3}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`;
+    const why = `merging the base branch conflicted in ${list4}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`;
     setFields2(t.file, {
       status: "blocked",
       blocked_reason: "conflict_limit",
@@ -6130,16 +6468,16 @@ async function resolveConflict(t, cfg, files, say, budget) {
   }
   if (budget.left <= 0) {
     await git(worktree, "merge", "--abort");
-    say(`${t.name}: merge conflict in ${list3}, waiting for a free agent slot`);
+    say(`${t.name}: merge conflict in ${list4}, waiting for a free agent slot`);
     return;
   }
   budget.left--;
-  say(`${t.name}: merge conflict in ${list3} -> resolver (round ${n + 1})`);
+  say(`${t.name}: merge conflict in ${list4} -> resolver (round ${n + 1})`);
   event("conflict", t.name, { round: n + 1, files });
   setFields2(t.file, { conflict_round: n + 1, updated: ts() });
   appendLog2(
     t.file,
-    `merging the base branch conflicted in ${list3}; started a resolver (round ${n + 1} of ${cfg.merge.max_conflict_rounds})`
+    `merging the base branch conflicted in ${list4}; started a resolver (round ${n + 1} of ${cfg.merge.max_conflict_rounds})`
   );
   try {
     await startResolver(t, cfg, files);
@@ -6290,18 +6628,18 @@ async function computeQueues(cfg, persist) {
       const ap = prev && prev.sha === tip ? prev : { sha: tip, at: now };
       store.approvals[t.name] = ap;
       seen.add(t.name);
-      const list3 = groups.get(repo) ?? [];
-      list3.push({ t, at: ap.at });
-      groups.set(repo, list3);
+      const list4 = groups.get(repo) ?? [];
+      list4.push({ t, at: ap.at });
+      groups.set(repo, list4);
     } catch {
     }
   }
   for (const k4 of Object.keys(store.approvals)) if (!seen.has(k4)) delete store.approvals[k4];
   const byRepo = /* @__PURE__ */ new Map();
   store.position = {};
-  for (const [repo, list3] of groups) {
-    list3.sort((a, b) => priorityOf(b.t) - priorityOf(a.t) || a.at - b.at || a.t.name.localeCompare(b.t.name));
-    const order = list3.map((x) => x.t.name);
+  for (const [repo, list4] of groups) {
+    list4.sort((a, b) => priorityOf(b.t) - priorityOf(a.t) || a.at - b.at || a.t.name.localeCompare(b.t.name));
+    const order = list4.map((x) => x.t.name);
     byRepo.set(repo, order);
     order.forEach((n, i) => store.position[n] = { pos: i + 1, total: order.length, head: order[0] });
   }
@@ -6735,7 +7073,7 @@ function* gather(pr, base, failed) {
       continue;
     }
     seenWf.add(f.workflow);
-    const list3 = parse(
+    const list4 = parse(
       yield [
         "run",
         "list",
@@ -6751,7 +7089,7 @@ function* gather(pr, base, failed) {
         "databaseId,conclusion"
       ]
     );
-    const latest = Array.isArray(list3) ? list3[0] : null;
+    const latest = Array.isArray(list4) ? list4[0] : null;
     if (!latest) baseRead = false;
     else if (latest.conclusion === "success") baseResult = baseResult === "failure" ? "failure" : "success";
     else {
@@ -7824,14 +8162,14 @@ async function holdForHuman(t, cfg, repo, branch, base, say, act) {
     }
     return false;
   }
-  const list3 = logNames(hits);
-  say(`${t.name}: approved, but touches protected path(s) ${list3}: a person merges it`);
-  if (act.dry || was === list3) return true;
+  const list4 = logNames(hits);
+  say(`${t.name}: approved, but touches protected path(s) ${list4}: a person merges it`);
+  if (act.dry || was === list4) return true;
   const err = t.fm.pr ? await setApprovedLabel(repo, t.fm.pr, label, true) : "";
-  setFields2(t.file, { human_merge: list3, updated: ts() });
+  setFields2(t.file, { human_merge: list4, updated: ts() });
   appendLog2(
     t.file,
-    `touches protected path(s) ${list3}; not merged by the dispatcher, a person must merge it${label && t.fm.pr ? ` (PR labeled ${label}${err ? `, but: ${err}` : ""})` : ""}`
+    `touches protected path(s) ${list4}; not merged by the dispatcher, a person must merge it${label && t.fm.pr ? ` (PR labeled ${label}${err ? `, but: ${err}` : ""})` : ""}`
   );
   return true;
 }
@@ -7946,7 +8284,7 @@ import path31 from "node:path";
 import fs40 from "node:fs";
 import path30 from "node:path";
 import zlib from "node:zlib";
-var DAY_MS = 864e5;
+var DAY_MS2 = 864e5;
 var STAMP2 = () => path30.join(STATE, "prune.stamp");
 var ARCHIVE = /^events-\d{4}-\d{2}-\d{2}(-\d+)?\.jsonl\.gz$/;
 var archives = () => {
@@ -7974,7 +8312,7 @@ function readEventLines() {
   }
   return { lines, skipped };
 }
-var ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+var ymd = (ms2) => new Date(ms2).toISOString().slice(0, 10);
 function prune(cfg, { dryRun = false, now = Date.now() } = {}) {
   const out = [];
   const days = Number(cfg.retention.logs_days);
@@ -7991,7 +8329,7 @@ function prune(cfg, { dryRun = false, now = Date.now() } = {}) {
       const p = path30.join(LOGS, f);
       try {
         const st = fs40.statSync(p);
-        if (!st.isFile() || now - st.mtimeMs < days * DAY_MS) continue;
+        if (!st.isFile() || now - st.mtimeMs < days * DAY_MS2) continue;
         if (!dryRun) fs40.rmSync(p, { force: true });
         out.push(`${dryRun ? "would remove" : "removed"} log ${f}`);
       } catch {
@@ -8043,7 +8381,7 @@ function pruneIfDue(cfg, now = Date.now()) {
     last = fs40.statSync(STAMP2()).mtimeMs;
   } catch {
   }
-  if (now - last < DAY_MS) return [];
+  if (now - last < DAY_MS2) return [];
   const out = [...prune(cfg, { now }), ...gc(cfg, { now })];
   fs40.mkdirSync(STATE, { recursive: true });
   fs40.writeFileSync(STAMP2(), String(now));
@@ -8252,17 +8590,17 @@ var readEvents = () => {
   if (skipped.length) console.error(`metrics: skipped unreadable event archives: ${skipped.join(", ")}`);
   return lines.map((l) => JSON.parse(l));
 };
-var dur = (ms) => {
-  if (ms == null || Number.isNaN(ms)) return "-";
-  const s = Math.round(ms / 1e3);
+var dur = (ms2) => {
+  if (ms2 == null || Number.isNaN(ms2)) return "-";
+  const s = Math.round(ms2 / 1e3);
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
   if (m < 60) return `${m}m${String(s % 60).padStart(2, "0")}s`;
   return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
 };
 var kfmt = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
-var sum = (a) => a.reduce((x, y) => x + (y || 0), 0);
-var avg = (a) => a.length ? sum(a) / a.length : null;
+var sum2 = (a) => a.reduce((x, y) => x + (y || 0), 0);
+var avg = (a) => a.length ? sum2(a) / a.length : null;
 function compute() {
   const events = readEvents();
   const all_ = listTasks2();
@@ -8280,12 +8618,12 @@ function compute() {
     const builders = [...all("worker_finished"), ...all("builder_finished")];
     const reviewers = all("reviewer_finished");
     const auditors = all("auditor_finished");
-    const usage = (list3) => list3.map((e) => e.usage).filter((u) => !!u);
-    const tok = (list3) => ({
-      usd: sum(usage(list3).map((u) => u.cost_usd)),
-      in: sum(usage(list3).map((u) => u.in + u.cache_read + u.cache_create)),
-      out: sum(usage(list3).map((u) => u.out)),
-      turns: sum(usage(list3).map((u) => u.turns))
+    const usage = (list4) => list4.map((e) => e.usage).filter((u) => !!u);
+    const tok = (list4) => ({
+      usd: sum2(usage(list4).map((u) => u.cost_usd)),
+      in: sum2(usage(list4).map((u) => u.in + u.cache_read + u.cache_create)),
+      out: sum2(usage(list4).map((u) => u.out)),
+      turns: sum2(usage(list4).map((u) => u.turns))
     });
     const done = first("done");
     const eligible = first("eligible");
@@ -8297,8 +8635,8 @@ function compute() {
       task: name,
       project: projectOf.get(name) ?? "-",
       status: status.get(name) ?? "removed",
-      work_ms: sum(builders.map((e) => e.wall_ms)),
-      review_ms: sum(reviewers.map((e) => e.wall_ms)),
+      work_ms: sum2(builders.map((e) => e.wall_ms)),
+      review_ms: sum2(reviewers.map((e) => e.wall_ms)),
       queue_ms: eligible && started ? started.t - eligible.t : null,
       lead_ms: eligible && done ? done.t - eligible.t : null,
       builder_runs: builders.length,
@@ -8326,7 +8664,7 @@ function compute() {
   });
   const agentRows = rows2.filter((r) => !r.human);
   const finished = agentRows.filter((r) => r.is_done);
-  const total = (f) => sum(agentRows.map(f));
+  const total = (f) => sum2(agentRows.map(f));
   const summary = {
     tasks: rows2.length,
     done: rows2.filter((r) => r.is_done).length,
@@ -8389,10 +8727,10 @@ function render({ rows: rows2, summary: s }, budgets = []) {
     for (const pr of projects) {
       const rs = rows2.filter((r) => r.project === pr);
       const n = (st) => rs.filter((r) => r.status === st).length;
-      const tin = sum(rs.map((r) => r.builder.in + r.reviewer.in + r.auditor.in));
-      const tout = sum(rs.map((r) => r.builder.out + r.reviewer.out + r.auditor.out));
+      const tin = sum2(rs.map((r) => r.builder.in + r.reviewer.in + r.auditor.in));
+      const tout = sum2(rs.map((r) => r.builder.out + r.reviewer.out + r.auditor.out));
       out.push(
-        `| ${pr === "-" ? "(ad hoc)" : pr} | ${rs.length} | ${n("done")} | ${n("doing") + n("review")} | ${n("todo")} | ${n("blocked")} | ${n("cancelled")} | ${dur(sum(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} | ${usd(sum(rs.map((r) => r.builder.usd + r.reviewer.usd + r.auditor.usd)))} |`
+        `| ${pr === "-" ? "(ad hoc)" : pr} | ${rs.length} | ${n("done")} | ${n("doing") + n("review")} | ${n("todo")} | ${n("blocked")} | ${n("cancelled")} | ${dur(sum2(rs.map((r) => r.work_ms)))} | ${kfmt(tin)}/${kfmt(tout)} | ${usd(sum2(rs.map((r) => r.builder.usd + r.reviewer.usd + r.auditor.usd)))} |`
       );
     }
   }
@@ -9530,8 +9868,8 @@ async function guardedPass(run2, failures, max, log2, now = () => (/* @__PURE__ 
 // packages/sf/src/history.ts
 import fs48 from "node:fs";
 var k = (n) => n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
-var clock = (ms) => {
-  const d = new Date(ms);
+var clock = (ms2) => {
+  const d = new Date(ms2);
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
@@ -9925,6 +10263,163 @@ function costReport(args) {
   return out.join("\n");
 }
 
+// packages/sf/src/eta-input.ts
+var REMAINING = { doing: 0.5, review: 0.2 };
+var PENDING = /* @__PURE__ */ new Set(["todo", "doing", "review", "blocked"]);
+var list3 = (v) => Array.isArray(v) ? v.map(String) : v ? [String(v)] : [];
+function finishedFromEvents(lines, tasks) {
+  const byTask = /* @__PURE__ */ new Map();
+  for (const l of lines) {
+    let e;
+    try {
+      e = JSON.parse(l);
+    } catch {
+      continue;
+    }
+    if (!e || typeof e !== "object" || !e.task || typeof e.type !== "string") continue;
+    let a = byTask.get(e.task);
+    if (!a) byTask.set(e.task, a = []);
+    a.push(e);
+  }
+  const file = new Map(tasks.map((t) => [t.name, t]));
+  const ms2 = (e) => typeof e.wall_ms === "number" && e.wall_ms >= 0 ? [e.wall_ms] : [];
+  const out = [];
+  for (const [name, ev] of byTask) {
+    const done = ev.filter((e) => e.type === "done").at(-1);
+    if (!done || typeof done.t !== "number") continue;
+    const t = file.get(name);
+    out.push({
+      name,
+      assignee: t && isHuman(t) ? "human" : void 0,
+      project: t?.project?.id,
+      builderRunsMs: ev.filter((e) => e.type === "worker_finished" || e.type === "builder_finished").flatMap(ms2),
+      reviewRunsMs: ev.filter((e) => e.type === "reviewer_finished").flatMap(ms2),
+      rounds: ev.filter((e) => e.type === "sent_back" && e.reason !== "conflict").length,
+      usd: ev.reduce((s, e) => s + (typeof e.usage?.cost_usd === "number" ? e.usage.cost_usd : 0), 0),
+      finishedAt: done.t
+    });
+  }
+  return out;
+}
+function gatherEstimateInput(cfg = loadConfig2(), now = Date.now()) {
+  const all = listTasks2();
+  const projects = listProjects2();
+  const spent = /* @__PURE__ */ new Map();
+  const finished = finishedFromEvents(readEventLines().lines, all);
+  for (const f of finished) if (f.project) spent.set(f.project, (spent.get(f.project) ?? 0) + (f.usd ?? 0));
+  const pending = all.filter((t) => PENDING.has(String(t.fm.status)));
+  const tasks = pending.map((t) => {
+    const status = String(t.fm.status);
+    const dependsOn = depRefs(t).map((r) => resolveDep(all, r)?.name ?? r);
+    const et = {
+      name: t.name,
+      project: t.project?.id,
+      dependsOn,
+      touches: list3(t.fm.touches),
+      repo: t.fm.repo ? String(t.fm.repo) : void 0
+    };
+    if (status in REMAINING) et.inProgress = { remaining: REMAINING[status] };
+    if (isHuman(t)) et.human = true;
+    else if (status === "blocked") et.hold = `blocked: ${String(t.fm.blocked_reason ?? "needs a person")}`;
+    else if (mergeModeOf(t, cfg) === "manual") et.manualMerge = true;
+    return et;
+  });
+  const estProjects = projects.map((p) => ({
+    id: p.id,
+    paused: p.fm.status === "paused",
+    maxUsd: typeof p.fm.max_usd === "number" ? p.fm.max_usd : null,
+    spentUsd: spent.get(p.id) ?? 0
+  }));
+  const hold = activeHold(cfg);
+  return {
+    tasks,
+    projects: estProjects,
+    finished,
+    limits: {
+      maxWorkers: cfg.dispatcher.max_parallel_workers,
+      maxReviewers: cfg.reviewer.max_parallel_reviewers,
+      overlap: cfg.scheduler.overlap
+    },
+    defaultMaxUsd: cfg.budget.default_max_usd ?? null,
+    usageLimitWaits: hold ? [{ reason: hold.why, until: hold.until }] : [],
+    now
+  };
+}
+
+// packages/sf/src/eta.ts
+var USAGE = "usage: dispatch.mjs eta [--project <id>] [--json]";
+function formatDuration(ms2) {
+  const min = Math.round(ms2 / 6e4);
+  if (min < 1) return "<1 min";
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  if (h < 24) return m ? `${h} h ${m} min` : `${h} h`;
+  const d = Math.floor(h / 24);
+  return h % 24 ? `${d} d ${h % 24} h` : `${d} d`;
+}
+var timeRange = (r) => r ? `${formatDuration(r.optimistic)} to ${formatDuration(r.pessimistic)}` : "unknown";
+var usdRange = (r) => r ? `${usd(r.optimistic)} to ${usd(r.pessimistic)}` : "unknown";
+function projectLines(p) {
+  const out = [`### ${p.project}`, ""];
+  out.push(`- Pending tasks in the range: ${p.tasks}`);
+  if (p.timeMs) out.push(`- Time: ${timeRange(p.timeMs)}`);
+  if (p.usd) {
+    const budget = p.budgetUsd === null ? "no budget" : `budget ${usd(p.budgetUsd)}`;
+    out.push(`- Cost: ${usdRange(p.usd)} (${budget})`);
+  }
+  if (p.stoppedByBudget)
+    out.push(`- **Over budget:** the projected cost would exceed the budget, so the budget would pause ${p.project}.`);
+  return out;
+}
+var waitLine = (w) => `- ${w.task ?? w.project ?? w.kind}: waits for ${w.waitsFor}`;
+function formatEta(e) {
+  const out = ["# ETA", ""];
+  if (e.status === "no-data") {
+    out.push(`No data yet: ${e.finishedTasks} finished task(s), too few for an estimate.`, "");
+  } else {
+    out.push(`- Time: ${timeRange(e.timeMs)}`, `- Cost: ${usdRange(e.usd)}`, `- Confidence: ${e.confidence}`, "");
+    out.push("## Projects", "");
+    for (const p of e.projects) out.push(...projectLines(p), "");
+    out.push("## Critical path", "");
+    for (const [label, path42] of [
+      ["Optimistic", e.criticalPath?.optimistic ?? []],
+      ["Pessimistic", e.criticalPath?.pessimistic ?? []]
+    ])
+      out.push(`- ${label}: ${path42.length ? path42.join(" -> ") : "none"}`);
+    out.push("");
+    if (e.unscheduled.length) out.push("## Never scheduled", "", ...e.unscheduled.map((t) => `- ${t}`), "");
+  }
+  out.push("## Waits on people", "");
+  out.push(...e.waits.length ? e.waits.map(waitLine) : ["- none"], "");
+  out.push("## Assumptions", "", ...e.assumptions.map((a) => `- ${a}`));
+  return out.join("\n");
+}
+function etaReport(args) {
+  const json = args.includes("--json");
+  const rest = args.filter((a) => a !== "--json");
+  let project;
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === "--project" && rest[i + 1] !== void 0 && project === void 0) project = rest[++i];
+    else throw new Error(USAGE);
+  }
+  if (rest.includes("--project") && project === void 0) throw new Error(USAGE);
+  let id;
+  if (project !== void 0) {
+    const p = listProjects2().find((x) => x.id === project || x.name === project);
+    if (!p) throw new Error(`${USAGE} (no project ${project})`);
+    id = p.id;
+  }
+  const input = gatherEstimateInput();
+  if (id !== void 0) {
+    input.tasks = input.tasks.filter((t) => t.project === id);
+    input.projects = input.projects.filter((p) => p.id === id);
+    input.usageLimitWaits = (input.usageLimitWaits ?? []).filter((u) => !u.project || u.project === id);
+  }
+  const est = estimateEta(input);
+  return json ? JSON.stringify(est, null, 2) : formatEta(est);
+}
+
 // packages/sf/src/taskshow.ts
 import fs50 from "node:fs";
 import path37 from "node:path";
@@ -10233,6 +10728,7 @@ var COMMANDS = [
   { name: "history", usage: "history <task>", doc: "timeline of a task" },
   { name: "trace", usage: "trace <task> [--json]", doc: "requirement to merge chain" },
   { name: "cost", usage: "cost [<task>|--project <id>]", doc: "tokens and dollars of agent runs" },
+  { name: "eta", usage: "eta [--project <id>] [--json]", doc: "time and cost estimate of the pending work" },
   { name: "resolve", usage: "resolve <task>", doc: "bring the base branch into a task's branch now" },
   { name: "project", usage: "project [list | new|draft|pause|resume|done|cancel|approve ...]", doc: "projects" }
 ];
@@ -10661,7 +11157,7 @@ function startDetached() {
   fs56.closeSync(out);
   return child.pid;
 }
-var sleepMs2 = (ms) => new Promise((r) => setTimeout(r, ms));
+var sleepMs2 = (ms2) => new Promise((r) => setTimeout(r, ms2));
 async function restartDispatcher(waitMs) {
   const old = lockHolder();
   if (old) {
@@ -10989,6 +11485,15 @@ async function main() {
   if (cmd === "cost") {
     try {
       console.log(costReport(process.argv.slice(3)));
+    } catch (e) {
+      console.error(errMessage6(e));
+      process.exit(2);
+    }
+    return;
+  }
+  if (cmd === "eta") {
+    try {
+      console.log(etaReport(process.argv.slice(3)));
     } catch (e) {
       console.error(errMessage6(e));
       process.exit(2);

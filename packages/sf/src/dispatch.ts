@@ -46,6 +46,7 @@ import { taskAdd } from './task-add.ts';
 import { history } from './history.ts';
 import { traceOf, formatTrace } from './trace.ts';
 import { costReport } from './cost.ts';
+import { etaReport } from './eta.ts';
 import { showTask, formatShow, taskLogs, formatLogs } from './taskshow.ts';
 import { statusRows, formatRow, summarize } from './status.ts';
 import { COMMANDS, usageLine } from './commands.ts';
@@ -506,6 +507,15 @@ async function main(): Promise<void> {
   if (cmd === 'cost') {
     try {
       console.log(costReport(process.argv.slice(3)));
+    } catch (e) {
+      console.error(errMessage(e));
+      process.exit(2);
+    }
+    return;
+  }
+  if (cmd === 'eta') {
+    try {
+      console.log(etaReport(process.argv.slice(3)));
     } catch (e) {
       console.error(errMessage(e));
       process.exit(2);

@@ -9,7 +9,8 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { listProjects, listTasks } from './lib.ts';
+import { currentGraph } from './graph.ts';
+import { listProjects, listTasks, loadConfig } from './lib.ts';
 import { buildView } from './view-build.ts';
 import { projectDetail, taskDetail } from './view-detail.ts';
 
@@ -70,6 +71,9 @@ route('/health', () => ({ status: 'ok', server: 'sf-engine', api_version: API_VE
 
 // The dashboard snapshot: exactly what `view json` prints, computed by the engine's view code.
 route('/dashboard', () => buildView());
+
+// The dependency graph: the same nodes and edges `view graph` prints, computed fresh.
+route('/graph', () => currentGraph(loadConfig()));
 
 // Lists and details of projects and tasks. A detail name is never turned into a path: detail code looks it up
 // among the names the engine already lists, and anything unknown or oddly spelled is "not found".

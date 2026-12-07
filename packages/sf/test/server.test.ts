@@ -146,3 +146,27 @@ test('projects and tasks: list, detail, not found and path escapes', async () =>
   }
   assert.equal((await get('/v1/tasks/AAA-0001-x', TOKEN, 'POST')).status, 405);
 });
+
+test('graph lists every task as a node and every dependency as an edge, only with the token', async () => {
+  const w = (rel: string, text: string) => {
+    const f = path.join(process.env.FACTORY_CONTROL!, rel);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, text);
+  };
+  w('config.yml', 'dispatcher:\n  paused: false\n');
+  w('projects/GGG/project.md', '---\nid: GGG\nstatus: active\n---\n\n# Ggg\n');
+  w('projects/GGG/tasks/GGG-0001-a.md', '---\nstatus: done\n---\n\n# A\n');
+  w('projects/GGG/tasks/GGG-0002-b.md', '---\nstatus: todo\ndepends_on: [GGG-0001]\n---\n\n# B\n');
+  assert.equal((await get('/v1/graph')).status, 401);
+  const r = await get('/v1/graph', TOKEN);
+  assert.equal(r.status, 200);
+  const body = (await r.json()) as any;
+  const { currentGraph } = await import('../src/graph.ts');
+  const { loadConfig } = await import('../src/lib.ts');
+  const expected = JSON.parse(JSON.stringify(currentGraph(loadConfig())));
+  assert.deepEqual({ ...body, computedAt: 0 }, { ...expected, computedAt: 0 }); // only the clock differs
+  const ids = body.nodes.map((n: any) => n.id);
+  assert.ok(ids.some((i: string) => i.includes('GGG-0001-a')) && ids.some((i: string) => i.includes('GGG-0002-b')));
+  assert.ok(body.edges.some((e: any) => e.from.includes('GGG-0002-b') && e.to.includes('GGG-0001-a')));
+  assert.equal((await get('/v1/graph', TOKEN, 'POST')).status, 405);
+});

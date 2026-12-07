@@ -3,6 +3,7 @@
 Each builder handles exactly one task. Read the task's Goal, Details and acceptance criteria.
 
 **Tasks with `repo:`**
+
 1. The dispatcher already created your git worktree and branch (`task/<task name>`) and recorded `branch` and `base_sha`. Work only inside that worktree. Never touch the repo's main checkout or default branch.
 2. Implement the task. Run the repo's existing tests and checks where they exist and the prompt says to.
 3. Commit on the task branch with clear messages. You only commit: never push, never open the pull request. The engine publishes the branch after you report. Commit trailers (`Factory-Task`, `Factory-Agent`) are added by a hook: do not type them and do not use `--no-verify`.
@@ -31,6 +32,7 @@ Each builder handles exactly one task. Read the task's Goal, Details and accepta
 ## Fix tasks (tasks carrying `ci_signature`)
 
 A fix task repairs one CI failure and nothing else. After you commit, the dispatcher scans the branch's diff and refuses it (the task blocks for a person) when it:
+
 - adds a skipped or focused test (`skip`, `todo`, `only`, `xit`, `xdescribe`), deletes a test or a test file, removes an assertion or replaces it with a weaker one, or raises a timeout;
 - touches a protected merge path (`merge.protected_paths`, by default `.github/**`, the lockfile, `package.json`).
 

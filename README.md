@@ -55,7 +55,7 @@ Run the commands from inside a *factory folder* (a folder with `config.yml` and 
 5. Review the draft and approve it: `/sf:project:approve <id>`. The planner writes the tasks.
 6. Start the dispatcher: `/sf:dispatcher:start`. Follow progress with `/sf:status`.
 
-Documentation: https://assisrafael.github.io/agentic-software-factory/
+Documentation: <https://assisrafael.github.io/agentic-software-factory/>
 
 ## Layout
 

@@ -20,7 +20,7 @@
 
 ## Relations
 
-```
+```text
 Project  --has-->        Task            (or the task is ad hoc)
 Task     --dependsOn-->  Task            (name or id, across projects)
 Task     --targets-->    Repo            (optional)

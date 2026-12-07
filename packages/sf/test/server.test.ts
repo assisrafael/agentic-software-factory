@@ -7,7 +7,8 @@ import { spawnSync } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 
 process.env.FACTORY_CONTROL = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-server-'));
-const { createServer, listen, route, tokenMatches, main, API_VERSION, DEFAULT_PORT } = await import('../src/server.ts');
+const { createServer, listen, route, tokenMatches, main, API_VERSION, DEFAULT_PORT, STREAM_TIMING, activeWatchers } =
+  await import('../src/server.ts');
 
 const TOKEN = 'correct-horse-battery-staple';
 const server = createServer(TOKEN);
@@ -169,4 +170,77 @@ test('graph lists every task as a node and every dependency as an edge, only wit
   assert.ok(ids.some((i: string) => i.includes('GGG-0001-a')) && ids.some((i: string) => i.includes('GGG-0002-b')));
   assert.ok(body.edges.some((e: any) => e.from.includes('GGG-0002-b') && e.to.includes('GGG-0001-a')));
   assert.equal((await get('/v1/graph', TOKEN, 'POST')).status, 405);
+});
+
+// ---- streams
+STREAM_TIMING.pollMs = 50;
+STREAM_TIMING.keepAliveMs = 100;
+const open = (p: string) => {
+  const ac = new AbortController();
+  return { ac, res: fetch(base + p, { headers: { authorization: `Bearer ${TOKEN}` }, signal: ac.signal }) };
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test('streams need the token', async () => {
+  assert.equal((await get('/v1/log/stream')).status, 401);
+  assert.equal((await get('/v1/events', 'wrong')).status, 401);
+});
+
+test('log stream sends the latest lines, then appended lines, and keep-alives', async () => {
+  const log = path.join(process.env.FACTORY_CONTROL!, '.dispatcher', 'dispatcher.log');
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  fs.writeFileSync(log, 'first\nsecond\n');
+  const o2 = open('/v1/log/stream');
+  const r2 = await o2.res;
+  assert.equal(r2.status, 200);
+  assert.match(r2.headers.get('content-type')!, /text\/event-stream/);
+  const reader = r2.body!.getReader();
+  const dec = new TextDecoder();
+  let got = '';
+  const readUntil = async (re: RegExp) => {
+    const t = setTimeout(() => o2.ac.abort(), 5000);
+    while (!re.test(got)) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      got += dec.decode(value);
+    }
+    clearTimeout(t);
+  };
+  await readUntil(/second/);
+  assert.match(got, /data: \{"line":"first"\}/);
+  assert.match(got, /data: \{"line":"second"\}/);
+  fs.appendFileSync(log, 'third\n');
+  await readUntil(/third/);
+  assert.match(got, /data: \{"line":"third"\}/);
+  await readUntil(/keep-alive/);
+  o2.ac.abort();
+});
+
+test('change stream reports a task file change, and a closed connection leaves no watcher', async () => {
+  const dir = path.join(process.env.FACTORY_CONTROL!, 'tasks');
+  fs.mkdirSync(dir, { recursive: true });
+  const f = path.join(dir, 'ZZZ-0001-watched.md');
+  fs.writeFileSync(f, '---\nstatus: todo\n---\n\n# W\n');
+  const before = activeWatchers();
+  const o = open('/v1/events');
+  const r = await o.res;
+  assert.equal(r.status, 200);
+  const reader = r.body!.getReader();
+  const dec = new TextDecoder();
+  await sleep(150); // the stream is subscribed and has its first snapshot
+  assert.equal(activeWatchers(), before + 1);
+  fs.writeFileSync(f, '---\nstatus: doing\n---\n\n# W changed\n');
+  let got = '';
+  const t = setTimeout(() => o.ac.abort(), 5000);
+  while (!/ZZZ-0001-watched/.test(got)) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    got += dec.decode(value);
+  }
+  clearTimeout(t);
+  assert.match(got, /event: change\ndata: \{"kind":"task","name":"ZZZ-0001-watched"\}/);
+  assert.match(got, /"kind":"dashboard"/);
+  o.ac.abort();
+  for (let i = 0; i < 50 && activeWatchers() > before; i++) await sleep(20);
+  assert.equal(activeWatchers(), before);
 });

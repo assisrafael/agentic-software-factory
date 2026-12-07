@@ -7328,35 +7328,18 @@ function one(f, ev) {
   const files = failureFiles(f.log, f.check);
   const security = SECURITY.test(f.check) || SECURITY.test(f.workflow) || isCodeScanning(f.check);
   const infra = INFRA.test(text(f.log, f.check));
-  if (infra && (security || !signatures.length))
-    return base("infra", "the log shows a non-code error", { files });
-  if (security)
-    return base("real", "a security check failed", { signatures, files });
+  if (infra && (security || !signatures.length)) return base("infra", "the log shows a non-code error", { files });
+  if (security) return base("real", "a security check failed", { signatures, files });
   const fileInDiff = ev.diffFiles === null ? null : files.some((x) => inDiff(x, ev.diffFiles));
   const part2 = { signatures, files, fileInDiff };
-  if (!signatures.length)
-    return base("real", "no failing test could be read from the log", part2);
+  if (!signatures.length) return base("real", "no failing test could be read from the log", part2);
   if (fileInDiff !== false) {
-    return base(
-      "real",
-      fileInDiff ? "the failing file is in the diff" : "the diff could not be read",
-      part2
-    );
+    return base("real", fileInDiff ? "the failing file is in the diff" : "the diff could not be read", part2);
   }
-  if (f.flipped)
-    return base(
-      "flaky",
-      "an earlier attempt of the same job on this commit passed",
-      part2
-    );
-  if (!ev.base.read)
-    return base("real", "the base branch could not be read", part2);
-  const onBase = signatures.every(
-    (s) => ev.base.failing.some((b) => sameSig(s, b))
-  );
-  const otherPrs = ev.others.filter(
-    (o) => signatures.every((s) => o.failing.some((b) => sameSig(s, b)))
-  ).map((o) => o.pr);
+  if (f.flipped) return base("flaky", "an earlier attempt of the same job on this commit passed", part2);
+  if (!ev.base.read) return base("real", "the base branch could not be read", part2);
+  const onBase = signatures.every((s) => ev.base.failing.some((b) => sameSig(s, b)));
+  const otherPrs = ev.others.filter((o) => signatures.every((s) => o.failing.some((b) => sameSig(s, b)))).map((o) => o.pr);
   if (onBase || otherPrs.length) {
     return base(
       "main-red",
@@ -7370,8 +7353,7 @@ function one(f, ev) {
   return base("real", "no match on the base or on other open PRs", part2);
 }
 function classifyRed(ev) {
-  if (!ev.failures.length)
-    return one({ check: "", workflow: "", log: null, flipped: null }, ev);
+  if (!ev.failures.length) return one({ check: "", workflow: "", log: null, flipped: null }, ev);
   const all = ev.failures.map((f) => one(f, ev));
   const first = all[0];
   if (all.every((c) => c.verdict === first.verdict)) {
@@ -7423,17 +7405,9 @@ function* gather(pr, base, failed, prefix) {
       if (info && attempt > 1) {
         flipped = false;
         for (let a = 1; a < attempt; a++) {
-          const jobs = parse(
-            yield [
-              "api",
-              `repos/{owner}/{repo}/actions/runs/${f.runId}/attempts/${a}/jobs`
-            ]
-          );
+          const jobs = parse(yield ["api", `repos/{owner}/{repo}/actions/runs/${f.runId}/attempts/${a}/jobs`]);
           if (!jobs) flipped = null;
-          else if ((jobs.jobs ?? []).some(
-            (j) => j.name === f.name && j.conclusion === "success"
-          ))
-            flipped = true;
+          else if ((jobs.jobs ?? []).some((j) => j.name === f.name && j.conclusion === "success")) flipped = true;
         }
       } else if (info) flipped = false;
     }
@@ -7461,8 +7435,7 @@ function* gather(pr, base, failed, prefix) {
     );
     const latest = Array.isArray(list4) ? list4[0] : null;
     if (!latest) baseRead = false;
-    else if (latest.conclusion === "success")
-      baseResult = baseResult === "failure" ? "failure" : "success";
+    else if (latest.conclusion === "success") baseResult = baseResult === "failure" ? "failure" : "success";
     else {
       baseResult = "failure";
       const { log: bl } = yield* jobLog(String(latest.databaseId), f.name);
@@ -7492,9 +7465,7 @@ function* gather(pr, base, failed, prefix) {
     const bad = (o.statusCheckRollup ?? []).filter(
       (c) => failed.some((f) => f.name === c.name) && ["FAILURE", "TIMED_OUT"].includes(String(c.conclusion).toUpperCase())
     );
-    const id = String(bad[0]?.detailsUrl ?? "").match(
-      /\/actions\/runs\/(\d+)/
-    )?.[1];
+    const id = String(bad[0]?.detailsUrl ?? "").match(/\/actions\/runs\/(\d+)/)?.[1];
     if (!bad.length || !id) continue;
     looked++;
     const { sigs } = yield* jobLog(id, String(bad[0].name));
@@ -7557,9 +7528,7 @@ var OPEN = (t) => !["done", "cancelled"].includes(String(t.fm.status));
 var LOG_EXCERPT_LINES = 40;
 var LOG_EXCERPT_CHARS = 3e3;
 function signatureKey(c) {
-  const parts = [
-    ...new Set(c.signatures.map((s) => `${s.check} :: ${s.test}`))
-  ].sort();
+  const parts = [...new Set(c.signatures.map((s) => `${s.check} :: ${s.test}`))].sort();
   if (!parts.length) return null;
   const hash = crypto2.createHash("sha1").update(parts.join("\n")).digest("hex").slice(0, 8);
   return `ci${hash}`;
@@ -7686,23 +7655,14 @@ function healWithFixTask(cfg, t, c, ev, failed, pr, say) {
   });
   appendLog2(t.file, why);
   event("ci_heal_waiting", t.name, { signature: key, fix: fix.name });
-  say(
-    `${t.name}: CI red on PR ${pr} (${c.verdict}) -> waiting for ${fix.name}`
-  );
+  say(`${t.name}: CI red on PR ${pr} (${c.verdict}) -> waiting for ${fix.name}`);
   return true;
 }
-var RESET = [
-  "rework_round",
-  "ci_round",
-  "conflict_round",
-  "merge_attempts",
-  "retries"
-];
+var RESET = ["rework_round", "ci_round", "conflict_round", "merge_attempts", "retries"];
 function releaseWaiting(say, act) {
   const tasks = listTasks2();
   for (const t of tasks) {
-    if (t.fm.status !== "blocked" || t.fm.blocked_reason !== "dep_ci_fix" || !t.fm.ci_heal_fix)
-      continue;
+    if (t.fm.status !== "blocked" || t.fm.blocked_reason !== "dep_ci_fix" || !t.fm.ci_heal_fix) continue;
     const fix = tasks.find((x) => x.name === t.fm.ci_heal_fix);
     if (!fix || fix.fm.status === "cancelled") {
       appendLogOnce2(
@@ -7714,9 +7674,7 @@ function releaseWaiting(say, act) {
     if (fix.fm.status !== "done") continue;
     const key = String(t.fm.ci_heal_key ?? "");
     const retried = String(t.fm.ci_heal_retried ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-    say(
-      `${t.name}: ${fix.name} is done -> todo (retried once for CI failure ${key})`
-    );
+    say(`${t.name}: ${fix.name} is done -> todo (retried once for CI failure ${key})`);
     act(() => {
       setFields2(t.file, {
         status: "todo",
@@ -7730,15 +7688,10 @@ function releaseWaiting(say, act) {
         ci_state: "",
         ci_rerun_sha: "",
         ci_heal_reruns: 0,
-        ...Object.fromEntries(
-          RESET.filter((k4) => k4 in t.fm).map((k4) => [k4, 0])
-        ),
+        ...Object.fromEntries(RESET.filter((k4) => k4 in t.fm).map((k4) => [k4, 0])),
         updated: ts()
       });
-      appendLog2(
-        t.file,
-        `fix task ${fix.name} is done; back to todo once, rounds reset`
-      );
+      appendLog2(t.file, `fix task ${fix.name} is done; back to todo once, rounds reset`);
       event("ci_heal_retry", t.name, { signature: key, fix: fix.name });
     });
   }
@@ -7829,18 +7782,11 @@ var ENGINE_SOURCE = [/^packages\/sf\/src\//, /^packages\/core\/src\//];
 var isTestOnly = (f) => TEST_FILE.test(f) || /\.test\.[cm]?[jt]s$/.test(f);
 function evaluateFixPr(files, patch, protectedHits2) {
   const refusals = [];
-  if (protectedHits2.length)
-    refusals.push(
-      `touches protected path(s): ${protectedHits2.slice(0, 5).join(", ")}`
-    );
+  if (protectedHits2.length) refusals.push(`touches protected path(s): ${protectedHits2.slice(0, 5).join(", ")}`);
   for (const f of scanFixDiff(patch).slice(0, 5)) {
-    refusals.push(
-      `${f.rule} in ${f.file}${f.line ? `: ${f.line.slice(0, 80)}` : ""}`
-    );
+    refusals.push(`${f.rule} in ${f.file}${f.line ? `: ${f.line.slice(0, 80)}` : ""}`);
   }
-  const manual = files.some(
-    (f) => ENGINE_SOURCE.some((r) => r.test(f)) && !isTestOnly(f)
-  );
+  const manual = files.some((f) => ENGINE_SOURCE.some((r) => r.test(f)) && !isTestOnly(f));
   return { refusals, manual };
 }
 

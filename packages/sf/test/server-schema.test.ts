@@ -42,19 +42,31 @@ const routes: Record<string, string> = {
   'GET /v1/tasks': '/v1/tasks',
   'GET /v1/projects/{id}': '/v1/projects/AAA',
   'GET /v1/tasks/{name}': '/v1/tasks/AAA-0002-y',
+  'GET /v1/dispatcher': '/v1/dispatcher',
+  'POST /v1/dispatcher/pause': '/v1/dispatcher/pause',
 };
+const writeRoutes: Record<string, string> = { 'POST /v1/dispatcher/resume': '', 'POST /v1/dispatcher/stop': '' };
 
 test('the schema covers every documented route and nothing else', () => {
-  assert.deepEqual(Object.keys(schema['x-routes']).sort(), Object.keys(routes).sort());
+  assert.deepEqual(
+    Object.keys(schema['x-routes']).sort(),
+    [...Object.keys(routes), ...Object.keys(writeRoutes)].sort(),
+  );
 });
 
 for (const [key, url] of Object.entries(routes)) {
   test(`response of ${key} matches the schema`, async () => {
-    const r = await get(url);
+    const r = await get(url, TOKEN, key.split(' ')[0]);
     assert.equal(r.status, 200);
     assert.deepEqual(validate(schema, schema['x-routes'][key], await r.json()), []);
   });
 }
+
+test('a refused write matches the error schema', async () => {
+  const r = await get('/v1/dispatcher/stop', TOKEN, 'POST');
+  assert.equal(r.status, 409);
+  assert.deepEqual(validate(schema, schema['x-errors'], await r.json()), []);
+});
 
 test('error responses match the error schema', async () => {
   for (const [res, status] of [

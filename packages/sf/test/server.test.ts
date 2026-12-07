@@ -244,3 +244,45 @@ test('change stream reports a task file change, and a closed connection leaves n
   for (let i = 0; i < 50 && activeWatchers() > before; i++) await sleep(20);
   assert.equal(activeWatchers(), before);
 });
+
+test('dispatcher routes: state, pause, resume, stop, refusals and token', async () => {
+  const dir = process.env.FACTORY_CONTROL!;
+  const cfg = path.join(dir, 'config.yml');
+  fs.writeFileSync(cfg, 'dispatcher:\n  paused: false\n');
+  const post = (p: string, token?: string) => get(p, token, 'POST');
+  const { BEAT, STATE } = await import('../src/lib.ts');
+  fs.rmSync(BEAT, { force: true });
+  fs.rmSync(path.join(STATE, 'stop'), { force: true });
+  const state = async () => (await (await get('/v1/dispatcher', TOKEN)).json()) as any;
+  assert.equal((await state()).running, false);
+  // without the token nothing changes
+  for (const a of ['pause', 'resume', 'stop']) assert.equal((await post(`/v1/dispatcher/${a}`)).status, 401);
+  assert.equal((await post('/v1/dispatcher/pause', 'wrong')).status, 401);
+  assert.match(fs.readFileSync(cfg, 'utf8'), /paused: false/);
+  assert.equal((await get('/v1/dispatcher/pause', TOKEN)).status, 405);
+  // refused: not running
+  for (const a of ['resume', 'stop']) {
+    const r = await post(`/v1/dispatcher/${a}`, TOKEN);
+    assert.equal(r.status, 409);
+    const b = (await r.json()) as any;
+    assert.equal(b.error, 'refused');
+    assert.match(b.message, /not running/);
+  }
+  assert.ok(!fs.existsSync(path.join(STATE, 'stop')));
+  // pause works, the state shows it
+  const p = await post('/v1/dispatcher/pause', TOKEN);
+  assert.equal(p.status, 200);
+  assert.equal(((await p.json()) as any).state.paused, true);
+  assert.equal((await state()).paused, true);
+  assert.match(fs.readFileSync(cfg, 'utf8'), /paused: true/);
+  // running dispatcher: resume and stop
+  fs.mkdirSync(path.dirname(BEAT), { recursive: true });
+  fs.writeFileSync(BEAT, String(Math.floor(Date.now() / 1000)));
+  assert.equal((await state()).running, true);
+  const r = await post('/v1/dispatcher/resume', TOKEN);
+  assert.equal(r.status, 200);
+  assert.equal(((await r.json()) as any).state.paused, false);
+  assert.match(fs.readFileSync(cfg, 'utf8'), /paused: false/);
+  assert.equal((await post('/v1/dispatcher/stop', TOKEN)).status, 200);
+  assert.ok(fs.existsSync(path.join(STATE, 'stop')));
+});

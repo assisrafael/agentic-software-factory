@@ -96,6 +96,7 @@ test("a replaced record keeps the previous run's unread entries", async () => {
     cfg,
     addDirs: [],
     logName: `${name}.log`,
+    env: { OUTFILE: process.env.OUTFILE },
     onError: (e) => assert.fail(String(e)),
   });
   assert.match(fs.readFileSync(file, 'utf8'), /from the old run/);

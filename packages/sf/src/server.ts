@@ -16,7 +16,16 @@ import { EVENTS, ELIGIBLE, PROJECTS_DIR, TASKS_DIR, listProjects, listTasks, loa
 import { LOG, clean, readTail } from './view-format.ts';
 import { buildView } from './view-build.ts';
 import { projectDetail, taskDetail } from './view-detail.ts';
-import { addTask, projectAction, requestStop, setField, setPaused, SET_FIELDS } from './view-actions.ts';
+import {
+  addTask,
+  markDone,
+  projectAction,
+  taskAction,
+  requestStop,
+  setField,
+  setPaused,
+  SET_FIELDS,
+} from './view-actions.ts';
 import { newProject } from './projects.ts';
 import { PROJECT_ACTIONS } from './view-detail.ts';
 
@@ -187,6 +196,24 @@ route(
       throw new HttpError(400, 'invalid_request', `"field" is one of ${SET_FIELDS.join(', ')}`);
     const message = setField(body.kind as string, body.name as string, body.field as string, body.value);
     if (!/: set /.test(message)) throw new HttpError(409, 'refused', message);
+    return { ok: true, message };
+  },
+  'POST',
+);
+
+// Retry, cancel and done run the sidebar's functions (taskAction, markDone). A refusal is told from success by the
+// task file: an action that worked changed it (the status), a refused one wrote nothing.
+const TASK_ACTIONS = ['retry', 'cancel', 'done'];
+route(
+  '/tasks/:name/:action',
+  async (_req, _url, p) => {
+    const action = p.action ?? '';
+    if (!TASK_ACTIONS.includes(action)) throw new HttpError(404, 'not_found', `unknown task action "${clean(action)}"`);
+    const t = listTasks().find((x) => x.name === p.name);
+    if (!t) throw new HttpError(404, 'not_found', 'unknown task');
+    const before = fs.readFileSync(t.file, 'utf8');
+    const message = action === 'done' ? markDone(t.name) : await taskAction(action, t.name);
+    if (fs.readFileSync(t.file, 'utf8') === before) throw new HttpError(409, 'refused', message);
     return { ok: true, message };
   },
   'POST',

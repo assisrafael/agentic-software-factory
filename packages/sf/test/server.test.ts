@@ -417,3 +417,43 @@ test('project write routes: draft, actions, refusals, validation and token', asy
   assert.match(fs.readFileSync(pf('pw-three'), 'utf8'), /status: active/);
   assert.equal((await post('/v1/projects/PWH/cancel')).status, 409);
 });
+
+test('task action routes: retry, cancel, done, refusals and token', async () => {
+  const dir = process.env.FACTORY_CONTROL!;
+  fs.writeFileSync(path.join(dir, 'config.yml'), 'dispatcher:\n  paused: false\n');
+  const td = path.join(dir, 'projects/TAC/tasks');
+  fs.mkdirSync(td, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'projects/TAC/project.md'), '---\nid: TAC\nstatus: active\n---\n\n# Tac\n');
+  const mk = (n: string, fm: string) =>
+    fs.writeFileSync(path.join(td, `${n}.md`), `---\n${fm}\n---\n\n# ${n}\n\n## Goal\ng\n\n## Log\n`);
+  const st = (n: string) => fs.readFileSync(path.join(td, `${n}.md`), 'utf8').match(/^status: (\S+)/m)?.[1];
+  mk('TAC-0001-a', 'status: blocked');
+  mk('TAC-0002-b', 'status: todo');
+  mk('TAC-0003-c', 'status: todo\nassignee: human');
+  mk('TAC-0004-d', 'status: todo\nassignee: human\ndepends_on: [TAC-0002-b]');
+  const post = (p: string, token: string | null = TOKEN) =>
+    fetch(base + p, { method: 'POST', headers: token === null ? {} : { authorization: `Bearer ${token}` } });
+  assert.equal((await post('/v1/tasks/TAC-0001-a/retry', null)).status, 401);
+  assert.equal(st('TAC-0001-a'), 'blocked');
+  assert.equal((await get('/v1/tasks/TAC-0001-a/retry', TOKEN)).status, 405);
+  // retry: success, then refusal (no longer blocked)
+  assert.equal((await post('/v1/tasks/TAC-0001-a/retry')).status, 200);
+  assert.equal(st('TAC-0001-a'), 'todo');
+  const r1 = await post('/v1/tasks/TAC-0001-a/retry');
+  assert.equal(r1.status, 409);
+  assert.equal(((await r1.json()) as any).error, 'refused');
+  // cancel: success, then refusal
+  assert.equal((await post('/v1/tasks/TAC-0002-b/cancel')).status, 200);
+  assert.equal(st('TAC-0002-b'), 'cancelled');
+  assert.equal((await post('/v1/tasks/TAC-0002-b/cancel')).status, 409);
+  // done: refused while dependencies are open, refused for an agent task, success for a human task
+  const r2 = await post('/v1/tasks/TAC-0004-d/done');
+  assert.equal(r2.status, 409);
+  assert.equal(st('TAC-0004-d'), 'todo');
+  assert.equal((await post('/v1/tasks/TAC-0001-a/done')).status, 409);
+  assert.equal((await post('/v1/tasks/TAC-0003-c/done')).status, 200);
+  assert.equal(st('TAC-0003-c'), 'done');
+  // unknown task / action
+  assert.equal((await post('/v1/tasks/NOPE/retry')).status, 404);
+  assert.equal((await post('/v1/tasks/TAC-0001-a/explode')).status, 404);
+});

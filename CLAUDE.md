@@ -1,6 +1,6 @@
 # Working in this repo
 
-This repository is the workspace root: the `sf` plugin (`packages/sf/`), the sample factory (`examples/factory/`) and the factory's own improvement project. Its main checkout is **shared with the dispatcher**, which rewrites tracked task files under `examples/factory/` and fast-forwards `main` after it merges PRs. People merge PRs on GitHub at any time. Treat `origin/main` as a moving target.
+This repository is the workspace root: the `sf` plugin (`packages/sf/`), and the sample factory (`examples/factory/`). Its main checkout may be **shared with a dispatcher** that fast-forwards `main` after it merges PRs. People merge PRs on GitHub at any time. Treat `origin/main` as a moving target.
 
 ## Build through the factory, not directly
 
@@ -24,8 +24,7 @@ This repo must stay portable: everything an agent needs to work here lives in it
 ## Git rules for the main checkout
 
 - **Fetch before you commit or push.** Run `git fetch origin` and look at `git log HEAD..origin/main`. If origin is ahead, say so before doing anything else.
-- **Integrate on a clean index, without a stash.** Commit first, then `git rebase origin/main` (or merge). Do not use `git pull --rebase --autostash` here: with the dispatcher writing files in the same checkout it can crash halfway and leave a stale `.git/index.lock`, a half-finished rebase and a corrupted index (`BUG: unpack-trees`).
-- **Dispatcher-owned files win locally.** If a rebase conflicts in `examples/factory/projects/*/tasks/*.md` or `project.md`, keep the local (control) version: the dispatcher reads only that copy. A task branch must never carry a changed copy of these files.
+- **Integrate on a clean index, without a stash.** Commit first, then `git rebase origin/main` (or merge). Do not use `git pull --rebase --autostash` here: with a dispatcher writing files in the same checkout it can crash halfway and leave a stale `.git/index.lock`, a half-finished rebase and a corrupted index (`BUG: unpack-trees`).
 - **If git errors on the index or a lock:** first check that no git process is running (scan `/proc`, there may be no `ps`), then remove only a stale `.git/index.lock`. A corrupted index is rebuilt with `rm .git/index && git reset -q`, which leaves the working files untouched.
 - Ask before anything that rewrites published history or discards uncommitted work.
 

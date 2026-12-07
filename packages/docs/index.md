@@ -26,3 +26,9 @@ features:
 ## Your first step
 
 Install the plugin, scaffold a factory folder and run your first project: [start the Tutorial](/tutorial).
+
+## How it works
+
+![The workflow from idea to merged pull request: you describe a concept, the plan command drafts a project plan, you approve it, the planner writes the tasks, builders and reviewers work each task, and approved pull requests are merged.](/diagrams/workflow.svg)
+
+*Eight steps from a concept to a merged pull request.*

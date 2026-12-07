@@ -154,6 +154,20 @@ It appends a `### Round N` entry with its findings (must-fix or nit) to the task
 
 Set `reviewer.enabled: false` to skip reviews.
 
+## Audit tasks and the auditor
+
+An **audit task** asks for a read-only review of a repository instead of a change to it. Mark a task with `audit: <lens>` in its frontmatter (for example `audit: security`). It needs a `repo:`, and it cannot be a human task; `/sf:lint` reports an unknown lens, a missing repo and a human audit as errors. Everything else about the task file is as usual: a goal, details and acceptance criteria, `depends_on`, a project.
+
+- **Lenses.** A lens says what the audit looks for and what counts as evidence. It is the file `rules/lenses/<lens>.md` of the plugin, read together with the shared [`rules/auditor.md`](rules/auditor.md). Only `security` ships (injection, secrets, authentication, unsafe command execution, path handling, dependency risk, data exposure). A lens is available as soon as its file exists, so a new one is one rules file and no engine change.
+- **The auditor.** The dispatcher starts a read-only **auditor** instead of a builder for an audit task (`src/agents/auditor.ts`), in a detached worktree of the task's repo: no branch, no commit, no pull request, and it never fixes what it finds. It reports with `sf-auditor`: `finding --severity critical|high|medium|low|info --file <path> [--line <n>] --evidence "<what the code shows>" --fix "<what to change>"`, plus `log`, `assumption`, `decision`, `result` and `blocked`. A secret is never quoted: the finding names the file, line and kind of secret.
+- **Findings.** Each finding lands in the task's `## Findings` section, one `### Run N (date) - lens` entry per audit run, with severity, `file:line`, evidence, recommended fix and a **validation** line. A new finding is `validation: pending`. `status`, `task show`, the trace and the sidebar show the lens and the counts (`audit security: 3 findings (2 pending)`); metrics, the cost report and notifications count audit runs apart from builds.
+- **Validation.** When the auditor reports its result the task goes to `review`. There is no branch to review, so the reviewer instead reads each pending finding against the code and sets `confirmed`, or `unverified` with a reason (no such place, the code differs, already handled, cannot tell); it adds no findings and gives no verdict (`sf-reviewer validate`, see [`rules/reviewer.md`](rules/reviewer.md)). When every finding is judged the task is `done`. A review that leaves findings pending is `failed` and waits for a person (`dispatch.mjs task review <task>` re-queues it). It uses the `reviewer:` limits (`max_parallel_reviewers`, `max_review_minutes`) and does not count toward `max_rework_rounds`, since an audit has nothing to rework.
+- **Report only.** No fix task is created or proposed for a finding. Turning a confirmed finding into a fix is a manual step (`/sf:task:add`).
+- **Settings.** The `auditor:` section of `config.yml`: `model` (default `opus`) and `effort` (default `high`), set only here since a task has no model or effort of its own; `max_minutes` (default 30: a longer run is stopped and the task `blocked`); `max_parallel_auditors` (default 1; also limited by `dispatcher.max_parallel_workers`). Builders keep `workers.model` and `workers.effort`. A transient auditor failure (API error, crash) puts the task back to `todo` for another run, up to `recovery.max_retries`, like a builder; a run that ends without a result blocks the task. Without an `auditor:` section the defaults apply, so an existing factory needs no change (`/sf:factory:migrate` adds the section; `/sf:doctor` checks it).
+- **Events.** `auditor_started`, `auditor_finished` (with usage), `auditor_timeout` and `auditor_retry`.
+
+The design behind this is in [`docs/AUDITOR.md`](../../docs/AUDITOR.md).
+
 ## Merging
 
 With `merge.mode: auto` (the default in `config.yml`), the dispatcher lands an approved task itself, in `src/merge.ts`. The mode can be overridden per project (`merge: manual|auto` in `project.md`) and per task (`merge:` in the task file); the task wins over the project, the project over `config.yml`. It only acts on a task in `review` with `review_verdict: approved` for the branch's current tip, whose effective mode is `auto`. A task without a PR waits (one line per pass) unless the repo's main checkout is on the base branch with no uncommitted changes. A task with a PR does not: it is merged on GitHub whatever the main checkout looks like, and the local base is then updated best-effort (the Log says when it could not be, which never blocks `done`). Then:
@@ -339,10 +353,11 @@ Every agent is a headless `claude -p` process started by the dispatcher, and eac
 
 - **scout** ([rules](rules/scout.md)): guesses which files a task will touch, so overlapping tasks are not run together.
 - **builder**: implements one task in its own worktree and branch.
-- **reviewer**: reviews a branch read-only.
+- **reviewer**: reviews a branch read-only, or validates the findings of an audit task.
+- **auditor** ([rules](rules/auditor.md)): audits a repository read-only through one lens and records findings, see "Audit tasks and the auditor".
 - **resolver**: finishes a conflicting merge of the base branch into a task branch.
 
-They share the `builders:` settings in `config.yml` (command, permission mode, default model and effort). The reviewer, scout and resolver have their own sections that can override model and effort.
+They share the `builders:` settings in `config.yml` (command, permission mode, default model and effort). The reviewer, auditor, scout and resolver have their own sections that can override model and effort.
 
 ## Builders
 

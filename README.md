@@ -1,6 +1,6 @@
 # agentic-software-factory
 
-A pool of tasks and projects written in markdown and built by background Claude agents, scheduled by a plain, dependency-free Node dispatcher. It ships as one Claude Code plugin, `sf`. The factory improves itself: the `software-factory` project in the sample factory builds this repo.
+A pool of tasks and projects written in markdown and built by background Claude agents, scheduled by a plain, dependency-free Node dispatcher. It ships as one Claude Code plugin, `sf`.
 
 Reports on the factory's own delivery, cost, quality and review live in [`packages/meta`](packages/meta/README.md): `node packages/meta/dist/overview.mjs`.
 
@@ -62,7 +62,7 @@ Documentation: <https://assisrafael.github.io/agentic-software-factory/>
 | Path | What it is |
 |---|---|
 | `packages/sf/` | The plugin: rules (`README.md`, `CLAUDE.md`), `config.example.yml`, the engine (TypeScript in `src/`, built and committed in `dist/`; dispatcher and its scout, builder, reviewer, resolver and planner agents), `commands/`, and the sidebar mod in `hooks/` and `types/`. |
-| `examples/factory/` | The sample factory: `config.yml`, `projects/`, `tasks/`, and `.dispatcher/` (runtime state, gitignored). Includes the `software-factory` project that builds this repo. |
+| `examples/factory/` | The sample factory: `config.yml`, `projects/`, `tasks/`, and `.dispatcher/` (runtime state, gitignored). Holds the sample-app projects and a few ad hoc tasks. |
 | `packages/core/` | `@software-factory/core`: the internal library (config, task files, repos, locations) bundled into the plugin's `dist/`; see its `README.md`. |
 | `packages/docs/` | The documentation site (VitePress), generated from these READMEs, the commands and the config template; see its `README.md`. |
 | `.repos/` | Repos the factory builds, gitignored. |

@@ -172,6 +172,48 @@ export const age = (s: number) =>
       ? `${Math.floor(s / 60)}m`
       : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
 
+// A duration for an estimate as [number, unit]: 45 m, 1.5 h, 3 d.
+const short = (sec: number): [number, string] => {
+  const m = Math.max(1, Math.round(sec / 60));
+  if (m < 60) return [m, 'm'];
+  const h = m / 60;
+  if (h < 24) return [Math.round(h * 10) / 10, 'h'];
+  return [Math.round((h / 24) * 10) / 10, 'd'];
+};
+// 45–90m, 1.5–3h, 2h–1.5d: the unit is written once when both ends share it
+const timeRange = (r: { optimistic: number; pessimistic: number }) => {
+  const [a, ua] = short(r.optimistic);
+  const [b, ub] = short(r.pessimistic);
+  return ua === ub ? `${a}–${b}${ub}` : `${a}${ua}–${b}${ub}`;
+};
+const usdRange = (r: { optimistic: number; pessimistic: number }) =>
+  `$${Math.round(r.optimistic)}–${Math.round(r.pessimistic)}`;
+
+// The estimate shown beside a project's activity, or '' when it has none (only active projects have one).
+export const estimateText = (
+  status: string,
+  e:
+    | {
+        noData: boolean;
+        timeSeconds: { optimistic: number; pessimistic: number } | null;
+        usd: { optimistic: number; pessimistic: number } | null;
+        stoppedByBudget: boolean;
+        needsPeople: boolean;
+      }
+    | null
+    | undefined,
+) => {
+  if (status !== 'active' || !e) return '';
+  if (e.noData) return 'no data yet';
+  if (e.needsPeople) return 'waiting';
+  const out: string[] = [];
+  if (e.timeSeconds) out.push(timeRange(e.timeSeconds));
+  // a trailing ! marks a project whose budget would stop it
+  if (e.usd) out.push(usdRange(e.usd) + (e.stoppedByBudget ? '!' : ''));
+  else if (e.stoppedByBudget) out.push('!budget');
+  return out.join(' ');
+};
+
 export const isClosed = (status: string) => status === 'done' || status === 'cancelled';
 
 export type Tab = 'overview' | 'projects' | 'metrics';

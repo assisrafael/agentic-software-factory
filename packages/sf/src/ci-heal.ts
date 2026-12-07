@@ -7,6 +7,7 @@ import { run, CONTROL, ts, listTasks, setFields, appendLog, appendLogOnce, event
 import type { Task } from './lib.ts';
 import type { Config } from '@software-factory/core';
 import { taskAdd } from './task-add.ts';
+import { authorCheck } from './feedback.ts';
 import { isCodeScanning } from './ci.ts';
 import type { Failure } from './ci.ts';
 
@@ -24,7 +25,11 @@ export type FailureEvidence = {
 export type RedEvidence = {
   failures: FailureEvidence[];
   /** Latest completed run of the same workflow on the base: `read` false when it could not be read. */
-  base: { read: boolean; result: 'success' | 'failure' | 'unknown'; failing: Signature[] };
+  base: {
+    read: boolean;
+    result: 'success' | 'failure' | 'unknown';
+    failing: Signature[];
+  };
   /** Failing signatures of the other open pull requests. */
   others: { pr: string; failing: Signature[] }[];
   /** Files of this pull request's diff, or null when unreadable. */
@@ -165,7 +170,7 @@ export function describeVerdict(c: Classified, failed: Pick<Failure, 'name'>[]):
 }
 
 // ---- Readers: the commands, as one generator so the blocking and the non-blocking driver share the logic ---------------
-type Cmd = string[];
+type Cmd = string[] | { trust: string };
 type Step<T> = Generator<Cmd, T, string | null>;
 
 const parse = (s: string | null): any => {
@@ -181,7 +186,7 @@ function* jobLog(runId: string, check: string): Step<{ log: string | null; sigs:
   return log === null || !log.trim() ? { log: null, sigs: [] } : { log, sigs: failureSignatures(log, check) };
 }
 
-function* gather(pr: string, base: string, failed: Failure[]): Step<RedEvidence> {
+function* gather(pr: string, base: string, failed: Failure[], prefix: string): Step<RedEvidence> {
   const n = String(pr).match(/(\d+)\s*$/)?.[1] ?? String(pr);
   const failures: FailureEvidence[] = [];
   let baseRead = true;
@@ -239,10 +244,27 @@ function* gather(pr: string, base: string, failed: Failure[]): Step<RedEvidence>
   }
   // Failing signatures of other open PRs (at most five, to bound the reads)
   const others: RedEvidence['others'] = [];
-  const prs = parse(yield ['pr', 'list', '--state', 'open', '--json', 'number,statusCheckRollup', '--limit', '20']);
+  const prs = parse(
+    yield [
+      'pr',
+      'list',
+      '--state',
+      'open',
+      '--json',
+      'number,statusCheckRollup,isCrossRepository,author,headRefName',
+      '--limit',
+      '20',
+    ],
+  );
   let looked = 0;
   for (const o of Array.isArray(prs) ? prs : []) {
     if (String(o.number) === n || looked >= 5) continue;
+    // Only same-repo PRs from a task branch or a trusted author count: an outsider's fork PR must not fake a red main.
+    if (o.isCrossRepository !== false) continue;
+    const trusted =
+      (prefix !== '' && String(o.headRefName ?? '').startsWith(prefix)) ||
+      (yield { trust: String(o.author?.login ?? '') }) === 'yes';
+    if (!trusted) continue;
     const bad = (o.statusCheckRollup ?? []).filter(
       (c: any) =>
         failed.some((f) => f.name === c.name) && ['FAILURE', 'TIMED_OUT'].includes(String(c.conclusion).toUpperCase()),
@@ -263,19 +285,44 @@ function* gather(pr: string, base: string, failed: Failure[]): Step<RedEvidence>
           .filter(Boolean);
   return {
     failures,
-    base: { read: baseRead && baseResult !== 'unknown', result: baseResult, failing: baseFailing },
+    base: {
+      read: baseRead && baseResult !== 'unknown',
+      result: baseResult,
+      failing: baseFailing,
+    },
     others,
     diffFiles,
   };
 }
 
-export async function readEvidence(repo: string, pr: string, base: string, failed: Failure[]): Promise<RedEvidence> {
-  const g = gather(pr, base, failed);
+export async function readEvidence(
+  repo: string,
+  pr: string,
+  base: string,
+  failed: Failure[],
+  cfg?: Config,
+): Promise<RedEvidence> {
+  const g = gather(pr, base, failed, cfg?.git?.branch_prefix ?? '');
+  const isTrusted = cfg ? authorCheck(cfg, repo) : () => false;
   let r = g.next();
   while (!r.done) {
+    if (!Array.isArray(r.value)) {
+      let ok = false;
+      try {
+        ok = !!r.value.trust && (await isTrusted(r.value.trust));
+      } catch {
+        /* not trusted */
+      }
+      r = g.next(ok ? 'yes' : 'no');
+      continue;
+    }
     let out: string | null;
     try {
-      out = await run('gh', r.value, { cwd: repo, maxBuffer: 64 * 1024 * 1024, long: r.value[0] === 'run' });
+      out = await run('gh', r.value, {
+        cwd: repo,
+        maxBuffer: 64 * 1024 * 1024,
+        long: r.value[0] === 'run',
+      });
     } catch {
       out = null;
     }
@@ -286,7 +333,12 @@ export async function readEvidence(repo: string, pr: string, base: string, faile
 
 /** The evidence read can fail as a whole (a throw in a reader): that is real, never a guess. */
 export const unreadable = (failed: Failure[]): RedEvidence => ({
-  failures: failed.map((f) => ({ check: f.name, workflow: f.workflow, log: null, flipped: null })),
+  failures: failed.map((f) => ({
+    check: f.name,
+    workflow: f.workflow,
+    log: null,
+    flipped: null,
+  })),
   base: { read: false, result: 'unknown', failing: [] },
   others: [],
   diffFiles: null,
@@ -339,7 +391,13 @@ export function fixTaskDraft(
   failed: Pick<Failure, 'name' | 'url'>[],
   pr: string,
   key: string,
-): { title: string; goal: string; details: string; acceptance: string; notes: string } {
+): {
+  title: string;
+  goal: string;
+  details: string;
+  acceptance: string;
+  notes: string;
+} {
   const sigs = c.signatures.map((s) => `${s.check} :: ${s.test}`);
   const first = sigs[0] ?? key;
   const links = failed.map((f) => (f.url ? `${f.name}: ${f.url}` : f.name));
@@ -413,11 +471,21 @@ function fileFixTask(
   setFields(file, {
     ci_signature: key,
     ci_heal_filed_at: Date.now(),
-    ...(propose ? { status: 'blocked', blocked_reason: 'needs_human', blocked_detail: blockedDetail(why) } : {}),
+    ...(propose
+      ? {
+          status: 'blocked',
+          blocked_reason: 'needs_human',
+          blocked_detail: blockedDetail(why),
+        }
+      : {}),
     updated: ts(),
   });
   if (propose) appendLog(file, why);
-  event('ci_heal_fix_filed', name, { signature: key, for: t.name, mode: propose ? 'propose' : 'auto' });
+  event('ci_heal_fix_filed', name, {
+    signature: key,
+    for: t.name,
+    mode: propose ? 'propose' : 'auto',
+  });
   return listTasks().find((x) => x.name === name) ?? null;
 }
 
@@ -535,14 +603,24 @@ const WEAK =
   /\bassert\.ok\(\s*(?:true|1)\s*\)|\bassert\(\s*(?:true|1)\s*\)|\.toBeTruthy\(|\.toBeDefined\(|expect\(\s*true\s*\)|\.not\.toThrow\(|\.toBeGreaterThanOrEqual\(\s*0\s*\)/;
 const TIMEOUT = /(\btimeout\w*|\bTIMEOUT\w*|\btimeout-minutes|\bsetTimeout)\s*[:=(]?\s*[`'"]?(\d[\d_]*)/i;
 
-type Hunk = { file: string; deleted: boolean; added: string[]; removed: string[] };
+type Hunk = {
+  file: string;
+  deleted: boolean;
+  added: string[];
+  removed: string[];
+};
 
 function parsePatch(patch: string): Hunk[] {
   const out: Hunk[] = [];
   let cur: Hunk | null = null;
   for (const l of patch.split('\n')) {
     if (l.startsWith('diff --git ')) {
-      cur = { file: l.match(/ b\/(.+)$/)?.[1] ?? '', deleted: false, added: [], removed: [] };
+      cur = {
+        file: l.match(/ b\/(.+)$/)?.[1] ?? '',
+        deleted: false,
+        added: [],
+        removed: [],
+      };
       out.push(cur);
     } else if (!cur) continue;
     else if (l.startsWith('deleted file mode')) cur.deleted = true;
@@ -564,7 +642,12 @@ export function scanFixDiff(patch: string): ScanFinding[] {
   for (const h of parsePatch(patch)) {
     const isTest = TEST_FILE.test(h.file);
     for (const l of h.added) {
-      if (SKIP.test(l)) found.push({ rule: 'skipped or focused test added', file: h.file, line: l.trim() });
+      if (SKIP.test(l))
+        found.push({
+          rule: 'skipped or focused test added',
+          file: h.file,
+          line: l.trim(),
+        });
     }
     if (isTest && h.deleted) {
       found.push({ rule: 'test file deleted', file: h.file, line: '' });
@@ -581,7 +664,12 @@ export function scanFixDiff(patch: string): ScanFinding[] {
       }
       const count = (ls: string[]): number => ls.filter((l) => ASSERT.test(l)).length;
       const weak = h.added.find((l) => WEAK.test(l));
-      if (weak) found.push({ rule: 'assertion loosened', file: h.file, line: weak.trim() });
+      if (weak)
+        found.push({
+          rule: 'assertion loosened',
+          file: h.file,
+          line: weak.trim(),
+        });
       else if (cases(h.removed) <= cases(h.added) && count(h.removed) > count(h.added)) {
         found.push({
           rule: 'assertion removed',

@@ -103,7 +103,7 @@ test('task under rework (todo, sent back): held', async () => {
   assert.deepEqual(pr(), { draft: 'true', labels: 'do-not-merge' });
 });
 
-test('review with an unreviewed tip: held; approved tip: ready and label gone', async () => {
+test('review with an unreviewed tip: held; approved tip: ready, hold label swapped for the human-merge one', async () => {
   setup('status: review', false, []);
   await run();
   assert.deepEqual(pr(), { draft: 'true', labels: 'do-not-merge' });
@@ -114,7 +114,8 @@ test('review with an unreviewed tip: held; approved tip: ready and label gone', 
       .replace('status: review', `status: review\nreview_verdict: approved\nreviewed_sha: ${tip}`),
   );
   await run();
-  assert.deepEqual(pr(), { draft: 'false', labels: '' });
+  // merge: manual (this file's mode): the approved PR now carries the human-merge label instead
+  assert.deepEqual(pr(), { draft: 'false', labels: 'needs-human-merge' });
   fs.rmSync(ghLog);
   await run();
   assert.deepEqual(writes(), []);

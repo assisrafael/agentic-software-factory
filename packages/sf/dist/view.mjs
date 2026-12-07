@@ -904,6 +904,14 @@ var FIELDS = [
     description: "Protected files that hold the PR for a human merge."
   },
   {
+    name: "human_hold",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Why the approved PR waits for a person (`merge: manual`, `protected path` or both); set once the PR carries the human-merge label."
+  },
+  {
     name: "ci_state",
     scope: T,
     type: "enum",
@@ -5003,7 +5011,11 @@ function buildView(now = Date.now()) {
       addAttention(`${r.name} blocked${r.blockedReason ? ` (${r.blockedReason})` : ""}: ${r.last}`, "unblock", r.name);
     if (r.status !== "review") continue;
     if (r.verdict === "approved" && r.humanMerge)
-      addAttention(`${r.name} approved, touches protected paths (${r.humanMerge}): merge it by hand`, "merge", r.name);
+      addAttention(
+        `${r.name} approved, ${r.merge !== "auto" ? "merge: manual and " : ""}touches protected paths (${r.humanMerge}): merge it by hand`,
+        "merge",
+        r.name
+      );
     else if (r.verdict === "approved" && r.merge !== "auto")
       addAttention(`${r.name} approved, held for you: merge it by hand`, "merge", r.name);
     else if (/not pushed, needs a person: run `task push /.test(r.last))
@@ -5142,7 +5154,7 @@ function buildView(now = Date.now()) {
       pr: clean2(String(fm.pr ?? "")),
       ci: clean2(String(fm.ci_state ?? "")),
       verdict: r.verdict,
-      why: r.humanMerge ? "protected path" : "merge: manual",
+      why: clean2(String(fm.human_hold ?? "")) || (r.humanMerge ? "protected path" : "merge: manual"),
       paths: r.humanMerge,
       queued: isReleased(r.name)
     };
@@ -5491,7 +5503,8 @@ function traceTask(t, deps, repoPath = void 0) {
   }
   for (const e of events)
     if (e.type === "done" && e.via === "done_by_hand") people.push("task closed by a person (task done)");
-  if (fm.human_merge) people.push("PR held for a human merge (protected paths)");
+  if (fm.human_merge || fm.human_hold)
+    people.push(`PR held for a human merge (${str2("human_hold") || "protected path"})`);
   if (str2("done_via") === "merged_by_person") people.push(`PR merged by ${merge2?.by ?? "a person"} on GitHub`);
   return {
     task: t.name,

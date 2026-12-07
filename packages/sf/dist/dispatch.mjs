@@ -930,6 +930,14 @@ var FIELDS = [
     description: "Protected files that hold the PR for a human merge."
   },
   {
+    name: "human_hold",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Why the approved PR waits for a person (`merge: manual`, `protected path` or both); set once the PR carries the human-merge label."
+  },
+  {
     name: "ci_state",
     scope: T,
     type: "enum",
@@ -8261,7 +8269,29 @@ function announceQueues(q, say, act) {
     });
   }
 }
-async function holdForHuman(t, cfg, repo, branch, base, say, act) {
+function holdReason(manual, hits) {
+  return [manual && "merge: manual", hits.length && "protected path"].filter(Boolean).join(", ");
+}
+async function releaseHold(t, cfg, repo, say) {
+  const label = cfg.merge.pr_label_human;
+  const err = t.fm.pr ? await setApprovedLabel(repo, t.fm.pr, label, false) : "";
+  if (err) {
+    say(`${t.name}: could not remove the ${label} label: ${err}`);
+    appendLogOnce2(t.file, `could not remove the ${label} label from the PR (retried on a later pass): ${err}`);
+    return;
+  }
+  setFields2(t.file, { human_merge: "", human_hold: "", updated: ts() });
+}
+async function dropStaleHolds(cfg, say, act) {
+  if (act.dry) return;
+  for (const t of listTasks2()) {
+    if (!t.fm.human_hold && !t.fm.human_merge) continue;
+    if (t.fm.status === "review" && t.fm.review_verdict === "approved") continue;
+    const repo = repoOf(t);
+    if (repo) await releaseHold(t, cfg, repo, say);
+  }
+}
+async function holdForHuman(t, cfg, repo, branch, base, manual, say, act) {
   let hits;
   try {
     hits = await protectedHits(t, cfg, repo, branch, base);
@@ -8269,24 +8299,23 @@ async function holdForHuman(t, cfg, repo, branch, base, say, act) {
     say(`${t.name}: could not check the protected paths: ${String(errMessage2(e)).split("\n")[0]}`);
     return true;
   }
-  const was = String(t.fm.human_merge ?? "");
+  const why = holdReason(manual, hits);
   const label = cfg.merge.pr_label_human;
-  if (!hits.length) {
-    if (was && !act.dry) {
-      setFields2(t.file, { human_merge: "", updated: ts() });
-      if (t.fm.pr) await setApprovedLabel(repo, t.fm.pr, label, false);
-    }
+  const list4 = logNames(hits);
+  if (!why) {
+    if ((t.fm.human_merge || t.fm.human_hold) && !act.dry) await releaseHold(t, cfg, repo, say);
     return false;
   }
-  const list4 = logNames(hits);
-  say(`${t.name}: approved, but touches protected path(s) ${list4}: a person merges it`);
-  if (act.dry || was === list4) return true;
+  if (hits.length)
+    say(`${t.name}: approved, held for a person (${why}${hits.length ? `: ${list4}` : ""}): a person merges it`);
+  if (act.dry) return true;
+  const wasHold = String(t.fm.human_hold ?? (t.fm.human_merge ? "protected path" : ""));
+  if (wasHold === why && String(t.fm.human_merge ?? "") === (hits.length ? list4 : "")) return true;
   const err = t.fm.pr ? await setApprovedLabel(repo, t.fm.pr, label, true) : "";
-  setFields2(t.file, { human_merge: list4, updated: ts() });
-  appendLog2(
-    t.file,
-    `touches protected path(s) ${list4}; not merged by the dispatcher, a person must merge it${label && t.fm.pr ? ` (PR labeled ${label}${err ? `, but: ${err}` : ""})` : ""}`
-  );
+  setFields2(t.file, { human_merge: hits.length ? list4 : "", human_hold: err ? "" : why, updated: ts() });
+  const note = `${manual ? "merge: manual" : ""}${manual && hits.length ? "; " : ""}${hits.length ? `touches protected path(s) ${list4}` : ""}; not merged by the dispatcher, a person must merge it${label && t.fm.pr ? ` (PR ${err ? "not labeled" : "labeled"} ${label}${err ? `: ${err}` : ""})` : ""}`;
+  if (err) appendLogOnce2(t.file, note);
+  else appendLog2(t.file, note);
   return true;
 }
 async function mergeApproved(cfg, say, act, budget) {
@@ -8295,6 +8324,7 @@ async function mergeApproved(cfg, say, act, budget) {
   if (!act.dry) pruneReleases();
   const handled = await prSignals(cfg, say, act, budget, queues);
   if (cfg.dispatcher.paused) return;
+  await dropStaleHolds(cfg, say, act);
   for (const t of listTasks2()) {
     setCmdTask(t.name);
     if (handled.has(t.name)) continue;
@@ -8308,14 +8338,14 @@ async function mergeApproved(cfg, say, act, budget) {
       if (await gateFixPr(t, cfg, repo, branch, b, await git(repo, "rev-parse", branch), say)) continue;
     }
     const released = isReleased(t.name);
-    if (mergeModeOf(t, cfg) !== "auto" && !released) continue;
+    const manual = mergeModeOf(t, cfg) !== "auto";
     if (t.fm.review_verdict !== "approved") continue;
     if (!fs39.existsSync(repo) || !await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
     const tip = await git(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha !== tip) continue;
     if (live("reviewers", t.name) || live("builders", t.name) || live("resolvers", t.name)) continue;
     const base = await baseBranch(repo, cfg);
-    if (!released && await holdForHuman(t, cfg, repo, branch, base, say, act)) continue;
+    if (!released && await holdForHuman(t, cfg, repo, branch, base, manual, say, act)) continue;
     if (!t.fm.pr) {
       const current = await git(repo, "rev-parse", "--abbrev-ref", "HEAD");
       if (current !== base) {
@@ -10228,7 +10258,8 @@ function traceTask(t, deps, repoPath = void 0) {
   }
   for (const e of events)
     if (e.type === "done" && e.via === "done_by_hand") people.push("task closed by a person (task done)");
-  if (fm.human_merge) people.push("PR held for a human merge (protected paths)");
+  if (fm.human_merge || fm.human_hold)
+    people.push(`PR held for a human merge (${str2("human_hold") || "protected path"})`);
   if (str2("done_via") === "merged_by_person") people.push(`PR merged by ${merge2?.by ?? "a person"} on GitHub`);
   return {
     task: t.name,

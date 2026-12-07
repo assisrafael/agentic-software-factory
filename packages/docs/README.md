@@ -35,3 +35,17 @@ git diff packages/docs/snippets   # review: no home path, user name or timestamp
 Commit the changed snippets. Include one in a page with a VitePress snippet import, for example `<<< @/snippets/status.txt` (add a language after the path to colour it). The capture is not part of `pnpm build` and needs no dependency.
 
 `pnpm test` includes a check that every command and every config key appears on the generated pages.
+
+## CI checks
+
+`.github/workflows/docs.yml` runs these checks on pull requests. None of them is a required status: the required check is `checks` from `ci.yml`. Run each one locally from the repo root after `pnpm install`.
+
+| Check | What it covers | Run it locally |
+|---|---|---|
+| Docs build | The site builds from the generated pages (job `build-pr`, build only, nothing is uploaded or deployed). | `pnpm --filter docs build` |
+| Internal link check | Every internal link and anchor in the built site resolves. External links (`http://`, `https://`) are not checked. | `pnpm --filter docs check-links .vitepress/dist` (after the build) |
+| Deploy retry | On pushes to `main`, the `deploy` job retries the Pages deployment once after a transient failure. It does not run on pull requests. | No local command; read the `deploy` job in `docs.yml`. |
+| Markdown lint | Style of every Markdown file in the repo, with `.markdownlint-cli2.jsonc` (job `lint`). | `pnpm lint:md` |
+| Spell check | Spelling in the repo, with `_typos.toml` (job `lint`, the `typos` action). Add a deliberate word to `extend-words` there. | `typos` (install it with `cargo install typos-cli` or from the [typos releases](https://github.com/crate-ci/typos/releases)) |
+
+Every action in every workflow is pinned to a full commit SHA. The `Actions are pinned to a commit SHA` step in `ci.yml` enforces it.

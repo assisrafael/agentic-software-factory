@@ -115,6 +115,7 @@ node dist/dispatch.mjs stop      # stop the dispatcher (running builders keep go
 node dist/metrics.mjs            # metrics report (see "Metrics")
 node dist/dispatch.mjs eta [--project <id>] [--json]   # time and cost estimate of the pending work (see "Estimate")
 node dist/watch.mjs [seconds]      # live dashboard for a terminal sidebar (see "Dashboard")
+FACTORY_SERVER_TOKEN=<secret> node dist/server.mjs   # local HTTP API for the control app: read-only, all routes under /v1 (`GET /v1/health` reports the API version), every request needs `Authorization: Bearer <token>`; no token = exit 1; FACTORY_SERVER_HOST (default 0.0.0.0) and FACTORY_SERVER_PORT (default 8787) set the address
 ```
 
 A scheduling pass that throws is logged and retried on the next poll. The consecutive failures are counted in `.dispatcher/error.json` (`{ at, count, message }`), shown under NEEDS YOU (sidebar, watch view) and in `status`, and cleared by the first good pass. After `dispatcher.max_pass_failures` (default 10) in a row the dispatcher logs why and exits non-zero; an error before the loop starts also exits non-zero.

@@ -64,7 +64,7 @@ try {
     ['lint', '--json'],
     ['doctor', '--json'],
     ['graph', '--json'],
-    ['trace', 'GOV-0001-protected-paths', '--json'],
+    ['trace', 'NOTE-0001-scaffold', '--json'],
   ]) {
     const r = run(...args);
     let ok = true;

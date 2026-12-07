@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { planMigration, readFormatVersion, FORMAT_VERSION } from '@software-factory/core';
+import { planMigration, readFormatVersion, FORMAT_VERSION, AGENT_CONFIG_PATHS } from '@software-factory/core';
 import { missingConfigKeys } from './add-missing-keys.ts';
 
 export type Level = 'ok' | 'warn' | 'fail';
@@ -36,6 +36,8 @@ export interface DoctorInput {
   /** The `auditor` settings, as loaded (absent = not checked). */
   auditor?: { model: string | null; effort: string | null; max_minutes: number; max_parallel_auditors: number };
   /** The audit lenses to look for in `<pluginRoot>/rules/lenses/` (absent = not checked). */
+  /** `merge.protected_paths` as loaded (absent = not checked). */
+  protectedPaths?: readonly string[];
   auditLenses?: readonly string[];
   pluginRoot?: string;
 }
@@ -60,6 +62,19 @@ export function checkAuditor(a: NonNullable<DoctorInput['auditor']>): Check {
     level: 'ok',
     message: `model ${a.model ?? 'default'}, ${a.max_parallel_auditors} parallel, ${a.max_minutes} min`,
   };
+}
+
+/** Warns when `merge.protected_paths` no longer holds the agent-configuration paths: a branch could then change what loads into the agents and still be auto-merged. */
+export function checkProtectedPaths(paths: readonly string[]): Check {
+  const name = 'protected paths';
+  const missing = AGENT_CONFIG_PATHS.filter((g) => !paths.includes(g));
+  if (missing.length)
+    return {
+      name,
+      level: 'warn',
+      message: `merge.protected_paths lacks ${missing.join(', ')}: a PR that changes agent settings, hooks, MCP servers or instructions could be auto-merged; add them`,
+    };
+  return { name, level: 'ok', message: 'agent configuration paths are protected (reviewers also block on them)' };
 }
 
 /** One warning per audit lens that has no rules file. */
@@ -255,6 +270,7 @@ export function doctor(i: DoctorInput): Check[] {
   }
   if (i.maxParallelWorkers != null) checks.push(checkBox(i.maxParallelWorkers, i.memTotalMb ?? null, i.cpus ?? null));
 
+  if (i.protectedPaths) checks.push(checkProtectedPaths(i.protectedPaths));
   if (i.auditor) checks.push(checkAuditor(i.auditor));
   if (i.auditLenses && i.pluginRoot) checks.push(...checkLensFiles(i.auditLenses, i.pluginRoot));
 

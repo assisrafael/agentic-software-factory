@@ -313,3 +313,13 @@ if (msg) console.log(JSON.stringify({ type: 'result', is_error: msg !== 'fine', 
   }
   delete process.env.FAKE_RESULT;
 });
+
+test('every agent starts with only user setting sources and no project MCP servers', () => {
+  for (const kind of ['builders', 'reviewers', 'resolvers', 'scouts', 'auditors', 'planners']) {
+    const args = run.claudeArgs({ kind, cfg: cfg(), model: null, effort: null, addDirs: [] });
+    const i = args.indexOf('--setting-sources');
+    assert.ok(i >= 0, kind);
+    assert.equal(args[i + 1], 'user', kind);
+    assert.ok(args.includes('--strict-mcp-config'), kind);
+  }
+});

@@ -237,3 +237,22 @@ test('.gitattributes is protected by default', async () => {
   assert.doesNotMatch(calls(), /pr merge/);
   assert.equal(task(w.name).fm.human_merge, 'sub/.gitattributes');
 });
+
+test('the default protected paths cover the files that configure agents', async () => {
+  const { DEFAULTS, AGENT_CONFIG_PATHS } = await import('@software-factory/core');
+  const { globRe } = await import('../src/overlap.ts');
+  const res = DEFAULTS.merge.protected_paths.map(globRe);
+  for (const f of [
+    '.claude/settings.json',
+    '.mcp.json',
+    'CLAUDE.md',
+    'packages/x/CLAUDE.md',
+    'CLAUDE.local.md',
+    'packages/sf/rules/builder.md',
+  ])
+    assert.ok(
+      res.some((r) => r.test(f)),
+      f,
+    );
+  assert.ok(AGENT_CONFIG_PATHS.length >= 5);
+});

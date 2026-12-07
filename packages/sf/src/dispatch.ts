@@ -292,6 +292,7 @@ async function main(): Promise<void> {
       memTotalMb: memTotalMb(),
       cpus: os.cpus().length || null,
       auditor: cfg?.auditor,
+      protectedPaths: cfg?.merge?.protected_paths,
       auditLenses: AUDIT_LENSES,
       pluginRoot: ROOT,
       control: CONTROL,

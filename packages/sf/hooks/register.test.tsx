@@ -354,10 +354,10 @@ test('sf-dispatcher-reset returns the sidebar to the Overview tab', async ($, on
   engine(on, () => DETAIL, []);
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  await side.press({ key: 'tab:projects' });
-  expect(await side.find({ key: 'closed' })).toBeDefined();
-  await $.command.run({ command: 'sf-dispatcher-reset', args: '' });
+  await side.press({ key: 'tab:metrics' });
   expect(await side.find({ key: 'closed' })).toBeUndefined();
+  await $.command.run({ command: 'sf-dispatcher-reset', args: '' });
+  expect(await side.find({ key: 'closed' })).toBeDefined();
   await side.unmount();
 });
 
@@ -556,6 +556,21 @@ test('closed projects appear only after the toggle', async ($, on) => {
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'tab:projects' });
+  expect(await side.find({ type: 'Text', text: /OLD/ })).toBeUndefined();
+  expect(await labels(side)).toContain('Show closed projects');
+  await side.press({ key: 'closed' });
+  expect(await side.find({ type: 'Text', text: /OLD.*3\/3.*took 10m/ })).toBeDefined();
+  expect(await labels(side)).toContain('Hide closed projects');
+  await side.press({ key: 'closed' });
+  expect(await side.find({ type: 'Text', text: /OLD/ })).toBeUndefined();
+  await side.unmount();
+});
+
+test('Overview: the projects table sits below the stage counters and its toggle works', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(await side.find({ type: 'Text', text: /^Projects ─+ \d+$/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /OLD/ })).toBeUndefined();
   expect(await labels(side)).toContain('Show closed projects');
   await side.press({ key: 'closed' });
@@ -993,7 +1008,7 @@ test('tabs: Overview is first, one tab shows only its sections, the count stays 
   expect(await labels(side)).toContain('Overview (3)');
   expect(await labels(side)).toContain('Projects');
   expect(await labels(side)).toContain('Metrics');
-  expect(await side.find({ key: 'closed' })).toBeUndefined();
+  expect(await side.find({ key: 'closed' })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^Cost ─+ \d+$/ })).toBeUndefined();
   await side.press({ key: 'tab:projects' });
   expect(await side.find({ key: 'closed' })).toBeDefined();

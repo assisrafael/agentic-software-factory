@@ -1,7 +1,14 @@
 //! Logic of the factory control app. No UI dependencies, so it builds and
 //! tests on any platform.
 
+pub mod client;
+pub mod error;
 pub mod markdown;
+pub mod models;
+
+pub use client::{Client, ConnectionSettings, SUPPORTED_API_VERSION};
+pub use error::ClientError;
+pub use models::*;
 
 /// Returns the one-line title the app shows for a factory folder.
 pub fn app_title(factory: &str) -> String {

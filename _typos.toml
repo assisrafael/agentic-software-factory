@@ -50,3 +50,5 @@ ba = "ba"
 pn = "pn"
 # The deliberate misspelling a did-you-mean test feeds in.
 statuss = "statuss"
+# Short variable for a task's findings in status.ts.
+fnd = "fnd"

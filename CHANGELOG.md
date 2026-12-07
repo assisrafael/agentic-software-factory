@@ -24,5 +24,6 @@ First release of the `sf` plugin and the monorepo that publishes it.
 
 - `packages/core` (`@software-factory/core`): shared parsing, config and location library, bundled into the plugin.
 - `packages/docs`: VitePress docs site generated from the READMEs, commands and config reference, published with GitHub Pages.
+- Revamped documentation site at <https://assisrafael.github.io/agentic-software-factory/>: an end-to-end tutorial, concept and command pages, captured real command output from the sample factory, content tests for the hand-written pages and a link check; the root README points to it.
 - `examples/factory`: neutral sample factory with the sample-app projects. The projects that built the factory itself were moved out as finished history into the control repository.
 - CI: type check, lint, format, tests, `dist/` freshness, plugin validation, smoke test and clean-workspace install test.

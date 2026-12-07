@@ -96,6 +96,16 @@ export function loadConfig(configFile: string): Config {
     cfg.warnings.push('config: quality.gating_workflows must be a flow list like [CI]; using the default');
     cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
   }
+  const rc2 = cfg.ci.required_checks as unknown;
+  if (!Array.isArray(rc2) || !rc2.every((x) => typeof x === 'string')) {
+    cfg.warnings.push('config: ci.required_checks must be a flow list like [checks]; using the default (empty)');
+    cfg.ci.required_checks = [];
+  }
+  const sw = Number(cfg.ci.start_wait_minutes);
+  if (!Number.isFinite(sw) || sw < 0) {
+    cfg.warnings.push('config: ci.start_wait_minutes must be a number of minutes, 0 or more; using 30');
+    cfg.ci.start_wait_minutes = DEFAULTS.ci.start_wait_minutes;
+  }
   const allow = cfg.human.check_allow as unknown;
   if (!Array.isArray(allow) || !allow.every((x) => typeof x === 'string')) {
     cfg.warnings.push('config: human.check_allow must be a flow list like [gh api, "test "]; using the defaults');

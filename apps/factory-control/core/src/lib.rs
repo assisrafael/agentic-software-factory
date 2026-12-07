@@ -1,6 +1,8 @@
 //! Logic of the factory control app. No UI dependencies, so it builds and
 //! tests on any platform.
 
+pub mod markdown;
+
 /// Returns the one-line title the app shows for a factory folder.
 pub fn app_title(factory: &str) -> String {
     let name = factory.trim();

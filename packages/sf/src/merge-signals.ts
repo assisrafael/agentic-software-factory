@@ -92,6 +92,26 @@ async function guardPr(t: Task, cfg: Config, repo: string, tip: string, v: PrVie
   if (errs.length) appendLogOnce(t.file, `PR ${t.fm.pr} do-not-merge guard: ${errs.join('; ')}`);
 }
 
+// CI that did not run (a startup failure, or a required check still absent) is not the task's failure: the PR stays
+// pending. The wait starts when it is first seen at this tip; after `ci.start_wait_minutes` the task says "CI did not
+// run" (Log line, `ci_no_run`, a NEEDS YOU entry). Checks appearing later clear it and the normal flow goes on.
+export function noteNoRun(t: Task, cfg: Config, tip: string, ci: Ci, say: Say, now = Date.now()): void {
+  if (!ci.infra?.length) {
+    if (t.fm.ci_no_run && t.fm.ci_no_run !== 'none') setFields(t.file, { ci_no_run: 'none' });
+    return;
+  }
+  if (t.fm.ci_wait_sha !== tip) {
+    setFields(t.file, { ci_wait_sha: tip, ci_wait_at: now });
+    return;
+  }
+  const waited = now - (Number(t.fm.ci_wait_at) || now);
+  if (waited < cfg.ci.start_wait_minutes * 60_000 || t.fm.ci_no_run === tip) return;
+  setFields(t.file, { ci_no_run: tip });
+  const msg = `CI did not run on ${tip.slice(0, 7)} after ${cfg.ci.start_wait_minutes} min: ${ci.infra.join(', ')}; waiting, no rework round used`;
+  appendLog(t.file, msg);
+  say(`${t.name}: ${msg}`);
+}
+
 async function guardIdle(cfg: Config, say: Say, act: Act): Promise<void> {
   const idle = listTasks().filter((t) => {
     const { branch, pr } = t.fm as Record<string, string | undefined>;
@@ -204,11 +224,15 @@ export async function prSignals(
     }
 
     // 2. CI at the branch's current tip (a result for another commit is ignored: wait for the right one)
-    let ci: Ci = v.headRefOid === tip ? classifyChecks(v.statusCheckRollup) : { state: 'pending', failed: [] };
+    let ci: Ci =
+      v.headRefOid === tip
+        ? classifyChecks(v.statusCheckRollup, cfg.ci.required_checks)
+        : { state: 'pending', failed: [] };
     if (ci.state === 'green' && !v.statusCheckRollup?.length && t.fm.ci_seen !== tip) {
       if (!act.dry) setFields(t.file, { ci_seen: tip });
       ci = { state: 'pending', failed: [] };
     }
+    if (v.headRefOid === tip && !act.dry) noteNoRun(t, cfg, tip, ci, say);
     if (ci.state === 'red') {
       handled.add(t.name);
       if (act.dry) say(`${t.name}: CI is red on PR ${pr} -> would send back`);

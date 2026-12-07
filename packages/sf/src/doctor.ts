@@ -38,6 +38,8 @@ export interface DoctorInput {
   /** The audit lenses to look for in `<pluginRoot>/rules/lenses/` (absent = not checked). */
   /** `merge.protected_paths` as loaded (absent = not checked). */
   protectedPaths?: readonly string[];
+  /** `ci.required_checks` as loaded (absent = not checked). */
+  requiredChecks?: readonly string[];
   auditLenses?: readonly string[];
   pluginRoot?: string;
 }
@@ -75,6 +77,19 @@ export function checkProtectedPaths(paths: readonly string[]): Check {
       message: `merge.protected_paths lacks ${missing.join(', ')}: a PR that changes agent settings, hooks, MCP servers or instructions could be auto-merged; add them`,
     };
   return { name, level: 'ok', message: 'agent configuration paths are protected (reviewers also block on them)' };
+}
+
+/** Warns when `ci.required_checks` is empty: a PR is then green with any one check present, even when the others never ran. */
+export function checkRequiredChecks(names: readonly string[]): Check {
+  const name = 'required CI checks';
+  if (!names.length)
+    return {
+      name,
+      level: 'warn',
+      message:
+        'ci.required_checks is empty: a PR counts as green when any check is present, even if the expected workflows never started; list the checks the project expects (for example [checks])',
+    };
+  return { name, level: 'ok', message: `PRs wait for ${names.join(', ')}` };
 }
 
 /** One warning per audit lens that has no rules file. */
@@ -271,6 +286,7 @@ export function doctor(i: DoctorInput): Check[] {
   if (i.maxParallelWorkers != null) checks.push(checkBox(i.maxParallelWorkers, i.memTotalMb ?? null, i.cpus ?? null));
 
   if (i.protectedPaths) checks.push(checkProtectedPaths(i.protectedPaths));
+  if (i.requiredChecks) checks.push(checkRequiredChecks(i.requiredChecks));
   if (i.auditor) checks.push(checkAuditor(i.auditor));
   if (i.auditLenses && i.pluginRoot) checks.push(...checkLensFiles(i.auditLenses, i.pluginRoot));
 

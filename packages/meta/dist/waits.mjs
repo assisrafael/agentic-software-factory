@@ -374,7 +374,7 @@ var DEFAULTS = {
     ignore: ["**/dist/**"],
     soft_paths: ["**/README.md", "**/*.md", "**/test/**"]
   },
-  ci: { max_rounds: 3 },
+  ci: { max_rounds: 3, required_checks: [], start_wait_minutes: 30 },
   quality: { gating_workflows: ["CI"] },
   setup: {},
   fixups: {},
@@ -854,6 +854,30 @@ var FIELDS = [
     owner: "dispatcher",
     writtenBy: "ci-heal",
     description: "Comma-separated signature keys this task was already retried for after a fix task; each is retried once."
+  },
+  {
+    name: "ci_wait_sha",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "The tip whose required CI checks were first seen missing or failed to start (see `ci_wait_at`)."
+  },
+  {
+    name: "ci_wait_at",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: 'Epoch milliseconds when that wait began; `ci.start_wait_minutes` later the task shows "CI did not run".'
+  },
+  {
+    name: "ci_no_run",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "The tip CI did not run on, after the wait; `none` once checks appeared. Shown under NEEDS YOU."
   },
   {
     name: "ci_seen",

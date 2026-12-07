@@ -3,10 +3,6 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
-// packages/sf/src/view-build.ts
-import fs17 from "node:fs";
-import path14 from "node:path";
-
 // packages/core/src/config/defaults.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 var AGENT_CONFIG_PATHS = [
@@ -218,11 +214,11 @@ function loadConfig(configFile) {
       target[key] = null;
     }
   }
-  for (const k of ["max_network_calls", "max_heavy_commands"]) {
-    const n = cfg.dispatcher[k];
+  for (const k2 of ["max_network_calls", "max_heavy_commands"]) {
+    const n = cfg.dispatcher[k2];
     if (typeof n !== "number" || !Number.isInteger(n) || n < 1) {
-      cfg.warnings.push(`config: dispatcher.${k} must be a whole number of 1 or more; using ${DEFAULTS.dispatcher[k]}`);
-      cfg.dispatcher[k] = DEFAULTS.dispatcher[k];
+      cfg.warnings.push(`config: dispatcher.${k2} must be a whole number of 1 or more; using ${DEFAULTS.dispatcher[k2]}`);
+      cfg.dispatcher[k2] = DEFAULTS.dispatcher[k2];
     }
   }
   const heal = cfg.recovery.ci_heal;
@@ -230,13 +226,13 @@ function loadConfig(configFile) {
     cfg.warnings.push(`config: recovery.ci_heal.mode is "${heal.mode}", expected propose or auto; using propose`);
     heal.mode = "propose";
   }
-  for (const k of ["daily_limit", "max_reruns"]) {
-    const n = heal[k];
+  for (const k2 of ["daily_limit", "max_reruns"]) {
+    const n = heal[k2];
     if (typeof n !== "number" || !Number.isInteger(n) || n < 0) {
       cfg.warnings.push(
-        `config: recovery.ci_heal.${k} must be a whole number of 0 or more; using ${DEFAULTS.recovery.ci_heal[k]}`
+        `config: recovery.ci_heal.${k2} must be a whole number of 0 or more; using ${DEFAULTS.recovery.ci_heal[k2]}`
       );
-      heal[k] = DEFAULTS.recovery.ci_heal[k];
+      heal[k2] = DEFAULTS.recovery.ci_heal[k2];
     }
   }
   const rc = cfg.reviewer.run_checks;
@@ -282,6 +278,30 @@ function loadConfig(configFile) {
   return cfg;
 }
 
+// packages/core/src/redact.ts
+var R = "[redacted]";
+var PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+  /\bgithub_pat_[A-Za-z0-9_]{10,}/g,
+  /\bgh[pousr]_[A-Za-z0-9]{10,}/g,
+  /\bsk-ant-[A-Za-z0-9_-]{8,}/g,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g
+];
+function redact(text, env = process.env) {
+  let out = text;
+  for (const [name, value] of Object.entries(env)) {
+    if (value && value.length >= 8 && /(?:_TOKEN|_SECRET|_KEY)$/.test(name)) out = out.split(value).join(R);
+  }
+  for (const re of PATTERNS) out = out.replace(re, R);
+  out = out.replace(
+    /\b(Authorization:?\s*)?\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi,
+    (m, a, s) => a || /^Bearer$/i.test(s) ? `${a ?? ""}${s} ${R}` : m
+  );
+  out = out.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, `$1${R}@`);
+  out = out.replace(/([?&;\s](?:access_token|token|auth|key|password)=)[^\s&#"'`]+/gi, `$1${R}`);
+  return out;
+}
+
 // packages/core/src/tasks/frontmatter.ts
 var FM = /^---\n([\s\S]*?)\n---/;
 function parseFrontmatter(text) {
@@ -295,6 +315,7 @@ function parseFrontmatter(text) {
   }
   return fm;
 }
+var fmtValue = (v) => Array.isArray(v) ? `[${v.join(", ")}]` : String(v);
 
 // packages/core/src/tasks/write.ts
 var opts = { lockFile: null, timeoutMs: 5e3, staleMs: 3e4 };
@@ -366,6 +387,7 @@ var depRefs = (t) => {
   return (Array.isArray(d) ? d : d ? [d] : []).map(String);
 };
 var resolveDep = (tasks, ref) => tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`)) ?? null;
+var findTask = (ctx2, ref) => resolveDep(listTasks(ctx2), String(ref).replace(/\.md$/, ""));
 
 // packages/core/src/tasks/fields.ts
 var T = ["task"];
@@ -1070,17 +1092,17 @@ function parseReview(markdown) {
   const body = sectionBody(markdown);
   const rounds = [];
   const parts = body.split(/^(?=### )/m).filter((p) => p.startsWith("### "));
-  for (const part of parts) {
-    const lines = part.split("\n");
+  for (const part2 of parts) {
+    const lines = part2.split("\n");
     const head = parseHead(lines[0] ?? "");
     if (!head) continue;
     const rest = lines.slice(1);
     let verdict = normVerdict(head[3] ?? "");
     if (!VERDICT.test(verdict)) {
-      const v = /\*\*Verdict: ([a-z_ -]+)\*\*/i.exec(part);
+      const v = /\*\*Verdict: ([a-z_ -]+)\*\*/i.exec(part2);
       verdict = v?.[1] ? normVerdict(v[1]) : "";
     }
-    const src = /^source: (ci|human)\b/m.exec(part)?.[1];
+    const src = /^source: (ci|human)\b/m.exec(part2)?.[1];
     const source = src ?? "reviewer";
     let findings;
     if (source === "ci") findings = ciFindings(rest);
@@ -1132,8 +1154,8 @@ function sectionBody2(markdown) {
 function parseFindings(markdown) {
   const body = sectionBody2(markdown);
   const runs = [];
-  for (const part of body.split(/^(?=### )/m)) {
-    const lines = part.split("\n");
+  for (const part2 of body.split(/^(?=### )/m)) {
+    const lines = part2.split("\n");
     const head = /^### Run (\d+) \(([^)]*)\)(?: - (.+))?$/.exec((lines[0] ?? "").trimEnd());
     if (!head) continue;
     const run2 = { run: Number(head[1]), date: head[2] ?? "", findings: [] };
@@ -1371,7 +1393,7 @@ function simulateScenario(tasks, timing, limits) {
   const running = [];
   let now = 0;
   const depsDone = (s) => (s.t.dependsOn ?? []).every((d) => !states.has(d) || states.get(d).doneAt !== null);
-  const count = (k) => running.filter((r) => r.s.stages[r.s.next].kind === k).length;
+  const count = (k2) => running.filter((r) => r.s.stages[r.s.next].kind === k2).length;
   const begin = (s) => {
     const st = s.stages[s.next];
     s.running = true;
@@ -1613,6 +1635,8 @@ function estimateEta(input) {
 
 // packages/sf/src/findings-view.ts
 import fs5 from "node:fs";
+var SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"];
+var STATE_ORDER = ["pending", "confirmed", "unverified"];
 function countFindings(findings) {
   const c = { total: findings.length, bySeverity: {}, byState: {} };
   for (const f of findings) {
@@ -1620,6 +1644,12 @@ function countFindings(findings) {
     c.byState[f.validation.state] = (c.byState[f.validation.state] ?? 0) + 1;
   }
   return c;
+}
+var part = (o, order) => order.filter((k2) => o[k2]).map((k2) => `${o[k2]} ${k2}`).join(", ");
+function formatCounts(c) {
+  if (!c.total) return "0 findings";
+  const states = STATE_ORDER.filter((k2) => c.byState[k2]).map((k2) => `${c.byState[k2]} ${k2 === "pending" ? "pending validation" : k2}`).join(", ");
+  return `${c.total} finding${c.total === 1 ? "" : "s"}: ${part(c.bySeverity, SEVERITY_ORDER)}; ${states}`;
 }
 function findingsOfText(text) {
   const runs = parseFindings(text);
@@ -1741,10 +1771,10 @@ var listRecords = (kind) => {
 };
 var AGENT_KINDS = ["builders", "reviewers", "scouts", "resolvers", "planners", "auditors"];
 var liveAgentCounts = () => Object.fromEntries(
-  AGENT_KINDS.map((k) => [
-    k,
-    listRecords(k).filter((name) => {
-      const r = readRecord(k, name);
+  AGENT_KINDS.map((k2) => [
+    k2,
+    listRecords(k2).filter((name) => {
+      const r = readRecord(k2, name);
       return r && isAlive(r);
     }).length
   ])
@@ -1755,6 +1785,7 @@ import path6 from "node:path";
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
 var listTasks2 = () => listTasks(ctx);
+var findTask2 = (ref) => findTask(ctx, String(ref));
 var SNAPSHOTS = path6.join(STATE, "snapshots");
 
 // packages/sf/src/lib-run.ts
@@ -1782,6 +1813,10 @@ function commandTimeoutMs(long = false) {
   return Math.round(s * 1e3 * (long ? LONG_FACTOR : 1));
 }
 var cmdTaskStore = new AsyncLocalStorage();
+
+// packages/sf/src/view-build.ts
+import fs18 from "node:fs";
+import path14 from "node:path";
 
 // packages/sf/src/overlap.ts
 import fs8 from "node:fs";
@@ -2278,14 +2313,119 @@ function readPassError(file = ERROR_FILE) {
 var passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 1 ? "" : "s"} in a row (last ${e.at}): ${e.message}`;
 
 // packages/sf/src/view-format.ts
-import fs15 from "node:fs";
+import fs16 from "node:fs";
 import path13 from "node:path";
+
+// packages/sf/src/history.ts
+import fs15 from "node:fs";
+var k = (n) => n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+function describe(e) {
+  const files = Array.isArray(e.files) ? ` (${e.files.length} file${e.files.length === 1 ? "" : "s"})` : "";
+  switch (e.type) {
+    case "status":
+      return `status ${e.from ?? "-"} -> ${e.to ?? "-"}`;
+    case "done":
+      return `done${e.via ? ` via ${e.via}` : ""}${e.why ? `: ${e.why}` : ""}`;
+    case "sent_back":
+      return `sent back (${e.reason}, round ${e.round})`;
+    case "conflict":
+      return `conflict with the base, round ${e.round}${files}`;
+    case "synced":
+      return "base merged into the task branch";
+    case "auditor_started":
+      return `auditor started${e.lens ? ` (${e.lens})` : ""}`;
+    case "auditor_timeout":
+      return `auditor stopped after ${e.minutes} min`;
+    case "auditor_retry":
+      return `auditor retried after a ${e.kind} failure (retry ${e.retry})`;
+    case "review_started":
+      return `review started (round ${e.round})`;
+    case "builder_started":
+      return `builder started (round ${e.round}${e.reason ? `, ${e.reason}` : ""})`;
+    case "resolver_started":
+      return `resolver started (round ${e.round})${files}`;
+    case "eligible":
+      return "eligible to start";
+    case "builder_finished":
+    case "worker_finished":
+    case "reviewer_finished":
+    case "scout_finished":
+    case "resolver_finished":
+    case "auditor_finished":
+    case "planner_finished": {
+      const role = e.type.replace(/_finished$/, "").replace("worker", "builder");
+      const u = e.usage ?? null;
+      const secs2 = typeof e.wall_ms === "number" ? `${Math.round(e.wall_ms / 1e3)}s` : "?";
+      if (!u) return `${role} run ended after ${secs2}`;
+      const models = u.models?.length ? u.models.join(",") : "unknown model";
+      const extra = [
+        u.is_error ? `ERROR${u.subtype ? ` (${u.subtype})` : ""}` : "",
+        u.permission_denials?.length ? `${u.permission_denials.length} permission denial(s)` : "",
+        typeof u.cost_usd === "number" ? `$${u.cost_usd.toFixed(2)}` : "",
+        u.result ? `result: ${u.result.replace(/\s+/g, " ").slice(0, 120)}` : ""
+      ].filter(Boolean);
+      return `${role} run ended after ${secs2}: ${models}, ${k(u.in ?? 0)} in / ${k(u.out ?? 0)} out tokens${extra.length ? `; ${extra.join("; ")}` : ""}`;
+    }
+    case "cmd":
+      return `${e.kind ?? "command"} failed after ${Math.round(Number(e.ms ?? 0) / 1e3)} s`;
+    default:
+      return e.type.replace(/_/g, " ");
+  }
+}
+function eventsOf(name, file = EVENTS) {
+  let lines = [];
+  try {
+    lines = fs15.readFileSync(file, "utf8").split("\n").filter(Boolean);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const l of lines) {
+    try {
+      const e = JSON.parse(l);
+      if (e && e.task === name && typeof e.t === "number") out.push(e);
+    } catch {
+    }
+  }
+  return out;
+}
+function logOf(text) {
+  const idx = text.indexOf("\n## Log");
+  if (idx === -1) return [];
+  const next = text.indexOf("\n## ", idx + 1);
+  const out = [];
+  for (const l of text.slice(idx, next === -1 ? text.length : next).split("\n")) {
+    const m = l.match(/^- (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) (.*)$/);
+    if (m) {
+      const [, y, mo, d, h, mi, text2] = m.map((x, i) => i && i < 6 ? Number(x) : x);
+      out.push({ at: new Date(y, mo - 1, d, h, mi).getTime(), source: "log", text: text2 });
+    }
+  }
+  return out;
+}
+var inTimeline = (e) => e.type === "cmd" ? e.ok === false : e.type !== "pass";
+function historyOf(name, taskText, eventsFile = EVENTS) {
+  const items = [
+    ...eventsOf(name, eventsFile).filter(inTimeline).map((e) => ({
+      at: e.t,
+      source: "event",
+      text: describe(e)
+    })),
+    ...logOf(taskText)
+  ];
+  const key = (i) => i.source === "log" ? i.at : Math.floor(i.at / 6e4) * 6e4;
+  return items.map((it, n) => ({ it, n })).sort(
+    (a, b) => key(a.it) - key(b.it) || (a.it.source === b.it.source ? a.n - b.n : a.it.source === "event" ? -1 : 1)
+  ).map((x) => x.it);
+}
+
+// packages/sf/src/view-format.ts
 var USAGE = path13.join(STATE, "usage.json");
 var USAGE_FRESH_MS = 2 * 3600 * 1e3;
 var LOG = path13.join(STATE, "dispatcher.log");
 function readUsage(now = Date.now()) {
   try {
-    const u = JSON.parse(fs15.readFileSync(USAGE, "utf8"));
+    const u = JSON.parse(fs16.readFileSync(USAGE, "utf8"));
     if (typeof u.at !== "number" || now - u.at > USAGE_FRESH_MS || !Array.isArray(u.limits)) return [];
     return u.limits.filter((l) => l && typeof l.percentUsed === "number");
   } catch {
@@ -2297,7 +2437,7 @@ var short = (n) => (/^\d+/.exec(n) || [n])[0];
 var age = (s) => s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}m`;
 var readText = (f) => {
   try {
-    return fs15.readFileSync(f, "utf8");
+    return fs16.readFileSync(f, "utf8");
   } catch {
     return "";
   }
@@ -2305,22 +2445,29 @@ var readText = (f) => {
 var readTail = (f, bytes = 64 * 1024) => {
   let fd;
   try {
-    fd = fs15.openSync(f, "r");
-    const size = fs15.fstatSync(fd).size;
+    fd = fs16.openSync(f, "r");
+    const size = fs16.fstatSync(fd).size;
     const start = Math.max(0, size - bytes);
     const buf = Buffer.alloc(size - start);
-    fs15.readSync(fd, buf, 0, buf.length, start);
+    fs16.readSync(fd, buf, 0, buf.length, start);
     const text = buf.toString("utf8");
     return start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
   } catch {
     return "";
   } finally {
-    if (fd !== void 0) fs15.closeSync(fd);
+    if (fd !== void 0) fs16.closeSync(fd);
   }
 };
 function recordsOf(file) {
   try {
-    return logRecords(fs15.readFileSync(file, "utf8")).map((r) => ({ ...r, text: clean2(r.text) }));
+    return logRecords(fs16.readFileSync(file, "utf8")).map((r) => ({ ...r, text: clean2(r.text) }));
+  } catch {
+    return [];
+  }
+}
+function timelineOf(name, file) {
+  try {
+    return historyOf(name, fs16.readFileSync(file, "utf8")).slice(-100).map((i) => ({ at: i.at, source: i.source, text: clean2(i.text).slice(0, 300) }));
   } catch {
     return [];
   }
@@ -2374,11 +2521,11 @@ function parseEvents(text) {
 }
 
 // packages/sf/src/mem.ts
-import fs16 from "node:fs";
+import fs17 from "node:fs";
 import os from "node:os";
 var num2 = (f) => {
   try {
-    const s = fs16.readFileSync(f, "utf8").trim();
+    const s = fs17.readFileSync(f, "utf8").trim();
     return /^\d+$/.test(s) ? Number(s) : null;
   } catch {
     return null;
@@ -2386,7 +2533,7 @@ var num2 = (f) => {
 };
 var stat = (f, key) => {
   try {
-    const m = fs16.readFileSync(f, "utf8").match(new RegExp(`^${key}\\s+(\\d+)`, "m"));
+    const m = fs17.readFileSync(f, "utf8").match(new RegExp(`^${key}\\s+(\\d+)`, "m"));
     return m ? Number(m[1]) : null;
   } catch {
     return null;
@@ -2402,7 +2549,7 @@ function boxMemMb(root = "/sys/fs/cgroup", meminfo = "/proc/meminfo") {
     if (cur !== null) cur -= stat(`${root}/memory/memory.stat`, "total_inactive_file") ?? 0;
   }
   try {
-    const mi = fs16.readFileSync(meminfo, "utf8");
+    const mi = fs17.readFileSync(meminfo, "utf8");
     const total = mi.match(/^MemTotal:\s+(\d+)\s+kB/m);
     const avail = mi.match(/^MemAvailable:\s+(\d+)\s+kB/m);
     const hostTotal = total ? Number(total[1]) * 1024 : null;
@@ -2415,7 +2562,7 @@ function boxMemMb(root = "/sys/fs/cgroup", meminfo = "/proc/meminfo") {
 }
 function boxCpus(cpus = os.cpus().length, file = "/sys/fs/cgroup/cpu.max") {
   try {
-    const [q, p] = fs16.readFileSync(file, "utf8").trim().split(/\s+/);
+    const [q, p] = fs17.readFileSync(file, "utf8").trim().split(/\s+/);
     if (q && q !== "max" && Number(p) > 0) return Math.max(1, Math.round(Number(q) / Number(p) * 10) / 10);
   } catch {
   }
@@ -2663,7 +2810,7 @@ function metricsByTask() {
 function reviewOf(file) {
   const rounds = (() => {
     try {
-      return parseReview(fs17.readFileSync(file, "utf8"));
+      return parseReview(fs18.readFileSync(file, "utf8"));
     } catch {
       return [];
     }
@@ -2676,7 +2823,7 @@ function planningFor(name, now) {
   return r && r.started && isAlive(r) ? age(Math.floor((now - r.started) / 1e3)) : "";
 }
 var mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
-function describe(t, p, now, mtime, cfg) {
+function describe2(t, p, now, mtime, cfg) {
   const fm = t.fm;
   const a = age((now - mtime) / 1e3);
   const started = (kind) => {
@@ -2720,7 +2867,7 @@ function buildView(now = Date.now()) {
   const tasks = listTasks2();
   const prStates = readPrStates();
   const inflight = readFootprints();
-  const logOf = (t) => {
+  const logOf2 = (t) => {
     let sec = "";
     let last = "";
     for (const line of readText(t.file).split("\n")) {
@@ -2748,13 +2895,13 @@ function buildView(now = Date.now()) {
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
     let mtime = 0;
     try {
-      mtime = fs17.statSync(t.file).mtimeMs;
+      mtime = fs18.statSync(t.file).mtimeMs;
     } catch {
     }
     const m = by.get(t.name);
-    const last = logOf(t);
+    const last = logOf2(t);
     const ph = phaseOf(t, { tasks, cfg, prStates, inflight, now });
-    let info = describe(t, ph, now, mtime, cfg);
+    let info = describe2(t, ph, now, mtime, cfg);
     if (ph.phase === "blocked")
       info = `! ${t.fm.blocked_reason ? `[${clean2(String(t.fm.blocked_reason))}] ` : ""}${t.fm.blocked_detail ? clean2(String(t.fm.blocked_detail)) : last}`;
     else if (st === "todo" && t.project && t.project.status === "paused") info = "project paused";
@@ -3027,19 +3174,387 @@ function buildView(now = Date.now()) {
   };
 }
 
+// packages/sf/src/view-detail.ts
+import fs20 from "node:fs";
+
+// packages/sf/src/taskshow.ts
+import fs19 from "node:fs";
+function eventsOf2(name, file) {
+  const out = [];
+  let lines = [];
+  try {
+    lines = fs19.readFileSync(file, "utf8").split("\n").filter(Boolean);
+  } catch {
+    return out;
+  }
+  for (const l of lines) {
+    try {
+      const e = JSON.parse(l);
+      if (e && e.task === name && typeof e.t === "number") out.push(e);
+    } catch {
+    }
+  }
+  return out;
+}
+function lastRunOf(name, eventsFile = EVENTS) {
+  const fin = eventsOf2(name, eventsFile).filter((e2) => e2.type.endsWith("_finished"));
+  const e = fin[fin.length - 1];
+  if (!e) return null;
+  const u = e.usage ?? {};
+  return {
+    role: e.type.replace(/_finished$/, "").replace("worker", "builder"),
+    at: e.t,
+    result: u.result ?? null,
+    is_error: typeof u.is_error === "boolean" ? u.is_error : null,
+    subtype: u.subtype ?? null,
+    permission_denials: u.permission_denials ?? [],
+    cost_usd: typeof u.cost_usd === "number" ? u.cost_usd : null
+  };
+}
+function blockedLogLine(text) {
+  const idx = text.indexOf("\n## Log");
+  if (idx === -1) return null;
+  const lines = text.slice(idx).split("\n").filter((l) => /^- \d{4}-\d{2}-\d{2} /.test(l) && /block/i.test(l));
+  return lines.length ? lines[lines.length - 1].slice(2) : null;
+}
+var redactRuns = (runs) => runs.map((r) => ({
+  ...r,
+  findings: r.findings.map((f) => ({ ...f, evidence: redact(f.evidence), fix: redact(f.fix) }))
+}));
+function showTask(ref) {
+  const t = findTask2(String(ref));
+  if (!t) throw new Error(`no task "${ref}"`);
+  const cfg = loadConfig2();
+  const fm = t.fm;
+  const n = (k2) => Number(fm[k2]) || 0;
+  const text = fs19.readFileSync(t.file, "utf8");
+  const prUrl = fm.pr ? String(fm.pr) : null;
+  const prStates = readPrStates();
+  const ps = prStates[t.name];
+  const prState = ps == null ? null : typeof ps === "string" ? ps : String(ps.state ?? "") || null;
+  const live3 = [];
+  for (const k2 of AGENT_KINDS) {
+    const r = readRecord(k2, t.name);
+    if (r && isAlive(r)) live3.push({ kind: k2.replace(/s$/, ""), pid: r.pid ?? null });
+  }
+  const wt = worktreeOf(t, cfg);
+  const exists = fs19.existsSync(wt);
+  let dirty = null;
+  if (exists) {
+    try {
+      dirty = runSync("git", ["-C", wt, "status", "--porcelain"], { stderr: "ignore" }).split("\n").filter(Boolean).length;
+    } catch {
+    }
+  }
+  const status = String(fm.status ?? "");
+  const fnd = findingsOfText(text);
+  return {
+    task: t.name,
+    status,
+    phase: phaseLabel(phaseOf(t, { tasks: listTasks2(), cfg, prStates })),
+    blocked_reason: status === "blocked" && fm.blocked_reason ? redact(String(fm.blocked_reason)) : null,
+    blocked_log: status === "blocked" ? redact(fm.blocked_detail ? String(fm.blocked_detail) : blockedLogLine(text) ?? "") || null : null,
+    rounds: {
+      rework: n("rework_round"),
+      ci: n("ci_round"),
+      conflict: n("conflict_round"),
+      merge_attempts: n("merge_attempts"),
+      retries: n("retries")
+    },
+    pr: prUrl ? { url: prUrl, state: prState } : null,
+    ci_state: fm.ci_state ? String(fm.ci_state) : null,
+    live_agents: live3,
+    worktree: { path: wt, exists, dirty },
+    last_run: lastRunOf(t.name),
+    ...fnd ? { audit: { lens: fnd.lens, counts: formatCounts(fnd.counts), runs: redactRuns(fnd.runs) } } : {}
+  };
+}
+
+// packages/sf/src/view-live.ts
+var liveOf = (t) => AGENT_KINDS.filter((k2) => {
+  const r = readRecord(k2, t.name);
+  return r && isAlive(r);
+}).map((k2) => k2.replace(/s$/, ""));
+function canMarkDone(t, tasks) {
+  return isHuman(t) && t.fm.status === "todo" && depRefs(t).every((d) => resolveDep(tasks, d)?.fm.status === "done");
+}
+
+// packages/sf/src/view-detail.ts
+var MAX_BODY = 200 * 1024;
+var cleanBody = (s) => s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").replace(/\r\n?/g, "\n");
+var FINISHED = ["done", "cancelled"];
+function actionsOf(t) {
+  const fm = t.fm;
+  const st = String(fm.status ?? "");
+  const out = [];
+  const agentTask = !isHuman(t);
+  const idle = liveOf(t).length === 0;
+  if (agentTask && st === "blocked" && idle) out.push("retry");
+  if (st === "review" && fm.review_verdict === "failed" && idle) out.push("review");
+  if (st === "review" && fm.branch && fm.repo && idle) out.push("resolve");
+  if (!FINISHED.includes(st) && idle) out.push("cancel");
+  if (fm.pr) out.push("pr");
+  if (!["todo", ""].includes(st) || fm.rework_round || fm.retries) out.push("lastrun");
+  return out;
+}
+function projectActionsOf(p) {
+  switch (p.status) {
+    case "draft":
+    case "planning":
+      return ["approve"];
+    case "active":
+      return ["pause", "close"];
+    case "paused":
+      return ["resume", "close"];
+    default:
+      return [];
+  }
+}
+function auditOf(file) {
+  const f = findingsOfFile(file);
+  if (!f) return null;
+  return {
+    lens: clean2(f.lens ?? ""),
+    counts: formatCounts(f.counts),
+    findings: f.runs.flatMap((r) => r.findings).slice(0, 50).map((x) => ({
+      severity: x.severity,
+      where: clean2(x.line !== void 0 ? `${x.file}:${x.line}` : x.file),
+      evidence: clean2(x.evidence).slice(0, 300),
+      fix: clean2(x.fix).slice(0, 300),
+      validation: clean2(
+        x.validation.state === "pending" ? "pending validation" : `${x.validation.state}${x.validation.reason ? ` - ${x.validation.reason}` : ""}`
+      )
+    }))
+  };
+}
+function lastReviewOf(file) {
+  try {
+    const r = parseReview(fs20.readFileSync(file, "utf8")).at(-1);
+    if (!r) return null;
+    return {
+      round: r.round,
+      verdict: clean2(r.verdict),
+      findings: r.findings.slice(0, 30).map((f) => ({
+        severity: f.severity,
+        where: f.file ? clean2(f.line ? `${f.file}:${f.line}` : f.file) : "",
+        text: clean2(f.text).replace(/\s+/g, " ").slice(0, 300)
+      }))
+    };
+  } catch {
+    return null;
+  }
+}
+function runsOf(name) {
+  const out = [];
+  try {
+    for (const l of readEventLines().lines) {
+      let e;
+      try {
+        e = JSON.parse(l);
+      } catch {
+        continue;
+      }
+      if (e.task !== name || !e.usage || !String(e.type).endsWith("_finished")) continue;
+      out.push({
+        role: clean2(
+          String(e.type).replace(/_finished$/, "").replace("worker", "builder")
+        ),
+        tokens: (e.usage.in || 0) + (e.usage.out || 0),
+        cost: typeof e.usage.cost_usd === "number" ? e.usage.cost_usd : null
+      });
+    }
+  } catch {
+  }
+  return out.slice(-20);
+}
+function factsOf(t) {
+  const fm = t.fm;
+  const n = (k2) => Number(fm[k2]) || 0;
+  let lastRun = "";
+  try {
+    const s = showTask(t.name);
+    const r = s.last_run;
+    if (r)
+      lastRun = clean2(
+        `${r.role}${r.is_error ? " (error)" : ""}: ${(r.result ?? "").replace(/\s+/g, " ").slice(0, 200)}`
+      );
+  } catch {
+  }
+  const sp = spendBySubject().get(t.name);
+  const blocked = fm.status === "blocked";
+  return {
+    reason: blocked ? clean2(fm.blocked_reason ?? "") : "",
+    detail: blocked ? clean2(fm.blocked_detail ?? "").slice(0, 300) : "",
+    rounds: { rework: n("rework_round"), ci: n("ci_round"), conflict: n("conflict_round") },
+    retries: n("retries"),
+    tokens: sp?.tokens ?? 0,
+    cost: sp && sp.usd > 0 ? sp.usd : null,
+    lastRun,
+    review: lastReviewOf(t.file),
+    audit: auditOf(t.file),
+    runs: runsOf(t.name)
+  };
+}
+function waitsFor(t, tasks, cfg) {
+  if (t.fm.status !== "todo") return [];
+  const out = [];
+  const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done");
+  if (unmet.length) out.push(`dependencies not done: ${unmet.map((d) => clean2(String(d))).join(", ")}`);
+  const hold = blockedBySync(t, readFootprints(), cfg);
+  if (hold) out.push(`overlaps ${clean2(hold.by)} on ${clean2(hold.on)}`);
+  const p = t.project;
+  if (p && p.status === "paused") {
+    const spent = projectSpend().get(p.id);
+    const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
+    const tokLimit = projectLimit(p, cfg.budget.default_max_tokens);
+    const why = usdLimit != null && (spent?.usd ?? 0) >= usdLimit ? ` (dollar budget reached: ${usd(spent?.usd ?? 0)} of ${usd(usdLimit)})` : tokLimit != null && (spent?.tokens ?? 0) >= tokLimit ? ` (token budget reached: ${spent?.tokens ?? 0} of ${tokLimit})` : "";
+    out.push(`project ${clean2(p.id)} is paused${why}`);
+  }
+  return out;
+}
+function detail(kind, name, title, project, file) {
+  let text;
+  let mtime = 0;
+  try {
+    text = fs20.readFileSync(file, "utf8");
+    mtime = fs20.statSync(file).mtimeMs;
+  } catch {
+    return { error: `cannot read ${kind} "${name}"` };
+  }
+  const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  const frontmatter = {};
+  for (const [k2, v] of Object.entries(m ? parseFrontmatter(`---
+${m[1]}
+---
+`) : {}))
+    frontmatter[clean2(k2)] = clean2(fmtValue(v));
+  let body = cleanBody(m ? text.slice(m[0].length) : text);
+  if (Buffer.byteLength(body) > MAX_BODY)
+    body = `${Buffer.from(body).subarray(0, MAX_BODY).toString("utf8").replace(/\uFFFD$/, "")}
+
+[\u2026 cut: the file is larger than ${MAX_BODY / 1024} KB]`;
+  return {
+    kind,
+    name: clean2(name),
+    title: clean2(title),
+    project: clean2(project),
+    frontmatter,
+    body,
+    updated: Math.floor(mtime)
+  };
+}
+var plainName = (q) => typeof q === "string" && q.length > 0 && q.length <= 200 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(q) && !q.includes("..");
+function taskDetail(query) {
+  if (!plainName(query)) return { error: `not a task name: "${clean2(query)}"` };
+  const tasks = listTasks2();
+  const q = query.toLowerCase();
+  let hits = tasks.filter((t2) => t2.name.toLowerCase() === q);
+  if (!hits.length) hits = tasks.filter((t2) => t2.name.toLowerCase().startsWith(q));
+  if (!hits.length) return { error: `no task "${query}"` };
+  if (hits.length > 1) return { error: `"${query}" is ambiguous: ${hits.map((t2) => t2.name).join(", ")}` };
+  const t = hits[0];
+  const d = detail("task", t.name, t.title, t.project ? t.project.id : "", t.file);
+  if ("error" in d) return d;
+  d.records = recordsOf(t.file);
+  d.timeline = timelineOf(t.name, t.file);
+  d.phase = phaseLabel(phaseOf(t, { tasks, cfg: loadConfig2() }));
+  d.waitsFor = waitsFor(t, tasks, loadConfig2());
+  d.canDone = canMarkDone(t, tasks);
+  d.checkFailing = d.canDone ? failingCheck(t) : "";
+  d.facts = factsOf(t);
+  d.actions = actionsOf(t);
+  return d;
+}
+function failingCheck(t) {
+  if (!t.fm.check) return "";
+  try {
+    const r = JSON.parse(readText(CHECK_RESULTS));
+    return t.name in r ? clean2(r[t.name]) || "failed" : "";
+  } catch {
+    return "";
+  }
+}
+function projectDetail(query) {
+  if (!plainName(query)) return { error: `not a project id or name: "${clean2(query)}"` };
+  const q = query.toLowerCase();
+  const ps = listProjects2();
+  const p = ps.find((x) => x.id.toLowerCase() === q) ?? ps.find((x) => x.name.toLowerCase() === q);
+  if (!p) return { error: `no project "${query}"` };
+  const d = detail("project", p.name, p.title, p.id, p.file);
+  if ("error" in d) return d;
+  d.projectActions = projectActionsOf(p);
+  return d;
+}
+
 // packages/sf/src/server.ts
 var API_VERSION = "v1";
 var DEFAULT_PORT = 8787;
 var DEFAULT_HOST = "0.0.0.0";
 var PREFIX = `/${API_VERSION}`;
+var HttpError = class extends Error {
+  status;
+  code;
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+};
 var routes = /* @__PURE__ */ new Map();
 function route(path15, handler, method = "GET") {
   const methods = routes.get(path15) ?? /* @__PURE__ */ new Map();
   methods.set(method.toUpperCase(), handler);
   routes.set(path15, methods);
 }
+function match(path15) {
+  const exact = routes.get(path15);
+  if (exact) return { methods: exact, params: {} };
+  const parts = path15.split("/");
+  for (const [pattern, methods] of routes) {
+    if (!pattern.includes("/:")) continue;
+    const pp = pattern.split("/");
+    if (pp.length !== parts.length) continue;
+    const params = {};
+    let ok = true;
+    for (let i = 0; i < pp.length && ok; i++) {
+      if (pp[i].startsWith(":")) {
+        try {
+          params[pp[i].slice(1)] = decodeURIComponent(parts[i]);
+        } catch {
+          ok = false;
+        }
+        if (!parts[i]) ok = false;
+      } else ok = pp[i] === parts[i];
+    }
+    if (ok) return { methods, params };
+  }
+  return void 0;
+}
 route("/health", () => ({ status: "ok", server: "sf-engine", api_version: API_VERSION }));
 route("/dashboard", () => buildView());
+route("/projects", () => ({
+  projects: listProjects2().map((p) => ({
+    id: p.id,
+    name: p.name,
+    title: p.title,
+    status: p.status,
+    priority: p.priority
+  }))
+}));
+route("/tasks", () => ({
+  tasks: listTasks2().map((t) => ({
+    name: t.name,
+    title: t.title,
+    project: t.project ? t.project.id : "",
+    status: String(t.fm.status ?? "")
+  }))
+}));
+var found = (d, what) => {
+  if ("error" in d) throw new HttpError(404, "not_found", `unknown ${what}`);
+  return d;
+};
+route("/projects/:id", (_req, _url, p) => found(projectDetail(p.id), "project"));
+route("/tasks/:name", (_req, _url, p) => found(taskDetail(p.name), "task"));
 function tokenMatches(given, expected) {
   const h = (s) => crypto.createHash("sha256").update(s).digest();
   return crypto.timingSafeEqual(h(given), h(expected));
@@ -3067,7 +3582,8 @@ function createServer(token) {
       }
       const url = new URL(req.url ?? "/", "http://localhost");
       const p = url.pathname.replace(/\/+$/, "") || "/";
-      const methods = p.startsWith(`${PREFIX}/`) ? routes.get(p.slice(PREFIX.length)) : void 0;
+      const hit = p.startsWith(`${PREFIX}/`) ? match(p.slice(PREFIX.length)) : void 0;
+      const methods = hit?.methods;
       if (!methods) return send(res, 404, { error: "not_found", message: "unknown route" });
       const handler = methods.get((req.method ?? "GET").toUpperCase());
       if (!handler) {
@@ -3078,8 +3594,9 @@ function createServer(token) {
           { allow: [...methods.keys()].join(", ") }
         );
       }
-      send(res, 200, await handler(req, url));
-    } catch {
+      send(res, 200, await handler(req, url, hit.params));
+    } catch (err) {
+      if (err instanceof HttpError) return send(res, err.status, { error: err.code, message: err.message });
       send(res, 500, { error: "internal_error", message: "internal server error" });
     }
   }
@@ -3120,6 +3637,7 @@ export {
   API_VERSION,
   DEFAULT_HOST,
   DEFAULT_PORT,
+  HttpError,
   createServer,
   listen,
   main,

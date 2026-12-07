@@ -214,6 +214,32 @@ export const estimateText = (
   return out.join(' ');
 };
 
+// The combined estimate of all pending tasks, or '' when nothing is pending or it could not be computed.
+// People's waits and a budget stop are written alongside the range: "1.5–3h $3–8! · 2 waits".
+export const overallEstimateText = (
+  pending: number,
+  e:
+    | {
+        noData: boolean;
+        timeSeconds: { optimistic: number; pessimistic: number } | null;
+        usd: { optimistic: number; pessimistic: number } | null;
+        stoppedByBudget: boolean;
+        waits: number;
+      }
+    | null
+    | undefined,
+) => {
+  if (pending <= 0 || !e) return '';
+  if (e.noData) return 'no data yet';
+  const out: string[] = [];
+  if (e.timeSeconds) out.push(timeRange(e.timeSeconds));
+  if (e.usd) out.push(usdRange(e.usd) + (e.stoppedByBudget ? '!' : ''));
+  else if (e.stoppedByBudget) out.push('!budget');
+  const range = out.join(' ');
+  const wait = e.waits > 0 ? `${e.waits} wait${e.waits === 1 ? '' : 's'}` : '';
+  return [range, wait].filter(Boolean).join(' · ');
+};
+
 export const isClosed = (status: string) => status === 'done' || status === 'cancelled';
 
 export type Tab = 'overview' | 'projects' | 'metrics';

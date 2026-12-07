@@ -81,7 +81,7 @@ var DEFAULTS = {
     ignore: ["**/dist/**"],
     soft_paths: ["**/README.md", "**/*.md", "**/test/**"]
   },
-  ci: { max_rounds: 3 },
+  ci: { max_rounds: 3, required_checks: [], start_wait_minutes: 30 },
   quality: { gating_workflows: ["CI"] },
   setup: {},
   fixups: {},
@@ -245,6 +245,16 @@ function loadConfig(configFile) {
   if (!Array.isArray(gw) || !gw.every((x) => typeof x === "string")) {
     cfg.warnings.push("config: quality.gating_workflows must be a flow list like [CI]; using the default");
     cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
+  }
+  const rc2 = cfg.ci.required_checks;
+  if (!Array.isArray(rc2) || !rc2.every((x) => typeof x === "string")) {
+    cfg.warnings.push("config: ci.required_checks must be a flow list like [checks]; using the default (empty)");
+    cfg.ci.required_checks = [];
+  }
+  const sw = Number(cfg.ci.start_wait_minutes);
+  if (!Number.isFinite(sw) || sw < 0) {
+    cfg.warnings.push("config: ci.start_wait_minutes must be a number of minutes, 0 or more; using 30");
+    cfg.ci.start_wait_minutes = DEFAULTS.ci.start_wait_minutes;
   }
   const allow = cfg.human.check_allow;
   if (!Array.isArray(allow) || !allow.every((x) => typeof x === "string")) {
@@ -787,6 +797,30 @@ var FIELDS = [
     owner: "dispatcher",
     writtenBy: "ci-heal",
     description: "Comma-separated signature keys this task was already retried for after a fix task; each is retried once."
+  },
+  {
+    name: "ci_wait_sha",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "The tip whose required CI checks were first seen missing or failed to start (see `ci_wait_at`)."
+  },
+  {
+    name: "ci_wait_at",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: 'Epoch milliseconds when that wait began; `ci.start_wait_minutes` later the task shows "CI did not run".'
+  },
+  {
+    name: "ci_no_run",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "The tip CI did not run on, after the wait; `none` once checks appeared. Shown under NEEDS YOU."
   },
   {
     name: "ci_seen",

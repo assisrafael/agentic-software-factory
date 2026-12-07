@@ -85,7 +85,7 @@ var DEFAULTS = {
     ignore: ["**/dist/**"],
     soft_paths: ["**/README.md", "**/*.md", "**/test/**"]
   },
-  ci: { max_rounds: 3 },
+  ci: { max_rounds: 3, required_checks: [], start_wait_minutes: 30 },
   quality: { gating_workflows: ["CI"] },
   setup: {},
   fixups: {},
@@ -249,6 +249,16 @@ function loadConfig(configFile) {
   if (!Array.isArray(gw) || !gw.every((x) => typeof x === "string")) {
     cfg.warnings.push("config: quality.gating_workflows must be a flow list like [CI]; using the default");
     cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
+  }
+  const rc2 = cfg.ci.required_checks;
+  if (!Array.isArray(rc2) || !rc2.every((x) => typeof x === "string")) {
+    cfg.warnings.push("config: ci.required_checks must be a flow list like [checks]; using the default (empty)");
+    cfg.ci.required_checks = [];
+  }
+  const sw = Number(cfg.ci.start_wait_minutes);
+  if (!Number.isFinite(sw) || sw < 0) {
+    cfg.warnings.push("config: ci.start_wait_minutes must be a number of minutes, 0 or more; using 30");
+    cfg.ci.start_wait_minutes = DEFAULTS.ci.start_wait_minutes;
   }
   const allow = cfg.human.check_allow;
   if (!Array.isArray(allow) || !allow.every((x) => typeof x === "string")) {
@@ -985,6 +995,30 @@ var FIELDS = [
     owner: "dispatcher",
     writtenBy: "ci-heal",
     description: "Comma-separated signature keys this task was already retried for after a fix task; each is retried once."
+  },
+  {
+    name: "ci_wait_sha",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "The tip whose required CI checks were first seen missing or failed to start (see `ci_wait_at`)."
+  },
+  {
+    name: "ci_wait_at",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: 'Epoch milliseconds when that wait began; `ci.start_wait_minutes` later the task shows "CI did not run".'
+  },
+  {
+    name: "ci_no_run",
+    scope: T,
+    type: "string",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "The tip CI did not run on, after the wait; `none` once checks appeared. Shown under NEEDS YOU."
   },
   {
     name: "ci_seen",
@@ -2731,12 +2765,21 @@ async function releaseWorktree(t, cfg) {
 
 // packages/sf/src/ci.ts
 import fs15 from "node:fs";
-var BAD_CONCLUSIONS = /* @__PURE__ */ new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"]);
+var BAD_CONCLUSIONS = /* @__PURE__ */ new Set(["FAILURE", "TIMED_OUT", "ACTION_REQUIRED"]);
+var INFRA_CONCLUSIONS = /* @__PURE__ */ new Set(["STARTUP_FAILURE"]);
 var BAD_STATES = /* @__PURE__ */ new Set(["FAILURE", "ERROR"]);
-function classifyChecks(rollup) {
+function classifyChecks(rollup, required = []) {
   const failed = [];
+  const infra = [];
+  const seen = /* @__PURE__ */ new Set();
   let pending = false;
   for (const c of rollup ?? []) {
+    const names = [c.name, c.context, c.workflowName].map((x) => String(x ?? ""));
+    if (required.length) {
+      const hit = required.filter((r) => names.includes(r));
+      if (!hit.length) continue;
+      for (const r of hit) seen.add(r);
+    }
     const url = String(c.detailsUrl ?? c.targetUrl ?? "");
     const run2 = url.match(/\/actions\/runs\/(\d+)/)?.[1] ?? "";
     const fail = () => failed.push({
@@ -2751,12 +2794,21 @@ function classifyChecks(rollup) {
       else if (s === "PENDING" || s === "EXPECTED") pending = true;
     } else {
       if (String(c.status ?? "").toUpperCase() !== "COMPLETED") pending = true;
-      else if (BAD_CONCLUSIONS.has(String(c.conclusion ?? "").toUpperCase())) fail();
+      else if (INFRA_CONCLUSIONS.has(String(c.conclusion ?? "").toUpperCase())) {
+        pending = true;
+        infra.push(`${String(c.name ?? "check")} (startup failure)`);
+      } else if (BAD_CONCLUSIONS.has(String(c.conclusion ?? "").toUpperCase())) fail();
     }
+  }
+  for (const r of required) {
+    if (seen.has(r)) continue;
+    pending = true;
+    infra.push(`${r} (not started)`);
   }
   return {
     state: pending ? "pending" : failed.length ? "red" : "green",
-    failed
+    failed,
+    ...infra.length ? { infra } : {}
   };
 }
 var gh = (repo, ...a) => run("gh", a, {

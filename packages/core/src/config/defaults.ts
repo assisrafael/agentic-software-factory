@@ -82,7 +82,7 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     ignore: ['**/dist/**'],
     soft_paths: ['**/README.md', '**/*.md', '**/test/**'],
   },
-  ci: { max_rounds: 3 },
+  ci: { max_rounds: 3, required_checks: [], start_wait_minutes: 30 },
   quality: { gating_workflows: ['CI'] },
   setup: {},
   fixups: {},

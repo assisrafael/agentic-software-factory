@@ -12,7 +12,9 @@ export type Failure = {
   url: string;
   runId: string;
 };
-export type Ci = { state: 'green' | 'pending' | 'red'; failed: Failure[] };
+// `infra` lists what did not run for a reason outside the task: a startup failure (GitHub could not start the job) or a
+// required check that is absent. Such a PR is `pending`, never `red`: it does not go back to a builder.
+export type Ci = { state: 'green' | 'pending' | 'red'; failed: Failure[]; infra?: string[] };
 export type PrView = {
   mergeable?: string;
   mergeStateStatus?: string;
@@ -25,14 +27,25 @@ export type PrView = {
   state?: string;
 };
 
-const BAD_CONCLUSIONS = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED']);
+const BAD_CONCLUSIONS = new Set(['FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED']);
+const INFRA_CONCLUSIONS = new Set(['STARTUP_FAILURE']);
 const BAD_STATES = new Set(['FAILURE', 'ERROR']);
 
 // A rollup entry is a CheckRun (status, conclusion, name, workflowName, detailsUrl) or a StatusContext (state, context, targetUrl).
-export function classifyChecks(rollup: any[] | null | undefined): Ci {
+// `required` (`ci.required_checks`, matched against a check's name or workflow name): when not empty, only those checks
+// decide, and each must be present and completed; an absent one is `infra`, not a failure. Empty = every check present.
+export function classifyChecks(rollup: any[] | null | undefined, required: readonly string[] = []): Ci {
   const failed: Failure[] = [];
+  const infra: string[] = [];
+  const seen = new Set<string>();
   let pending = false;
   for (const c of rollup ?? []) {
+    const names = [c.name, c.context, c.workflowName].map((x) => String(x ?? ''));
+    if (required.length) {
+      const hit = required.filter((r) => names.includes(r));
+      if (!hit.length) continue;
+      for (const r of hit) seen.add(r);
+    }
     const url = String(c.detailsUrl ?? c.targetUrl ?? '');
     const run = url.match(/\/actions\/runs\/(\d+)/)?.[1] ?? '';
     const fail = (): number =>
@@ -48,13 +61,22 @@ export function classifyChecks(rollup: any[] | null | undefined): Ci {
       else if (s === 'PENDING' || s === 'EXPECTED') pending = true;
     } else {
       if (String(c.status ?? '').toUpperCase() !== 'COMPLETED') pending = true;
-      else if (BAD_CONCLUSIONS.has(String(c.conclusion ?? '').toUpperCase())) fail();
+      else if (INFRA_CONCLUSIONS.has(String(c.conclusion ?? '').toUpperCase())) {
+        pending = true;
+        infra.push(`${String(c.name ?? 'check')} (startup failure)`);
+      } else if (BAD_CONCLUSIONS.has(String(c.conclusion ?? '').toUpperCase())) fail();
     }
+  }
+  for (const r of required) {
+    if (seen.has(r)) continue;
+    pending = true;
+    infra.push(`${r} (not started)`);
   }
   // Pending wins over red: a failed job cannot be rerun, nor its log read, while the run is still going.
   return {
     state: pending ? 'pending' : failed.length ? 'red' : 'green',
     failed,
+    ...(infra.length ? { infra } : {}),
   };
 }
 

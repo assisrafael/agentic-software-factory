@@ -277,6 +277,9 @@ export function buildView(now = Date.now()) {
     if (r.status === 'blocked')
       addAttention(`${r.name} blocked${r.blockedReason ? ` (${r.blockedReason})` : ''}: ${r.last}`, 'unblock', r.name);
     if (r.status !== 'review') continue;
+    const noRun = String(tasks.find((t) => t.name === r.name)?.fm.ci_no_run ?? '');
+    if (noRun && noRun !== 'none')
+      addAttention(`${r.name}: CI did not run on ${clean(noRun.slice(0, 7))}`, 'review', r.name);
     if (r.verdict === 'approved' && r.humanMerge)
       addAttention(
         `${r.name} approved, ${r.merge !== 'auto' ? 'merge: manual and ' : ''}touches protected paths (${r.humanMerge}): merge it by hand`,

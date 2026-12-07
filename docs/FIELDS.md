@@ -59,6 +59,9 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `ci_heal_fix` | task | string |  | dispatcher | ci-heal | The fix task a blocked task waits on (red CI shared with others); cleared when it is retried. |
 | `ci_heal_key` | task | string |  | dispatcher | ci-heal | The failure signature key behind `ci_heal_fix`. |
 | `ci_heal_retried` | task | string |  | dispatcher | ci-heal | Comma-separated signature keys this task was already retried for after a fix task; each is retried once. |
+| `ci_wait_sha` | task | string |  | dispatcher | merge | The tip whose required CI checks were first seen missing or failed to start (see `ci_wait_at`). |
+| `ci_wait_at` | task | number |  | dispatcher | merge | Epoch milliseconds when that wait began; `ci.start_wait_minutes` later the task shows "CI did not run". |
+| `ci_no_run` | task | string |  | dispatcher | merge | The tip CI did not run on, after the wait; `none` once checks appeared. Shown under NEEDS YOU. |
 | `ci_seen` | task | string |  | dispatcher | merge | The tip for which "no checks configured" was already noted. |
 
 ## Event types

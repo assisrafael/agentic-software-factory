@@ -485,6 +485,31 @@ export const FIELDS: readonly FieldSpec[] = [
       'Comma-separated signature keys this task was already retried for after a fix task; each is retried once.',
   },
   {
+    name: 'ci_wait_sha',
+    scope: T,
+    type: 'string',
+    owner: 'dispatcher',
+    writtenBy: 'merge',
+    description: 'The tip whose required CI checks were first seen missing or failed to start (see `ci_wait_at`).',
+  },
+  {
+    name: 'ci_wait_at',
+    scope: T,
+    type: 'number',
+    owner: 'dispatcher',
+    writtenBy: 'merge',
+    description:
+      'Epoch milliseconds when that wait began; `ci.start_wait_minutes` later the task shows "CI did not run".',
+  },
+  {
+    name: 'ci_no_run',
+    scope: T,
+    type: 'string',
+    owner: 'dispatcher',
+    writtenBy: 'merge',
+    description: 'The tip CI did not run on, after the wait; `none` once checks appeared. Shown under NEEDS YOU.',
+  },
+  {
     name: 'ci_seen',
     scope: T,
     type: 'string',

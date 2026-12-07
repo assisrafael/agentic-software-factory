@@ -293,6 +293,7 @@ async function main(): Promise<void> {
       cpus: os.cpus().length || null,
       auditor: cfg?.auditor,
       protectedPaths: cfg?.merge?.protected_paths,
+      requiredChecks: cfg?.ci?.required_checks,
       auditLenses: AUDIT_LENSES,
       pluginRoot: ROOT,
       control: CONTROL,

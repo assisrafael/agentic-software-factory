@@ -1,6 +1,6 @@
 # Auditor design note
 
-How audit tasks, lenses, findings and the auditor settings fit together. The later tasks of the `auditor-agent` project build exactly this; if one needs to differ, change this note first. This note is design only: it describes what will be built, and no code changes come with it.
+How audit tasks, lenses, findings and the auditor settings fit together. This is what shipped in the `auditor-agent` project; the user guide is the README's "Audit tasks and the auditor". If the behaviour changes, change this note with it.
 
 ## Audit tasks
 
@@ -26,7 +26,7 @@ Each finding has:
 | recommended fix | what to change, in words |
 | validation | the reviewer's state, `confirmed` or `unverified`, with a reason |
 
-A new finding starts without validation. The reviewer then checks each finding against the code and sets its state and reason, reusing its existing flow and limits; a finding counts only once confirmed. The audit task's result is the findings summary.
+A new finding starts as `pending`. The reviewer then checks each finding against the code and sets its state and reason, reusing its existing flow and limits; a finding counts only once confirmed. The audit task's result is the findings summary, and the task is `done` once every finding is judged; a review that leaves one pending is `failed` and waits for a person.
 
 ## Report only
 
@@ -40,10 +40,10 @@ An `auditor:` section in `config.yml`, next to `reviewer:` and `scheduler:`, wit
 |---|---|---|
 | `model` | `opus` | auditor model (same forms as `workers.model`) |
 | `effort` | `high` | auditor effort |
-| `max_minutes` | 60 | an auditor that runs longer is stopped |
+| `max_minutes` | 30 | an auditor that runs longer is stopped |
 | `max_parallel_auditors` | 1 | auditors running at once (also limited by `dispatcher.max_parallel_workers`) |
 
-Builders keep the factory defaults (`sonnet`, `medium`): building the feature does not need opus, auditing does. The two numeric defaults are a starting point and may be tuned in the implementing task.
+Builders keep the factory defaults (`sonnet`, `medium`): building the feature does not need opus, auditing does. A transient auditor failure puts the task back to `todo` for another run, up to `recovery.max_retries`. Runs show up in the metrics and the trace as `auditor_started`, `auditor_finished`, `auditor_timeout` and `auditor_retry`.
 
 ## Migration
 

@@ -11,4 +11,4 @@ Reflection documents about the software factory. They describe what the factory 
 | [AUDITOR.md](AUDITOR.md) | How do audit tasks, lenses, findings and auditor settings fit together? |
 | [GUARDRAILS.md](GUARDRAILS.md) | What governance and compliance controls exist, and what is missing? |
 
-Status of each gap list: written 2026-12-02, a starting point, not decisions. A gap becomes real work as a task in the `software-factory` project.
+Status of each gap list: written 2026-12-02, a starting point, not decisions. A gap becomes real work as a task in the control repository's factory.

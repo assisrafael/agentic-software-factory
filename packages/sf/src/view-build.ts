@@ -278,7 +278,11 @@ export function buildView(now = Date.now()) {
       addAttention(`${r.name} blocked${r.blockedReason ? ` (${r.blockedReason})` : ''}: ${r.last}`, 'unblock', r.name);
     if (r.status !== 'review') continue;
     if (r.verdict === 'approved' && r.humanMerge)
-      addAttention(`${r.name} approved, touches protected paths (${r.humanMerge}): merge it by hand`, 'merge', r.name);
+      addAttention(
+        `${r.name} approved, ${r.merge !== 'auto' ? 'merge: manual and ' : ''}touches protected paths (${r.humanMerge}): merge it by hand`,
+        'merge',
+        r.name,
+      );
     else if (r.verdict === 'approved' && r.merge !== 'auto')
       addAttention(`${r.name} approved, held for you: merge it by hand`, 'merge', r.name);
     else if (/not pushed, needs a person: run `task push /.test(r.last))
@@ -435,7 +439,7 @@ export function buildView(now = Date.now()) {
         pr: clean(String(fm.pr ?? '')),
         ci: clean(String(fm.ci_state ?? '')),
         verdict: r.verdict,
-        why: r.humanMerge ? 'protected path' : 'merge: manual',
+        why: clean(String(fm.human_hold ?? '')) || (r.humanMerge ? 'protected path' : 'merge: manual'),
         paths: r.humanMerge,
         queued: isReleased(r.name),
       };

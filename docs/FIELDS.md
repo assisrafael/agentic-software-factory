@@ -46,6 +46,7 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `conflict_round` | task | number |  | dispatcher | merge | Resolver rounds spent on merge conflicts. |
 | `merge_attempts` | task | number |  | dispatcher | merge | Failed merge attempts; `merge.max_attempts` blocks the task. |
 | `human_merge` | task | string |  | dispatcher | merge | Protected files that hold the PR for a human merge. |
+| `human_hold` | task | string |  | dispatcher | merge | Why the approved PR waits for a person (`merge: manual`, `protected path` or both); set once the PR carries the human-merge label. |
 | `ci_state` | task | enum | `green`, `pending`, `red` | dispatcher | merge | State of the PR checks at the last pass. |
 | `ci_round` | task | number |  | dispatcher | merge | Rework rounds caused by red CI; `ci.max_rounds` blocks the task. |
 | `ci_rerun_sha` | task | string |  | dispatcher | merge | The tip whose failed CI jobs were already rerun once. |

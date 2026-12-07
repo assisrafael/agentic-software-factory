@@ -132,3 +132,67 @@ test('a custom list is honored, and a task or project extends it', async () => {
   assert.equal(task(w.name).fm.human_merge, 'lib/b.ts');
   fs.writeFileSync(projectFile, plainProject);
 });
+
+const manualCfg = (over: Record<string, unknown> = {}) => {
+  const c = cfg(over);
+  c.merge.mode = 'manual';
+  return c;
+};
+
+test('a merge: manual PR is labeled once, not merged, and the reason is recorded', async () => {
+  const w = world(['src/a.ts']);
+  await run(manualCfg());
+  assert.doesNotMatch(calls(), /pr merge/);
+  assert.match(calls(), /pr edit .*--add-label needs-human-merge/);
+  assert.equal(task(w.name).fm.human_hold, 'merge: manual');
+  assert.equal(task(w.name).fm.human_merge ?? '', '');
+  assert.match(
+    fs.readFileSync(w.file, 'utf8'),
+    /merge: manual; not merged by the dispatcher.*labeled needs-human-merge/,
+  );
+  await run(manualCfg());
+  assert.doesNotMatch(calls(), /pr edit|pr merge/);
+});
+
+test('manual and protected together are recorded as both and keep the label until neither applies', async () => {
+  const w = world(['package.json']);
+  await run(manualCfg());
+  assert.equal(task(w.name).fm.human_hold, 'merge: manual, protected path');
+  assert.equal(task(w.name).fm.human_merge, 'package.json');
+  await run(cfg()); // auto: the protected path still holds it
+  assert.doesNotMatch(calls(), /remove-label/);
+  assert.equal(task(w.name).fm.human_hold, 'protected path');
+  await run(cfg({ protected_paths: [] })); // neither: the label goes and it lands
+  assert.match(calls(), /--remove-label needs-human-merge/);
+  assert.match(calls(), /pr merge/);
+});
+
+test('switching a manual task to auto removes the label and merges it', async () => {
+  const w = world(['src/a.ts']);
+  await run(manualCfg());
+  assert.equal(task(w.name).fm.human_hold, 'merge: manual');
+  await run(cfg());
+  assert.match(calls(), /--remove-label needs-human-merge/);
+  assert.match(calls(), /pr merge/);
+  assert.equal(task(w.name).fm.human_hold ?? '', '');
+});
+
+test('cancelling, reworking or merging by hand removes the label', async () => {
+  for (const patch of [{ status: 'cancelled' }, { review_verdict: 'failed' }, { status: 'done' }]) {
+    const w = world(['src/a.ts']);
+    await run(manualCfg());
+    assert.equal(task(w.name).fm.human_hold, 'merge: manual');
+    const { setFields } = await import('../src/lib.ts');
+    setFields(w.file, patch);
+    await run(manualCfg());
+    assert.match(calls(), /--remove-label needs-human-merge/);
+    assert.equal(task(w.name).fm.human_hold ?? '', '');
+  }
+});
+
+test('an empty label setting records the hold without any label call', async () => {
+  const w = world(['src/a.ts']);
+  await run(manualCfg({ pr_label_human: '' }));
+  assert.doesNotMatch(calls(), /needs-human-merge/);
+  assert.equal(task(w.name).fm.human_hold, 'merge: manual');
+});

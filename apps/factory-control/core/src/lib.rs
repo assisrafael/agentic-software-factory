@@ -5,10 +5,12 @@ pub mod client;
 pub mod error;
 pub mod markdown;
 pub mod models;
+pub mod stream;
 
 pub use client::{Client, ConnectionSettings, SUPPORTED_API_VERSION};
 pub use error::ClientError;
 pub use models::*;
+pub use stream::{ChangeEvent, StreamConfig, StreamKind, StreamMessage, StreamReader};
 
 /// Returns the one-line title the app shows for a factory folder.
 pub fn app_title(factory: &str) -> String {

@@ -1,5 +1,7 @@
 [workspace]
 members = ["core", "app"]
+# The app needs system libraries on Linux; a plain cargo build or test covers only the logic library.
+default-members = ["core"]
 resolver = "2"
 
 [workspace.package]

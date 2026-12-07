@@ -6,3 +6,5 @@ license.workspace = true
 
 [dependencies]
 factory-control-core = { path = "../core" }
+# Exact release; it decides the GPUI version (gpui-pre 0.3.15). No other GPUI source is added.
+gpui-kit = "=0.12.0"

@@ -92,6 +92,8 @@ recovery:
 
 ci:
   max_rounds: 3                 # red-CI rework rounds (a red PR goes back to the builder) before the task is `blocked`; a failure that passes on one rerun does not count
+  required_checks: [checks]     # check names (or workflow names) that must have run and passed on the PR's current tip before it counts as green; an absent one keeps the PR pending (not red, no rework round); empty = any present check counts (not recommended: doctor warns)
+  start_wait_minutes: 30        # how long a required check may stay absent (or end in STARTUP_FAILURE) before the task shows "CI did not run on <tip>" under NEEDS YOU; no builder is started and no CI round is used
 
 quality:
   gating_workflows: [CI]       # the quality report flags a merged PR for red CI only when one of these workflows is red; other red workflows are shown as information

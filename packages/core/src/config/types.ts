@@ -43,7 +43,8 @@ export interface Config {
   };
   /** Whose PR comments may steer a builder: `collaborators` (write access or more), `any`, or a list of logins. */
   feedback: { authors: string | string[] };
-  ci: { max_rounds: number };
+  /** `required_checks`: check names that must have run and passed on the tip before a PR is green (empty = any present check); `start_wait_minutes`: how long a required check may stay absent before "CI did not run" is shown. */
+  ci: { max_rounds: number; required_checks: string[]; start_wait_minutes: number };
   /** The quality report: `gating_workflows` are the CI workflows whose red run flags a merged PR; others are informational. */
   quality: { gating_workflows: string[] };
   /** Per repo (key: folder name under `.repos/`, or `.` for the workspace): a shell command run in a new worktree. */

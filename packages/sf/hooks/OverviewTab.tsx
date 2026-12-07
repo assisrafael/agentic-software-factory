@@ -15,6 +15,7 @@ import {
   localDate,
   logParts,
   nextStep,
+  overallEstimateText,
 } from './shared.ts';
 import type { TabCtx } from './shared.ts';
 import { sectionHeader } from './SectionHeader.tsx';
@@ -42,6 +43,10 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
     .filter((s) => c[s] > 0)
     .map((s) => `${c[s]} ${s}`)
     .join(' · ');
+  const pending = c.doing + c.review + c.blocked + c.todo;
+  const est = overallEstimateText(pending, v.estimate?.all);
+  // beside the counter when both fit, else on a line of its own
+  const sideBySide = est !== '' && counts !== '' && counts.length + 3 + est.length <= cols;
   const visible = v.rows.filter((r) => r.status !== 'cancelled' && r.status !== 'done');
   const longest = Math.max(0, ...v.rows.map((r) => r.name.length));
   const namew = Math.max(12, Math.min(longest, Math.floor((cols * 2) / 5) - 3));
@@ -104,7 +109,8 @@ export function OverviewTab({ after, ui, v, cols, rows, openItem, mergeHeld, fil
         {c.total > 0 ? ' ' : ''}
         {c.done}/{c.total}
       </Text>
-      <Text dimColor>{fit(counts, cols)}</Text>
+      <Text dimColor>{fit(sideBySide ? `${counts} · ${est}` : counts, cols)}</Text>
+      {est !== '' && !sideBySide && <Text dimColor>{fit(est, cols)}</Text>}
       <Text> </Text>
       {gridLines.map((line, i) => (
         <Box key={`gridrow:${i}`}>

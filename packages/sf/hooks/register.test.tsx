@@ -578,6 +578,48 @@ const withEstimate = (estimate: unknown, status = 'active') => {
   return { ...VIEW, projects: [{ ...open, status, estimate }, old] };
 };
 
+const ALL = (over: Record<string, unknown> = {}) => ({ all: EST(over), projects: {} });
+const overviewCase = (title: string, view: Record<string, unknown>, re: RegExp | null, cols = 46, gone?: RegExp) =>
+  test(`Overview estimate: ${title}`, async ($, on) => {
+    engine(on, () => DETAIL, [], [], { ...VIEW, ...view });
+    await start($);
+    const side = await $.ui.mount({ ...SIDEBAR, props: { ...SIDEBAR.props, bodyColumns: cols } });
+    if (re) expect(await side.find({ type: 'Text', text: re })).toBeDefined();
+    if (gone) expect(await side.find({ type: 'Text', text: gone })).toBeUndefined();
+    await side.unmount();
+  });
+const PEND = { total: 3, doing: 0, review: 1, blocked: 0, todo: 1, done: 1, cancelled: 0 };
+overviewCase(
+  'shows a time and cost range next to the counter',
+  { counts: PEND, estimate: ALL() },
+  /1 review · 1 todo · 1\.5–3h \$3–8/,
+);
+overviewCase(
+  'says no data yet below 3 finished tasks',
+  { counts: PEND, estimate: ALL({ noData: true, timeSeconds: null, usd: null }) },
+  /no data yet/,
+  46,
+  /\$3/,
+);
+overviewCase(
+  'marks waits on people and budget stops',
+  { counts: PEND, estimate: ALL({ waits: 2, stoppedByBudget: true }) },
+  /\$3–8! · 2 waits/,
+);
+overviewCase(
+  'is absent with no pending tasks',
+  { counts: { ...PEND, review: 0, todo: 0 }, estimate: ALL() },
+  null,
+  46,
+  /1\.5|no data/,
+);
+overviewCase(
+  'goes on its own line in a narrow pane',
+  { counts: PEND, estimate: ALL({ waits: 2, stoppedByBudget: true }) },
+  /^1\.5–3h \$3–8! · 2 waits$/,
+  30,
+);
+
 test('projects tab: an active project shows its time and cost range', async ($, on) => {
   engine(on, () => DETAIL, [], [], withEstimate(EST()));
   await start($);

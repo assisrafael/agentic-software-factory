@@ -16,7 +16,9 @@
     "POST /v1/dispatcher/resume": { "$ref": "#/$defs/dispatcherAction" },
     "POST /v1/dispatcher/stop": { "$ref": "#/$defs/dispatcherAction" },
     "POST /v1/tasks": { "$ref": "#/$defs/taskAdded" },
-    "POST /v1/set-field": { "$ref": "#/$defs/fieldSet" }
+    "POST /v1/set-field": { "$ref": "#/$defs/fieldSet" },
+    "POST /v1/projects": { "$ref": "#/$defs/projectDrafted" },
+    "POST /v1/projects/{id}/{action}": { "$ref": "#/$defs/fieldSet" }
   },
   "x-errors": { "$ref": "#/$defs/error" },
   "$defs": {
@@ -46,6 +48,15 @@
         "ok": { "enum": [true] },
         "message": { "type": "string" },
         "task": { "type": "string" }
+      }
+    },
+    "projectDrafted": {
+      "type": "object",
+      "required": ["ok", "message", "project"],
+      "properties": {
+        "ok": { "enum": [true] },
+        "message": { "type": "string" },
+        "project": { "type": "string" }
       }
     },
     "fieldSet": {

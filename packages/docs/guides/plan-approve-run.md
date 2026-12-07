@@ -21,7 +21,7 @@ You need a factory folder (see [Getting started](/getting-started)) and a concep
    If the draft is incomplete, the command says why and stops. Otherwise the planner writes the project's tasks on the dispatcher's next cycle (`poll_interval_minutes` under `dispatcher` in `config.yml` bounds the wait). When it finishes, the project is paused for a last look.
 
 5. **Look at the tasks: `/sf:status`.**
-   It lists the dispatcher state, the projects and their tasks. Fix anything off now, for example add a task with `/sf:task:add` or cancel one with `/sf:task:cancel`.
+   It summarizes the dispatcher state, the projects and their open tasks. Fix anything off now, for example add a task with `/sf:task:add` or cancel one with `/sf:task:cancel`.
 
 6. **Start the work: `/sf:project:resume <id>`.**
    The project's tasks begin to start, as many at once as `max_parallel_workers` allows. If the dispatcher is not running, the command says so, and nothing starts until `/sf:dispatcher:start`.

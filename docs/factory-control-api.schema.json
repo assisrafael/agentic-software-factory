@@ -10,7 +10,11 @@
     "GET /v1/projects": { "$ref": "#/$defs/projectList" },
     "GET /v1/tasks": { "$ref": "#/$defs/taskList" },
     "GET /v1/projects/{id}": { "$ref": "#/$defs/detail" },
-    "GET /v1/tasks/{name}": { "$ref": "#/$defs/detail" }
+    "GET /v1/tasks/{name}": { "$ref": "#/$defs/detail" },
+    "GET /v1/dispatcher": { "$ref": "#/$defs/dispatcherState" },
+    "POST /v1/dispatcher/pause": { "$ref": "#/$defs/dispatcherAction" },
+    "POST /v1/dispatcher/resume": { "$ref": "#/$defs/dispatcherAction" },
+    "POST /v1/dispatcher/stop": { "$ref": "#/$defs/dispatcherAction" }
   },
   "x-errors": { "$ref": "#/$defs/error" },
   "$defs": {
@@ -19,9 +23,27 @@
       "required": ["error", "message"],
       "properties": {
         "error": {
-          "enum": ["unauthorized", "not_found", "method_not_allowed", "internal_error"]
+          "enum": ["unauthorized", "not_found", "method_not_allowed", "refused", "internal_error"]
         },
         "message": { "type": "string" }
+      }
+    },
+    "dispatcherState": {
+      "type": "object",
+      "required": ["running", "paused", "heartbeatAge"],
+      "properties": {
+        "running": { "type": "boolean" },
+        "paused": { "type": "boolean" },
+        "heartbeatAge": { "type": "number" }
+      }
+    },
+    "dispatcherAction": {
+      "type": "object",
+      "required": ["ok", "message", "state"],
+      "properties": {
+        "ok": { "enum": [true] },
+        "message": { "type": "string" },
+        "state": { "$ref": "#/$defs/dispatcherState" }
       }
     },
     "health": {

@@ -5,6 +5,7 @@ pub mod board;
 pub mod client;
 pub mod deps;
 pub mod error;
+pub mod layout;
 pub mod markdown;
 pub mod models;
 pub mod stream;
@@ -13,6 +14,7 @@ pub use board::{group, Column, Filter, Order};
 pub use client::{Client, ConnectionSettings, SUPPORTED_API_VERSION};
 pub use deps::{dependencies, DepLink, Dependencies};
 pub use error::ClientError;
+pub use layout::{layout, EdgeRoute, Layout, LayoutConfig, LayoutError, NodePlacement};
 pub use models::*;
 pub use stream::{ChangeEvent, StreamConfig, StreamKind, StreamMessage, StreamReader};
 

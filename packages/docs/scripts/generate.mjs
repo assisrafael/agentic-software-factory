@@ -56,6 +56,7 @@ write(
       'Projects',
       'The dispatcher',
       'The reviewer',
+      'Estimate',
       'Merging',
       'Self-healing',
       'Ambiguity and blocking',

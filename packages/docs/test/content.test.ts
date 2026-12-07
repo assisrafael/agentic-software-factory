@@ -53,7 +53,7 @@ test('every config key appears on the config page', () => {
 
 test('the rules reference is generated under concepts with its sections', () => {
   const rules = page('concepts/rules.md');
-  for (const s of ['Task file format', 'Statuses']) assert.ok(rules.includes(`## ${s}`), `missing ${s}`);
+  for (const s of ['Task file format', 'Statuses', 'Estimate']) assert.ok(rules.includes(`## ${s}`), `missing ${s}`);
 });
 
 // ---- Hand-written pages ----

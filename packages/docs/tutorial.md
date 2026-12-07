@@ -21,7 +21,7 @@ The output blocks below were captured from the sample factory (`examples/factory
    In Claude Code run `/plugin install sf --marketplace assisrafael/agentic-software-factory`. The [Getting started](/getting-started) page has the install from a clone as well.
 
 2. **Scaffold a factory folder: `/sf:factory:init <folder>`.**
-   It writes `config.yml`, `projects/`, `tasks/` and a rules file. Change into that folder; run every later command from there, or set `$FACTORY_CONTROL`. If the repo you want to change is not cloned yet, init can clone it into `.repos/` for you.
+   It writes `config.yml`, `projects/`, `tasks/` and a rules file. Change into that folder; run every later command from there, or set `$FACTORY_CONTROL`. If the repo you want to change is not cloned yet, pass `--repo <github url>` to init and it clones the repo into `.repos/`.
 
 3. **Check the setup: `/sf:doctor`.**
    It reports each tool, credential and config check as `ok`, `warn` or `fail`. Fix every `fail` before going on; a `warn` is often fine.
@@ -57,13 +57,13 @@ The output blocks below were captured from the sample factory (`examples/factory
 
     ![Task lifecycle: a task moves from todo to doing when a builder starts, to review when the builder reports, and to done once the reviewer approves and the pull request is merged. Requested changes send it back to todo. A task that cannot proceed becomes blocked until a person retries it, and a person can cancel any unfinished task.](/diagrams/lifecycle.svg)
 
-    When every task is finished, `/sf:status` shows them all as `done` (an excerpt from the sample factory, whose projects have finished):
+    `/sf:status` summarizes open work and does not list finished tasks. To see every task, including the done ones, run `node dist/dispatch.mjs status` from the plugin. This is its output in the sample factory, whose projects have finished:
 
-    ::: details Full `/sf:status` output
+    ::: details Full `status` output
     <<< @/snippets/status.txt
     :::
 
-    Your change is now merged in your repository. If a task shows `blocked`, see [Unblock and recover](/guides/unblock-and-recover).
+    When every task of your project is `done`, your change is merged in your repository. If a task shows `blocked`, see [Unblock and recover](/guides/unblock-and-recover).
 
 11. **Close the project: `/sf:project:done <id>`.**
     This is allowed once every task is done or cancelled.

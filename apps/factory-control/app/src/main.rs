@@ -1694,6 +1694,8 @@ impl AppShell {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
+                    .flex()
+                    .flex_col()
                     .child(self.render_page(mode, cx)),
             );
         div()

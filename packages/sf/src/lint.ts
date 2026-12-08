@@ -3,6 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { IDEA_SECTIONS, IDEA_STATUSES, ideasDir, listIdeas } from './ideas.ts';
 import { loadConfig, repoOf, ROOT } from './lib.ts';
 import { baseBranchSync, gitSync } from './cli-sync.ts';
 import {
@@ -209,7 +210,56 @@ export function lint(ctx: FactoryContext, root: string = ROOT): Finding[] {
   };
   for (const t of tasks) if (!state.has(t.name)) visit(t, []);
 
+  lintIdeas(ctx.control, projects, add);
+
   return out;
+}
+
+const IDEA_STALE_DAYS = 60;
+
+/** Days since the idea file last changed: the last git commit touching it, else the file date. */
+function ideaAgeDays(dir: string, file: string): number {
+  let ms: number | null = null;
+  try {
+    const t = Number(gitSync(dir, 'log', '-1', '--format=%ct', '--', file));
+    if (t > 0) ms = t * 1000;
+  } catch {
+    /* not in a git repository */
+  }
+  if (ms === null) ms = fs.statSync(path.join(dir, file)).mtimeMs;
+  return (Date.now() - ms) / 86_400_000;
+}
+
+function lintIdeas(
+  root: string,
+  projects: { id: string }[],
+  add: (level: LintLevel, where: string, message: string) => void,
+): void {
+  const dir = ideasDir(root);
+  if (!fs.existsSync(dir)) return;
+  const ids = new Set(projects.map((p) => p.id));
+  for (const idea of listIdeas(root)) {
+    const where = idea.file;
+    const text = fs.readFileSync(path.join(dir, idea.file), 'utf8');
+    const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+    const st = fm ? /^status:\s*(.*)$/m.exec(fm[1] as string) : null;
+    const status = st ? (st[1] as string).replace(/\s+#.*$/, '').trim() : '';
+    if (!(IDEA_STATUSES as readonly string[]).includes(status))
+      add('error', where, `status "${status}" is not one of ${IDEA_STATUSES.join(', ')}`);
+    for (const sec of IDEA_SECTIONS) if (!(sec in idea.sections)) add('error', where, `missing section "${sec}"`);
+    if ('History' in idea.sections) add('error', where, 'an idea has no History section');
+    for (const id of idea.promoted_to) if (!ids.has(id)) add('error', where, `promoted_to "${id}" names no project`);
+    if ('Summary' in idea.sections && !idea.sections.Summary) add('warning', where, 'the Summary is empty');
+    if (status === 'promoted' && idea.sections['Open questions'])
+      add('warning', where, 'a promoted idea still has open questions');
+    let age = 0;
+    try {
+      age = ideaAgeDays(dir, idea.file);
+    } catch {
+      /* unreadable date */
+    }
+    if (age > IDEA_STALE_DAYS) add('warning', where, `not updated for ${Math.floor(age)} days`);
+  }
 }
 
 export const hasErrors = (f: Finding[]): boolean => f.some((x) => x.level === 'error');

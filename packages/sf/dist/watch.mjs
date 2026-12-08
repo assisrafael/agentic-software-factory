@@ -7067,10 +7067,18 @@ var init_view_detail = __esm({
   }
 });
 
+// packages/sf/src/ideas.ts
+var init_ideas = __esm({
+  "packages/sf/src/ideas.ts"() {
+    "use strict";
+  }
+});
+
 // packages/sf/src/lint.ts
 var init_lint = __esm({
   "packages/sf/src/lint.ts"() {
     "use strict";
+    init_ideas();
     init_lib();
     init_cli_sync();
     init_src();

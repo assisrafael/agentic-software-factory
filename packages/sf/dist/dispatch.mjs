@@ -3508,7 +3508,7 @@ function logOnce(lines, previous) {
 }
 
 // packages/sf/src/pass.ts
-import fs46 from "node:fs";
+import fs47 from "node:fs";
 
 // packages/sf/src/lanes.ts
 var LaneScheduler = class {
@@ -9314,12 +9314,142 @@ function graphSummary(g) {
 }
 
 // packages/sf/src/projects.ts
+import fs46 from "node:fs";
+import path35 from "node:path";
+
+// packages/sf/src/lint.ts
 import fs45 from "node:fs";
 import path34 from "node:path";
 
-// packages/sf/src/lint.ts
+// packages/sf/src/ideas.ts
 import fs44 from "node:fs";
 import path33 from "node:path";
+var IDEA_STATUSES = ["open", "discussing", "parked", "promoted", "dropped"];
+var IDEA_SECTIONS = ["Summary", "Decisions", "Leaning", "Rejected", "Open questions", "Analysis"];
+var FILE_RE = /^(I\d{5})(?:-(.+))?\.md$/;
+var FM_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+var ideasDir = (root) => path33.join(root, "ideas");
+var IDEA_TEMPLATE = `---
+status: open
+promoted_to: []
+---
+
+# {{title}}
+
+## Summary
+
+## Decisions
+
+## Leaning
+
+## Rejected
+
+## Open questions
+
+## Analysis
+`;
+function ideaFiles(root) {
+  const dir = ideasDir(root);
+  if (!fs44.existsSync(dir)) return [];
+  return fs44.readdirSync(dir).filter((f) => FILE_RE.test(f)).sort();
+}
+function nextIdeaId(root) {
+  let max = 0;
+  for (const f of ideaFiles(root)) max = Math.max(max, Number(FILE_RE.exec(f)[1]?.slice(1)));
+  return `I${String(max + 1).padStart(5, "0")}`;
+}
+function slugifyIdea(title) {
+  const s = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
+  return s || "idea";
+}
+function createIdea(root, title) {
+  const t = title.trim();
+  if (!t || /[\r\n]/.test(t)) throw new Error("an idea needs a one-line title");
+  const id = nextIdeaId(root);
+  const file = `${id}-${slugifyIdea(t)}.md`;
+  fs44.mkdirSync(ideasDir(root), { recursive: true });
+  fs44.writeFileSync(path33.join(ideasDir(root), file), IDEA_TEMPLATE.replace("{{title}}", t), { flag: "wx" });
+  return readIdea(root, id);
+}
+function parseList(v) {
+  return v.replace(/\s+#.*$/, "").trim().replace(/^\[|\]$/g, "").split(",").map((x) => x.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+}
+function parseIdea(file, text2) {
+  const m = FILE_RE.exec(file);
+  const fm = {};
+  let body = text2;
+  const f = FM_RE.exec(text2);
+  if (f) {
+    body = text2.slice(f[0].length);
+    for (const line3 of f[1].split(/\r?\n/)) {
+      const kv = /^([a-z_]+):\s*(.*)$/.exec(line3);
+      if (kv) fm[kv[1]] = kv[2];
+    }
+  }
+  const rawStatus = (fm.status ?? "open").replace(/\s+#.*$/, "").trim();
+  const status = IDEA_STATUSES.includes(rawStatus) ? rawStatus : "open";
+  let title = "";
+  const sections = {};
+  let cur = null;
+  for (const line3 of body.split(/\r?\n/)) {
+    const t = /^# (.+)$/.exec(line3);
+    const s = /^## (.+?)\s*$/.exec(line3);
+    if (t && !title && cur === null) title = t[1].trim();
+    else if (s) {
+      cur = s[1];
+      sections[cur] = "";
+    } else if (cur !== null) sections[cur] += `${line3}
+`;
+  }
+  for (const k4 of Object.keys(sections)) sections[k4] = sections[k4].trim();
+  return {
+    id: m[1],
+    slug: m[2] ?? "",
+    file,
+    title,
+    status,
+    promoted_to: fm.promoted_to !== void 0 ? parseList(fm.promoted_to) : [],
+    sections
+  };
+}
+function listIdeas(root) {
+  return ideaFiles(root).map((f) => parseIdea(f, fs44.readFileSync(path33.join(ideasDir(root), f), "utf8")));
+}
+function readIdea(root, id) {
+  return listIdeas(root).find((i) => i.id === id) ?? null;
+}
+function updateIdea(root, id, change) {
+  const idea = readIdea(root, id);
+  if (!idea) throw new Error(`no idea ${id}`);
+  if (change.status !== void 0 && !IDEA_STATUSES.includes(change.status))
+    throw new Error(`"${change.status}" is not an idea status (${IDEA_STATUSES.join(", ")})`);
+  const p = path33.join(ideasDir(root), idea.file);
+  const text2 = fs44.readFileSync(p, "utf8");
+  const lines = {};
+  if (change.status !== void 0) lines.status = `status: ${change.status}`;
+  if (change.promoted_to !== void 0) lines.promoted_to = `promoted_to: [${change.promoted_to.join(", ")}]`;
+  const f = FM_RE.exec(text2);
+  let out;
+  if (!f) out = `---
+${Object.values(lines).join("\n")}
+---
+${text2}`;
+  else {
+    const eol = f[0].includes("\r\n") ? "\r\n" : "\n";
+    const fmLines2 = f[1].split(/\r?\n/);
+    for (const [key, line3] of Object.entries(lines)) {
+      const i = fmLines2.findIndex((l) => l.startsWith(`${key}:`));
+      if (i >= 0) fmLines2[i] = line3;
+      else fmLines2.push(line3);
+    }
+    const tail = f[0].slice(f[0].lastIndexOf("---") + 3);
+    out = `---${eol}${fmLines2.join(eol)}${eol}---${tail}${text2.slice(f[0].length)}`;
+  }
+  fs44.writeFileSync(p, out);
+  return readIdea(root, id);
+}
+
+// packages/sf/src/lint.ts
 var PROJECT_ID = /^[A-Z]{2,6}$/;
 var PROJECT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 var TASK_NAME = /^([A-Z]{2,6})-(\d{4})-[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -9349,7 +9479,7 @@ function didYouMean(key, names2) {
   return best !== null && bestD <= Math.min(2, Math.floor(best.length / 3)) ? best : null;
 }
 function rawKeys(file) {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(fs44.readFileSync(file, "utf8"));
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(fs45.readFileSync(file, "utf8"));
   if (!m) return [];
   return [...m[1].matchAll(/^([^\s#:][^:]*?)\s*:/gm)].map((x) => x[1]);
 }
@@ -9417,7 +9547,7 @@ function lint(ctx2, root = ROOT) {
       const lens = String(t.fm.audit);
       if (!t.fm.repo) add("error", where2, "an audit task needs a repo");
       if (t.fm.assignee === "human") add("error", where2, "an audit task cannot be a human task");
-      if (!fs44.existsSync(path33.join(root, "rules", "lenses", `${lens}.md`)))
+      if (!fs45.existsSync(path34.join(root, "rules", "lenses", `${lens}.md`)))
         add("error", where2, `audit lens "${lens}" has no rules file (rules/lenses/${lens}.md)`);
     }
     const raw = t.fm.depends_on;
@@ -9435,7 +9565,7 @@ function lint(ctx2, root = ROOT) {
       repo = repoOf(t);
     } catch {
     }
-    if (!repo || !fs44.existsSync(repo)) return null;
+    if (!repo || !fs45.existsSync(repo)) return null;
     if (!lsCache.has(repo))
       try {
         lsCache.set(repo, gitSync(repo, "ls-tree", "-r", "--name-only", baseBranchSync(repo, cfg)).split("\n"));
@@ -9483,7 +9613,45 @@ function lint(ctx2, root = ROOT) {
     state.set(t.name, "done");
   };
   for (const t of tasks) if (!state.has(t.name)) visit(t, []);
+  lintIdeas(ctx2.control, projects, add);
   return out;
+}
+var IDEA_STALE_DAYS = 60;
+function ideaAgeDays(dir, file) {
+  let ms2 = null;
+  try {
+    const t = Number(gitSync(dir, "log", "-1", "--format=%ct", "--", file));
+    if (t > 0) ms2 = t * 1e3;
+  } catch {
+  }
+  if (ms2 === null) ms2 = fs45.statSync(path34.join(dir, file)).mtimeMs;
+  return (Date.now() - ms2) / 864e5;
+}
+function lintIdeas(root, projects, add) {
+  const dir = ideasDir(root);
+  if (!fs45.existsSync(dir)) return;
+  const ids = new Set(projects.map((p) => p.id));
+  for (const idea of listIdeas(root)) {
+    const where2 = idea.file;
+    const text2 = fs45.readFileSync(path34.join(dir, idea.file), "utf8");
+    const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text2);
+    const st = fm ? /^status:\s*(.*)$/m.exec(fm[1]) : null;
+    const status = st ? st[1].replace(/\s+#.*$/, "").trim() : "";
+    if (!IDEA_STATUSES.includes(status))
+      add("error", where2, `status "${status}" is not one of ${IDEA_STATUSES.join(", ")}`);
+    for (const sec of IDEA_SECTIONS) if (!(sec in idea.sections)) add("error", where2, `missing section "${sec}"`);
+    if ("History" in idea.sections) add("error", where2, "an idea has no History section");
+    for (const id of idea.promoted_to) if (!ids.has(id)) add("error", where2, `promoted_to "${id}" names no project`);
+    if ("Summary" in idea.sections && !idea.sections.Summary) add("warning", where2, "the Summary is empty");
+    if (status === "promoted" && idea.sections["Open questions"])
+      add("warning", where2, "a promoted idea still has open questions");
+    let age = 0;
+    try {
+      age = ideaAgeDays(dir, idea.file);
+    } catch {
+    }
+    if (age > IDEA_STALE_DAYS) add("warning", where2, `not updated for ${Math.floor(age)} days`);
+  }
 }
 var hasErrors = (f) => f.some((x) => x.level === "error");
 function formatFindings(f) {
@@ -9528,7 +9696,7 @@ function stopAgents(t, outcome) {
     }
     endRun(kind, t.name, rec, { outcome });
     const wt = t.fm.repo ? worktreeOf(t) : void 0;
-    if (kind === "resolvers" && wt && fs45.existsSync(wt)) {
+    if (kind === "resolvers" && wt && fs46.existsSync(wt)) {
       try {
         gitSync(wt, "merge", "--abort");
       } catch {
@@ -9561,7 +9729,7 @@ function cancelTask(ref) {
       notes.push(`could not close the PR (${String(errStderr3(e) || errMessage4(e)).split("\n")[0]})`);
     }
   }
-  if (repo && worktree && fs45.existsSync(worktree)) {
+  if (repo && worktree && fs46.existsSync(worktree)) {
     try {
       gitSync(repo, "worktree", "remove", "--force", worktree);
       notes.push("removed the worktree");
@@ -9689,7 +9857,7 @@ function pushTask(ref, opts2 = {}) {
   if (opts2.lease && !branch.startsWith("task/"))
     throw new Error(`--lease only applies to task/* branches; ${branch} is never force-pushed`);
   const wt = worktreeOf(t);
-  const dir = fs45.existsSync(wt) ? wt : repo;
+  const dir = fs46.existsSync(wt) ? wt : repo;
   if (!gitOkSync(dir, "rev-parse", "--verify", `refs/heads/${branch}`))
     throw new Error(`no local branch ${branch} in ${dir}`);
   const local = gitSync(dir, "rev-parse", branch);
@@ -9805,7 +9973,7 @@ function cloneProjectRepos(p) {
 }
 function approveProject(ref) {
   const p = findProject(ref);
-  const body = fs45.readFileSync(p.file, "utf8");
+  const body = fs46.readFileSync(p.file, "utf8");
   if (/^## Open questions[\s\S]*?^- \[ \]/m.test(body))
     throw new Error(`${p.name} still has unchecked open questions; settle them (or tick them off) in project.md first`);
   if (p.status === "draft") {
@@ -9835,10 +10003,10 @@ function newProject(name, id, priority = "medium", draft = false, goal) {
     throw new Error(`priority is one of ${PRIORITIES.join(", ")}`);
   if (listProjects2().some((p) => p.id === id || p.name === name))
     throw new Error("a project with that name or id exists already");
-  const dir = path34.join(PROJECTS_DIR, name);
-  fs45.mkdirSync(path34.join(dir, "tasks"), { recursive: true });
+  const dir = path35.join(PROJECTS_DIR, name);
+  fs46.mkdirSync(path35.join(dir, "tasks"), { recursive: true });
   createTaskFile2(
-    path34.join(dir, "project.md"),
+    path35.join(dir, "project.md"),
     `---
 id: ${id}
 status: ${draft ? "draft" : "active"}
@@ -9851,7 +10019,7 @@ priority: ${priority}
 ${goal?.trim() || "What should be true when this project is done."}
 `
   );
-  return `${draft ? "draft " : ""}project ${name} (${id}) created in ${dir}; its tasks go in ${path34.join(dir, "tasks")} as ${id}-0001-<slug>.md`;
+  return `${draft ? "draft " : ""}project ${name} (${id}) created in ${dir}; its tasks go in ${path35.join(dir, "tasks")} as ${id}-0001-<slug>.md`;
 }
 function projectProblems() {
   return lint({ control: CONTROL }).filter((f) => f.level === "error").map((f) => `${f.where}: ${f.message}`);
@@ -9917,7 +10085,7 @@ async function passBody(cfg, dry, opts2) {
       if (!t.fm.pr) return null;
       const prRepo = repoOf(t);
       try {
-        if (prRepo && fs46.existsSync(prRepo)) return (await readView(prRepo, t.fm.pr)).state ?? null;
+        if (prRepo && fs47.existsSync(prRepo)) return (await readView(prRepo, t.fm.pr)).state ?? null;
         return (await run("gh", ["pr", "view", String(t.fm.pr), "--json", "state", "-q", ".state"], {
           stderr: "ignore"
         })).trim();
@@ -9956,7 +10124,7 @@ async function passBody(cfg, dry, opts2) {
     }
     const repo = repoOf(t);
     const branch = t.fm.branch;
-    if (!repo || !branch || !fs46.existsSync(repo)) continue;
+    if (!repo || !branch || !fs47.existsSync(repo)) continue;
     const base = await baseBranch(repo, cfg);
     if (!await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
       say(`${t.name}: branch ${branch} is gone -> blocked`);
@@ -10227,12 +10395,12 @@ async function passBody(cfg, dry, opts2) {
 }
 
 // packages/sf/src/passerror.ts
-import fs47 from "node:fs";
-import path35 from "node:path";
-var ERROR_FILE = path35.join(STATE, "error.json");
+import fs48 from "node:fs";
+import path36 from "node:path";
+var ERROR_FILE = path36.join(STATE, "error.json");
 function readPassError(file = ERROR_FILE) {
   try {
-    const e = JSON.parse(fs47.readFileSync(file, "utf8"));
+    const e = JSON.parse(fs48.readFileSync(file, "utf8"));
     return typeof e?.count === "number" ? e : null;
   } catch {
     return null;
@@ -10242,15 +10410,15 @@ var passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 
 async function guardedPass(run2, failures, max, log2, now = () => (/* @__PURE__ */ new Date()).toISOString(), file = ERROR_FILE) {
   try {
     const lines = await run2();
-    if (failures > 0 || fs47.existsSync(file)) fs47.rmSync(file, { force: true });
+    if (failures > 0 || fs48.existsSync(file)) fs48.rmSync(file, { force: true });
     return { lines, failures: 0, stop: false };
   } catch (e) {
     const count = failures + 1;
     const message = e instanceof Error ? e.message : String(e);
     log2(`pass failed (${count} in a row): ${e instanceof Error && e.stack || message}`);
     try {
-      fs47.mkdirSync(path35.dirname(file), { recursive: true });
-      fs47.writeFileSync(file, JSON.stringify({ at: now(), count, message }));
+      fs48.mkdirSync(path36.dirname(file), { recursive: true });
+      fs48.writeFileSync(file, JSON.stringify({ at: now(), count, message }));
     } catch {
     }
     const stop = count >= Math.max(1, max);
@@ -10263,135 +10431,6 @@ async function guardedPass(run2, failures, max, log2, now = () => (/* @__PURE__ 
 // packages/sf/src/idea-cli.ts
 import fs49 from "node:fs";
 import path37 from "node:path";
-
-// packages/sf/src/ideas.ts
-import fs48 from "node:fs";
-import path36 from "node:path";
-var IDEA_STATUSES = ["open", "discussing", "parked", "promoted", "dropped"];
-var FILE_RE = /^(I\d{5})(?:-(.+))?\.md$/;
-var FM_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-var ideasDir = (root) => path36.join(root, "ideas");
-var IDEA_TEMPLATE = `---
-status: open
-promoted_to: []
----
-
-# {{title}}
-
-## Summary
-
-## Decisions
-
-## Leaning
-
-## Rejected
-
-## Open questions
-
-## Analysis
-`;
-function ideaFiles(root) {
-  const dir = ideasDir(root);
-  if (!fs48.existsSync(dir)) return [];
-  return fs48.readdirSync(dir).filter((f) => FILE_RE.test(f)).sort();
-}
-function nextIdeaId(root) {
-  let max = 0;
-  for (const f of ideaFiles(root)) max = Math.max(max, Number(FILE_RE.exec(f)[1]?.slice(1)));
-  return `I${String(max + 1).padStart(5, "0")}`;
-}
-function slugifyIdea(title) {
-  const s = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
-  return s || "idea";
-}
-function createIdea(root, title) {
-  const t = title.trim();
-  if (!t || /[\r\n]/.test(t)) throw new Error("an idea needs a one-line title");
-  const id = nextIdeaId(root);
-  const file = `${id}-${slugifyIdea(t)}.md`;
-  fs48.mkdirSync(ideasDir(root), { recursive: true });
-  fs48.writeFileSync(path36.join(ideasDir(root), file), IDEA_TEMPLATE.replace("{{title}}", t), { flag: "wx" });
-  return readIdea(root, id);
-}
-function parseList(v) {
-  return v.replace(/\s+#.*$/, "").trim().replace(/^\[|\]$/g, "").split(",").map((x) => x.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
-}
-function parseIdea(file, text2) {
-  const m = FILE_RE.exec(file);
-  const fm = {};
-  let body = text2;
-  const f = FM_RE.exec(text2);
-  if (f) {
-    body = text2.slice(f[0].length);
-    for (const line3 of f[1].split(/\r?\n/)) {
-      const kv = /^([a-z_]+):\s*(.*)$/.exec(line3);
-      if (kv) fm[kv[1]] = kv[2];
-    }
-  }
-  const rawStatus = (fm.status ?? "open").replace(/\s+#.*$/, "").trim();
-  const status = IDEA_STATUSES.includes(rawStatus) ? rawStatus : "open";
-  let title = "";
-  const sections = {};
-  let cur = null;
-  for (const line3 of body.split(/\r?\n/)) {
-    const t = /^# (.+)$/.exec(line3);
-    const s = /^## (.+?)\s*$/.exec(line3);
-    if (t && !title && cur === null) title = t[1].trim();
-    else if (s) {
-      cur = s[1];
-      sections[cur] = "";
-    } else if (cur !== null) sections[cur] += `${line3}
-`;
-  }
-  for (const k4 of Object.keys(sections)) sections[k4] = sections[k4].trim();
-  return {
-    id: m[1],
-    slug: m[2] ?? "",
-    file,
-    title,
-    status,
-    promoted_to: fm.promoted_to !== void 0 ? parseList(fm.promoted_to) : [],
-    sections
-  };
-}
-function listIdeas(root) {
-  return ideaFiles(root).map((f) => parseIdea(f, fs48.readFileSync(path36.join(ideasDir(root), f), "utf8")));
-}
-function readIdea(root, id) {
-  return listIdeas(root).find((i) => i.id === id) ?? null;
-}
-function updateIdea(root, id, change) {
-  const idea = readIdea(root, id);
-  if (!idea) throw new Error(`no idea ${id}`);
-  if (change.status !== void 0 && !IDEA_STATUSES.includes(change.status))
-    throw new Error(`"${change.status}" is not an idea status (${IDEA_STATUSES.join(", ")})`);
-  const p = path36.join(ideasDir(root), idea.file);
-  const text2 = fs48.readFileSync(p, "utf8");
-  const lines = {};
-  if (change.status !== void 0) lines.status = `status: ${change.status}`;
-  if (change.promoted_to !== void 0) lines.promoted_to = `promoted_to: [${change.promoted_to.join(", ")}]`;
-  const f = FM_RE.exec(text2);
-  let out;
-  if (!f) out = `---
-${Object.values(lines).join("\n")}
----
-${text2}`;
-  else {
-    const eol = f[0].includes("\r\n") ? "\r\n" : "\n";
-    const fmLines2 = f[1].split(/\r?\n/);
-    for (const [key, line3] of Object.entries(lines)) {
-      const i = fmLines2.findIndex((l) => l.startsWith(`${key}:`));
-      if (i >= 0) fmLines2[i] = line3;
-      else fmLines2.push(line3);
-    }
-    const tail = f[0].slice(f[0].lastIndexOf("---") + 3);
-    out = `---${eol}${fmLines2.join(eol)}${eol}---${tail}${text2.slice(f[0].length)}`;
-  }
-  fs48.writeFileSync(p, out);
-  return readIdea(root, id);
-}
-
-// packages/sf/src/idea-cli.ts
 var IDEA_USAGE = "usage: dispatch.mjs idea add <title> | list [--status <s>] | show <id> | set <id> <status> | park <id> <reason> | drop <id> <reason> | reopen <id>";
 var REASON_RE = /^Status reason: .*(?:\r?\n|$)/m;
 var needIdea = (root, id) => {

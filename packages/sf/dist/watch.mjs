@@ -2494,6 +2494,8 @@ function validateEntry(e) {
   }
   if (o.type === "audit_finding" && /[`\r\n]/.test(String(o.file)))
     return "file must not contain a backtick or a line break";
+  if (o.type === "audit_finding" && o.line !== void 0 && (o.file === "." || /\/$/.test(String(o.file))))
+    return "line is only allowed with a file, not with a folder or the whole repo (.)";
   return null;
 }
 function setSectionText(text, heading, body) {

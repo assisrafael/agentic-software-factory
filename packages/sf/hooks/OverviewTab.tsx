@@ -3,7 +3,6 @@ import type { EngineInterface } from 'claude-code';
 import type { AttentionItem, DispatcherView, ViewProject } from '../types';
 import {
   CONFIRM_MS,
-  ORANGE,
   colorOf,
   look,
   ICON,
@@ -80,7 +79,7 @@ export function OverviewTab(ctx: TabCtx) {
     v.attention.length === 0
       ? 0
       : 1 + // header
-        (v.attentionItems[0] ? 3 + (v.attentionItems[0].pr ? 1 : 0) : 0) + // Next: row, PR line, command, Open
+        (v.attentionItems[0] ? 2 + (v.attentionItems[0].pr ? 1 : 0) : 0) + // PR line, command, Open
         ATTENTION_GROUPS.reduce((n, [action]) => {
           const items = attnItems.filter((a) => a.action === action);
           return n + (items.length ? 1 + items.reduce((m, a) => m + 1 + (a.pr ? 1 : 0), 0) : 0);
@@ -119,7 +118,6 @@ export function OverviewTab(ctx: TabCtx) {
           {sectionHeader(ui, cols, 'Needs you', v.attention.length, 'yellow')}
           {first && step && (
             <Box flexDirection="column">
-              <Text color={ORANGE}>Next:</Text>
               <AttentionRow {...ctx} a={first} keyPrefix="next" />
               {step.command !== '' && (
                 <Button key="next-command" plain onPress={() => fillPrompt(step.command)}>

@@ -5,6 +5,7 @@ pub mod board;
 pub mod client;
 pub mod connection;
 pub mod container;
+pub mod control;
 pub mod dashboard;
 pub mod deps;
 pub mod detail;
@@ -28,6 +29,9 @@ pub use connection::{
 };
 pub use container::{
     BoxConfig, BoxControl, BoxState, CommandRunner, SystemRunner, Token as ServerToken,
+};
+pub use control::{
+    box_config, confirm_stop, setup_instruction, wait_for_server, Button, ControlView,
 };
 pub use dashboard::{money, DashboardView, Link};
 pub use deps::{dependencies, DepLink, Dependencies};

@@ -4,6 +4,7 @@ import { formatProblem } from '@software-factory/core';
 import { CONTROL, loadConfig } from './lib.ts';
 import { currentGraph, readGraphFile } from './graph.ts';
 import { saveUsage } from './view-format.ts';
+import { refreshDiskFree } from './mem.ts';
 import { buildView } from './view-build.ts';
 import { OVERLAY_ACTIONS, taskDetail, traceText, projectDetail } from './view-detail.ts';
 import {
@@ -31,8 +32,10 @@ export async function runCli(): Promise<void> {
     stop: requestStop,
     start: startDispatcher,
   };
-  if (cmd === 'json') console.log(JSON.stringify(buildView()));
-  else if (cmd === 'graph') console.log(readGraphFile()?.trim() ?? JSON.stringify(currentGraph(loadConfig())));
+  if (cmd === 'json') {
+    await refreshDiskFree();
+    console.log(JSON.stringify(buildView()));
+  } else if (cmd === 'graph') console.log(readGraphFile()?.trim() ?? JSON.stringify(currentGraph(loadConfig())));
   else if (cmd === 'task') console.log(JSON.stringify(taskDetail(process.argv[3])));
   else if (cmd === 'trace') console.log(JSON.stringify(traceText(process.argv[3])));
   else if (cmd === 'project') console.log(JSON.stringify(projectDetail(process.argv[3])));
@@ -49,10 +52,16 @@ export async function runCli(): Promise<void> {
     }
     console.log(JSON.stringify({ message: addTask(input) }));
   } else if (cmd === 'project-action')
-    console.log(JSON.stringify({ message: projectAction(process.argv[3], process.argv[4]) }));
+    console.log(
+      JSON.stringify({
+        message: projectAction(process.argv[3], process.argv[4]),
+      }),
+    );
   else if (cmd === 'set-field')
     console.log(
-      JSON.stringify({ message: setField(process.argv[3], process.argv[4], process.argv[5], process.argv[6]) }),
+      JSON.stringify({
+        message: setField(process.argv[3], process.argv[4], process.argv[5], process.argv[6]),
+      }),
     );
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {

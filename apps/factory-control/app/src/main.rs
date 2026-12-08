@@ -74,9 +74,10 @@ struct AppShell {
     folder_epoch: u64,
     /// What the pages show, read from the folder's files.
     snapshot: Option<Snapshot>,
-    /// The longer pairing explanation; no longer shown above the pages (the Control page takes it over in the next task).
-    #[allow(dead_code)]
+    /// The longer pairing explanation, shown in the Control page's alert.
     banner: Option<String>,
+    /// Whether that alert is open; it starts open.
+    alert_open: bool,
     /// The log lines already shown, to add only the new ones.
     log_seen: Vec<String>,
     pairing: bool,
@@ -170,6 +171,7 @@ impl AppShell {
             folder_epoch: 0,
             snapshot: None,
             banner: None,
+            alert_open: true,
             log_seen: Vec::new(),
             pairing: false,
             folder: None,
@@ -1428,9 +1430,14 @@ impl AppShell {
             )
             .into_any_element(),
             Page::Control => pages::control::render(
+                mode,
                 &self.control,
                 self.control_busy,
                 connected,
+                Some(self.banner.as_deref().unwrap_or(
+                    "Control is not connected. Start the container on the Control page, or run `pair` for the factory.",
+                )),
+                self.alert_open,
                 self.control_notice.as_deref(),
                 cx,
                 pages::control::Actions {
@@ -1439,6 +1446,10 @@ impl AppShell {
                     stop: Self::control_ask_stop,
                     pause: |this, cx| this.control_pause(true, cx),
                     resume: |this, cx| this.control_pause(false, cx),
+                    toggle_alert: |this, cx| {
+                        this.alert_open = !this.alert_open;
+                        cx.notify();
+                    },
                 },
             )
             .into_any_element(),

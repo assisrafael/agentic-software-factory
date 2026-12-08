@@ -288,7 +288,7 @@ export const boxLine = (
   const base = `${memText} · ${b.load > b.cpus ? paint(33, cpu) : cpu}`;
   const d = b.diskFreeMb;
   if (typeof d !== 'number' || !Number.isFinite(d) || d < 0) return base;
-  const disk = `disk ${d < 1024 ? `${Math.floor(d)}MB` : `${Math.floor(d / 1024)}G`} free`;
+  const disk = `disk ${d < 1024 ? `${Math.floor(d)}MB` : `${Math.floor(d / 1024)}G`}`;
   return `${base} · ${d < DISK_RED_MB ? paint(31, disk) : d < DISK_YELLOW_MB ? paint(33, disk) : disk}`;
 };
 

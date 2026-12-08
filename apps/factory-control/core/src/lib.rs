@@ -20,6 +20,7 @@ pub mod models;
 pub mod pairing;
 pub mod question_form;
 pub mod session;
+pub mod state;
 pub mod stream;
 
 pub use board::{cards, group, BoardData, Card, CardColumn, Column, Filter, Order};
@@ -55,6 +56,10 @@ pub use question_form::QuestionForm;
 pub use session::{
     allowed_file, file_link, Answer, Conversation, Item, PendingQuestion, QuestionItem,
     QuestionOption, Session, SessionEvent, SessionFlow, SessionInfo, SessionState, ToolStatus,
+};
+pub use state::{
+    heartbeat_age, is_running, read_state, read_state_at, tail_events, tail_lines, DispatcherFiles,
+    HEARTBEAT_FRESH_S, NOT_AVAILABLE_OFFLINE,
 };
 pub use stream::{ChangeEvent, StreamConfig, StreamKind, StreamMessage, StreamReader};
 

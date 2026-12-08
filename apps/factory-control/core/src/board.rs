@@ -110,6 +110,30 @@ pub fn projects_of(tasks: &[TaskSummary]) -> Vec<String> {
     ids
 }
 
+/// Longest title, in characters, a card shows before it is cut.
+pub const CARD_TITLE_MAX: usize = 48;
+
+/// Shortens `title` to at most `max` characters; a longer one is cut and ends
+/// with an ellipsis. Counts characters, never cuts inside one.
+pub fn short_title(title: &str, max: usize) -> String {
+    let title = title.trim();
+    if title.chars().count() <= max {
+        return title.to_string();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let mut out: String = title.chars().take(max - 1).collect();
+    out.push('\u{2026}');
+    out
+}
+
+/// How many tasks a dashboard row still waits on: its `unmet` field lists the
+/// dependencies that are not done, separated by commas.
+pub fn waiting_on(unmet: &str) -> usize {
+    unmet.split(',').filter(|d| !d.trim().is_empty()).count()
+}
+
 /// A card on the board: a task plus what the dashboard knows about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
@@ -122,6 +146,12 @@ pub struct Card {
     /// A person has to act: a human task, a merge only a person can do, or
     /// an item on the attention list.
     pub needs_person: bool,
+    /// The title cut to `CARD_TITLE_MAX` characters.
+    pub short_title: String,
+    /// Number of dependencies not done yet.
+    pub waiting_on: usize,
+    /// The task is assigned to a human.
+    pub for_human: bool,
 }
 
 /// A column of cards.
@@ -169,6 +199,9 @@ pub fn cards(data: &BoardData, filter: &Filter, order: Order) -> Vec<CardColumn>
                             open && (r.assignee == "human" || !r.human_merge.is_empty())
                         });
                     Card {
+                        short_title: short_title(&t.title, CARD_TITLE_MAX),
+                        waiting_on: row.map_or(0, |r| waiting_on(&r.unmet)),
+                        for_human: row.is_some_and(|r| r.assignee == "human"),
                         phase: row.map(|r| r.phase.clone()).unwrap_or_default(),
                         needs_person,
                         name: t.name,
@@ -343,6 +376,54 @@ mod tests {
         assert_eq!(cols[1].cards[0].phase, "");
         assert!(!cols[4].cards[0].needs_person); // done: nothing left to do
         assert_eq!(cols.iter().map(|c| c.cards.len()).sum::<usize>(), 5);
+    }
+
+    #[test]
+    fn short_title_keeps_a_short_title() {
+        assert_eq!(short_title("Fix typo", 10), "Fix typo");
+        assert_eq!(short_title("exactly10!", 10), "exactly10!");
+    }
+
+    #[test]
+    fn short_title_cuts_a_long_title_with_an_ellipsis() {
+        assert_eq!(
+            short_title("A very long title indeed", 10),
+            "A very lo\u{2026}"
+        );
+        assert_eq!(short_title("abc", 0), "");
+    }
+
+    #[test]
+    fn short_title_never_cuts_inside_a_character() {
+        let cut = short_title(
+            "r\u{e9}sum\u{e9} \u{65e5}\u{672c}\u{8a9e} \u{1f600}\u{1f600}\u{1f600}",
+            6,
+        );
+        assert_eq!(cut, "r\u{e9}sum\u{2026}");
+        assert_eq!(cut.chars().count(), 6);
+    }
+
+    #[test]
+    fn counts_unfinished_dependencies() {
+        assert_eq!(waiting_on(""), 0);
+        assert_eq!(waiting_on("A-0001"), 1);
+        assert_eq!(waiting_on("A-0001,A-0002, B-0003"), 3);
+    }
+
+    #[test]
+    fn cards_show_short_title_waiting_count_and_human_flag() {
+        let mut data = board_data();
+        data.dashboard.rows[0].unmet = "A-0009,A-0010".into();
+        data.tasks[2].title = "x".repeat(60);
+        let cols = cards(&data, &Filter::default(), Order::Name);
+        let todo = &cols[0].cards;
+        assert_eq!(todo[0].waiting_on, 2);
+        assert!(!todo[0].for_human);
+        assert_eq!(todo[0].short_title.chars().count(), CARD_TITLE_MAX);
+        assert!(todo[0].short_title.ends_with('\u{2026}'));
+        assert_eq!(todo[1].waiting_on, 0); // all its dependencies are done
+        assert!(todo[1].for_human);
+        assert_eq!(cols[1].cards[0].waiting_on, 0); // not on the dashboard
     }
 
     #[test]

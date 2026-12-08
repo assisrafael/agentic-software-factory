@@ -40,6 +40,7 @@ import { isPlanning } from './agents/planner.ts';
 import { sleepUntil } from './wake.ts';
 import { readBuilder } from './agents/builder.ts';
 import * as proj from './projects.ts';
+import { runIdea } from './idea-cli.ts';
 import { resolveNow, releaseTask } from './merge.ts';
 import { doneHumanTask } from './human.ts';
 import { taskAdd } from './task-add.ts';
@@ -425,6 +426,15 @@ async function main(): Promise<void> {
           'usage: dispatch.mjs project [list | new|draft <name> <ID> [priority] | pause|resume|done|cancel|approve <id>]',
         );
       console.log(out);
+    } catch (e) {
+      console.error(errMessage(e));
+      process.exit(2);
+    }
+    return;
+  }
+  if (cmd === 'idea') {
+    try {
+      console.log(runIdea(CONTROL, process.argv.slice(3)));
     } catch (e) {
       console.error(errMessage(e));
       process.exit(2);

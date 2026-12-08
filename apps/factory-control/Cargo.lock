@@ -1615,6 +1615,7 @@ dependencies = [
 name = "factory-control-core"
 version = "0.1.0"
 dependencies = [
+ "notify",
  "pulldown-cmark",
  "serde",
  "serde_json",

@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing';
-import { sectionParts, statusLine, taskBar } from './shared.ts';
+import { overviewRooms, sectionParts, statusLine, taskBar } from './shared.ts';
 
 const OVERLAY = {
   plugin: 'sf',
@@ -1455,4 +1455,26 @@ test('Needs you row: ID, PR number and a cut dim title; the link in full when th
   await side.press({ key: `attn:task:SF-0021-held:${withPr.text}` });
   expect(opened).toContain('task-view');
   await side.unmount();
+});
+
+test('overview height: a tall window shows more tasks and up to 20 log lines', () => {
+  const r = overviewRooms(80, 14, 12, true);
+  expect(r.taskRows).toBe(12);
+  expect(r.logLines).toBeGreaterThan(4);
+  expect(r.logLines).toBeLessThanOrEqual(20);
+  expect(overviewRooms(200, 14, 12, true).logLines).toBe(20);
+});
+
+test('overview height: a short window keeps at least 4 log lines and never more than fits', () => {
+  const r = overviewRooms(30, 14, 12, true);
+  expect(r.logLines).toBe(4);
+  expect(r.taskRows).toBe(5);
+  expect(overviewRooms(10, 14, 12, true)).toEqual({ taskRows: 3, logLines: 4 });
+});
+
+test('overview height: Needs you and Alerts shrink the lists by their height', () => {
+  const plain = overviewRooms(60, 14, 20, true);
+  const both = overviewRooms(60, 14 + 9 + 4, 20, true);
+  expect(plain.taskRows + plain.logLines - (both.taskRows + both.logLines)).toBe(13);
+  expect(both.logLines).toBeGreaterThanOrEqual(4);
 });

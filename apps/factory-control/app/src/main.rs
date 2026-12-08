@@ -7,10 +7,9 @@ use factory_control_core::{
     box_config, confirm_stop, connect_folder, control_banner, load_settings, new_lines, now_ms,
     save_settings, tail_lines, test_connection, validate_folder, wait_for_server, Back, BoardData,
     BoxControl, BoxState, Client, ClientError, ConnectionSettings, ConnectionState, ConnectionTag,
-    ControlView,
-    FolderWatcher, Form, GraphView, Link, LogView, Navigator, Page, Pending, PendingAction,
-    ProjectForm, RecentFolders, Session, SessionFlow, SessionInfo, Snapshot, SystemRunner,
-    TaskForm, Viewport, WatchConfig, WatchEvent,
+    ControlView, FolderWatcher, Form, GraphView, Link, LogView, Navigator, Page, Pending,
+    PendingAction, ProjectForm, RecentFolders, Session, SessionFlow, SessionInfo, Snapshot,
+    SystemRunner, TaskForm, Viewport, WatchConfig, WatchEvent,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};

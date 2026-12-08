@@ -12,7 +12,7 @@ const HEALTH: &str = r#"{"status":"ok","server":"sf-engine","api_version":"v1","
 const DISPATCHER: &str = r#"{"running":true,"paused":false,"heartbeatAge":2.5}"#;
 const DONE: &str = r#"{"ok":true,"message":"done"}"#;
 
-/// Serves requests until the process ends. `version` goes into /v1/health.
+/// Serves requests until the process ends. `version` goes into /v2/health.
 fn serve(version: &'static str) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -42,11 +42,11 @@ fn serve(version: &'static str) -> u16 {
                     )
                 } else {
                     match path.as_str() {
-                        "/v1/health" => (200, HEALTH.replace("v1", version)),
-                        "/v1/dispatcher" => (200, DISPATCHER.to_string()),
-                        "/v1/tasks/ok/retry" => (200, DONE.to_string()),
-                        "/v1/tasks/bad/retry" => (200, r#"{"nope":true}"#.to_string()),
-                        "/v1/tasks/boom/retry" => (
+                        "/v2/health" => (200, HEALTH.replace("v1", version)),
+                        "/v2/dispatcher" => (200, DISPATCHER.to_string()),
+                        "/v2/tasks/ok/retry" => (200, DONE.to_string()),
+                        "/v2/tasks/bad/retry" => (200, r#"{"nope":true}"#.to_string()),
+                        "/v2/tasks/boom/retry" => (
                             500,
                             r#"{"error":"internal_error","message":"internal error"}"#.to_string(),
                         ),

@@ -1,6 +1,6 @@
 //! Automatic connection to a factory folder: reads `.dispatcher/connection.json`
 //! as data (nothing in the folder is run), checks the API version, exchanges the
-//! one-time code on `POST /v1/pair` and keeps the token in a secret store (the
+//! one-time code on `POST /v2/pair` and keeps the token in a secret store (the
 //! macOS Keychain in the app) together with host and port. The token is never
 //! shown, logged or written to the folder.
 
@@ -404,9 +404,9 @@ mod tests {
     }
 
     fn good_server(req: &str) -> (u16, String) {
-        if req.starts_with("GET /v1/health") {
-            (200, health("v1"))
-        } else if req.starts_with("POST /v1/pair") {
+        if req.starts_with("GET /v2/health") {
+            (200, health("v2"))
+        } else if req.starts_with("POST /v2/pair") {
             if req.contains("goodcode") {
                 (200, r#"{"token":"tok123"}"#.into())
             } else {
@@ -455,22 +455,22 @@ mod tests {
 
     #[test]
     fn file_checks() {
-        let ok = file_text(1, "v1", "c", "2999-01-01T00:00:00.000Z");
+        let ok = file_text(1, "v2", "c", "2999-01-01T00:00:00.000Z");
         assert!(parse_pairing(&ok, NOW).is_ok());
-        let old = file_text(1, "v1", "c", "2001-01-01T00:00:00.000Z");
+        let old = file_text(1, "v2", "c", "2001-01-01T00:00:00.000Z");
         assert_eq!(parse_pairing(&old, NOW), Err(PairingProblem::Expired));
         assert_eq!(parse_pairing("{", NOW), Err(PairingProblem::Unreadable));
         assert_eq!(parse_pairing("{}", NOW), Err(PairingProblem::Unreadable));
-        let bad = file_text(1, "v1", "c", "soon");
+        let bad = file_text(1, "v2", "c", "soon");
         assert_eq!(parse_pairing(&bad, NOW), Err(PairingProblem::Unreadable));
-        let nocode = file_text(1, "v1", "", "2999-01-01T00:00:00.000Z");
+        let nocode = file_text(1, "v2", "", "2999-01-01T00:00:00.000Z");
         assert_eq!(parse_pairing(&nocode, NOW), Err(PairingProblem::Unreadable));
     }
 
     #[test]
     fn debug_hides_the_code() {
         let f = parse_pairing(
-            &file_text(1, "v1", "topsecret", "2999-01-01T00:00:00Z"),
+            &file_text(1, "v2", "topsecret", "2999-01-01T00:00:00Z"),
             NOW,
         )
         .unwrap();
@@ -494,7 +494,7 @@ mod tests {
         }
         assert!(PairingProblem::Missing.not_ready());
         assert!(!all[4].not_ready());
-        assert!(texts[4].contains("v9") && texts[4].contains("v1"));
+        assert!(texts[4].contains("v9") && texts[4].contains("v2"));
     }
 
     #[test]
@@ -510,7 +510,7 @@ mod tests {
         let port = serve(good_server);
         let dir = folder_with(
             "valid",
-            Some(&file_text(port, "v1", "goodcode", "2999-01-01T00:00:00Z")),
+            Some(&file_text(port, "v2", "goodcode", "2999-01-01T00:00:00Z")),
         );
         let secrets = Memory::default();
         let c = connect_folder(&dir, &secrets, NOW).unwrap();
@@ -537,7 +537,7 @@ mod tests {
         let port = serve(good_server);
         let dir = folder_with(
             "refused",
-            Some(&file_text(port, "v1", "usedcode", "2999-01-01T00:00:00Z")),
+            Some(&file_text(port, "v2", "usedcode", "2999-01-01T00:00:00Z")),
         );
         let err = connect_folder(&dir, &Memory::default(), NOW).unwrap_err();
         assert_eq!(err, PairingProblem::CodeRefused);
@@ -548,7 +548,7 @@ mod tests {
     fn expired_file_is_not_sent() {
         let dir = folder_with(
             "expired",
-            Some(&file_text(1, "v1", "goodcode", "2001-01-01T00:00:00Z")),
+            Some(&file_text(1, "v2", "goodcode", "2001-01-01T00:00:00Z")),
         );
         let err = connect_folder(&dir, &Memory::default(), NOW).unwrap_err();
         assert_eq!(err, PairingProblem::Expired);
@@ -572,7 +572,7 @@ mod tests {
     #[test]
     fn unsupported_version_on_the_server_is_refused() {
         let port = serve(|req| {
-            if req.starts_with("GET /v1/health") {
+            if req.starts_with("GET /v2/health") {
                 (200, health("v2"))
             } else {
                 (500, "{}".into())
@@ -580,7 +580,7 @@ mod tests {
         });
         let dir = folder_with(
             "ver-server",
-            Some(&file_text(port, "v1", "goodcode", "2999-01-01T00:00:00Z")),
+            Some(&file_text(port, "v2", "goodcode", "2999-01-01T00:00:00Z")),
         );
         let err = connect_folder(&dir, &Memory::default(), NOW).unwrap_err();
         assert_eq!(
@@ -595,7 +595,7 @@ mod tests {
         let port = serve(good_server);
         let dir = folder_with(
             "fallback",
-            Some(&file_text(port, "v1", "goodcode", "2999-01-01T00:00:00Z")),
+            Some(&file_text(port, "v2", "goodcode", "2999-01-01T00:00:00Z")),
         );
         let secrets = Memory::default();
         let stale = Stored {

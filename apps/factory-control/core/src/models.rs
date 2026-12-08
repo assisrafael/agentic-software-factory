@@ -1,6 +1,6 @@
-//! Typed models of the control server's JSON answers (API v1, see
+//! Typed models of the control server's JSON answers (API v2, see
 //! docs/factory-control-api.schema.json). Unknown fields are ignored, as the
-//! API allows the server to add fields within v1. Fields the schema leaves
+//! API allows the server to add fields within v2. Fields the schema leaves
 //! open stay `serde_json::Value`.
 
 use serde::{Deserialize, Serialize};
@@ -300,7 +300,7 @@ pub struct ErrorBody {
     pub message: String,
 }
 
-/// A task to add (`POST /v1/tasks`). Only the title is required.
+/// A task to add (`POST /v2/tasks`). Only the title is required.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct NewTask {
     pub title: String,
@@ -320,7 +320,7 @@ pub struct NewTask {
     pub merge: Option<String>,
 }
 
-/// A project to draft (`POST /v1/projects`).
+/// A project to draft (`POST /v2/projects`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct NewProject {
     pub name: String,
@@ -338,7 +338,7 @@ pub enum FieldTarget {
     Project,
 }
 
-/// A project action (`POST /v1/projects/{id}/{action}`).
+/// A project action (`POST /v2/projects/{id}/{action}`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectAction {
     Approve,
@@ -360,7 +360,7 @@ impl ProjectAction {
     }
 }
 
-/// A task action (`POST /v1/tasks/{name}/{action}`).
+/// A task action (`POST /v2/tasks/{name}/{action}`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskAction {
     Retry,
@@ -386,7 +386,7 @@ pub struct WriteDone {
     pub message: String,
 }
 
-/// Answer of `POST /v1/tasks`.
+/// Answer of `POST /v2/tasks`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct TaskAdded {
     pub ok: bool,
@@ -395,7 +395,7 @@ pub struct TaskAdded {
     pub task: String,
 }
 
-/// Answer of `POST /v1/projects`.
+/// Answer of `POST /v2/projects`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ProjectDrafted {
     pub ok: bool,
@@ -404,7 +404,7 @@ pub struct ProjectDrafted {
     pub project: String,
 }
 
-/// Answer of `GET /v1/dispatcher`.
+/// Answer of `GET /v2/dispatcher`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct DispatcherState {
     pub running: bool,
@@ -413,7 +413,7 @@ pub struct DispatcherState {
     pub heartbeat_age: Option<f64>,
 }
 
-/// Answer of `POST /v1/dispatcher/pause` and `/resume`.
+/// Answer of `POST /v2/dispatcher/pause` and `/resume`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct DispatcherDone {
     pub ok: bool,

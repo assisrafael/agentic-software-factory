@@ -38,33 +38,27 @@ w(
 w('tasks/ADHOC-0001-z.md', '---\nstatus: todo\n---\n\n# Z\n');
 
 const routes: Record<string, string> = {
-  'GET /v1/health': '/v1/health',
-  'GET /v1/dashboard': '/v1/dashboard',
-  'GET /v1/graph': '/v1/graph',
-  'GET /v1/projects': '/v1/projects',
-  'GET /v1/tasks': '/v1/tasks',
-  'GET /v1/projects/{id}': '/v1/projects/AAA',
-  'GET /v1/tasks/{name}': '/v1/tasks/AAA-0002-y',
-  'GET /v1/dispatcher': '/v1/dispatcher',
-  'GET /v1/sessions': '/v1/sessions',
-  'POST /v1/dispatcher/pause': '/v1/dispatcher/pause',
+  'GET /v2/health': '/v2/health',
+  'GET /v2/dispatcher': '/v2/dispatcher',
+  'GET /v2/sessions': '/v2/sessions',
+  'POST /v2/dispatcher/pause': '/v2/dispatcher/pause',
 };
 const writeRoutes: Record<string, string> = {
-  'POST /v1/dispatcher/resume': '',
-  'POST /v1/dispatcher/stop': '',
-  'POST /v1/tasks': '',
-  'POST /v1/set-field': '',
-  'POST /v1/tasks/{name}/{action}': '',
-  'POST /v1/projects': '',
-  'POST /v1/projects/{id}/{action}': '',
-  'POST /v1/sessions': '',
-  'GET /v1/sessions/{id}': '',
-  'POST /v1/sessions/{id}/messages': '',
-  'POST /v1/sessions/{id}/stop': '',
-  'GET /v1/sessions/{id}/questions': '',
-  'GET /v1/sessions/{id}/files': '',
-  'GET /v1/sessions/{id}/files/content': '',
-  'POST /v1/sessions/{id}/questions/{qid}/answer': '',
+  'POST /v2/dispatcher/resume': '',
+  'POST /v2/dispatcher/stop': '',
+  'POST /v2/tasks': '',
+  'POST /v2/set-field': '',
+  'POST /v2/tasks/{name}/{action}': '',
+  'POST /v2/projects': '',
+  'POST /v2/projects/{id}/{action}': '',
+  'POST /v2/sessions': '',
+  'GET /v2/sessions/{id}': '',
+  'POST /v2/sessions/{id}/messages': '',
+  'POST /v2/sessions/{id}/stop': '',
+  'GET /v2/sessions/{id}/questions': '',
+  'GET /v2/sessions/{id}/files': '',
+  'GET /v2/sessions/{id}/files/content': '',
+  'POST /v2/sessions/{id}/questions/{qid}/answer': '',
 };
 
 test('the schema covers every documented route and nothing else', () => {
@@ -92,7 +86,7 @@ test('task write responses match the schema, refusals match the error schema', a
       },
       body: JSON.stringify(body),
     });
-  const add = await post('/v1/tasks', {
+  const add = await post('/v2/tasks', {
     project: 'AAA',
     title: 'New one',
     goal: 'g',
@@ -101,16 +95,16 @@ test('task write responses match the schema, refusals match the error schema', a
   });
   assert.equal(add.status, 200);
   const added = await add.json();
-  assert.deepEqual(validate(schema, schema['x-routes']['POST /v1/tasks'], added), []);
-  const set = await post('/v1/set-field', {
+  assert.deepEqual(validate(schema, schema['x-routes']['POST /v2/tasks'], added), []);
+  const set = await post('/v2/set-field', {
     kind: 'task',
     name: added.task,
     field: 'merge',
     value: 'manual',
   });
   assert.equal(set.status, 200);
-  assert.deepEqual(validate(schema, schema['x-routes']['POST /v1/set-field'], await set.json()), []);
-  for (const r of [await post('/v1/tasks', { project: 'NOPE', title: 'x' }), await post('/v1/tasks', {})]) {
+  assert.deepEqual(validate(schema, schema['x-routes']['POST /v2/set-field'], await set.json()), []);
+  for (const r of [await post('/v2/tasks', { project: 'NOPE', title: 'x' }), await post('/v2/tasks', {})]) {
     assert.ok([400, 409].includes(r.status));
     assert.deepEqual(validate(schema, schema['x-errors'], await r.json()), []);
   }
@@ -126,33 +120,33 @@ test('project write responses match the schema', async () => {
       },
       body: body ? JSON.stringify(body) : undefined,
     });
-  const d = await post('/v1/projects', {
+  const d = await post('/v2/projects', {
     name: 'sch-proj',
     id: 'SCH',
     goal: 'A real goal',
   });
   assert.equal(d.status, 200);
-  assert.deepEqual(validate(schema, schema['x-routes']['POST /v1/projects'], await d.json()), []);
-  const a = await post('/v1/projects/SCH/approve');
+  assert.deepEqual(validate(schema, schema['x-routes']['POST /v2/projects'], await d.json()), []);
+  const a = await post('/v2/projects/SCH/approve');
   assert.equal(a.status, 200);
-  assert.deepEqual(validate(schema, schema['x-routes']['POST /v1/projects/{id}/{action}'], await a.json()), []);
-  const r = await post('/v1/projects/SCH/approve');
+  assert.deepEqual(validate(schema, schema['x-routes']['POST /v2/projects/{id}/{action}'], await a.json()), []);
+  const r = await post('/v2/projects/SCH/approve');
   assert.equal(r.status, 409);
   assert.deepEqual(validate(schema, schema['x-errors'], await r.json()), []);
 });
 
 test('a refused write matches the error schema', async () => {
-  const r = await get('/v1/dispatcher/stop', TOKEN, 'POST');
+  const r = await get('/v2/dispatcher/stop', TOKEN, 'POST');
   assert.equal(r.status, 409);
   assert.deepEqual(validate(schema, schema['x-errors'], await r.json()), []);
 });
 
 test('error responses match the error schema', async () => {
   for (const [res, status] of [
-    [await get('/v1/health', null), 401],
-    [await get('/v1/nothing'), 404],
-    [await get('/v1/tasks/nope'), 404],
-    [await get('/v1/health', TOKEN, 'POST'), 405],
+    [await get('/v2/health', null), 401],
+    [await get('/v2/nothing'), 404],
+    [await get('/v2/sessions/nope'), 404],
+    [await get('/v2/health', TOKEN, 'POST'), 405],
   ] as const) {
     assert.equal(res.status, status);
     assert.deepEqual(validate(schema, schema['x-errors'], await res.json()), []);
@@ -160,12 +154,12 @@ test('error responses match the error schema', async () => {
 });
 
 test('the checker rejects a response that no longer matches', async () => {
-  const body = (await (await get('/v1/tasks')).json()) as any;
-  const route = schema['x-routes']['GET /v1/tasks'];
+  const body = (await (await get('/v2/dispatcher')).json()) as any;
+  const route = schema['x-routes']['GET /v2/dispatcher'];
   assert.deepEqual(validate(schema, route, body), []);
-  delete body.tasks[0].status; // a field removed
+  delete body.running; // a field removed
   assert.ok(validate(schema, route, body).length > 0);
-  body.tasks[0].status = 3; // a field of the wrong type
+  body.running = 'yes'; // a field of the wrong type
   assert.ok(validate(schema, route, body).length > 0);
-  assert.ok(validate(schema, route, { items: [] }).length > 0);
+  assert.ok(validate(schema, route, []).length > 0);
 });

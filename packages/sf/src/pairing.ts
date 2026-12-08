@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { STATE } from './lib.ts';
 
-export const API_VERSION = 'v1';
+export const API_VERSION = 'v2';
 export const DEFAULT_PORT = 8787;
 export const PAIR_HOST = '127.0.0.1'; // claude-box publishes the same port number on the Mac's loopback
 export const DEFAULT_TTL_MINUTES = 10;

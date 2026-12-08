@@ -11152,7 +11152,7 @@ var usageLine = () => `usage: dispatch.mjs [${COMMANDS.map((c) => c.name).join("
 import crypto3 from "node:crypto";
 import fs52 from "node:fs";
 import path37 from "node:path";
-var API_VERSION = "v1";
+var API_VERSION = "v2";
 var DEFAULT_PORT = 8787;
 var PAIR_HOST = "127.0.0.1";
 var DEFAULT_TTL_MINUTES = 10;

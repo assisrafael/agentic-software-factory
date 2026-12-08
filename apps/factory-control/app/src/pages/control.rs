@@ -44,7 +44,12 @@ fn alert<V: 'static>(
         .flex_col()
         .gap(px(theme::SPACE_MEDIUM))
         .children(open.then(|| div().child(text.to_string())));
-    panel::render(mode, "Control is not connected", Some(button.into_any_element()), body)
+    panel::render(
+        mode,
+        "Control is not connected",
+        Some(button.into_any_element()),
+        body,
+    )
 }
 
 pub fn render<V: 'static>(

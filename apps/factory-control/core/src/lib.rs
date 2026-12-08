@@ -53,7 +53,7 @@ pub use forms::{
 pub use graph_view::{focus_choices, GraphEdgeView, GraphNodeView, GraphView, Viewport};
 pub use ideas::{group_ideas, read_ideas, Idea, IdeaGroup, IdeaStatus, IdeaTable};
 pub use layout::{layout, EdgeRoute, Layout, LayoutConfig, LayoutError, NodePlacement};
-pub use log_view::{new_lines, LogView, MAX_LINES};
+pub use log_view::{new_lines, parse_line, LogLevel, LogLine, LogView, MAX_LINES};
 pub use models::*;
 pub use offline::{control_banner, validate_folder, Snapshot};
 pub use pairing::{

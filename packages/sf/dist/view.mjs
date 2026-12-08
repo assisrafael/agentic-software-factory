@@ -3517,12 +3517,119 @@ function timelineOf(name, file) {
   }
 }
 
+// packages/sf/src/mem.ts
+import fs21 from "node:fs";
+import os2 from "node:os";
+var num = (f) => {
+  try {
+    const s = fs21.readFileSync(f, "utf8").trim();
+    return /^\d+$/.test(s) ? Number(s) : null;
+  } catch {
+    return null;
+  }
+};
+var stat = (f, key) => {
+  try {
+    const m = fs21.readFileSync(f, "utf8").match(new RegExp(`^${key}\\s+(\\d+)`, "m"));
+    return m ? Number(m[1]) : null;
+  } catch {
+    return null;
+  }
+};
+function boxMemMb(root = "/sys/fs/cgroup", meminfo = "/proc/meminfo") {
+  const mb = (n) => Math.round(n / 1048576);
+  const lim = num(`${root}/memory.max`) ?? num(`${root}/memory/memory.limit_in_bytes`);
+  let cur = num(`${root}/memory.current`);
+  if (cur !== null) cur -= stat(`${root}/memory.stat`, "inactive_file") ?? 0;
+  else {
+    cur = num(`${root}/memory/memory.usage_in_bytes`);
+    if (cur !== null) cur -= stat(`${root}/memory/memory.stat`, "total_inactive_file") ?? 0;
+  }
+  try {
+    const mi = fs21.readFileSync(meminfo, "utf8");
+    const total = mi.match(/^MemTotal:\s+(\d+)\s+kB/m);
+    const avail = mi.match(/^MemAvailable:\s+(\d+)\s+kB/m);
+    const hostTotal = total ? Number(total[1]) * 1024 : null;
+    if (lim !== null && cur !== null && (hostTotal === null || lim < hostTotal))
+      return { used: mb(Math.max(0, cur)), total: mb(lim) };
+    if (hostTotal !== null && avail)
+      return {
+        used: mb(hostTotal - Number(avail[1]) * 1024),
+        total: mb(hostTotal)
+      };
+  } catch {
+  }
+  return null;
+}
+function boxCpus(cpus = os2.cpus().length, file = "/sys/fs/cgroup/cpu.max") {
+  try {
+    const [q, p] = fs21.readFileSync(file, "utf8").trim().split(/\s+/);
+    if (q && q !== "max" && Number(p) > 0) return Math.max(1, Math.round(Number(q) / Number(p) * 10) / 10);
+  } catch {
+  }
+  return cpus;
+}
+function diskFreeMb(dir, statfs = fs21.statfsSync) {
+  try {
+    const s = statfs(dir);
+    const mb = Math.floor(Number(s.bavail) * Number(s.bsize) / 1048576);
+    return Number.isFinite(mb) && mb >= 0 ? mb : null;
+  } catch {
+    return null;
+  }
+}
+function parseDfMb(out) {
+  const col = out.trim().split("\n").slice(1).join(" ").trim().split(/\s+/)[3] ?? "";
+  return /^\d+$/.test(col) ? Math.floor(Number(col) / 1024) : null;
+}
+async function diskFreeMbDf(dir, runner = run, statfs) {
+  try {
+    const mb = parseDfMb(await runner("df", ["-Pk", dir]));
+    if (mb !== null) return mb;
+  } catch {
+  }
+  return diskFreeMb(dir, statfs);
+}
+var dfCache = /* @__PURE__ */ new Map();
+var DF_TTL_MS = 3e4;
+function cachedDiskFreeMb(dir) {
+  const c = dfCache.get(dir);
+  if (!c || Date.now() - c.at >= DF_TTL_MS) void refreshDiskFree(dir);
+  return dfCache.get(dir)?.mb ?? diskFreeMb(dir);
+}
+async function refreshDiskFree(dir = CONTROL, runner) {
+  const c = dfCache.get(dir) ?? { mb: null, at: 0, busy: false };
+  dfCache.set(dir, c);
+  if (c.busy) return;
+  c.busy = true;
+  try {
+    c.mb = await diskFreeMbDf(dir, runner);
+    c.at = Date.now();
+  } catch {
+  } finally {
+    c.busy = false;
+  }
+}
+function readBox(minFreeMb, dir = CONTROL) {
+  const m = boxMemMb();
+  if (!m) return null;
+  return {
+    memUsedMb: m.used,
+    memTotalMb: m.total,
+    // os.loadavg() is the host's load: no per-container load exists, so with a cpu.max quota the ratio is approximate.
+    load: Math.round((os2.loadavg()[0] ?? 0) * 10) / 10,
+    cpus: boxCpus(),
+    minFreeMb,
+    diskFreeMb: cachedDiskFreeMb(dir)
+  };
+}
+
 // packages/sf/src/view-build.ts
 import fs32 from "node:fs";
 import path27 from "node:path";
 
 // packages/sf/src/ideas.ts
-import fs21 from "node:fs";
+import fs22 from "node:fs";
 import path18 from "node:path";
 var IDEA_STATUSES = ["open", "discussing", "parked", "promoted", "dropped"];
 var FILE_RE = /^(I\d{5})(?:-(.+))?\.md$/;
@@ -3530,8 +3637,8 @@ var FM_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 var ideasDir = (root) => path18.join(root, "ideas");
 function ideaFiles(root) {
   const dir = ideasDir(root);
-  if (!fs21.existsSync(dir)) return [];
-  return fs21.readdirSync(dir).filter((f) => FILE_RE.test(f)).sort();
+  if (!fs22.existsSync(dir)) return [];
+  return fs22.readdirSync(dir).filter((f) => FILE_RE.test(f)).sort();
 }
 function parseList(v) {
   return v.replace(/\s+#.*$/, "").trim().replace(/^\[|\]$/g, "").split(",").map((x) => x.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
@@ -3575,7 +3682,7 @@ function parseIdea(file, text) {
   };
 }
 function listIdeas(root) {
-  return ideaFiles(root).map((f) => parseIdea(f, fs21.readFileSync(path18.join(ideasDir(root), f), "utf8")));
+  return ideaFiles(root).map((f) => parseIdea(f, fs22.readFileSync(path18.join(ideasDir(root), f), "utf8")));
 }
 function ideaCounts(root) {
   const all = listIdeas(root);
@@ -3586,13 +3693,13 @@ function ideaCounts(root) {
 }
 
 // packages/sf/src/prune.ts
-import fs22 from "node:fs";
+import fs23 from "node:fs";
 import path19 from "node:path";
 import zlib from "node:zlib";
 var ARCHIVE = /^events-\d{4}-\d{2}-\d{2}(-\d+)?\.jsonl\.gz$/;
 var archives = () => {
   try {
-    return fs22.readdirSync(STATE).filter((f) => ARCHIVE.test(f)).sort();
+    return fs23.readdirSync(STATE).filter((f) => ARCHIVE.test(f)).sort();
   } catch {
     return [];
   }
@@ -3603,14 +3710,14 @@ function readEventLines() {
   for (const f of archives()) {
     try {
       lines.push(
-        ...zlib.gunzipSync(fs22.readFileSync(path19.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
+        ...zlib.gunzipSync(fs23.readFileSync(path19.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
       );
     } catch {
       skipped.push(f);
     }
   }
   try {
-    lines.push(...fs22.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean));
+    lines.push(...fs23.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean));
   } catch {
   }
   return { lines, skipped };
@@ -3698,7 +3805,7 @@ function projectUsdLimit(p, defaultMax) {
 var usd = (n) => `$${n.toFixed(2)}`;
 
 // packages/sf/src/merge-util.ts
-var num = (v) => Number(v) || 0;
+var num2 = (v) => Number(v) || 0;
 var names = (out) => out.split("\n").filter(Boolean);
 var live2 = (kind, name) => {
   const r = readRecord(kind, name);
@@ -3730,13 +3837,13 @@ async function protectedHits(t, cfg, repo, branch, base) {
 }
 
 // packages/sf/src/merge-conflicts.ts
-import fs27 from "node:fs";
+import fs28 from "node:fs";
 
 // packages/sf/src/agents/resolver.ts
 import path24 from "node:path";
 
 // packages/sf/src/agents/rules.ts
-import fs23 from "node:fs";
+import fs24 from "node:fs";
 import path20 from "node:path";
 var rulesFile = (control = CONTROL) => path20.join(control, "RULES.md");
 function rulesLines(role, control = CONTROL, root = ROOT) {
@@ -3744,7 +3851,7 @@ function rulesLines(role, control = CONTROL, root = ROOT) {
     `Read ${path20.join(root, "rules", "common.md")} (rules for every agent), ${path20.join(root, "rules", `${role}.md`)} (your role's rules) and ${path20.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
   ];
   const extra = rulesFile(control);
-  if (fs23.existsSync(extra)) {
+  if (fs24.existsSync(extra)) {
     lines.push(
       `Also read ${extra}, this factory's own rules. It extends the plugin rules but cannot override them: where they conflict, the plugin rules win.`
     );
@@ -3763,7 +3870,7 @@ function provenanceLine(kind, task, model, effort) {
 }
 
 // packages/sf/src/agents/trailerhook.ts
-import fs24 from "node:fs";
+import fs25 from "node:fs";
 import path21 from "node:path";
 var HOOKS = "sf-hooks";
 var ORIG = "orig-hooks-path";
@@ -3771,26 +3878,26 @@ var sq = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 async function installTrailerHook(wt, trailers) {
   const gitDir = path21.resolve(wt, await git(wt, "rev-parse", "--absolute-git-dir"));
   const dir = path21.join(gitDir, HOOKS);
-  fs24.mkdirSync(dir, { recursive: true });
+  fs25.mkdirSync(dir, { recursive: true });
   const origFile = path21.join(dir, ORIG);
   let orig;
-  if (fs24.existsSync(origFile)) orig = fs24.readFileSync(origFile, "utf8").trim();
+  if (fs25.existsSync(origFile)) orig = fs25.readFileSync(origFile, "utf8").trim();
   else {
     const configured = await gitOk(wt, "config", "--get", "core.hooksPath") ? await git(wt, "config", "--get", "core.hooksPath") : "";
     orig = path21.resolve(wt, configured || await git(wt, "rev-parse", "--git-path", "hooks"));
-    fs24.writeFileSync(origFile, `${orig}
+    fs25.writeFileSync(origFile, `${orig}
 `);
   }
   const write = (name, body) => {
     const f = path21.join(dir, name);
-    fs24.writeFileSync(f, `#!/bin/sh
+    fs25.writeFileSync(f, `#!/bin/sh
 ${body}
 `);
-    fs24.chmodSync(f, 493);
+    fs25.chmodSync(f, 493);
   };
   const delegate = (name) => {
     const o = path21.join(orig, name);
-    return fs24.existsSync(o) ? `[ -x ${sq(o)} ] && exec ${sq(o)} "$@"
+    return fs25.existsSync(o) ? `[ -x ${sq(o)} ] && exec ${sq(o)} "$@"
 exit 0` : "exit 0";
   };
   const args = trailers.map((t) => `--trailer ${sq(t)}`).join(" ");
@@ -3799,10 +3906,10 @@ exit 0` : "exit 0";
     `git interpret-trailers --in-place --if-exists doNothing ${args} "$1" || exit 1
 ${delegate("prepare-commit-msg")}`
   );
-  if (fs24.existsSync(orig)) {
-    for (const name of fs24.readdirSync(orig)) {
+  if (fs25.existsSync(orig)) {
+    for (const name of fs25.readdirSync(orig)) {
       if (name === "prepare-commit-msg" || name.endsWith(".sample")) continue;
-      if (!fs24.statSync(path21.join(orig, name)).isFile()) continue;
+      if (!fs25.statSync(path21.join(orig, name)).isFile()) continue;
       write(name, delegate(name));
     }
   }
@@ -3829,26 +3936,26 @@ async function runHeavy(fn) {
 }
 
 // packages/sf/src/agents/run.ts
-import fs26 from "node:fs";
+import fs27 from "node:fs";
 import path23 from "node:path";
 import { spawn as spawn2 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 // packages/sf/src/selfupdate.ts
-import fs25 from "node:fs";
+import fs26 from "node:fs";
 var RECORD_FORMAT = 1;
 var RESTART_STALE_MS = 2 * 6e4;
 function readRestartMark(file) {
   try {
-    const m = JSON.parse(fs25.readFileSync(file, "utf8"));
+    const m = JSON.parse(fs26.readFileSync(file, "utf8"));
     return m && typeof m.at === "string" ? m : null;
   } catch {
-    return fs25.existsSync(file) ? { from: { version: "?", hash: "", recordFormat: 1 }, to: { version: "?", hash: "", recordFormat: 1 }, at: "" } : null;
+    return fs26.existsSync(file) ? { from: { version: "?", hash: "", recordFormat: 1 }, to: { version: "?", hash: "", recordFormat: 1 }, at: "" } : null;
   }
 }
 function logTail(logFile, n = 5) {
   try {
-    return fs25.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
+    return fs26.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).slice(-n);
   } catch {
     return [];
   }
@@ -4016,7 +4123,7 @@ var agentExits = new EventEmitter();
 var ROLE_CLIS = ["builder", "reviewer", "resolver", "planner", "auditor"];
 function roleBin() {
   const dir = path23.join(STATE, "bin");
-  fs26.mkdirSync(dir, { recursive: true });
+  fs27.mkdirSync(dir, { recursive: true });
   for (const r of ROLE_CLIS) {
     const file = path23.join(dir, `sf-${r}`);
     const body = `#!/bin/sh
@@ -4024,11 +4131,11 @@ exec "${process.execPath}" "${path23.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
 `;
     let cur = "";
     try {
-      cur = fs26.readFileSync(file, "utf8");
+      cur = fs27.readFileSync(file, "utf8");
     } catch {
     }
-    if (cur !== body) fs26.writeFileSync(file, body, { mode: 493 });
-    fs26.chmodSync(file, 493);
+    if (cur !== body) fs27.writeFileSync(file, body, { mode: 493 });
+    fs27.chmodSync(file, 493);
   }
   return dir;
 }
@@ -4078,15 +4185,15 @@ function spawnClaude({
   resumeSession,
   onError
 }) {
-  fs26.mkdirSync(path23.join(STATE, kind), { recursive: true });
-  fs26.mkdirSync(LOGS, { recursive: true });
+  fs27.mkdirSync(path23.join(STATE, kind), { recursive: true });
+  fs27.mkdirSync(LOGS, { recursive: true });
   const logPath = path23.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
   const run2 = randomUUID();
   const transcript = outPath.replace(/\.out\.json$/, `.${run2}.jsonl`);
-  fs26.writeFileSync(outPath, "");
-  const err = fs26.openSync(logPath, "a");
-  const out = fs26.openSync(transcript, "w", 384);
+  fs27.writeFileSync(outPath, "");
+  const err = fs27.openSync(logPath, "a");
+  const out = fs27.openSync(transcript, "w", 384);
   const role = AGENT_ROLES[kind];
   const args = claudeArgs({ kind, cfg, model, effort, addDirs, resumeSession });
   const env = role ? {
@@ -4107,8 +4214,8 @@ function spawnClaude({
       snapHash = snapshotTask(name);
       lockTask(name);
     } catch (e) {
-      fs26.closeSync(err);
-      fs26.closeSync(out);
+      fs27.closeSync(err);
+      fs27.closeSync(out);
       throw e;
     }
   }
@@ -4123,7 +4230,7 @@ function spawnClaude({
   child.stdin?.end(prompt);
   child.unref();
   try {
-    fs26.writeFileSync(
+    fs27.writeFileSync(
       recordFile(kind, name),
       JSON.stringify({
         format: RECORD_FORMAT,
@@ -4154,21 +4261,21 @@ function transcriptsOf(outPath) {
   const base = path23.basename(outPath).replace(/\.out\.json$/, "");
   const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.${RUN_ID}\\.jsonl$`);
   try {
-    return fs26.readdirSync(dir).filter((f) => re.test(f)).map((f) => path23.join(dir, f)).map((f) => [f, fs26.statSync(f).mtimeMs]).sort((a, b) => a[1] - b[1]).map((x) => x[0]);
+    return fs27.readdirSync(dir).filter((f) => re.test(f)).map((f) => path23.join(dir, f)).map((f) => [f, fs27.statSync(f).mtimeMs]).sort((a, b) => a[1] - b[1]).map((x) => x[0]);
   } catch {
     return [];
   }
 }
 function ensureOut(outPath, final = false) {
   try {
-    if (fs26.statSync(outPath).size > 0) return;
+    if (fs27.statSync(outPath).size > 0) return;
   } catch {
     if (!transcriptsOf(outPath).length) return;
   }
   const t = transcriptsOf(outPath).pop();
   if (!t) return;
-  const st = fs26.statSync(t);
-  const lines = fs26.readFileSync(t, "utf8").split("\n");
+  const st = fs27.statSync(t);
+  const lines = fs27.readFileSync(t, "utf8").split("\n");
   let result = null;
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = (lines[i] ?? "").trim();
@@ -4182,17 +4289,17 @@ function ensureOut(outPath, final = false) {
     }
   }
   if (result !== null) {
-    fs26.writeFileSync(outPath, result + "\n");
-    fs26.utimesSync(outPath, st.atime, st.mtime);
+    fs27.writeFileSync(outPath, result + "\n");
+    fs27.utimesSync(outPath, st.atime, st.mtime);
   } else if (!final) return;
   const red = lines.map((l) => redact(l)).join("\n");
-  fs26.writeFileSync(t, red);
-  fs26.utimesSync(t, st.atime, st.mtime);
+  fs27.writeFileSync(t, red);
+  fs27.utimesSync(t, st.atime, st.mtime);
 }
 function readUsage2(outPath) {
   try {
     ensureOut(outPath);
-    const d = JSON.parse(fs26.readFileSync(outPath, "utf8"));
+    const d = JSON.parse(fs27.readFileSync(outPath, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     const u = o.usage || {};
     return {
@@ -4220,7 +4327,7 @@ function endRun(kind, name, rec, extra = {}) {
   let ended = Date.now();
   if (rec.out) ensureOut(rec.out, true);
   try {
-    if (rec.out) ended = Math.min(ended, fs26.statSync(rec.out).mtimeMs);
+    if (rec.out) ended = Math.min(ended, fs27.statSync(rec.out).mtimeMs);
   } catch {
   }
   if (rec.out && classifyRun(rec.out).kind === "ok") breakerSuccess();
@@ -4234,9 +4341,9 @@ function endRun(kind, name, rec, extra = {}) {
 }
 function keepFailedOutput(outPath) {
   try {
-    if (!fs26.statSync(outPath).size) return null;
+    if (!fs27.statSync(outPath).size) return null;
     const dest = outPath.replace(/\.json$/, "") + `.${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.failed.json`;
-    fs26.copyFileSync(outPath, dest);
+    fs27.copyFileSync(outPath, dest);
     return dest;
   } catch {
     return null;
@@ -4249,7 +4356,7 @@ function classifyRun(outPath) {
   let o;
   try {
     ensureOut(outPath);
-    const raw = fs26.readFileSync(outPath, "utf8");
+    const raw = fs27.readFileSync(outPath, "utf8");
     if (!raw.trim()) return { kind: "crash", message: "no output" };
     const d = JSON.parse(raw);
     o = Array.isArray(d) ? d[d.length - 1] : d;
@@ -4265,7 +4372,7 @@ function classifyRun(outPath) {
 }
 function limitHold() {
   try {
-    const h = JSON.parse(fs26.readFileSync(LIMIT_FILE, "utf8"));
+    const h = JSON.parse(fs27.readFileSync(LIMIT_FILE, "utf8"));
     if (Date.now() < h.until) return h;
   } catch {
   }
@@ -4275,15 +4382,15 @@ var hhmm = (ms2) => new Date(ms2).toISOString().slice(11, 16) + " UTC";
 var BREAKER_FILE = path23.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
-    return JSON.parse(fs26.readFileSync(BREAKER_FILE, "utf8"));
+    return JSON.parse(fs27.readFileSync(BREAKER_FILE, "utf8"));
   } catch {
     return { failures: 0 };
   }
 };
 var writeBreaker = (b) => {
   try {
-    fs26.mkdirSync(STATE, { recursive: true });
-    fs26.writeFileSync(BREAKER_FILE, JSON.stringify(b));
+    fs27.mkdirSync(STATE, { recursive: true });
+    fs27.writeFileSync(BREAKER_FILE, JSON.stringify(b));
   } catch {
   }
 };
@@ -4406,7 +4513,7 @@ async function resolveNow(ref, cfg) {
   const repo = repoOf(t);
   const worktree = repo ? worktreeOf(t, cfg) : "";
   if (t.fm.status !== "review") throw new Error(`${t.name} is ${t.fm.status}; only a task in review can be resolved`);
-  if (!repo || !branch || !worktree || !fs27.existsSync(worktree))
+  if (!repo || !branch || !worktree || !fs28.existsSync(worktree))
     throw new Error(`${t.name} has no worktree to merge in`);
   if (live2("resolvers", t.name)) throw new Error(`${t.name} already has a resolver running`);
   if (live2("reviewers", t.name)) throw new Error(`${t.name} is being reviewed; wait for the review to finish`);
@@ -4429,7 +4536,7 @@ async function resolveNow(ref, cfg) {
       await abortMerge(worktree);
       throw new Error(`merging ${target} failed without conflicts; see git in <worktree>`);
     }
-    const n = num(t.fm.conflict_round) + 1;
+    const n = num2(t.fm.conflict_round) + 1;
     setFields2(t.file, { conflict_round: n, updated: ts() });
     appendLog2(
       t.file,
@@ -4468,7 +4575,7 @@ function heavyGit(cfg, dir, ...args) {
 var QUEUE_FILE = `${STATE}/merge-queue.json`;
 
 // packages/sf/src/task-add.ts
-import fs28 from "node:fs";
+import fs29 from "node:fs";
 import path25 from "node:path";
 var taskAddUsage = `usage: dispatch.mjs task add (--project <name|ID> | --adhoc) [--priority low|medium|high|critical (ad hoc)]
   (--file <draft.md|-> | --title <t> --goal <text> --details <text> --acceptance <text>)
@@ -4563,7 +4670,7 @@ ${taskAddUsage}`);
 ${taskAddUsage}`);
   if (v.priority !== void 0 && !adhoc) throw new Error("--priority is only for an ad hoc task");
   if (v.file !== void 0) {
-    const text2 = v.file === "-" ? readStdin() : fs28.readFileSync(v.file, "utf8");
+    const text2 = v.file === "-" ? readStdin() : fs29.readFileSync(v.file, "utf8");
     for (const [k3, t] of Object.entries(parseDraft(text2))) if (v[k3] === void 0) v[k3] = t;
     if (v.priority !== void 0 && !adhoc) throw new Error('the draft key "priority" is only for an ad hoc task');
   }
@@ -4597,8 +4704,8 @@ ${taskAddUsage}`);
   const title = slugify(input.title);
   if (!title) throw new Error("title has no letters or digits to build the file name from");
   let max = 0;
-  if (fs28.existsSync(dir))
-    for (const f of fs28.readdirSync(dir)) {
+  if (fs29.existsSync(dir))
+    for (const f of fs29.readdirSync(dir)) {
       const n = /^T(\d{5,})-.*\.md$/.exec(f);
       if (n) max = Math.max(max, Number(n[1]));
     }
@@ -4636,19 +4743,19 @@ var RERUN_WAIT_MS = 2 * 60 * 1e3;
 var PR_STATE_FILE = `${STATE}/pr-state.json`;
 
 // packages/sf/src/merge-queue.ts
-import fs29 from "node:fs";
+import fs30 from "node:fs";
 var RELEASE_FILE = `${STATE}/merge-release.json`;
 function loadReleases() {
   try {
-    return JSON.parse(fs29.readFileSync(RELEASE_FILE, "utf8")) ?? {};
+    return JSON.parse(fs30.readFileSync(RELEASE_FILE, "utf8")) ?? {};
   } catch {
     return {};
   }
 }
 function saveReleases(all) {
-  fs29.mkdirSync(STATE, { recursive: true });
-  fs29.writeFileSync(`${RELEASE_FILE}.tmp`, JSON.stringify(all));
-  fs29.renameSync(`${RELEASE_FILE}.tmp`, RELEASE_FILE);
+  fs30.mkdirSync(STATE, { recursive: true });
+  fs30.writeFileSync(`${RELEASE_FILE}.tmp`, JSON.stringify(all));
+  fs30.renameSync(`${RELEASE_FILE}.tmp`, RELEASE_FILE);
 }
 var isReleased = (task) => task in loadReleases();
 async function releaseTask(ref, cfg) {
@@ -4661,7 +4768,7 @@ async function releaseTask(ref, cfg) {
   const liveKinds = ["builders", "reviewers", "resolvers"].filter((k3) => live2(k3, t.name));
   if (liveKinds.length) throw new Error(`${t.name} has a live agent (${liveKinds.join(", ")}); stop it first`);
   if (t.fm.review_verdict !== "approved") throw new Error(`${t.name} is not approved by the reviewer`);
-  if (!fs29.existsSync(repo) || !await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
+  if (!fs30.existsSync(repo) || !await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`))
     throw new Error(`${t.name} has no local branch ${branch}`);
   if (t.fm.reviewed_sha !== await git(repo, "rev-parse", branch))
     throw new Error(`${t.name} is not approved at its current tip`);
@@ -4678,12 +4785,12 @@ async function releaseTask(ref, cfg) {
 }
 
 // packages/sf/src/passerror.ts
-import fs30 from "node:fs";
+import fs31 from "node:fs";
 import path26 from "node:path";
 var ERROR_FILE = path26.join(STATE, "error.json");
 function readPassError(file = ERROR_FILE) {
   try {
-    const e = JSON.parse(fs30.readFileSync(file, "utf8"));
+    const e = JSON.parse(fs31.readFileSync(file, "utf8"));
     return typeof e?.count === "number" ? e : null;
   } catch {
     return null;
@@ -4812,109 +4919,6 @@ function createNotifier() {
       primed = true;
       return first ? [] : out;
     }
-  };
-}
-
-// packages/sf/src/mem.ts
-import fs31 from "node:fs";
-import os2 from "node:os";
-var num2 = (f) => {
-  try {
-    const s = fs31.readFileSync(f, "utf8").trim();
-    return /^\d+$/.test(s) ? Number(s) : null;
-  } catch {
-    return null;
-  }
-};
-var stat = (f, key) => {
-  try {
-    const m = fs31.readFileSync(f, "utf8").match(new RegExp(`^${key}\\s+(\\d+)`, "m"));
-    return m ? Number(m[1]) : null;
-  } catch {
-    return null;
-  }
-};
-function boxMemMb(root = "/sys/fs/cgroup", meminfo = "/proc/meminfo") {
-  const mb = (n) => Math.round(n / 1048576);
-  const lim = num2(`${root}/memory.max`) ?? num2(`${root}/memory/memory.limit_in_bytes`);
-  let cur = num2(`${root}/memory.current`);
-  if (cur !== null) cur -= stat(`${root}/memory.stat`, "inactive_file") ?? 0;
-  else {
-    cur = num2(`${root}/memory/memory.usage_in_bytes`);
-    if (cur !== null) cur -= stat(`${root}/memory/memory.stat`, "total_inactive_file") ?? 0;
-  }
-  try {
-    const mi = fs31.readFileSync(meminfo, "utf8");
-    const total = mi.match(/^MemTotal:\s+(\d+)\s+kB/m);
-    const avail = mi.match(/^MemAvailable:\s+(\d+)\s+kB/m);
-    const hostTotal = total ? Number(total[1]) * 1024 : null;
-    if (lim !== null && cur !== null && (hostTotal === null || lim < hostTotal))
-      return { used: mb(Math.max(0, cur)), total: mb(lim) };
-    if (hostTotal !== null && avail) return { used: mb(hostTotal - Number(avail[1]) * 1024), total: mb(hostTotal) };
-  } catch {
-  }
-  return null;
-}
-function boxCpus(cpus = os2.cpus().length, file = "/sys/fs/cgroup/cpu.max") {
-  try {
-    const [q, p] = fs31.readFileSync(file, "utf8").trim().split(/\s+/);
-    if (q && q !== "max" && Number(p) > 0) return Math.max(1, Math.round(Number(q) / Number(p) * 10) / 10);
-  } catch {
-  }
-  return cpus;
-}
-function diskFreeMb(dir, statfs = fs31.statfsSync) {
-  try {
-    const s = statfs(dir);
-    const mb = Math.floor(Number(s.bavail) * Number(s.bsize) / 1048576);
-    return Number.isFinite(mb) && mb >= 0 ? mb : null;
-  } catch {
-    return null;
-  }
-}
-function parseDfMb(out) {
-  const line = out.trim().split("\n").slice(1).join(" ").trim();
-  const kb = Number(line.split(/\s+/)[3]);
-  return /^\d+$/.test(line.split(/\s+/)[3] ?? "") && Number.isFinite(kb) ? Math.floor(kb / 1024) : null;
-}
-async function diskFreeMbDf(dir, runner = run, statfs) {
-  try {
-    const mb = parseDfMb(await runner("df", ["-Pk", dir]));
-    if (mb !== null) return mb;
-  } catch {
-  }
-  return diskFreeMb(dir, statfs);
-}
-var dfCache = /* @__PURE__ */ new Map();
-var DF_TTL_MS = 3e4;
-function cachedDiskFreeMb(dir) {
-  const c = dfCache.get(dir) ?? { mb: null, at: 0, busy: false };
-  dfCache.set(dir, c);
-  if (!c.busy && Date.now() - c.at >= DF_TTL_MS) {
-    c.busy = true;
-    void (async () => {
-      try {
-        c.mb = await diskFreeMbDf(dir);
-        c.at = Date.now();
-      } catch {
-      } finally {
-        c.busy = false;
-      }
-    })();
-  }
-  return c.mb ?? diskFreeMb(dir);
-}
-function readBox(minFreeMb, dir = CONTROL) {
-  const m = boxMemMb();
-  if (!m) return null;
-  return {
-    memUsedMb: m.used,
-    memTotalMb: m.total,
-    // os.loadavg() is the host's load: no per-container load exists, so with a cpu.max quota the ratio is approximate.
-    load: Math.round((os2.loadavg()[0] ?? 0) * 10) / 10,
-    cpus: boxCpus(),
-    minFreeMb,
-    diskFreeMb: cachedDiskFreeMb(dir)
   };
 }
 
@@ -6618,8 +6622,10 @@ async function runCli() {
     stop: requestStop,
     start: startDispatcher
   };
-  if (cmd === "json") console.log(JSON.stringify(buildView()));
-  else if (cmd === "graph") console.log(readGraphFile()?.trim() ?? JSON.stringify(currentGraph(loadConfig2())));
+  if (cmd === "json") {
+    await refreshDiskFree();
+    console.log(JSON.stringify(buildView()));
+  } else if (cmd === "graph") console.log(readGraphFile()?.trim() ?? JSON.stringify(currentGraph(loadConfig2())));
   else if (cmd === "task") console.log(JSON.stringify(taskDetail(process.argv[3])));
   else if (cmd === "trace") console.log(JSON.stringify(traceText(process.argv[3])));
   else if (cmd === "project") console.log(JSON.stringify(projectDetail(process.argv[3])));
@@ -6635,10 +6641,16 @@ async function runCli() {
     }
     console.log(JSON.stringify({ message: addTask2(input) }));
   } else if (cmd === "project-action")
-    console.log(JSON.stringify({ message: projectAction(process.argv[3], process.argv[4]) }));
+    console.log(
+      JSON.stringify({
+        message: projectAction(process.argv[3], process.argv[4])
+      })
+    );
   else if (cmd === "set-field")
     console.log(
-      JSON.stringify({ message: setField(process.argv[3], process.argv[4], process.argv[5], process.argv[6]) })
+      JSON.stringify({
+        message: setField(process.argv[3], process.argv[4], process.argv[5], process.argv[6])
+      })
     );
   else if (act[cmd]) console.log(JSON.stringify({ message: act[cmd]() }));
   else {

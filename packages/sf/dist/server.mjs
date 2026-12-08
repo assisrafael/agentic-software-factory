@@ -4507,7 +4507,11 @@ function boxMemMb(root = "/sys/fs/cgroup", meminfo = "/proc/meminfo") {
     const hostTotal = total ? Number(total[1]) * 1024 : null;
     if (lim !== null && cur !== null && (hostTotal === null || lim < hostTotal))
       return { used: mb(Math.max(0, cur)), total: mb(lim) };
-    if (hostTotal !== null && avail) return { used: mb(hostTotal - Number(avail[1]) * 1024), total: mb(hostTotal) };
+    if (hostTotal !== null && avail)
+      return {
+        used: mb(hostTotal - Number(avail[1]) * 1024),
+        total: mb(hostTotal)
+      };
   } catch {
   }
   return null;
@@ -4530,9 +4534,8 @@ function diskFreeMb(dir, statfs = fs28.statfsSync) {
   }
 }
 function parseDfMb(out) {
-  const line = out.trim().split("\n").slice(1).join(" ").trim();
-  const kb = Number(line.split(/\s+/)[3]);
-  return /^\d+$/.test(line.split(/\s+/)[3] ?? "") && Number.isFinite(kb) ? Math.floor(kb / 1024) : null;
+  const col = out.trim().split("\n").slice(1).join(" ").trim().split(/\s+/)[3] ?? "";
+  return /^\d+$/.test(col) ? Math.floor(Number(col) / 1024) : null;
 }
 async function diskFreeMbDf(dir, runner = run, statfs) {
   try {
@@ -4545,21 +4548,22 @@ async function diskFreeMbDf(dir, runner = run, statfs) {
 var dfCache = /* @__PURE__ */ new Map();
 var DF_TTL_MS = 3e4;
 function cachedDiskFreeMb(dir) {
+  const c = dfCache.get(dir);
+  if (!c || Date.now() - c.at >= DF_TTL_MS) void refreshDiskFree(dir);
+  return dfCache.get(dir)?.mb ?? diskFreeMb(dir);
+}
+async function refreshDiskFree(dir = CONTROL, runner) {
   const c = dfCache.get(dir) ?? { mb: null, at: 0, busy: false };
   dfCache.set(dir, c);
-  if (!c.busy && Date.now() - c.at >= DF_TTL_MS) {
-    c.busy = true;
-    void (async () => {
-      try {
-        c.mb = await diskFreeMbDf(dir);
-        c.at = Date.now();
-      } catch {
-      } finally {
-        c.busy = false;
-      }
-    })();
+  if (c.busy) return;
+  c.busy = true;
+  try {
+    c.mb = await diskFreeMbDf(dir, runner);
+    c.at = Date.now();
+  } catch {
+  } finally {
+    c.busy = false;
   }
-  return c.mb ?? diskFreeMb(dir);
 }
 function readBox(minFreeMb, dir = CONTROL) {
   const m = boxMemMb();

@@ -2,3 +2,4 @@
 
 pub mod confirm;
 pub mod question;
+pub mod tag;

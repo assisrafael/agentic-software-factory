@@ -1,0 +1,64 @@
+//! The add-task form. Fields are single-line inputs; the engine's refusal is
+//! shown under the form as it comes.
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::*;
+
+/// The inputs of one open form (made new each time the form opens, so it
+/// starts empty).
+pub struct Inputs {
+    pub title: Entity<InputState>,
+    pub project: Entity<InputState>,
+    pub goal: Entity<InputState>,
+    pub details: Entity<InputState>,
+    pub acceptance: Entity<InputState>,
+}
+
+impl Inputs {
+    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        let make = |placeholder: &'static str, window: &mut Window, cx: &mut App| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
+        };
+        Self {
+            title: make("title", window, cx),
+            project: make("project id (empty for an ad hoc task)", window, cx),
+            goal: make("goal", window, cx),
+            details: make("details", window, cx),
+            acceptance: make("acceptance criteria", window, cx),
+        }
+    }
+}
+
+/// Renders the form. `message` is a validation error, the engine's refusal
+/// or progress; `submit` reads the inputs.
+pub fn render<V: 'static>(
+    inputs: &Inputs,
+    message: &Option<String>,
+    busy: bool,
+    cx: &mut Context<V>,
+    submit: fn(&mut V, &mut Context<V>),
+) -> Div {
+    div()
+        .flex_1()
+        .p_6()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(div().text_xl().child("New task"))
+        .child(Input::new(&inputs.title))
+        .child(Input::new(&inputs.project))
+        .child(Input::new(&inputs.goal))
+        .child(Input::new(&inputs.details))
+        .child(Input::new(&inputs.acceptance))
+        .child(
+            div().child(
+                Button::new("form-submit")
+                    .primary()
+                    .label("Add task")
+                    .loading(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| submit(this, cx))),
+            ),
+        )
+        .children(message.clone().map(|m| div().child(m)))
+}

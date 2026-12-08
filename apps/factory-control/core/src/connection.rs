@@ -140,6 +140,7 @@ pub enum Page {
     Dashboard,
     Board,
     Graph,
+    Ideas,
     Log,
     Control,
     Chat,
@@ -149,10 +150,11 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [
+    pub const ALL: [Page; 10] = [
         Page::Dashboard,
         Page::Board,
         Page::Graph,
+        Page::Ideas,
         Page::Log,
         Page::Control,
         Page::Chat,
@@ -166,6 +168,7 @@ impl Page {
             Self::Dashboard => "Dashboard",
             Self::Board => "Board",
             Self::Graph => "Graph",
+            Self::Ideas => "Ideas",
             Self::Log => "Log",
             Self::Control => "Control",
             Self::Chat => "Chat",
@@ -330,6 +333,7 @@ mod tests {
                 "Dashboard",
                 "Board",
                 "Graph",
+                "Ideas",
                 "Log",
                 "Control",
                 "Chat",

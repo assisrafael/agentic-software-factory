@@ -48,7 +48,9 @@ fn spans<V: 'static>(
                     Button::new(id)
                         .ghost()
                         .label(s.text.clone())
-                        .on_click(cx.listener(move |this, _, _, cx| follow(this, link.clone(), cx))),
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| follow(this, link.clone(), cx)),
+                        ),
                 );
             }
             Some(LinkTarget::External(url)) => {
@@ -122,12 +124,14 @@ pub fn blocks<V: 'static>(
                         (None, true) => format!("{}.", start + i as u64),
                         (None, false) => "-".to_string(),
                     };
-                    l = l.child(div().flex().gap_2().min_w_0().child(div().flex_none().child(marker)).child(blocks(
-                        &item.blocks,
-                        ids,
-                        cx,
-                        follow,
-                    )));
+                    l = l.child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .min_w_0()
+                            .child(div().flex_none().child(marker))
+                            .child(blocks(&item.blocks, ids, cx, follow)),
+                    );
                 }
                 l.into_any_element()
             }
@@ -179,7 +183,12 @@ pub fn blocks<V: 'static>(
 
 
 fn tag_row(view: &DetailView, mode: Mode) -> Div {
-    let mut row = div().flex().flex_row().flex_wrap().items_center().gap(px(theme::SPACE_MEDIUM));
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(theme::SPACE_MEDIUM));
     row = row.child(
         div()
             .text_size(px(theme::TEXT_SMALL))
@@ -210,7 +219,11 @@ fn dep_section<V: 'static>(
     } else {
         let mut col = div().flex().flex_col().items_start().gap_1();
         for (i, line) in lines.iter().enumerate() {
-            let mut row = div().flex().flex_row().items_center().gap(px(theme::SPACE_MEDIUM));
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(theme::SPACE_MEDIUM));
             row = match &line.link {
                 Some(link) => {
                     let link = link.clone();
@@ -232,7 +245,9 @@ fn dep_section<V: 'static>(
         }
         col
     };
-    panel::render(mode, title.to_string(), None, body).w_full().min_w_0()
+    panel::render(mode, title.to_string(), None, body)
+        .w_full()
+        .min_w_0()
 }
 
 /// A button that is disabled with `reason` as its tooltip when it cannot be used.
@@ -248,9 +263,9 @@ fn action_button(
     let b = b.disabled(reason.is_some()).on_click(on_click);
     let wrap = div().id(SharedString::from(format!("{id}-wrap"))).child(b);
     match reason {
-        Some(text) => div().child(
-            wrap.tooltip(move |window, cx| Tooltip::new(SharedString::from(text.clone())).build(window, cx)),
-        ),
+        Some(text) => div().child(wrap.tooltip(move |window, cx| {
+            Tooltip::new(SharedString::from(text.clone())).build(window, cx)
+        })),
         None => div().child(wrap),
     }
 }

@@ -35,12 +35,11 @@ pub fn render<V: 'static>(
         if group.ideas.is_empty() {
             continue;
         }
-        list = list.child(
-            div()
-                .mt_2()
-                .font_weight(FontWeight::BOLD)
-                .child(format!("{} ({})", group.status.as_str(), group.ideas.len())),
-        );
+        list = list.child(div().mt_2().font_weight(FontWeight::BOLD).child(format!(
+            "{} ({})",
+            group.status.as_str(),
+            group.ideas.len()
+        )));
         for idea in group.ideas {
             let id = idea.id.clone();
             let active = selected.as_deref() == Some(idea.id.as_str());
@@ -65,20 +64,14 @@ pub fn render<V: 'static>(
         None => div().child("Select an idea to read it."),
     };
     page.child(
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .gap_6()
-            .child(list)
-            .child(
-                div()
-                    .id("idea-detail")
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_y_scroll()
-                    .child(detail),
-            ),
+        div().flex_1().min_h_0().flex().gap_6().child(list).child(
+            div()
+                .id("idea-detail")
+                .flex_1()
+                .min_w_0()
+                .overflow_y_scroll()
+                .child(detail),
+        ),
     )
 }
 

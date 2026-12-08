@@ -254,7 +254,16 @@ function reviewAlert(task: string, verdict: string): string {
 const ALERT_TTL_MS = 3600000;
 const movedOn = (status: string | undefined): boolean =>
   status === 'done' || status === 'cancelled' || status === 'merged';
-type Fresh = { key: string; kind: string; task: string; message: string; alert: string; alertKey: string; at: number };
+type Fresh = {
+  key: string;
+  kind: string;
+  task: string;
+  message: string;
+  alert: string;
+  alertKey: string;
+  error: boolean;
+  at: number;
+};
 function fresh(rows: ViewRow[], text: string) {
   const found: Fresh[] = [];
   for (const l of text.split('\n')) {
@@ -273,17 +282,20 @@ function fresh(rows: ViewRow[], text: string) {
         message: `${e.task} is blocked`,
         alert: `${e.task} is blocked`,
         alertKey: `blocked:${e.task}`,
+        error: true,
         at: e.t,
       });
     else if (e.type === 'reviewer_finished') {
       const name = e.task;
+      const verdict = rows.find((r) => r.name === name)?.verdict ?? '';
       found.push({
         key: `review:${name}:${e.t}`,
         kind: 'review',
         task: name,
         message: `review finished: ${name}`,
-        alert: reviewAlert(name, rows.find((r) => r.name === name)?.verdict ?? ''),
+        alert: reviewAlert(name, verdict),
         alertKey: `review:${name}`,
+        error: verdict === 'failed',
         at: e.t,
       });
     } else if (e.type === 'auditor_finished')
@@ -294,6 +306,7 @@ function fresh(rows: ViewRow[], text: string) {
         message: `audit finished: ${e.task}`,
         alert: `${shortId(e.task)} audit finished`,
         alertKey: `audit:${e.task}`,
+        error: false,
         at: e.t,
       });
   }
@@ -309,6 +322,7 @@ function fresh(rows: ViewRow[], text: string) {
         message: `${name} needs you`,
         alert: `${name} needs you`,
         alertKey: `human:${name}`,
+        error: false,
         at: Date.now(),
       });
     }
@@ -328,7 +342,10 @@ async function notify($: EngineInterface, ok: boolean) {
     // one entry per task and kind (the newest), none older than an hour or of a task that moved on
     const now = Date.now();
     await update($, view, (v) => {
-      const all = [...list.map((n) => ({ task: n.task, kind: n.kind, message: n.alert, at: n.at })), ...v.alerts]
+      const all = [
+        ...list.filter((n) => n.error).map((n) => ({ task: n.task, kind: n.kind, message: n.alert, at: n.at })),
+        ...v.alerts,
+      ]
         .filter((a) => now - a.at < ALERT_TTL_MS && !movedOn(rows.find((r) => r.name === a.task)?.status))
         .sort((a, b) => b.at - a.at);
       const seen = new Set<string>();

@@ -22,6 +22,7 @@ pub mod question_form;
 pub mod session;
 pub mod state;
 pub mod stream;
+pub mod watch;
 
 pub use board::{cards, group, BoardData, Card, CardColumn, Column, Filter, Order};
 pub use client::{Client, ConnectionSettings, SUPPORTED_API_VERSION};
@@ -62,6 +63,7 @@ pub use state::{
     HEARTBEAT_FRESH_S, NOT_AVAILABLE_OFFLINE,
 };
 pub use stream::{ChangeEvent, StreamConfig, StreamKind, StreamMessage, StreamReader};
+pub use watch::{classify, FolderWatcher, WatchConfig, WatchEvent, WatchMode};
 
 /// Returns the one-line title the app shows for a factory folder.
 pub fn app_title(factory: &str) -> String {

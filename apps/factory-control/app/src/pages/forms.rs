@@ -3,6 +3,7 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::Disableable;
 use gpui_kit::*;
 
 /// The inputs of one open form (made new each time the form opens, so it
@@ -36,6 +37,7 @@ pub fn render<V: 'static>(
     inputs: &Inputs,
     message: &Option<String>,
     busy: bool,
+    enabled: bool,
     cx: &mut Context<V>,
     submit: fn(&mut V, &mut Context<V>),
     with_claude: fn(&mut V, &mut Context<V>),
@@ -61,11 +63,13 @@ pub fn render<V: 'static>(
                         .primary()
                         .label("Add task")
                         .loading(busy)
+                        .disabled(!enabled)
                         .on_click(cx.listener(move |this, _, _, cx| submit(this, cx))),
                 )
                 .child(
                     Button::new("form-claude")
                         .label("Create with Claude")
+                        .disabled(!enabled)
                         .on_click(cx.listener(move |this, _, _, cx| with_claude(this, cx))),
                 ),
         )
@@ -99,6 +103,7 @@ pub fn render_project<V: 'static>(
     inputs: &ProjectInputs,
     message: &Option<String>,
     busy: bool,
+    enabled: bool,
     cx: &mut Context<V>,
     submit: fn(&mut V, &mut Context<V>),
     with_claude: fn(&mut V, &mut Context<V>),
@@ -123,11 +128,13 @@ pub fn render_project<V: 'static>(
                         .primary()
                         .label("Draft project")
                         .loading(busy)
+                        .disabled(!enabled)
                         .on_click(cx.listener(move |this, _, _, cx| submit(this, cx))),
                 )
                 .child(
                     Button::new("project-form-claude")
                         .label("Create with Claude")
+                        .disabled(!enabled)
                         .on_click(cx.listener(move |this, _, _, cx| with_claude(this, cx))),
                 ),
         )

@@ -7,6 +7,7 @@ use factory_control_core::{
     Link, PendingAction,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::Disableable;
 use gpui_kit::*;
 
 /// What the page has to show.
@@ -176,6 +177,7 @@ pub fn render<V: 'static>(
     back: fn(&mut V, &mut Context<V>),
     follow: Follow<V>,
     notice: &Option<String>,
+    enabled: bool,
     ask: fn(&mut V, PendingAction, &mut Context<V>),
 ) -> Div {
     let back_button = Button::new("detail-back")
@@ -220,6 +222,7 @@ pub fn render<V: 'static>(
             buttons = buttons.child(
                 Button::new(SharedString::from(format!("pact-{}", action.as_str())))
                     .label(project_action_label(action))
+                    .disabled(!enabled)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         ask(this, PendingAction::Project(action), cx)
                     })),
@@ -230,6 +233,7 @@ pub fn render<V: 'static>(
             buttons = buttons.child(
                 Button::new(SharedString::from(format!("act-{}", action.as_str())))
                     .label(action_label(action))
+                    .disabled(!enabled)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         ask(this, PendingAction::Task(action), cx)
                     })),

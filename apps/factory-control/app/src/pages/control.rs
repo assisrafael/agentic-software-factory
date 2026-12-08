@@ -25,6 +25,7 @@ pub struct Actions<V> {
 pub fn render<V: 'static>(
     data: &Data,
     busy: bool,
+    connected: bool,
     notice: Option<&str>,
     cx: &mut Context<V>,
     actions: Actions<V>,
@@ -47,7 +48,10 @@ pub fn render<V: 'static>(
     let button = |a: Action, run: fn(&mut V, &mut Context<V>), cx: &mut Context<V>| {
         let b = Button::new(a.label())
             .label(a.label())
-            .disabled(busy || !view.enabled(a))
+            .disabled(
+                busy || !view.enabled(a)
+                    || (!connected && matches!(a, Action::Pause | Action::Resume)),
+            )
             .on_click(cx.listener(move |this, _, _, cx| run(this, cx)));
         match a {
             Action::Stop => b.danger(),

@@ -7,6 +7,16 @@ use std::collections::VecDeque;
 /// Lines kept; older ones are dropped so a long log stays responsive.
 pub const MAX_LINES: usize = 5000;
 
+/// The lines of `now` (the tail of the log file) that come after the last
+/// line already shown. A tail that does not contain that line (the log was
+/// rotated or cut) is new as a whole.
+pub fn new_lines<'a>(seen: &[String], now: &'a [String]) -> &'a [String] {
+    match seen.last().and_then(|l| now.iter().rposition(|n| n == l)) {
+        Some(p) => &now[p + 1..],
+        None => now,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LogView {
     lines: VecDeque<String>,
@@ -129,6 +139,18 @@ mod tests {
     use super::*;
     use crate::error::ClientError;
     use std::time::Duration;
+
+    #[test]
+    fn new_lines_are_those_after_the_last_seen() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(new_lines(&[], &v(&["a", "b"])), &v(&["a", "b"])[..]);
+        assert_eq!(
+            new_lines(&v(&["a", "b"]), &v(&["a", "b", "c"])),
+            &v(&["c"])[..]
+        );
+        assert!(new_lines(&v(&["a", "b"]), &v(&["a", "b"])).is_empty());
+        assert_eq!(new_lines(&v(&["x"]), &v(&["a", "b"])), &v(&["a", "b"])[..]);
+    }
 
     fn lines(v: &LogView) -> Vec<&str> {
         v.visible("")

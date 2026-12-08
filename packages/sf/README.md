@@ -6,6 +6,7 @@ A pool of tasks written in markdown and implemented by background agents. This f
 
 ## Layout
 
+- `ideas/` holds ideas, one `.md` file each (see "Ideas" below); the dispatcher ignores it.
 - `projects/<name>/` holds a project: `project.md` and `tasks/`, one `.md` file per task (see "Projects" below). `tasks/` directly in the factory folder holds **ad hoc tasks**, too small for a project; `task add --adhoc` names them `T<5 digits>-<slug>.md` (`T00001-fix-flaky-test.md`, numbered by the CLI, referable as `T00001`; older plain `<slug>.md` names stay valid). No task may live anywhere else.
 - `README.md` (this file) holds the conventions and the factory folder's `config.yml` holds the settings (copy `config.example.yml` there to start; without it the defaults apply). Agents must follow both. A factory folder may also hold a `RULES.md` with its own rules: every agent prompt (builder, reviewer, resolver, planner) then names it after the plugin's `README.md` and `CLAUDE.md`, saying it extends but cannot override the plugin rules. The plugin folder is read-only for agents.
 - `dist/` holds what runs (one bundled entry point per command, built by `build.mjs`) and **is committed**, so commands, the sidebar mod and the dispatcher always run `dist/*.mjs`, never the sources. `src/` holds the TypeScript source; rebuild after changing it. In `src/`: `dispatch.ts` (CLI, lock, loop), `pass.ts` (one scheduling pass), `merge.ts`, `projects.ts`, `overlap.ts`, `metrics.ts` (library) and `metrics-cli.ts` (the `dist/metrics.mjs` entry), `lib.ts` (config, task files, git, events) and `agents/` (`builder`, `reviewer`, `scout`, `resolver`, `planner`, and `run.ts`, the shared `claude -p` runner). `.dispatcher/` holds its runtime state and agent logs.
@@ -91,6 +92,44 @@ Commands (`node dist/dispatch.mjs ...`):
 To refine an existing project, run `/sf:project:plan <id>`: the interview covers only the change and appends a `## Change <date>: <title>` section, setting `change: draft` in the frontmatter. `project approve <id>` then plans only that change, continues the task numbering, never edits existing tasks, and leaves the project `paused` (running agents are not stopped).
 
 `/sf:task:add <description>` (`commands/task/add.md`) adds a single task, to a project or ad hoc: an adaptive interview (only what is unclear, including whether a human has to do something first, in which case it offers a human task the new task depends on), then it shows the finished task and writes it as `todo` after you confirm.
+
+## Ideas
+
+An idea is a thought that is not yet a project: a markdown file `ideas/I<5 digits>-<slug>.md` in the factory folder (`I00001-faster-ci.md`, numbered by the CLI, referable as `I00001`). **The dispatcher ignores ideas**: it never reads them, never starts an agent for one and never changes one; ideas only matter to people, to their skills and commands, to `lint` and to the counts shown in `status` and the sidebar. Full guide: [`docs/IDEAS.md`](../../docs/IDEAS.md).
+
+```markdown
+---
+status: open
+promoted_to: []
+---
+
+# Faster CI
+
+## Summary
+Cut the CI run from 12 to under 5 minutes.
+
+## Decisions
+- Cache the dependencies, because the install is the slowest step.
+
+## Leaning
+- Split the tests in two jobs.
+
+## Rejected
+- A bigger runner: costs more and the install stays slow.
+
+## Open questions
+- Is the type check needed on every push?
+
+## Analysis
+The install takes 7 of the 12 minutes.
+```
+
+- **Sections** (all six must exist, in this order): `Summary` (a few sentences, kept current), `Decisions` (only what the user stated or agreed to, each with its reason; a reversed decision is edited away), `Leaning` (suggestions not yet agreed to; moves to Decisions on agreement), `Rejected` (only options that explain the idea's current shape), `Open questions` (removed when answered) and `Analysis` (findings and context). There is no `History` section. A parked or dropped idea has one `Status reason: <text>` line right under the Summary heading.
+- **Statuses:** `open` (new), `discussing`, `parked` (set aside, with a reason), `promoted` (turned into a project) and `dropped` (will not be pursued, with a reason). `parked` and `dropped` go back to `open` with `reopen`; `promoted` is set only by `idea link`. `idea set` changes the status without a reason and is for repair.
+- **Commands:** `dispatch.mjs idea add <title>`, `list [--status <s>]`, `show <id>`, `set <id> <status>`, `park <id> <reason>`, `drop <id> <reason>`, `reopen <id>` (only a parked or dropped idea) and `link <id> <project>` (marks the idea `promoted`, adds the project to `promoted_to` and writes `Idea: ideas/<file>` under the title of the project's `project.md`; it refuses an unknown project).
+- **Skills (six):** `/sf:idea:add <words>` creates an idea and writes its first summary; `/sf:idea:note <id>` updates the sections in place from the conversation, without asking for confirmation; `/sf:idea:park <id> <reason>`, `/sf:idea:drop <id> <reason>` (a reason is required) and `/sf:idea:reopen <id>` change the status; `/sf:idea:promote <id>` plans a project seeded from the idea (see "Planning a project": decided questions are not asked again, open questions go into the interview), and only after the draft `project.md` exists runs `idea link`. If planning is abandoned the idea is left as it was.
+- **Lint:** `lint` reads `ideas/` and reports an error for a status that is not one of the five, a missing section, a `History` section, or a `promoted_to` id that names no project; and a warning for an empty Summary, a promoted idea that still has open questions, and an idea not updated for more than 60 days (last git commit, else the file date).
+- **Counts:** `status` prints `ideas: <open> open, <parked> parked` (nothing when both are 0; `status --json` has an `ideas` object) and the sidebar's Overview tab adds `<n> ideas` after the task counters. Open counts `open` and `discussing`.
 
 ## The dispatcher
 

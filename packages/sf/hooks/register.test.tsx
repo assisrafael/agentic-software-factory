@@ -671,6 +671,20 @@ overviewCase(
   30,
 );
 
+overviewCase(
+  'shows the open idea count after the counters',
+  { counts: PEND, ideas: { open: 2, parked: 1 } },
+  /1 review · 1 todo · 2 ideas/,
+);
+overviewCase(
+  'shows nothing for ideas when none are open',
+  { counts: PEND, ideas: { open: 0, parked: 3 } },
+  /1 review · 1 todo/,
+  46,
+  /idea/,
+);
+overviewCase('cuts the counters on a narrow pane', { counts: PEND, ideas: { open: 12, parked: 0 } }, /^1 review/, 14);
+
 test('Overview table: an active project shows its time and cost range', async ($, on) => {
   engine(on, () => DETAIL, [], [], withEstimate(EST()));
   await start($);

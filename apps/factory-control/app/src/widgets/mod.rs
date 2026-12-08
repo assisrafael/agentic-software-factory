@@ -7,3 +7,4 @@ pub mod question;
 pub mod skeleton;
 pub mod status_bar;
 pub mod tag;
+pub mod task_card;

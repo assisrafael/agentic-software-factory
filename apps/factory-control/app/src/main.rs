@@ -2,8 +2,9 @@ mod keychain;
 mod pages;
 
 use factory_control_core::{
-    load_settings, save_settings, test_connection, BoardData, Client, ConnectionSettings,
-    ConnectionState, DashboardView, Form, Link, Page, SecretStore, StreamMessage,
+    load_settings, save_settings, test_connection, Back, BoardData, Client, ConnectionSettings,
+    ConnectionState, DashboardView, DetailView, Form, Link, Navigator, Page, SecretStore,
+    StreamMessage,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -42,8 +43,9 @@ struct AppShell {
     board: pages::board::Data,
     board_project: Option<String>,
     board_text: Entity<InputState>,
-    /// The task or project the person opened from a list.
-    selected: Option<Link>,
+    /// The tasks and projects the person opened, for the back action.
+    nav: Navigator,
+    detail: pages::detail::Data,
 }
 
 impl AppShell {
@@ -85,7 +87,8 @@ impl AppShell {
             board: pages::board::Data::Loading,
             board_project: None,
             board_text,
-            selected: None,
+            nav: Navigator::default(),
+            detail: pages::detail::Data::Loading,
         }
     }
 
@@ -250,10 +253,63 @@ impl AppShell {
         .detach();
     }
 
+    /// Opens a task or project from a list page.
     fn open_link(&mut self, link: Link, cx: &mut Context<Self>) {
-        self.selected = Some(link);
+        self.nav.open_from(self.page, link.clone());
         self.page = Page::Detail;
+        self.load_detail(link, cx);
+    }
+
+    /// Follows a dependency link on the detail page.
+    fn follow_link(&mut self, link: Link, cx: &mut Context<Self>) {
+        self.nav.follow(link.clone());
+        self.load_detail(link, cx);
+    }
+
+    /// Goes back to the previous task or project, or to the page before.
+    fn go_back(&mut self, cx: &mut Context<Self>) {
+        match self.nav.back() {
+            Back::Link(link) => self.load_detail(link, cx),
+            Back::Page(page) => {
+                self.page = page;
+                cx.notify();
+            }
+        }
+    }
+
+    fn load_detail(&mut self, link: Link, cx: &mut Context<Self>) {
+        let Some(settings) = self.settings.clone() else {
+            return;
+        };
+        self.detail = pages::detail::Data::Loading;
         cx.notify();
+        let wanted = link.clone();
+        let task = cx.background_executor().spawn(async move {
+            let client = Client::new(settings);
+            let detail = match &link {
+                Link::Task(n) => client.task(n)?,
+                Link::Project(p) => client.project(p)?,
+            };
+            let tasks = client.tasks()?.tasks;
+            let graph = client.graph()?;
+            Ok::<_, factory_control_core::ClientError>(DetailView::build(&detail, &tasks, &graph))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                // A later click wins over a slow answer.
+                if this.nav.current() != Some(&wanted) {
+                    return;
+                }
+                this.detail = match result {
+                    Ok(view) => pages::detail::Data::Ready(Box::new(view)),
+                    Err(e) => pages::detail::Data::Failed(e.to_string()),
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn render_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -277,12 +333,9 @@ impl AppShell {
                 )
                 .into_any_element()
             }
-            Page::Detail if self.selected.is_some() => {
-                let what = match self.selected.as_ref().unwrap() {
-                    Link::Task(n) => format!("Task {n}"),
-                    Link::Project(p) => format!("Project {p}"),
-                };
-                div().flex_1().p_6().child(what).into_any_element()
+            Page::Detail => {
+                pages::detail::render(&self.detail, cx, Self::go_back, Self::follow_link)
+                    .into_any_element()
             }
             page => pages::placeholder(page).into_any_element(),
         }

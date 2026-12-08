@@ -6,6 +6,7 @@ pub mod client;
 pub mod connection;
 pub mod dashboard;
 pub mod deps;
+pub mod detail;
 pub mod error;
 pub mod layout;
 pub mod markdown;
@@ -20,6 +21,7 @@ pub use connection::{
 };
 pub use dashboard::{money, DashboardView, Link};
 pub use deps::{dependencies, DepLink, Dependencies};
+pub use detail::{Back, DepLine, DetailView, Navigator};
 pub use error::ClientError;
 pub use layout::{layout, EdgeRoute, Layout, LayoutConfig, LayoutError, NodePlacement};
 pub use models::*;

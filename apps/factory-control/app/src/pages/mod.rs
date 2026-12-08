@@ -2,6 +2,7 @@
 
 pub mod board;
 pub mod dashboard;
+pub mod detail;
 
 use factory_control_core::Page;
 use gpui_kit::*;

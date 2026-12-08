@@ -114,6 +114,10 @@ function engine(
       actions.push(cmd[0] as string);
       return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'ok' }), stderr: '' } };
     }
+    if (cmd[0] === 'done') {
+      actions.push(`done ${cmd[1]}`);
+      return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'marked done' }), stderr: '' } };
+    }
     if (cmd[0] === 'merge') {
       actions.push(`merge ${cmd[1]}`);
       if (refuseMerge)
@@ -1292,5 +1296,40 @@ test('Project detail: a refusal of the command is shown under the buttons', asyn
   await side.press({ key: 'pact:resume' });
   expect(await side.find({ type: 'Text', text: /live agent/ })).toBeDefined();
   expect(await side.find({ key: 'pact:resume' })).toBeDefined();
+  await side.unmount();
+});
+
+test('Done in the overlay shows its answer there and leaves the header line empty', async ($, on) => {
+  engine(on, () => ({ ...DETAIL, kind: 'task', canDone: true }), [], []);
+  actions.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'task:SF-0001-x' });
+  const ui = await $.ui.mount(OVERLAY);
+  await ui.press({ key: 'done' });
+  await ui.press({ key: 'done-confirm' });
+  expect(actions).toEqual(['done SF-0001-x']);
+  expect(await ui.find({ type: 'Text', text: 'marked done' })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: 'marked done' })).toBeUndefined();
+  await ui.unmount();
+  await side.unmount();
+});
+
+test('a header message expires after Pause, and a newer one is not cleared by an older timer', async ($, on) => {
+  engine(on, () => DETAIL, [], []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'pause' });
+  expect(await side.find({ type: 'Text', text: 'ok' })).toBeDefined();
+  await new Promise((r) => setTimeout(r, 600));
+  expect(await side.find({ type: 'Text', text: 'ok' })).toBeUndefined();
+  // replacement: the second press lands 200ms into the first message's 300ms wait
+  await side.press({ key: 'pause' });
+  await new Promise((r) => setTimeout(r, 200));
+  await side.press({ key: 'pause' });
+  await new Promise((r) => setTimeout(r, 200));
+  expect(await side.find({ type: 'Text', text: 'ok' })).toBeDefined();
+  await new Promise((r) => setTimeout(r, 400));
+  expect(await side.find({ type: 'Text', text: 'ok' })).toBeUndefined();
   await side.unmount();
 });

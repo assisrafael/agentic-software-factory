@@ -467,6 +467,8 @@ async function closeItem($: EngineInterface) {
   await $.ui.close({ id: OVERLAY });
 }
 
+let noticeSeq = 0;
+
 // Run a view.mjs action (pause, resume, start, stop) and show what it answered.
 async function act($: EngineInterface, action: string, confirm: DispatcherView['confirm'] = '', arg?: string) {
   const ran = await runView($, arg === undefined ? [action] : [action, arg]);
@@ -477,9 +479,11 @@ async function act($: EngineInterface, action: string, confirm: DispatcherView['
     /* keep stderr */
   }
   await update($, view, (v) => ({ ...v, notice, confirm }));
-  // the Start answer goes away by itself, like the Stop confirm
-  if (action === 'start')
-    void $.clock.after(CONFIRM_MS, () => update($, view, (v) => (v.notice === notice ? { ...v, notice: '' } : v)));
+  // every answer goes away by itself; a counter keeps an older timer from clearing a newer message, even an identical one
+  const mine = ++noticeSeq;
+  void $.clock.after(CONFIRM_MS, () => {
+    if (mine === noticeSeq) return update($, view, (v) => ({ ...v, notice: '' }));
+  });
   await poll($);
 }
 
@@ -714,8 +718,7 @@ export const register: Register = (on) => {
                 label={`Mark ${d.name} as done? Press to confirm`}
                 onPress={async () => {
                   await update($, taskView, (s) => ({ ...s, confirmDone: false }));
-                  await act($, 'done', '', d.name);
-                  await loadItem($);
+                  await taskAction($, 'done', d.name);
                 }}
               />
             ) : (

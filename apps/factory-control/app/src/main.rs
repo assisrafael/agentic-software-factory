@@ -3,8 +3,8 @@ mod pages;
 
 use factory_control_core::{
     load_settings, save_settings, test_connection, Back, BoardData, Client, ConnectionSettings,
-    ConnectionState, DashboardView, DetailView, Form, Link, Navigator, Page, SecretStore,
-    StreamMessage,
+    ConnectionState, DashboardView, DetailView, Form, GraphView, Link, Navigator, Page,
+    SecretStore, StreamMessage, Viewport,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -46,6 +46,13 @@ struct AppShell {
     /// The tasks and projects the person opened, for the back action.
     nav: Navigator,
     detail: pages::detail::Data,
+    graph: pages::graph::Data,
+    graph_source: Option<(
+        factory_control_core::Graph,
+        Vec<factory_control_core::TaskSummary>,
+    )>,
+    graph_focus: Option<String>,
+    viewport: Viewport,
 }
 
 impl AppShell {
@@ -89,6 +96,10 @@ impl AppShell {
             board_text,
             nav: Navigator::default(),
             detail: pages::detail::Data::Loading,
+            graph: pages::graph::Data::Loading,
+            graph_source: None,
+            graph_focus: None,
+            viewport: Viewport::default(),
         }
     }
 
@@ -186,13 +197,22 @@ impl AppShell {
             let client = Client::new(settings);
             let dashboard = client.dashboard()?;
             let tasks = client.tasks().map(|t| t.tasks);
-            Ok::<_, factory_control_core::ClientError>((dashboard, tasks))
+            let graph = client.graph();
+            Ok::<_, factory_control_core::ClientError>((dashboard, tasks, graph))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
                 match result {
-                    Ok((d, tasks)) => {
+                    Ok((d, tasks, graph)) => {
+                        match (&tasks, graph) {
+                            (Ok(t), Ok(g)) => {
+                                this.graph_source = Some((g, t.clone()));
+                                this.rebuild_graph();
+                            }
+                            (Err(e), _) => this.graph = pages::graph::Data::Failed(e.to_string()),
+                            (_, Err(e)) => this.graph = pages::graph::Data::Failed(e.to_string()),
+                        }
                         this.board = match tasks {
                             Ok(tasks) => pages::board::Data::Ready(BoardData {
                                 tasks,
@@ -206,6 +226,7 @@ impl AppShell {
                     Err(e) => {
                         this.board = pages::board::Data::Failed(e.to_string());
                         this.dashboard = pages::dashboard::Data::Failed(e.to_string());
+                        this.graph = pages::graph::Data::Failed(e.to_string());
                     }
                 }
                 cx.notify();
@@ -213,6 +234,19 @@ impl AppShell {
             .ok();
         })
         .detach();
+    }
+
+    /// Lays the graph out again for the current project focus.
+    fn rebuild_graph(&mut self) {
+        let Some((graph, tasks)) = &self.graph_source else {
+            return;
+        };
+        let view: GraphView =
+            factory_control_core::graph_view::build(graph, tasks, self.graph_focus.as_deref());
+        self.graph = pages::graph::Data::Ready {
+            projects: factory_control_core::focus_choices(tasks),
+            view: Box::new(view),
+        };
     }
 
     /// Reads the server's change events and refetches the dashboard when the
@@ -337,6 +371,24 @@ impl AppShell {
                 pages::detail::render(&self.detail, cx, Self::go_back, Self::follow_link)
                     .into_any_element()
             }
+            Page::Graph => pages::graph::render(
+                &self.graph,
+                &self.graph_focus,
+                self.viewport,
+                cx,
+                Self::open_link,
+                |this, focus, cx| {
+                    this.graph_focus = focus;
+                    this.viewport = Viewport::default();
+                    this.rebuild_graph();
+                    cx.notify();
+                },
+                |this, change, cx| {
+                    change(&mut this.viewport);
+                    cx.notify();
+                },
+            )
+            .into_any_element(),
             page => pages::placeholder(page).into_any_element(),
         }
     }

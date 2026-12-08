@@ -1,0 +1,16 @@
+//! Placeholder pages; later tasks fill them in.
+
+use factory_control_core::Page;
+use gpui_kit::*;
+
+/// An empty page: its title and a line saying it is not built yet.
+pub fn placeholder(page: Page) -> impl IntoElement {
+    div()
+        .flex_1()
+        .p_6()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().text_xl().child(page.title()))
+        .child(div().child("Nothing here yet."))
+}

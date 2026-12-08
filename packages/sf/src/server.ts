@@ -473,6 +473,7 @@ const sessionInfo = (s: Session) => ({
   exitCode: s.exitCode,
   events: s.events.length,
   startedAt: s.events[0]?.at ?? null,
+  pendingQuestions: s.pendingQuestions,
 });
 const getSession = (id: string | undefined): Session => {
   const s = sessions().get(id ?? '');
@@ -507,6 +508,32 @@ route(
     checkFields(body, ['text'], ['text']);
     if (s.state !== 'running') throw new HttpError(409, 'refused', `session is not running (${s.state})`);
     s.send(body.text as string);
+    return { ok: true, session: sessionInfo(s) };
+  },
+  'POST',
+);
+route('/sessions/:id/questions', (_req, _url, p) => ({ questions: getSession(p.id).pendingQuestions }));
+route(
+  '/sessions/:id/questions/:qid/answer',
+  async (req, _url, p) => {
+    const s = getSession(p.id);
+    const body = await readJson(req);
+    const extra = Object.keys(body).find((k) => k !== 'answers');
+    if (extra) throw new HttpError(400, 'invalid_request', `unknown field "${extra.slice(0, 40)}"`);
+    const a = body.answers;
+    if (
+      !Array.isArray(a) ||
+      !a.every((x) => typeof x === 'string' || (Array.isArray(x) && x.every((y) => typeof y === 'string')))
+    )
+      throw new HttpError(400, 'invalid_request', '"answers" is a list with a text or a list of texts per question');
+    if (!s.pendingQuestions.some((q) => q.id === p.qid))
+      throw new HttpError(404, 'not_found', 'no such pending question');
+    if (s.state !== 'running') throw new HttpError(409, 'refused', `session is not running (${s.state})`);
+    try {
+      s.answer(p.qid!, a as (string | string[])[]);
+    } catch (e) {
+      throw new HttpError(400, 'invalid_request', (e as Error).message);
+    }
     return { ok: true, session: sessionInfo(s) };
   },
   'POST',

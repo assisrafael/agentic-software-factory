@@ -1471,6 +1471,8 @@ impl AppShell {
                 None => div().into_any_element(),
             },
             Page::Chat => pages::chat::render(
+                mode,
+                self.chat_busy,
                 &self.chat,
                 &self.chat_chosen,
                 &self.chat_questions,

@@ -181,7 +181,6 @@ pub fn blocks<V: 'static>(
     col
 }
 
-
 fn tag_row(view: &DetailView, mode: Mode) -> Div {
     let mut row = div()
         .flex()

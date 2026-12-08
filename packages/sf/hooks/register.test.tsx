@@ -188,10 +188,8 @@ test('a click on a task row opens the overlay with the fetched content, the X cl
   expect(opened).toContain('task-view');
 
   const ui = await $.ui.mount(OVERLAY);
-  expect((await ui.find({ type: 'Text', text: /Do the thing/ }))?.text).toBe('Do the thing');
-  expect(
-    await ui.find({ type: 'Text', text: /status review · project SF · review approved · branch task\/SF-0001-x · PR/ }),
-  ).toBeDefined();
+  expect((await ui.find({ type: 'Text', text: /Do the thing/ }))?.text).toBe('SF-0001  Do the thing');
+  expect(await ui.find({ type: 'Text', text: /^review$/ })).toBeDefined();
   expect((await ui.find({ type: 'Markdown' }))?.props.text).toContain('Ship it.');
   await ui.press({ key: 'close' });
   expect(closed).toContain('task-view');
@@ -288,7 +286,7 @@ test('the overlay renders the last review findings and the runs', async ($, on) 
       verdict: 'changes_requested',
       findings: [{ severity: 'must-fix', where: 'src/b.ts:7', text: 'broken thing' }],
     },
-    runs: [{ role: 'builder', tokens: 150, cost: 0.5 }],
+    runs: [{ role: 'builder', round: 1, tokens: 150, cost: 0.5, secs: 12 }],
   };
   engine(on, () => ({ ...DETAIL, facts }), [], []);
   await start($);
@@ -297,7 +295,67 @@ test('the overlay renders the last review findings and the runs', async ($, on) 
   const ui = await $.ui.mount(OVERLAY);
   expect(await ui.find({ type: 'Text', text: /Last review \(round 2\) - changes_requested/ })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: 'must-fix src/b.ts:7: broken thing' })).toBeDefined();
-  expect(await ui.find({ type: 'Text', text: /builder · tokens 150 · cost \$0\.50/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /^builder +r1 +150 +\$0\.50 +12s$/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /^role +round +tokens +cost +time$/ })).toBeDefined();
+  await ui.unmount();
+  await side.unmount();
+});
+
+test('the overlay shows a header chip, labelled facts, a problem line and hides routine timeline records until show all', async ($, on) => {
+  const facts = {
+    reason: '',
+    detail: '',
+    rounds: { rework: 0, ci: 0, conflict: 0 },
+    retries: 0,
+    tokens: 7700,
+    cost: 0.46,
+    lastRun: '',
+    chip: 'review · awaiting review',
+    problem:
+      'Review failed: the reviewer could not record its verdict; latest review failed (round 1 approved earlier)',
+  };
+  const at = new Date(2026, 11, 5, 21, 0).getTime();
+  const timeline = [
+    { at, source: 'event', text: 'status doing -> review' },
+    { at: at + 1000, source: 'event', text: 'git rev-parse failed after 0 s', minor: true },
+  ];
+  engine(on, () => ({ ...DETAIL, facts, timeline, name: 'T00011-x' }), [], []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'task:SF-0001-x' });
+  const ui = await $.ui.mount(OVERLAY);
+  expect(await ui.find({ type: 'Text', text: /^review · awaiting review$/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /^Branch +task\/SF-0001-x$/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /^Cost +\$0\.46 · 7\.7k tokens$/ })).toBeDefined();
+  expect(
+    await ui.find({ type: 'Text', text: /^Review failed: .*latest review failed \(round 1 approved earlier\)$/ }),
+  ).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /status doing -> review/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /rev-parse failed/ })).toBeUndefined();
+  await ui.press({ key: 'timeline-all' });
+  expect(await ui.find({ type: 'Text', text: /rev-parse failed/ })).toBeDefined();
+  await ui.unmount();
+  await side.unmount();
+});
+
+test('the overlay shows no problem line for a task without a problem', async ($, on) => {
+  const facts = {
+    reason: '',
+    detail: '',
+    rounds: { rework: 0, ci: 0, conflict: 0 },
+    retries: 0,
+    tokens: 0,
+    cost: null,
+    lastRun: '',
+    problem: '',
+  };
+  engine(on, () => ({ ...DETAIL, facts }), [], []);
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  await side.press({ key: 'task:SF-0001-x' });
+  const ui = await $.ui.mount(OVERLAY);
+  expect(await ui.find({ type: 'Text', text: /Review failed|Blocked:/ })).toBeUndefined();
+  expect(await ui.find({ type: 'Text', text: /^PR +#1$/ })).toBeUndefined();
   await ui.unmount();
   await side.unmount();
 });
@@ -317,7 +375,7 @@ test('the overlay tolerates facts without review or runs', async ($, on) => {
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'task:SF-0001-x' });
   const ui = await $.ui.mount(OVERLAY);
-  expect(await ui.find({ type: 'Text', text: /rounds rework 0/ })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /rework 0 · CI 0 · conflicts 0/ })).toBeDefined();
   await ui.unmount();
   await side.unmount();
 });

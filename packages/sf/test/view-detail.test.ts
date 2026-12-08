@@ -222,8 +222,8 @@ test('facts carry the last review findings and the cost and tokens of each run',
     ['must-fix src/b.ts:7: broken thing', 'nit : rename it'],
   );
   assert.deepEqual(d.facts.runs, [
-    { role: 'builder', tokens: 150, cost: 0.5 },
-    { role: 'reviewer', tokens: 15, cost: null },
+    { role: 'builder', round: 1, tokens: 150, cost: 0.5, secs: null },
+    { role: 'reviewer', round: 1, tokens: 15, cost: null, secs: null },
   ]);
 });
 
@@ -231,4 +231,71 @@ test('facts degrade quietly without a Review section or runs', () => {
   const d: any = taskDetail('AL-0010');
   assert.equal(d.facts.review, null);
   assert.deepEqual(d.facts.runs, []);
+});
+
+test('a failed latest review after an earlier approval gives one problem line that says which is current', () => {
+  w(
+    'projects/alpha/tasks/AL-0060-failed.md',
+    '---\nstatus: review\nreview_verdict: failed\n---\n\n# Failed\n\n## Review\n\n### Round 1 (2026-12-05) - approved\n',
+  );
+  const d: any = taskDetail('AL-0060');
+  assert.equal(d.facts.reviewNote, 'latest review failed (round 1 approved earlier)');
+  assert.equal(
+    d.facts.problem,
+    'Review failed: the reviewer could not record its verdict; latest review failed (round 1 approved earlier)',
+  );
+  assert.match(d.facts.chip, /^review/);
+});
+
+test('a task with no problem has no problem line', () => {
+  w(
+    'projects/alpha/tasks/AL-0061-fine.md',
+    '---\nstatus: review\nreview_verdict: approved\n---\n\n# Fine\n\n## Review\n\n### Round 1 (2026-12-05) - approved\n',
+  );
+  const d: any = taskDetail('AL-0061');
+  assert.equal(d.facts.problem, '');
+  assert.equal(d.facts.reviewNote, '');
+});
+
+test('a blocked task states its cause, cut at a word boundary', () => {
+  w(
+    'projects/alpha/tasks/AL-0062-blocked.md',
+    `---\nstatus: blocked\nblocked_reason: ci_failed\nblocked_detail: ${'word '.repeat(60)}\n---\n\n# Blocked\n`,
+  );
+  const d: any = taskDetail('AL-0062');
+  assert.match(d.facts.problem, /^Blocked: ci_failed — word( word)*…$/);
+});
+
+test('the timeline marks routine events minor, replaces <worktree> and runs carry round and time', () => {
+  w(
+    'projects/alpha/tasks/AL-0063-tl.md',
+    '---\nstatus: review\n---\n\n# TL\n\n## Log\n\n- 2026-12-05 21:00 dispatcher started builder in <worktree>\n',
+  );
+  const ev = (o: object) => JSON.stringify(o);
+  const n = 'AL-0063-tl';
+  fs.mkdirSync(path.join(control, '.dispatcher'), { recursive: true });
+  fs.appendFileSync(
+    path.join(control, '.dispatcher', 'events.jsonl'),
+    [
+      ev({ t: 5, task: n, type: 'cmd', kind: 'git rev-parse', ms: 5, ok: false }),
+      ev({ t: 6, task: n, type: 'journal_applied', entries: 1 }),
+      ev({ t: 7, task: n, type: 'status', from: 'doing', to: 'review' }),
+      ev({ t: 8, task: n, type: 'builder_finished', wall_ms: 61000, usage: { in: 1, out: 1 } }),
+      ev({ t: 9, task: n, type: 'builder_finished', wall_ms: 5000, usage: { in: 1, out: 1 } }),
+    ].join('\n') + '\n',
+  );
+  const d: any = taskDetail('AL-0063');
+  const minor = d.timeline.filter((i: any) => i.minor).map((i: any) => i.text);
+  assert.deepEqual(minor, ['git rev-parse failed after 0 s', 'journal applied']);
+  const major = d.timeline.filter((i: any) => !i.minor).map((i: any) => i.text);
+  assert.ok(major.some((t: string) => t === 'dispatcher started builder in AL-0063-tl'));
+  assert.ok(major.includes('status doing -> review'));
+  assert.ok(!JSON.stringify(d.timeline).includes('<worktree>'));
+  assert.deepEqual(
+    d.facts.runs.map((r: any) => [r.role, r.round, r.secs]),
+    [
+      ['builder', 1, 61],
+      ['builder', 2, 5],
+    ],
+  );
 });

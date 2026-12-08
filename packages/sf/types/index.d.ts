@@ -38,7 +38,7 @@ export type DetailView =
       waitsFor?: string[] // tasks: why a todo task is not running (dependencies, overlap, paused project)
       checkFailing?: string // tasks: output of a failing `check:`, '' = none
       records?: { kind: 'assumption' | 'decision'; ts: string; text: string }[] // tasks: Log assumptions and decisions
-      timeline?: { at: number; source: 'event' | 'log'; text: string }[] // tasks: Log and events, oldest first
+      timeline?: { at: number; source: 'event' | 'log'; text: string; minor?: boolean }[] // tasks: Log and events, oldest first
       facts?: {
         reason: string
         detail: string
@@ -47,6 +47,11 @@ export type DetailView =
         tokens: number
         cost: number | null
         lastRun: string
+        chip?: string // `review · awaiting review`
+        problem?: string // the one problem line, '' = none
+        reviewNote?: string // `latest review failed (round 1 approved earlier)`, '' = none
+        review?: { round: number | null; verdict: string; findings: { severity: string; where: string; text: string }[] } | null
+        runs?: { role: string; round?: number; tokens: number; cost: number | null; secs?: number | null }[]
       } // tasks: the facts row
       actions?: string[] // tasks: overlay buttons that apply (retry, review, resolve, cancel, pr, lastrun)
       projectActions?: string[] // projects: actions that apply to its status (approve, resume, pause, close)
@@ -191,6 +196,8 @@ export type TaskViewState = {
   /** the Trace section: '' = not asked for, else the text (or the error) of \`view trace\` */
   trace: string
   traceOpen: boolean
+  /** the Timeline shows routine records too */
+  showAllTimeline: boolean
 }
 
 declare module 'claude-code' {

@@ -272,7 +272,15 @@ export function buildView(now = Date.now()) {
     front = false,
   ) => {
     const pr = kind === 'task' ? clean(String(tasks.find((t) => t.name === target)?.fm.pr ?? '')) : '';
-    const item = { text, action, kind, target, pr };
+    const id = kind === 'task' ? (/^[A-Za-z]+-\d+/.exec(target) || [target])[0] : target;
+    const prNumber = /\/pull\/(\d+)/.exec(pr)?.[1] ?? '';
+    // the row shows the ID, so the long name (or the ID) at the start of the text is dropped from the title
+    const lead = [target, id, ...(kind === 'project' ? [listProjects().find((p) => p.id === target)?.name ?? ''] : [])]
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length)
+      .find((l) => text.startsWith(l));
+    const title = lead ? text.slice(lead.length).replace(/^[\s:,]+/, '') : text;
+    const item = { text, action, kind, target, pr, id, prNumber: prNumber ? `#${prNumber}` : '', title };
     if (front) {
       attention.unshift(text);
       attentionItems.unshift(item);

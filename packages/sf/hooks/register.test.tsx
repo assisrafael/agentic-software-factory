@@ -889,6 +889,9 @@ const ITEMS = [
     kind: 'task',
     target: 'SF-0001-x',
     pr: '',
+    id: 'SF-0001',
+    prNumber: '',
+    title: 'approved, held for you: merge it by hand',
   },
   {
     text: 'SF-0002-y: review failed, read its ## Review and Log',
@@ -896,6 +899,9 @@ const ITEMS = [
     kind: 'task',
     target: 'SF-0002-y',
     pr: '',
+    id: 'SF-0002',
+    prNumber: '',
+    title: 'review failed, read its ## Review and Log',
   },
   {
     text: 'Open complete: close it with /sf:project:done OPEN',
@@ -903,6 +909,9 @@ const ITEMS = [
     kind: 'project',
     target: 'OPEN',
     pr: '',
+    id: 'OPEN',
+    prNumber: '',
+    title: 'complete: close it with /sf:project:done OPEN',
   },
   {
     text: 'SF-0003-z approved, held for you: merge it by hand',
@@ -910,6 +919,9 @@ const ITEMS = [
     kind: 'task',
     target: 'SF-0003-z',
     pr: '',
+    id: 'SF-0003',
+    prNumber: '',
+    title: 'approved, held for you: merge it by hand',
   },
 ];
 
@@ -1008,7 +1020,16 @@ test('section header keeps the count at every supported width', () => {
 });
 
 test('Next (merged into Attention): the first attention item with its command, a button for a held PR, and the empty line', async ($, on) => {
-  const item = (action: string, target: string, text: string) => ({ text, action, kind: 'task', target, pr: '' });
+  const item = (action: string, target: string, text: string) => ({
+    text,
+    action,
+    kind: 'task',
+    target,
+    pr: '',
+    id: target.slice(0, 7),
+    prNumber: '',
+    title: text,
+  });
   const blocked = [item('unblock', 'SF-0009-b', 'SF-0009-b blocked (CI): x'), item('merge', 'SF-0003-z', 'held')];
   const opened: string[] = [];
   engine(on, () => DETAIL, opened, [], { ...VIEW, attention: blocked.map((i) => i.text), attentionItems: blocked });
@@ -1017,7 +1038,7 @@ test('Next (merged into Attention): the first attention item with its command, a
   const side = await $.ui.mount(SIDEBAR);
   expect(await side.find({ type: 'Text', text: /^Attention ─+ 2$/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^Next ─+$/ })).toBeUndefined();
-  expect(await side.find({ type: 'Text', text: /SF-0009-b blocked/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /SF-0009-b blocked/ })).toBeDefined(); // the Next row's title
   await side.press({ key: 'next-command' });
   expect(filled).toEqual(['/sf:task:retry SF-0009-b']);
   await side.unmount();
@@ -1025,7 +1046,16 @@ test('Next (merged into Attention): the first attention item with its command, a
 
 test('Next: a held PR shows the button that opens it', async ($, on) => {
   const held = [
-    { text: 'SF-0003-z approved, held for you', action: 'merge', kind: 'task', target: 'SF-0003-z', pr: '' },
+    {
+      text: 'SF-0003-z approved, held for you',
+      action: 'merge',
+      kind: 'task',
+      target: 'SF-0003-z',
+      pr: '',
+      id: 'SF-0003',
+      prNumber: '',
+      title: 'approved, held for you',
+    },
   ];
   const opened: string[] = [];
   engine(on, () => DETAIL, opened, [], { ...VIEW, attention: [held[0]!.text], attentionItems: held });
@@ -1331,5 +1361,43 @@ test('a header message expires after Pause, and a newer one is not cleared by an
   expect(await side.find({ type: 'Text', text: 'ok' })).toBeDefined();
   await new Promise((r) => setTimeout(r, 400));
   expect(await side.find({ type: 'Text', text: 'ok' })).toBeUndefined();
+  await side.unmount();
+});
+
+test('Needs you row: ID, PR number and a cut dim title; the link in full when the host cannot open one; no number without a PR', async ($, on) => {
+  const withPr = {
+    text: 'SF-0021-held approved, held for you: merge it by hand',
+    action: 'merge',
+    kind: 'task',
+    target: 'SF-0021-held',
+    pr: 'https://github.com/o/r/pull/342',
+    id: 'SF-0021',
+    prNumber: '#342',
+    title: 'approved, held for you: merge it by hand and then a very long explanation that must be cut',
+  };
+  const noPr = {
+    ...withPr,
+    target: 'SF-0022-x',
+    id: 'SF-0022',
+    pr: '',
+    prNumber: '',
+    title: 'review failed',
+    action: 'review',
+  };
+  const items = [withPr, noPr];
+  const opened: string[] = [];
+  engine(on, () => DETAIL, opened, [], { ...VIEW, attention: items.map((i) => i.text), attentionItems: items });
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(await side.find({ type: 'Text', text: '  #342' })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: '  https://github.com/o/r/pull/342' })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /#\d+/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /review failed/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /pull\/342/ })).toBeDefined();
+  // long title is cut with an ellipsis, the ID and number stay whole
+  expect(await side.find({ type: 'Text', text: /… *$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /because|very long explanation that must be cut$/ })).toBeUndefined();
+  await side.press({ key: 'attn:task:SF-0021-held:' + withPr.text });
+  expect(opened).toContain('task-view');
   await side.unmount();
 });

@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code';
 
-import type { DispatcherView, ViewProject } from '../types';
+import type { AttentionItem, DispatcherView, ViewProject } from '../types';
 import {
   CONFIRM_MS,
   ORANGE,
@@ -19,6 +19,38 @@ import {
 import type { TabCtx } from './shared.ts';
 import { sectionHeader } from './SectionHeader.tsx';
 import { ProjectsTable } from './ProjectsTable.tsx';
+
+// One Needs you row: `! ID  #PR  title`. The ID opens the task (or project); the PR number is a button only when the
+// host can open a link, which it cannot (the UI only opens panes), so the full link follows as plain text. The ID and
+// the number are never cut: the dim title takes what is left.
+function AttentionRow(ctx: TabCtx & { a: AttentionItem }) {
+  const { ui, cols, openItem, a } = ctx;
+  const { Box, Text, Button } = ui;
+  if (!a.target)
+    return (
+      <Text>
+        <Text {...look('waiting')}>!</Text> {fit(a.text, cols - 2)}
+      </Text>
+    );
+  const head = `! ${a.id}${a.prNumber ? `  ${a.prNumber}` : ''}`;
+  const room = Math.max(0, cols - head.length - 2);
+  return (
+    <Box flexDirection="column">
+      <Box>
+        <Button
+          key={`attn:${a.kind}:${a.target}:${a.text}`}
+          plain
+          onPress={() => openItem(a.kind as 'task' | 'project', a.target)}
+        >
+          {`! ${a.id}`}
+        </Button>
+        {a.prNumber && <Text>{`  ${a.prNumber}`}</Text>}
+        {room > 1 && <Text dimColor>{`  ${fit(a.title, room)}`}</Text>}
+      </Box>
+      {a.pr && <Text dimColor>{`  ${a.pr}`}</Text>}
+    </Box>
+  );
+}
 
 // The Overview tab: stage counters, NEXT, alerts, the task list, held PRs, the add-a-task form, the log.
 export function OverviewTab(ctx: TabCtx) {
@@ -58,7 +90,8 @@ export function OverviewTab(ctx: TabCtx) {
           {sectionHeader(ui, cols, 'Attention', v.attention.length, 'yellow')}
           {first && step && (
             <Box flexDirection="column">
-              <Text color={ORANGE}>{fit(`Next: ${first.text}`, cols)}</Text>
+              <Text color={ORANGE}>Next:</Text>
+              <AttentionRow {...ctx} a={first} />
               {step.command !== '' && (
                 <Button key="next-command" plain onPress={() => fillPrompt(step.command)}>
                   {fit(`  ${step.command}`, cols)}
@@ -83,21 +116,9 @@ export function OverviewTab(ctx: TabCtx) {
                 <Text dimColor>
                   {label} ({items.length})
                 </Text>
-                {items.map((a) =>
-                  a.target ? (
-                    <Button
-                      key={`attn:${a.kind}:${a.target}:${a.text}`}
-                      plain
-                      onPress={() => openItem(a.kind as 'task' | 'project', a.target)}
-                    >
-                      {fit(`! ${a.text}${a.pr ? ` · ${a.pr}` : ''}`, cols)}
-                    </Button>
-                  ) : (
-                    <Text>
-                      <Text {...look('waiting')}>!</Text> {fit(a.text, cols - 2)}
-                    </Text>
-                  ),
-                )}
+                {items.map((a) => (
+                  <AttentionRow key={`attn-row:${a.kind}:${a.target}:${a.text}`} {...ctx} a={a} />
+                ))}
               </Box>
             );
           })}

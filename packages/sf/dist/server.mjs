@@ -5051,7 +5051,11 @@ function buildView(now = Date.now()) {
   const attentionItems = [];
   const addAttention = (text, action, target = "", kind = target ? "task" : "", front = false) => {
     const pr = kind === "task" ? clean2(String(tasks.find((t) => t.name === target)?.fm.pr ?? "")) : "";
-    const item = { text, action, kind, target, pr };
+    const id = kind === "task" ? (/^[A-Za-z]+-\d+/.exec(target) || [target])[0] : target;
+    const prNumber = /\/pull\/(\d+)/.exec(pr)?.[1] ?? "";
+    const lead = [target, id, ...kind === "project" ? [listProjects2().find((p) => p.id === target)?.name ?? ""] : []].filter(Boolean).sort((a, b) => b.length - a.length).find((l) => text.startsWith(l));
+    const title = lead ? text.slice(lead.length).replace(/^[\s:,]+/, "") : text;
+    const item = { text, action, kind, target, pr, id, prNumber: prNumber ? `#${prNumber}` : "", title };
     if (front) {
       attention.unshift(text);
       attentionItems.unshift(item);

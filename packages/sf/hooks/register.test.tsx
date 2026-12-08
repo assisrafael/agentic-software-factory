@@ -1040,7 +1040,11 @@ test('attention: grouped per action, entry click opens the task, badge counts fo
   expect(await side.find({ type: 'Text', text: /^merge \(1\)/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^review \(1\)/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^close \(1\)/ })).toBeDefined();
+  expect(await labels(side)).toContain('+1 more');
+  expect(await labels(side)).not.toContain('show less');
+  for (const b of await side.findAll({ type: 'Button' })) expect(b.props.hotkey).toBeUndefined();
   await side.press({ key: 'attention' });
+  expect(await labels(side)).toContain('show less');
   expect(await side.find({ type: 'Text', text: /^Needs you ─+ 4$/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^merge \(2\)/ })).toBeDefined();
   await side.press({ key: 'attn:task:SF-0003-z:SF-0003-z approved, held for you: merge it by hand' });

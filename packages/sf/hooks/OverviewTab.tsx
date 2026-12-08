@@ -152,7 +152,6 @@ export function OverviewTab(ctx: TabCtx) {
           {v.attention.length > 3 && (
             <Button
               key="attention"
-              hotkey="a"
               onPress={() =>
                 setView((s) => ({
                   ...s,
@@ -160,7 +159,7 @@ export function OverviewTab(ctx: TabCtx) {
                 }))
               }
             >
-              {v.showAllAttention ? 'a show less' : `a +${v.attention.length - 3} more`}
+              {v.showAllAttention ? 'show less' : `+${v.attention.length - 3} more`}
             </Button>
           )}
         </Box>

@@ -654,6 +654,16 @@ impl AppShell {
         .detach();
     }
 
+    /// Cancel on a form: drops the typed values and goes back to the dashboard.
+    fn close_forms(&mut self, cx: &mut Context<Self>) {
+        self.new_task = None;
+        self.new_task_message = None;
+        self.new_project = None;
+        self.new_project_message = None;
+        self.page = Page::Dashboard;
+        cx.notify();
+    }
+
     /// Opens an empty add-task form.
     fn open_new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.new_task = Some(pages::forms::Inputs::new(window, cx));
@@ -1427,6 +1437,7 @@ impl AppShell {
             .into_any_element(),
             Page::NewTask => match &self.new_task {
                 Some(inputs) => pages::forms::render(
+                    mode,
                     inputs,
                     &self.new_task_message,
                     self.new_task_busy,
@@ -1434,12 +1445,14 @@ impl AppShell {
                     cx,
                     Self::submit_new_task,
                     |this, cx| this.start_with_claude(SessionFlow::Task, cx),
+                    |this, cx| this.close_forms(cx),
                 )
                 .into_any_element(),
                 None => div().into_any_element(),
             },
             Page::NewProject => match &self.new_project {
                 Some(inputs) => pages::forms::render_project(
+                    mode,
                     inputs,
                     &self.new_project_message,
                     self.new_project_busy,
@@ -1447,6 +1460,7 @@ impl AppShell {
                     cx,
                     Self::submit_new_project,
                     |this, cx| this.start_with_claude(SessionFlow::Project, cx),
+                    |this, cx| this.close_forms(cx),
                 )
                 .into_any_element(),
                 None => div().into_any_element(),
@@ -1705,6 +1719,7 @@ impl AppShell {
             .child(status_bar)
             .children(match &self.pending {
                 Some(p) => Some(widgets::confirm::render(
+                    mode,
                     &p.confirmation,
                     cx,
                     Self::run_pending,
@@ -1713,7 +1728,13 @@ impl AppShell {
                 None => None,
             })
             .children(self.stop_confirm.as_ref().map(|c| {
-                widgets::confirm::render(c, cx, Self::control_stop, Self::control_dismiss_stop)
+                widgets::confirm::render(
+                    mode,
+                    c,
+                    cx,
+                    Self::control_stop,
+                    Self::control_dismiss_stop,
+                )
             }))
     }
 }

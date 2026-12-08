@@ -184,7 +184,13 @@ pub fn render<V: 'static>(
         loose,
         buttons(
             ["form-submit", "form-claude", "form-cancel"],
-            "Add task", busy, enabled, cx, submit, with_claude, cancel,
+            "Add task",
+            busy,
+            enabled,
+            cx,
+            submit,
+            with_claude,
+            cancel,
         ),
     )
 }
@@ -211,7 +217,6 @@ impl ProjectInputs {
     }
 }
 
-
 /// Renders the new-project form; the engine's refusal shows under it.
 #[allow(clippy::too_many_arguments)]
 pub fn render_project<V: 'static>(
@@ -235,13 +240,7 @@ pub fn render_project<V: 'static>(
         "New project",
         vec![
             field(mode, "Name", Some("One line."), &inputs.name, name_err),
-            field(
-                mode,
-                "ID",
-                Some("Short, no spaces."),
-                &inputs.id,
-                id_err,
-            ),
+            field(mode, "ID", Some("Short, no spaces."), &inputs.id, id_err),
             field(mode, "Priority", Some("Optional."), &inputs.priority, None),
             field(mode, "Goal", None, &inputs.goal, None),
         ],

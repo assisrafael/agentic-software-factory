@@ -53,7 +53,11 @@ pub fn render<V: 'static>(
                         .font_weight(FontWeight::BOLD)
                         .child(c.title.clone()),
                 )
-                .child(div().text_size(px(theme::TEXT_BODY)).child(c.message.clone()))
+                .child(
+                    div()
+                        .text_size(px(theme::TEXT_BODY))
+                        .child(c.message.clone()),
+                )
                 .child(
                     div()
                         .flex()

@@ -7143,6 +7143,7 @@ var init_view_detail = __esm({
 var init_lint = __esm({
   "packages/sf/src/lint.ts"() {
     "use strict";
+    init_ideas();
     init_lib();
     init_cli_sync();
     init_src();

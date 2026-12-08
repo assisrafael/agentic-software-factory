@@ -9321,6 +9321,7 @@ import path35 from "node:path";
 import fs44 from "node:fs";
 import path33 from "node:path";
 var IDEA_STATUSES = ["open", "discussing", "parked", "promoted", "dropped"];
+var IDEA_SECTIONS = ["Summary", "Decisions", "Leaning", "Rejected", "Open questions", "Analysis"];
 var FILE_RE = /^(I\d{5})(?:-(.+))?\.md$/;
 var FM_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 var ideasDir = (root) => path33.join(root, "ideas");
@@ -9620,7 +9621,45 @@ function lint(ctx2, root = ROOT) {
     state.set(t.name, "done");
   };
   for (const t of tasks) if (!state.has(t.name)) visit(t, []);
+  lintIdeas(ctx2.control, projects, add);
   return out;
+}
+var IDEA_STALE_DAYS = 60;
+function ideaAgeDays(dir, file) {
+  let ms2 = null;
+  try {
+    const t = Number(gitSync(dir, "log", "-1", "--format=%ct", "--", file));
+    if (t > 0) ms2 = t * 1e3;
+  } catch {
+  }
+  if (ms2 === null) ms2 = fs45.statSync(path34.join(dir, file)).mtimeMs;
+  return (Date.now() - ms2) / 864e5;
+}
+function lintIdeas(root, projects, add) {
+  const dir = ideasDir(root);
+  if (!fs45.existsSync(dir)) return;
+  const ids = new Set(projects.map((p) => p.id));
+  for (const idea of listIdeas(root)) {
+    const where2 = idea.file;
+    const text2 = fs45.readFileSync(path34.join(dir, idea.file), "utf8");
+    const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text2);
+    const st = fm ? /^status:\s*(.*)$/m.exec(fm[1]) : null;
+    const status = st ? st[1].replace(/\s+#.*$/, "").trim() : "";
+    if (!IDEA_STATUSES.includes(status))
+      add("error", where2, `status "${status}" is not one of ${IDEA_STATUSES.join(", ")}`);
+    for (const sec of IDEA_SECTIONS) if (!(sec in idea.sections)) add("error", where2, `missing section "${sec}"`);
+    if ("History" in idea.sections) add("error", where2, "an idea has no History section");
+    for (const id of idea.promoted_to) if (!ids.has(id)) add("error", where2, `promoted_to "${id}" names no project`);
+    if ("Summary" in idea.sections && !idea.sections.Summary) add("warning", where2, "the Summary is empty");
+    if (status === "promoted" && idea.sections["Open questions"])
+      add("warning", where2, "a promoted idea still has open questions");
+    let age = 0;
+    try {
+      age = ideaAgeDays(dir, idea.file);
+    } catch {
+    }
+    if (age > IDEA_STALE_DAYS) add("warning", where2, `not updated for ${Math.floor(age)} days`);
+  }
 }
 var hasErrors = (f) => f.some((x) => x.level === "error");
 function formatFindings(f) {

@@ -251,7 +251,9 @@ test('the overlay renders the task timeline, oldest first', async ($, on) => {
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'task:SF-0001-x' });
   const ui = await $.ui.mount(OVERLAY);
-  expect(await ui.find({ type: 'Text', text: 'Timeline' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Timeline (2)' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /builder started/ })).toBeUndefined();
+  await ui.press({ key: 'timeline-toggle' });
   expect(await ui.find({ type: 'Text', text: /2026-12-05 21:00 builder started \(round 1\)/ })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /2026-12-05 21:01 dispatcher started builder/ })).toBeDefined();
   await ui.unmount();
@@ -330,10 +332,15 @@ test('the overlay shows a header chip, labelled facts, a problem line and hides 
   expect(
     await ui.find({ type: 'Text', text: /^Review failed: .*latest review failed \(round 1 approved earlier\)$/ }),
   ).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Timeline (1)' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /status doing -> review/ })).toBeUndefined();
+  await ui.press({ key: 'timeline-toggle' });
   expect(await ui.find({ type: 'Text', text: /status doing -> review/ })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /rev-parse failed/ })).toBeUndefined();
   await ui.press({ key: 'timeline-all' });
   expect(await ui.find({ type: 'Text', text: /rev-parse failed/ })).toBeDefined();
+  await ui.press({ key: 'timeline-toggle' });
+  expect(await ui.find({ type: 'Text', text: /status doing -> review/ })).toBeUndefined();
   await ui.unmount();
   await side.unmount();
 });
@@ -1029,24 +1036,20 @@ const ITEMS = [
   },
 ];
 
-test('attention: grouped per action, entry click opens the task, badge counts folded and unfolded', async ($, on) => {
+test('attention: one flat list, entry click opens the task, badge counts folded and unfolded', async ($, on) => {
   const opened: string[] = [];
   const v = { ...VIEW, attention: ITEMS.map((i) => i.text), attentionItems: ITEMS };
   engine(on, () => DETAIL, opened, [], v);
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  // folded: the first three entries, grouped; the badge still counts all four
+  // folded: the first three entries; the badge still counts all four
   expect(await side.find({ type: 'Text', text: /^Needs you ─+ 4$/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /^merge \(1\)/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /^review \(1\)/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /^close \(1\)/ })).toBeDefined();
   expect(await labels(side)).toContain('+1 more');
   expect(await labels(side)).not.toContain('show less');
   for (const b of await side.findAll({ type: 'Button' })) expect(b.props.hotkey).toBeUndefined();
   await side.press({ key: 'attention' });
   expect(await labels(side)).toContain('show less');
   expect(await side.find({ type: 'Text', text: /^Needs you ─+ 4$/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /^merge \(2\)/ })).toBeDefined();
   await side.press({ key: 'attn:task:SF-0003-z:SF-0003-z approved, held for you: merge it by hand' });
   expect(opened).toContain('task-view');
   await side.unmount();
@@ -1127,7 +1130,7 @@ test('section header keeps the count at every supported width', () => {
   }
 });
 
-test('Next (merged into Attention): the first attention item with its command, a button for a held PR, and the empty line', async ($, on) => {
+test('Needs you: one flat list ordered by action, no Next block, no group labels, header counts all', async ($, on) => {
   const item = (action: string, target: string, text: string) => ({
     text,
     action,
@@ -1138,43 +1141,27 @@ test('Next (merged into Attention): the first attention item with its command, a
     prNumber: '',
     title: text,
   });
-  const blocked = [item('unblock', 'SF-0009-b', 'SF-0009-b blocked (CI): x'), item('merge', 'SF-0003-z', 'held')];
-  const opened: string[] = [];
-  engine(on, () => DETAIL, opened, [], { ...VIEW, attention: blocked.map((i) => i.text), attentionItems: blocked });
-  filled.length = 0;
-  await start($);
-  const side = await $.ui.mount(SIDEBAR);
-  expect(await side.find({ type: 'Text', text: /^Needs you ─+ 2$/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /^Next ─+$/ })).toBeUndefined();
-  expect(await side.find({ type: 'Text', text: /SF-0009-b blocked/ })).toBeDefined(); // the Next row's title
-  await side.press({ key: 'next-command' });
-  expect(filled).toEqual(['/sf:task:retry SF-0009-b']);
-  await side.unmount();
-});
-
-test('Next: a held PR shows the button that opens it', async ($, on) => {
-  const held = [
-    {
-      text: 'SF-0003-z approved, held for you',
-      action: 'merge',
-      kind: 'task',
-      target: 'SF-0003-z',
-      pr: '',
-      id: 'SF-0003',
-      prNumber: '',
-      title: 'approved, held for you',
-    },
+  const items = [
+    item('unblock', 'SF-0009-b', 'SF-0009-b blocked (CI): x'),
+    item('do', 'SF-0005-d', 'SF-0005-d do'),
+    item('merge', 'SF-0003-z', 'SF-0003-z held'),
+    item('review', 'SF-0004-r', 'SF-0004-r review'),
   ];
-  const opened: string[] = [];
-  engine(on, () => DETAIL, opened, [], { ...VIEW, attention: [held[0]!.text], attentionItems: held });
+  engine(on, () => DETAIL, [], [], { ...VIEW, attention: items.map((i) => i.text), attentionItems: items });
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  await side.press({ key: 'next-open' });
-  expect(opened).toContain('task-view');
+  expect(await side.find({ type: 'Text', text: /^Needs you ─+ 4$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Next/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /^(merge|review|do|unblock) \(\d+\)$/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /SF-0003-z held/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /SF-0004-r review/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /SF-0005-d do/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /SF-0009-b blocked/ })).toBeUndefined(); // 4th: behind "+1 more"
+  expect(await side.find({ type: 'Button', text: /\+1 more/ })).toBeDefined();
   await side.unmount();
 });
 
-test('Next: with nothing needing the person it says so', async ($, on) => {
+test('Needs you: with nothing needing the person it says so', async ($, on) => {
   engine(on, () => DETAIL, [], [], { ...VIEW, attention: [], attentionItems: [] });
   await start($);
   const side = await $.ui.mount(SIDEBAR);

@@ -124,10 +124,11 @@ const noItem: TaskViewState = {
   actionNotice: '',
   trace: '',
   traceOpen: false,
+  showTimeline: false,
   showAllTimeline: false,
 };
 // Change the tag when TaskViewState's fields change.
-const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-7' });
+const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-8' });
 
 // The line of a Node error worth showing (`Error [ERR_X]: message`), not the first line of the stack.
 const headline = (err: string) => {
@@ -794,8 +795,16 @@ export const register: Register = (on) => {
           <Box flexDirection="column">
             <Text> </Text>
             <Box flexDirection="row" gap={2}>
-              <Text bold>Timeline</Text>
-              {d.timeline.some((x) => x.minor) && (
+              <Text bold>Timeline ({d.timeline.filter((x) => !x.minor).length})</Text>
+              <Button
+                key="timeline-toggle"
+                plain
+                label={t.showTimeline ? 'hide' : 'show'}
+                onPress={() =>
+                  update($, taskView, (s) => ({ ...s, showTimeline: !s.showTimeline, showAllTimeline: false }))
+                }
+              />
+              {t.showTimeline && d.timeline.some((x) => x.minor) && (
                 <Button
                   key="timeline-all"
                   plain
@@ -804,13 +813,14 @@ export const register: Register = (on) => {
                 />
               )}
             </Box>
-            {d.timeline
-              .filter((x) => t.showAllTimeline || !x.minor)
-              .map((e, i) => (
-                <Text key={i} dimColor={e.source === 'event'}>
-                  {clockOf(e.at)} {e.text}
-                </Text>
-              ))}
+            {t.showTimeline &&
+              d.timeline
+                .filter((x) => t.showAllTimeline || !x.minor)
+                .map((e, i) => (
+                  <Text key={i} dimColor={e.source === 'event'}>
+                    {clockOf(e.at)} {e.text}
+                  </Text>
+                ))}
           </Box>
         )}
         {d?.kind === 'task' && d.records && d.records.length > 0 && (

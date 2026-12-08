@@ -16,8 +16,10 @@ import {
   isAlive,
   loadConfig,
   liveAgentCounts,
+  CONTROL,
 } from './lib.ts';
 import type { Task } from './lib.ts';
+import { ideaCounts } from './ideas.ts';
 import { overlapMode, readFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { projectSpend, projectLimit, projectUsdLimit, usd, spendByDay } from './budget.ts';
@@ -494,6 +496,7 @@ export function buildView(now = Date.now()) {
       todo: n('todo'),
       done: n('done'),
     },
+    ideas: ideaCounts(CONTROL),
     projects: estimate
       ? projects.map((p) => ({
           ...p,

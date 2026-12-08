@@ -46,3 +46,16 @@ test('changing the status leaves the body byte for byte', () => {
   assert.throws(() => ideas.updateIdea(root, 'I00001', { status: 'bogus' as never }));
   assert.throws(() => ideas.updateIdea(root, 'I00099', { status: 'open' }));
 });
+
+test('idea counts: open and discussing together, parked apart, no line when none', () => {
+  const r = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-ideas-count-'));
+  assert.equal(ideas.ideaCountsLine(ideas.ideaCounts(r)), null);
+  const a = ideas.createIdea(r, 'One');
+  const b = ideas.createIdea(r, 'Two');
+  const c = ideas.createIdea(r, 'Three');
+  ideas.updateIdea(r, b.id, { status: 'discussing' });
+  ideas.updateIdea(r, c.id, { status: 'parked' });
+  assert.ok(a);
+  assert.deepEqual(ideas.ideaCounts(r), { open: 2, parked: 1 });
+  assert.equal(ideas.ideaCountsLine(ideas.ideaCounts(r)), 'ideas: 2 open, 1 parked');
+});

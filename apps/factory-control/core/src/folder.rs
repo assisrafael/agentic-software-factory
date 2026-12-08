@@ -7,6 +7,7 @@
 //! enforced (the engine stays the single place for rules). Files are only read,
 //! never run, and nothing is written.
 
+use crate::ideas::{read_ideas, Idea};
 use crate::models::{
     Detail, DetailKind, Facts, Graph, GraphEdge, GraphNode, ProjectSummary, Rounds, TaskSummary,
     TimelineEntry,
@@ -46,6 +47,8 @@ pub struct FolderData {
     /// Sections of each task or project by name.
     pub sections: BTreeMap<String, Vec<Section>>,
     pub unreadable: Vec<Unreadable>,
+    /// Ideas of the `ideas/` folder, ordered by id (never written by the app).
+    pub ideas: Vec<Idea>,
 }
 
 impl FolderData {
@@ -60,9 +63,9 @@ impl FolderData {
 }
 
 /// A parsed markdown file with frontmatter.
-struct Doc {
-    frontmatter: BTreeMap<String, String>,
-    body: String,
+pub(crate) struct Doc {
+    pub(crate) frontmatter: BTreeMap<String, String>,
+    pub(crate) body: String,
 }
 
 fn strip_comment(value: &str) -> &str {
@@ -76,7 +79,7 @@ fn strip_comment(value: &str) -> &str {
     value
 }
 
-fn parse_doc(text: &str) -> Result<Doc, String> {
+pub(crate) fn parse_doc(text: &str) -> Result<Doc, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {
@@ -529,6 +532,9 @@ pub fn read_folder(root: &Path) -> FolderData {
         data.tasks.push(e.summary);
     }
     data.tasks.sort_by(|a, b| a.name.cmp(&b.name));
+    let (ideas, bad) = read_ideas(root);
+    data.ideas = ideas;
+    data.unreadable.extend(bad);
     data
 }
 

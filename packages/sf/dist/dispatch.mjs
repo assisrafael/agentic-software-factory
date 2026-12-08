@@ -10478,7 +10478,10 @@ function backlink(planPath, idea) {
   if (!m) throw new Error(`the plan of the project has no title`);
   const at = m.index + m[0].length;
   const eol = m[0].endsWith("\r\n") ? "\r\n" : "\n";
-  fs49.writeFileSync(planPath, `${text2.slice(0, at)}${eol === "\n" ? "\n" : "\r\n"}Idea: ${target}${eol}${text2.slice(at)}`);
+  fs49.writeFileSync(
+    planPath,
+    `${text2.slice(0, at)}${eol === "\n" ? "\n" : "\r\n"}Idea: ${target}${eol}${text2.slice(at)}`
+  );
 }
 var line = (i) => `${i.id}  ${i.status.padEnd(10)}  ${i.title}`;
 function runIdea(root, args) {

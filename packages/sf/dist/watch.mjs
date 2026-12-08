@@ -5641,7 +5641,16 @@ function boxCpus(cpus = os3.cpus().length, file = "/sys/fs/cgroup/cpu.max") {
   }
   return cpus;
 }
-function readBox(minFreeMb) {
+function diskFreeMb(dir, statfs = fs31.statfsSync) {
+  try {
+    const s = statfs(dir);
+    const mb = Math.floor(Number(s.bavail) * Number(s.bsize) / 1048576);
+    return Number.isFinite(mb) && mb >= 0 ? mb : null;
+  } catch {
+    return null;
+  }
+}
+function readBox(minFreeMb, dir = CONTROL) {
   const m = boxMemMb();
   if (!m) return null;
   return {
@@ -5650,13 +5659,15 @@ function readBox(minFreeMb) {
     // os.loadavg() is the host's load: no per-container load exists, so with a cpu.max quota the ratio is approximate.
     load: Math.round((os3.loadavg()[0] ?? 0) * 10) / 10,
     cpus: boxCpus(),
-    minFreeMb
+    minFreeMb,
+    diskFreeMb: diskFreeMb(dir)
   };
 }
 var num2, stat;
 var init_mem = __esm({
   "packages/sf/src/mem.ts"() {
     "use strict";
+    init_lib_config();
     num2 = (f) => {
       try {
         const s = fs31.readFileSync(f, "utf8").trim();

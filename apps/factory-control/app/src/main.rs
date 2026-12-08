@@ -1,5 +1,6 @@
 mod keychain;
 mod pages;
+mod theme;
 mod widgets;
 
 use factory_control_core::{

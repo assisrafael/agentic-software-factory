@@ -46,6 +46,9 @@ These apply to every page. A spec does not repeat them but must not contradict t
   keeps its own drawing but takes its colors from the status colors).
 - **Status colors.** One color per status (todo, doing, review, blocked, done,
   cancelled) plus a marker for human tasks, defined once for both modes.
+- **Type and spacing scale.** Names later specs cite. Text: page title (24), section
+  title (16), body (14), small (12), monospace (13). Spacing: small (4), medium (8),
+  large (16), page padding (24). Pages use only these.
 - **Sidebar.** It lists pages only, each with an icon: Dashboard, Board, Graph, Log,
   Control, Chat. A task page or a project page opens from a card or a link, never from
   the sidebar. One "+ New" button replaces "New task" and "New project" and offers both.

@@ -768,7 +768,7 @@ test('toasts: a new blocked task, finished review and human task each show one t
 test('alerts: a re-reviewed task shows one entry with the latest verdict and an age; Clear empties the list', async ($, on) => {
   toasts.length = 0;
   const rowsBefore = [...(VIEW.rows as unknown[])];
-  (VIEW.rows as { verdict?: string }[])[0]!.verdict = 'approved';
+  (VIEW.rows as { verdict?: string }[])[0]!.verdict = 'failed';
   eventsText = '';
   engine(on, () => DETAIL, []);
   await start($);
@@ -784,10 +784,42 @@ test('alerts: a re-reviewed task shows one entry with the latest verdict and an 
   await poll();
   const found = (await side.findAll({ type: 'Button' })).filter((b) => String(b.props.key ?? '').startsWith('alert:'));
   expect(found).toHaveLength(1);
-  expect(await labels(side)).toContain('✓ SF-0001 approved · 1s');
+  expect(await labels(side)).toContain('✗ SF-0001 review failed · 1s');
   expect(toasts.filter((t) => t.startsWith('review finished'))).toHaveLength(3);
   await side.press({ key: 'alerts-clear' });
-  expect((await labels(side)).some((l) => l.includes('approved'))).toBe(false);
+  expect((await labels(side)).some((l) => l.includes('failed'))).toBe(false);
+  await side.unmount();
+  VIEW.rows = rowsBefore as never;
+});
+
+test('sections: Needs you and Alerts each appear only with rows; an approval is no alert', async ($, on) => {
+  const rowsBefore = [...(VIEW.rows as unknown[])];
+  (VIEW.rows as { verdict?: string }[])[0]!.verdict = 'approved';
+  eventsText = '';
+  engine(on, () => DETAIL, [], [], { ...VIEW, attention: [], attentionItems: [] });
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const poll = async () => {
+    await repoll($);
+    await new Promise((r) => setTimeout(r, 150));
+  };
+  await poll();
+  const now = Date.now();
+  // neither: no header, no Clear
+  expect(await side.find({ type: 'Text', text: /^Needs you/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /^Alerts/ })).toBeUndefined();
+  expect(await side.find({ key: 'alerts-clear' })).toBeUndefined();
+  // an approval is not an alert
+  eventsText = JSON.stringify({ t: now - 1000, type: 'reviewer_finished', task: 'SF-0001-x' });
+  await poll();
+  expect(await side.find({ type: 'Text', text: /^Alerts/ })).toBeUndefined();
+  // a blocked task is
+  eventsText += '\n' + JSON.stringify({ t: now - 500, type: 'status', to: 'blocked', task: 'SF-0002-b' });
+  await poll();
+  expect(await side.find({ type: 'Text', text: /^Alerts ─+ 1$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Needs you/ })).toBeUndefined();
+  await side.press({ key: 'alerts-clear' });
+  expect(await side.find({ type: 'Text', text: /^Alerts/ })).toBeUndefined();
   await side.unmount();
   VIEW.rows = rowsBefore as never;
 });
@@ -932,12 +964,12 @@ test('attention: grouped per action, entry click opens the task, badge counts fo
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   // folded: the first three entries, grouped; the badge still counts all four
-  expect(await side.find({ type: 'Text', text: /^Attention ─+ 4$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Needs you ─+ 4$/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^merge \(1\)/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^review \(1\)/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^close \(1\)/ })).toBeDefined();
   await side.press({ key: 'attention' });
-  expect(await side.find({ type: 'Text', text: /^Attention ─+ 4$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Needs you ─+ 4$/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^merge \(2\)/ })).toBeDefined();
   await side.press({ key: 'attn:task:SF-0003-z:SF-0003-z approved, held for you: merge it by hand' });
   expect(opened).toContain('task-view');
@@ -992,20 +1024,20 @@ test('tabs: Overview is first, one tab shows only its sections, the count stays 
   expect(await side.find({ type: 'Text', text: /^Cost ─+ \d+$/ })).toBeUndefined();
   await side.press({ key: 'tab:projects' });
   expect(await side.find({ key: 'pick:OPEN' })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /^Attention ─+ \d+$/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /^Needs you ─+ \d+$/ })).toBeUndefined();
   expect(await labels(side)).toContain('Overview (3)');
   await side.press({ key: 'tab:metrics' });
   expect(await side.find({ key: 'pick:OPEN' })).toBeUndefined();
   expect(await labels(side)).toContain('Overview (3)');
   await side.press({ key: 'tab:overview' });
-  expect(await side.find({ type: 'Text', text: /^Attention ─+ \d+$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Needs you ─+ \d+$/ })).toBeDefined();
   await side.unmount();
 });
 
 test('section header keeps the count at every supported width', () => {
   for (const cols of [24, 30, 60]) {
     for (const [title, count] of [
-      ['Attention', 12],
+      ['Needs you', 12],
       ['Held PRs', 3],
       ['Looking back', 4],
       ['Log', undefined],
@@ -1036,7 +1068,7 @@ test('Next (merged into Attention): the first attention item with its command, a
   filled.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  expect(await side.find({ type: 'Text', text: /^Attention ─+ 2$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Needs you ─+ 2$/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^Next ─+$/ })).toBeUndefined();
   expect(await side.find({ type: 'Text', text: /SF-0009-b blocked/ })).toBeDefined(); // the Next row's title
   await side.press({ key: 'next-command' });
@@ -1070,8 +1102,8 @@ test('Next: with nothing needing the person it says so', async ($, on) => {
   engine(on, () => DETAIL, [], [], { ...VIEW, attention: [], attentionItems: [] });
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  expect(await side.find({ type: 'Text', text: 'Nothing needs you' })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /^Attention/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: 'Nothing needs you' })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /^Needs you/ })).toBeUndefined();
   await side.unmount();
 });
 

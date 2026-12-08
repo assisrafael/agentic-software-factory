@@ -87,7 +87,7 @@ export function OverviewTab(ctx: TabCtx) {
 
       {v.attention.length > 0 ? (
         <Box flexDirection="column">
-          {sectionHeader(ui, cols, 'Attention', v.attention.length, 'yellow')}
+          {sectionHeader(ui, cols, 'Needs you', v.attention.length, 'yellow')}
           {first && step && (
             <Box flexDirection="column">
               <Text color={ORANGE}>Next:</Text>
@@ -137,23 +137,25 @@ export function OverviewTab(ctx: TabCtx) {
             </Button>
           )}
         </Box>
-      ) : (
-        <Text dimColor>Nothing needs you</Text>
-      )}
+      ) : null}
       {v.notes.map((n) => (
         <Text dimColor>{fit(`~ ${n}`, cols)}</Text>
       ))}
-      <Text> </Text>
-      {v.alerts.map((a, i) => (
-        <Button
-          key={v.alerts.findIndex((o) => o.task === a.task) === i ? `alert:${a.task}` : `alert:${a.task}:${a.kind}`}
-          label={fit(`${a.message} · ${age(Math.max(0, (Date.now() - a.at) / 1000))}`, cols)}
-          plain
-          onPress={() => openItem('task', a.task)}
-        />
-      ))}
+      {(v.attention.length > 0 || v.notes.length > 0) && <Text> </Text>}
       {v.alerts.length > 0 && (
-        <Button key="alerts-clear" label="Clear" plain onPress={() => setView((s) => ({ ...s, alerts: [] }))} />
+        <Box flexDirection="column">
+          {sectionHeader(ui, cols, 'Alerts', v.alerts.length, 'red')}
+          {v.alerts.map((a, i) => (
+            <Button
+              key={v.alerts.findIndex((o) => o.task === a.task) === i ? `alert:${a.task}` : `alert:${a.task}:${a.kind}`}
+              label={fit(`${a.message} · ${age(Math.max(0, (Date.now() - a.at) / 1000))}`, cols)}
+              plain
+              onPress={() => openItem('task', a.task)}
+            />
+          ))}
+          <Button key="alerts-clear" label="Clear" plain onPress={() => setView((s) => ({ ...s, alerts: [] }))} />
+          <Text> </Text>
+        </Box>
       )}
       {sectionHeader(ui, cols, 'Tasks', visible.length)}
       <Text dimColor>{fit(`  ${'STAGE'.padEnd(7)} ${'TASK'.padEnd(namew)}${infow >= 8 ? ' STATE' : ''}`, cols)}</Text>

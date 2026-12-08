@@ -2,6 +2,8 @@
 //! arrows, pan and zoom buttons, a project focus, and a cycle warning. Where
 //! things sit comes from the core's `GraphView`; this file only draws it.
 
+use crate::theme::{self, Mode};
+use crate::widgets::{empty, skeleton};
 use factory_control_core::{GraphView, Link, Viewport};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::*;
@@ -21,6 +23,7 @@ const CENTER: (f64, f64) = (400.0, 250.0);
 
 #[allow(clippy::too_many_arguments)]
 pub fn render<V: 'static>(
+    mode: Mode,
     data: &Data,
     focus: &Option<String>,
     viewport: Viewport,
@@ -37,7 +40,17 @@ pub fn render<V: 'static>(
         .gap_4()
         .child(div().text_xl().child("Graph"));
     let (projects, view) = match data {
-        Data::Loading => return page.child(div().child("Loading...")),
+        Data::Loading => {
+            return page.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_LARGE))
+                    .child(skeleton::render(mode, 1))
+                    .child(skeleton::render(mode, 4))
+                    .child(skeleton::render(mode, 4)),
+            )
+        }
         Data::Ready { projects, view } => (projects, view),
     };
 
@@ -95,28 +108,51 @@ pub fn render<V: 'static>(
         )));
     }
     if view.nodes.is_empty() {
-        return page.child(div().child("No tasks to draw."));
+        return page
+            .child(legend(mode))
+            .child(empty::render(
+                mode,
+                "◇",
+                "No tasks to draw",
+                "Tasks and their dependencies appear here.",
+            ));
     }
 
-    // Arrows: one stroked polyline plus an arrow head per edge, painted under the boxes.
-    let routes: Vec<Vec<(f32, f32)>> = view
+    // Each arrow takes the color of the task it starts from (the dependency).
+    let edge_colors: Vec<u32> = view
         .edges
         .iter()
         .map(|e| {
-            e.points
+            let status = view
+                .nodes
+                .iter()
+                .find(|n| n.name == e.from)
+                .map_or("", |n| n.status.as_str());
+            theme::status_color(status, mode)
+        })
+        .collect();
+    // Arrows: one stroked polyline plus an arrow head per edge, painted under the boxes.
+    let routes: Vec<(u32, Vec<(f32, f32)>)> = view
+        .edges
+        .iter()
+        .zip(edge_colors)
+        .map(|(e, color)| {
+            let pts = e
+                .points
                 .iter()
                 .map(|&(x, y)| {
                     let (sx, sy) = viewport.to_screen(x, y);
                     (sx as f32, sy as f32)
                 })
-                .collect()
+                .collect();
+            (color, pts)
         })
         .collect();
     let arrows = canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let at = |(x, y): (f32, f32)| point(bounds.origin.x + px(x), bounds.origin.y + px(y));
-            for pts in &routes {
+            for (color, pts) in &routes {
                 if pts.len() < 2 {
                     continue;
                 }
@@ -139,7 +175,7 @@ pub fn render<V: 'static>(
                     b.line_to(at((hx, hy)));
                 }
                 if let Ok(path) = b.build() {
-                    window.paint_path(path, rgb(0x5f6368));
+                    window.paint_path(path, rgb(*color));
                 }
             }
         },
@@ -158,8 +194,8 @@ pub fn render<V: 'static>(
             .h(px((n.height * viewport.zoom) as f32))
             .overflow_hidden()
             .rounded_md()
-            .bg(rgb(n.color))
-            .text_color(rgb(0xffffff))
+            .bg(rgb(theme::status_color(&n.status, mode)))
+            .text_color(rgb(node_text(mode)))
             .text_xs()
             .px_1()
             .cursor_pointer()
@@ -168,7 +204,7 @@ pub fn render<V: 'static>(
             .on_click(cx.listener(move |this, _, _, cx| open(this, link.clone(), cx)))
     });
 
-    page.child(
+    page.child(legend(mode)).child(
         div()
             .flex_1()
             .relative()
@@ -176,4 +212,54 @@ pub fn render<V: 'static>(
             .child(arrows)
             .children(nodes),
     )
+}
+
+/// Text color on a node fill: statuses are dark in light mode and light in dark mode.
+fn node_text(mode: Mode) -> u32 {
+    match mode {
+        Mode::Light => 0xffffff,
+        Mode::Dark => 0x101418,
+    }
+}
+
+/// The six statuses and the human marker, each with its color.
+fn legend_entries(mode: Mode) -> Vec<(&'static str, u32)> {
+    let mut v: Vec<_> = ["todo", "doing", "review", "blocked", "done", "cancelled"]
+        .into_iter()
+        .map(|s| (s, theme::status_color(s, mode)))
+        .collect();
+    v.push(("human", theme::human_marker_color(mode)));
+    v
+}
+
+fn legend(mode: Mode) -> Div {
+    let items = legend_entries(mode).into_iter().map(|(label, color)| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_SMALL))
+            .child(div().w(px(12.0)).h(px(12.0)).rounded_sm().bg(rgb(color)))
+            .child(div().text_size(px(theme::TEXT_SMALL)).child(label))
+    });
+    div()
+        .id("graph-legend")
+        .flex()
+        .flex_wrap()
+        .gap(px(theme::SPACE_LARGE))
+        .children(items)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legend_lists_six_statuses_and_human_matching_theme() {
+        for mode in [Mode::Light, Mode::Dark] {
+            let e = legend_entries(mode);
+            assert_eq!(e.len(), 7);
+            assert_eq!(e[1], ("doing", theme::status_color("doing", mode)));
+            assert_eq!(e[6], ("human", theme::human_marker_color(mode)));
+        }
+    }
 }

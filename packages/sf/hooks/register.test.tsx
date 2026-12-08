@@ -197,6 +197,29 @@ test('a click on a task row opens the overlay with the fetched content, the X cl
   await side.unmount();
 });
 
+for (const kind of ['task', 'project'])
+  test(`the ${kind} overlay draws a dim line and an empty line under the title row`, async ($, on) => {
+    const D = {
+      ...DETAIL,
+      kind,
+      name: kind === 'project' ? 'Open' : DETAIL.name,
+    };
+    engine(on, () => D, []);
+    await start($);
+    const side = await $.ui.mount(SIDEBAR);
+    await side.press({
+      key: kind === 'project' ? 'project:OPEN' : 'task:SF-0001-x',
+    });
+    const ui = await $.ui.mount(OVERLAY);
+    const line = await ui.find({ type: 'Text', text: /^─+$/ });
+    expect(line).toBeDefined();
+    expect(line.text.length).toBeLessThanOrEqual(OVERLAY.props.bodyColumns ?? 46);
+    expect(line.props.dimColor).toBe(true);
+    expect(await ui.find({ type: 'Text', text: /^ $/ })).toBeDefined();
+    await ui.unmount();
+    await side.unmount();
+  });
+
 test('Overview: the task bar, the percent-done bar and the agents line are gone', async ($, on) => {
   const counts = { total: 3, doing: 0, review: 1, blocked: 0, todo: 1, done: 1, cancelled: 4 };
   engine(on, () => DETAIL, [], [], { ...VIEW, counts });
@@ -228,15 +251,15 @@ test('Overview: no grid of squares and no closed-projects action', async ($, on)
   await side.unmount();
 });
 
-test('[ hide ] in the title row closes the sidebar', async ($, on) => {
+test('the header row has no [ hide ] button', async ($, on) => {
   const opened: string[] = [];
   const closed: string[] = [];
   engine(on, () => DETAIL, opened, closed);
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   expect(await side.find({ type: 'Text', text: /running/ })).toBeDefined();
-  await side.press({ key: 'hide' });
-  expect(closed).toContain('dispatcher-status');
+  expect(await side.find({ key: 'hide' })).toBeUndefined();
+  expect(closed).toEqual([]);
   await side.unmount();
 });
 
@@ -607,7 +630,7 @@ test('the first click on Stop asks to confirm and does not stop; the second stop
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'stop' });
   expect(actions).toEqual([]);
-  expect(await labels(side)).toContain('Stop the dispatcher? Click to confirm');
+  expect(await labels(side)).toContain('Confirm stop');
   await side.press({ key: 'stop' });
   expect(actions).toEqual(['stop']);
   await side.unmount();

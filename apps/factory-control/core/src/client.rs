@@ -159,11 +159,11 @@ impl Client {
         )
     }
 
-    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+    pub(crate) fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
         self.send("GET", path, None)
     }
 
-    fn post<T: DeserializeOwned>(
+    pub(crate) fn post<T: DeserializeOwned>(
         &self,
         path: &str,
         body: Option<String>,
@@ -252,7 +252,7 @@ fn to_json<T: serde::Serialize>(value: &T) -> Result<String, ClientError> {
 
 /// Percent-encodes everything but unreserved characters, so a name never
 /// changes the shape of the path.
-fn encode_segment(s: &str) -> String {
+pub(crate) fn encode_segment(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {

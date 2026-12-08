@@ -54,7 +54,9 @@ impl LogView {
                     retry_in.as_secs().max(1)
                 ));
             }
-            StreamMessage::Change(_) => {}
+            StreamMessage::Change(_)
+            | StreamMessage::Session(_)
+            | StreamMessage::SessionEnded(_) => {}
         }
     }
 

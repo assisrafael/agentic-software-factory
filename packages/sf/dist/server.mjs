@@ -1,7 +1,7 @@
 // packages/sf/src/server.ts
-import crypto from "node:crypto";
-import fs35 from "node:fs";
-import path30 from "node:path";
+import crypto2 from "node:crypto";
+import fs36 from "node:fs";
+import path31 from "node:path";
 import http from "node:http";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -1948,9 +1948,9 @@ function simulateScenario(tasks, timing, limits) {
   }
   if (last2) {
     out.finishMs = last2.doneAt;
-    const path31 = [];
-    for (let n = last2.t.name; n && !path31.includes(n); n = finishedBy.get(n) ?? null) path31.unshift(n);
-    out.criticalPath = path31;
+    const path32 = [];
+    for (let n = last2.t.name; n && !path32.includes(n); n = finishedBy.get(n) ?? null) path32.unshift(n);
+    out.criticalPath = path32;
   }
   return out;
 }
@@ -6389,9 +6389,102 @@ var SessionManager = class {
   }
 };
 
-// packages/sf/src/server.ts
+// packages/sf/src/pairing.ts
+import crypto from "node:crypto";
+import fs35 from "node:fs";
+import path30 from "node:path";
 var API_VERSION = "v1";
 var DEFAULT_PORT = 8787;
+var PAIR_HOST = "127.0.0.1";
+var DEFAULT_TTL_MINUTES = 10;
+var connectionFile = () => path30.join(STATE, "connection.json");
+function ttlMinutes(env = process.env) {
+  const n = Number(env.FACTORY_PAIRING_TTL_MINUTES);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_TTL_MINUTES;
+}
+function readFile() {
+  try {
+    const v = JSON.parse(fs35.readFileSync(connectionFile(), "utf8"));
+    if (v && typeof v.code === "string" && typeof v.expires_at === "string") return v;
+  } catch {
+  }
+  return void 0;
+}
+function removeFile() {
+  try {
+    fs35.unlinkSync(connectionFile());
+  } catch {
+  }
+}
+var expired = (p, now) => !(Date.parse(p.expires_at) > now);
+function writePairing(opts2) {
+  const now = (opts2.now ?? Date.now)();
+  const rec = {
+    host: PAIR_HOST,
+    port: opts2.port,
+    api_version: API_VERSION,
+    code: crypto.randomBytes(24).toString("base64url"),
+    expires_at: new Date(now + (opts2.ttlMs ?? ttlMinutes() * 6e4)).toISOString()
+  };
+  fs35.mkdirSync(STATE, { recursive: true });
+  const tmp = path30.join(STATE, `.connection.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`);
+  try {
+    fs35.writeFileSync(tmp, JSON.stringify(rec, null, 2) + "\n", { mode: 384 });
+    fs35.chmodSync(tmp, 384);
+    fs35.renameSync(tmp, connectionFile());
+  } catch (e) {
+    try {
+      fs35.unlinkSync(tmp);
+    } catch {
+    }
+    throw e;
+  }
+  return rec;
+}
+function consumeCode(code, now = Date.now) {
+  const p = readFile();
+  if (!p) return false;
+  if (expired(p, now())) {
+    removeFile();
+    return false;
+  }
+  if (typeof code !== "string" || !code) return false;
+  const h = (s) => crypto.createHash("sha256").update(s).digest();
+  if (!crypto.timingSafeEqual(h(code), h(p.code))) return false;
+  removeFile();
+  return true;
+}
+function removeExpired(now = Date.now) {
+  const p = readFile();
+  if (p && expired(p, now())) removeFile();
+}
+var minted = /* @__PURE__ */ new Set();
+function mintToken() {
+  const t = crypto.randomBytes(32).toString("base64url");
+  minted.add(t);
+  return t;
+}
+function isMintedToken(given) {
+  const h = (s) => crypto.createHash("sha256").update(s).digest();
+  const g = h(given);
+  let ok = false;
+  for (const t of minted) if (crypto.timingSafeEqual(g, h(t))) ok = true;
+  return ok;
+}
+var PAIR_THROTTLE = { stepMs: 100, maxMs: 3e3, resetMs: 6e4 };
+var failures = 0;
+var lastFailure = 0;
+function failureDelay(now = Date.now) {
+  if (now() - lastFailure > PAIR_THROTTLE.resetMs) failures = 0;
+  failures++;
+  lastFailure = now();
+  return Math.min(PAIR_THROTTLE.stepMs * failures * failures, PAIR_THROTTLE.maxMs);
+}
+var resetFailures = () => {
+  failures = 0;
+};
+
+// packages/sf/src/server.ts
 var DEFAULT_HOST = "0.0.0.0";
 var PREFIX = `/${API_VERSION}`;
 var HttpError = class extends Error {
@@ -6404,15 +6497,15 @@ var HttpError = class extends Error {
   }
 };
 var routes = /* @__PURE__ */ new Map();
-function route(path31, handler, method = "GET") {
-  const methods = routes.get(path31) ?? /* @__PURE__ */ new Map();
+function route(path32, handler, method = "GET") {
+  const methods = routes.get(path32) ?? /* @__PURE__ */ new Map();
   methods.set(method.toUpperCase(), handler);
-  routes.set(path31, methods);
+  routes.set(path32, methods);
 }
-function match(path31) {
-  const exact = routes.get(path31);
+function match(path32) {
+  const exact = routes.get(path32);
   if (exact) return { methods: exact, params: {} };
-  const parts = path31.split("/");
+  const parts = path32.split("/");
   for (const [pattern, methods] of routes) {
     if (!pattern.includes("/:")) continue;
     const pp = pattern.split("/");
@@ -6546,9 +6639,9 @@ route(
     if (!TASK_ACTIONS.includes(action)) throw new HttpError(404, "not_found", `unknown task action "${clean2(action)}"`);
     const t = listTasks2().find((x) => x.name === p.name);
     if (!t) throw new HttpError(404, "not_found", "unknown task");
-    const before = fs35.readFileSync(t.file, "utf8");
+    const before = fs36.readFileSync(t.file, "utf8");
     const message = action === "done" ? markDone(t.name) : await taskAction(action, t.name);
-    if (fs35.readFileSync(t.file, "utf8") === before) throw new HttpError(409, "refused", message);
+    if (fs36.readFileSync(t.file, "utf8") === before) throw new HttpError(409, "refused", message);
     return { ok: true, message };
   },
   "POST"
@@ -6583,9 +6676,9 @@ route(
     const q = (p.id ?? "").toLowerCase();
     const proj = listProjects2().find((x) => x.id.toLowerCase() === q || x.name.toLowerCase() === q);
     if (!proj) throw new HttpError(404, "not_found", "unknown project");
-    const before = fs35.readFileSync(proj.file, "utf8");
+    const before = fs36.readFileSync(proj.file, "utf8");
     const message = projectAction(action, proj.id);
-    if (fs35.readFileSync(proj.file, "utf8") === before) throw new HttpError(409, "refused", message);
+    if (fs36.readFileSync(proj.file, "utf8") === before) throw new HttpError(409, "refused", message);
     return { ok: true, message };
   },
   "POST"
@@ -6644,32 +6737,32 @@ function logStream(file = LOG) {
     if (initial.at(-1) === "") initial.pop();
     for (const line of initial.slice(-LOG_INITIAL_LINES)) sse.event("log", { line: clean2(line) });
     try {
-      offset = fs35.statSync(file).size;
+      offset = fs36.statSync(file).size;
     } catch {
     }
     const poll = () => {
       let fd;
       try {
-        fd = fs35.openSync(file, "r");
-        const size = fs35.fstatSync(fd).size;
+        fd = fs36.openSync(file, "r");
+        const size = fs36.fstatSync(fd).size;
         if (size < offset) {
           offset = 0;
           partial = "";
         }
         if (size === offset) return;
         const buf = Buffer.alloc(Math.min(size - offset, 1024 * 1024));
-        const n = fs35.readSync(fd, buf, 0, buf.length, offset);
+        const n = fs36.readSync(fd, buf, 0, buf.length, offset);
         offset += n;
         const parts = (partial + buf.toString("utf8", 0, n)).split("\n");
         partial = parts.pop() ?? "";
         for (const line of parts) sse.event("log", { line: clean2(line) });
       } catch {
       } finally {
-        if (fd !== void 0) fs35.closeSync(fd);
+        if (fd !== void 0) fs36.closeSync(fd);
       }
     };
     try {
-      watcher = fs35.watch(file, poll);
+      watcher = fs36.watch(file, poll);
       watcher.on("error", () => watcher?.close());
     } catch {
     }
@@ -6680,7 +6773,7 @@ function snapshot() {
   const out = /* @__PURE__ */ new Map();
   const add = (f) => {
     try {
-      const st = fs35.statSync(f);
+      const st = fs36.statSync(f);
       out.set(f, `${st.mtimeMs}:${st.size}`);
     } catch {
     }
@@ -6688,11 +6781,11 @@ function snapshot() {
   const walk = (dir, depth) => {
     let entries = [];
     try {
-      entries = fs35.readdirSync(dir, { withFileTypes: true });
+      entries = fs36.readdirSync(dir, { withFileTypes: true });
     } catch {
     }
     for (const e of entries) {
-      const f = path30.join(dir, e.name);
+      const f = path31.join(dir, e.name);
       if (e.isDirectory() && depth < 3) walk(f, depth + 1);
       else if (e.isFile() && e.name.endsWith(".md")) add(f);
     }
@@ -6705,9 +6798,9 @@ function snapshot() {
 }
 function describe3(f) {
   if (!f.endsWith(".md")) return void 0;
-  if (path30.basename(f) === "project.md" && f.startsWith(PROJECTS_DIR + path30.sep))
-    return { kind: "project", name: path30.basename(path30.dirname(f)) };
-  return { kind: "task", name: path30.basename(f, ".md") };
+  if (path31.basename(f) === "project.md" && f.startsWith(PROJECTS_DIR + path31.sep))
+    return { kind: "project", name: path31.basename(path31.dirname(f)) };
+  return { kind: "task", name: path31.basename(f, ".md") };
 }
 var watchers = /* @__PURE__ */ new Set();
 var pollTimer;
@@ -6820,7 +6913,9 @@ route(
   },
   "POST"
 );
-route("/sessions/:id/questions", (_req, _url, p) => ({ questions: getSession(p.id).pendingQuestions }));
+route("/sessions/:id/questions", (_req, _url, p) => ({
+  questions: getSession(p.id).pendingQuestions
+}));
 route(
   "/sessions/:id/questions/:qid/answer",
   async (req, _url, p) => {
@@ -6843,14 +6938,16 @@ route(
   },
   "POST"
 );
-route("/sessions/:id/files", (_req, _url, p) => ({ files: getSession(p.id).files() }));
+route("/sessions/:id/files", (_req, _url, p) => ({
+  files: getSession(p.id).files()
+}));
 route("/sessions/:id/files/content", (_req, url, p) => {
   const s = getSession(p.id);
   const rel = url.searchParams.get("path") ?? "";
   const real = allowedFile(s.root, rel);
   if (!real) throw new HttpError(400, "invalid_request", `"path" must be a file inside ${FILE_DIRS.join(" or ")}`);
   if (!s.files().includes(rel)) throw new HttpError(404, "not_found", "the session did not create or change that file");
-  return { path: rel, content: fs35.readFileSync(real, "utf8") };
+  return { path: rel, content: fs36.readFileSync(real, "utf8") };
 });
 route(
   "/sessions/:id/stop",
@@ -6884,9 +6981,27 @@ route("/sessions/:id/events", (_req, url, p) => {
     });
   });
 });
+var PAIR_REFUSED = new HttpError(401, "unauthorized", "pairing refused");
+route(
+  "/pair",
+  async (req) => {
+    let code;
+    try {
+      code = (await readJson(req)).code;
+    } catch {
+    }
+    if (consumeCode(code)) {
+      resetFailures();
+      return { token: mintToken() };
+    }
+    await new Promise((r) => setTimeout(r, failureDelay()));
+    throw PAIR_REFUSED;
+  },
+  "POST"
+);
 function tokenMatches(given, expected) {
-  const h = (s) => crypto.createHash("sha256").update(s).digest();
-  return crypto.timingSafeEqual(h(given), h(expected));
+  const h = (s) => crypto2.createHash("sha256").update(s).digest();
+  return crypto2.timingSafeEqual(h(given), h(expected));
 }
 function send(res, status, body, headers = {}) {
   const text = JSON.stringify(body);
@@ -6904,8 +7019,9 @@ function createServer(token) {
   });
   async function handle(req, res) {
     try {
+      const isPair = req.method === "POST" && (req.url ?? "").split("?")[0].replace(/\/+$/, "") === `${PREFIX}/pair`;
       const m = /^Bearer (.+)$/.exec(String(req.headers.authorization ?? ""));
-      if (!m || !tokenMatches(m[1], token)) {
+      if (!isPair && (!m || !(tokenMatches(m[1], token) || isMintedToken(m[1])))) {
         return send(
           res,
           401,
@@ -6964,7 +7080,14 @@ async function main(env = process.env) {
     console.error(`error: cannot listen on ${host}:${port}: ${err?.code ?? "failed"}`);
     return 1;
   }
-  console.log(`sf server listening on ${host}:${server.address().port} (api ${API_VERSION})`);
+  const bound = server.address().port;
+  console.log(`sf server listening on ${host}:${bound} (api ${API_VERSION})`);
+  try {
+    removeExpired();
+    writePairing({ port: bound });
+  } catch {
+    console.error("warning: could not write the pairing file");
+  }
   return 0;
 }
 if (process.argv[1] === fileURLToPath2(import.meta.url)) {

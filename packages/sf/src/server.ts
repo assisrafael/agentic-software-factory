@@ -30,8 +30,18 @@ import { newProject } from './projects.ts';
 import { SessionLimitError, SessionManager, allowedFile, FILE_DIRS, type Session } from './sessions.ts';
 import { PROJECT_ACTIONS } from './view-detail.ts';
 
-export const API_VERSION = 'v1';
-export const DEFAULT_PORT = 8787;
+import {
+  API_VERSION,
+  DEFAULT_PORT,
+  consumeCode,
+  failureDelay,
+  isMintedToken,
+  mintToken,
+  removeExpired,
+  resetFailures,
+  writePairing,
+} from './pairing.ts';
+export { API_VERSION, DEFAULT_PORT };
 export const DEFAULT_HOST = '0.0.0.0';
 const PREFIX = `/${API_VERSION}`;
 
@@ -512,7 +522,9 @@ route(
   },
   'POST',
 );
-route('/sessions/:id/questions', (_req, _url, p) => ({ questions: getSession(p.id).pendingQuestions }));
+route('/sessions/:id/questions', (_req, _url, p) => ({
+  questions: getSession(p.id).pendingQuestions,
+}));
 route(
   '/sessions/:id/questions/:qid/answer',
   async (req, _url, p) => {
@@ -540,7 +552,9 @@ route(
 );
 // Files a session created or changed (project and task files only), read-only. The path is a query value and is
 // checked before anything is read: relative, no parent folders, inside projects/ or tasks/, and in the session's list.
-route('/sessions/:id/files', (_req, _url, p) => ({ files: getSession(p.id).files() }));
+route('/sessions/:id/files', (_req, _url, p) => ({
+  files: getSession(p.id).files(),
+}));
 route('/sessions/:id/files/content', (_req, url, p) => {
   const s = getSession(p.id);
   const rel = url.searchParams.get('path') ?? '';
@@ -581,6 +595,28 @@ route('/sessions/:id/events', (_req, url, p) => {
   });
 });
 
+// ---------------------------------------------------------------- pairing (the one route without a bearer token)
+// The body carries the one-time code from `.dispatcher/connection.json`. Every refusal (wrong, missing, used,
+// expired, malformed) is the same answer, after a delay that grows with repeated failures. The code and the
+// minted token are never logged or put in an error.
+const PAIR_REFUSED = new HttpError(401, 'unauthorized', 'pairing refused');
+route(
+  '/pair',
+  async (req) => {
+    let code: unknown;
+    try {
+      code = (await readJson(req)).code;
+    } catch {}
+    if (consumeCode(code)) {
+      resetFailures();
+      return { token: mintToken() };
+    }
+    await new Promise((r) => setTimeout(r, failureDelay()));
+    throw PAIR_REFUSED;
+  },
+  'POST',
+);
+
 // Constant-time comparison; hashing first makes both sides the same length.
 export function tokenMatches(given: string, expected: string): boolean {
   const h = (s: string) => crypto.createHash('sha256').update(s).digest();
@@ -605,8 +641,9 @@ export function createServer(token: string): http.Server {
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     try {
+      const isPair = req.method === 'POST' && (req.url ?? '').split('?')[0]!.replace(/\/+$/, '') === `${PREFIX}/pair`;
       const m = /^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''));
-      if (!m || !tokenMatches(m[1]!, token)) {
+      if (!isPair && (!m || !(tokenMatches(m[1]!, token) || isMintedToken(m[1]!)))) {
         return send(
           res,
           401,
@@ -667,7 +704,14 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<number
     console.error(`error: cannot listen on ${host}:${port}: ${err?.code ?? 'failed'}`);
     return 1;
   }
-  console.log(`sf server listening on ${host}:${(server.address() as { port: number }).port} (api ${API_VERSION})`);
+  const bound = (server.address() as { port: number }).port;
+  console.log(`sf server listening on ${host}:${bound} (api ${API_VERSION})`);
+  try {
+    removeExpired();
+    writePairing({ port: bound });
+  } catch {
+    console.error('warning: could not write the pairing file'); // never print the code
+  }
   return 0; // the listening server keeps the process alive
 }
 

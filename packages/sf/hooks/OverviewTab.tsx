@@ -13,7 +13,6 @@ import {
   overviewRooms,
   localDate,
   logParts,
-  nextStep,
   overallEstimateText,
 } from './shared.ts';
 import type { TabCtx } from './shared.ts';
@@ -54,7 +53,7 @@ function AttentionRow(ctx: TabCtx & { a: AttentionItem; keyPrefix?: string }) {
 
 // The Overview tab: stage counters, NEXT, alerts, the task list, held PRs, the add-a-task form, the log.
 export function OverviewTab(ctx: TabCtx) {
-  const { after, ui, v, cols, rows, openItem, mergeHeld, fillPrompt, setView } = ctx;
+  const { after, ui, v, cols, rows, openItem, mergeHeld, setView } = ctx;
   const { Box, Text, Button } = ui;
   const c = v.counts;
 
@@ -74,16 +73,14 @@ export function OverviewTab(ctx: TabCtx) {
   const inProgress = visible.filter((r) => r.status === 'doing' || r.status === 'review');
   const waiting = visible.filter((r) => r.status === 'blocked' || r.status === 'todo');
   const projs = v.projects.filter((p) => !isClosed(p.status) || p.counts.total > p.counts.done);
-  const attnItems = v.showAllAttention ? v.attentionItems : v.attentionItems.slice(0, 3);
+  const order = (action: string) => ATTENTION_GROUPS.findIndex(([g]) => g === action);
+  const sorted = [...v.attentionItems].sort((x, y) => order(x.action) - order(y.action));
+  const attnItems = v.showAllAttention ? sorted : sorted.slice(0, 3);
   const attnLines =
     v.attention.length === 0
       ? 0
       : 1 + // header
-        (v.attentionItems[0] ? 2 + (v.attentionItems[0].pr ? 1 : 0) : 0) + // PR line, command, Open
-        ATTENTION_GROUPS.reduce((n, [action]) => {
-          const items = attnItems.filter((a) => a.action === action);
-          return n + (items.length ? 1 + items.reduce((m, a) => m + 1 + (a.pr ? 1 : 0), 0) : 0);
-        }, 0) +
+        attnItems.reduce((m, a) => m + 1 + (a.pr ? 1 : 0), 0) +
         (v.attention.length > 3 ? 1 : 0);
   const fixedLines =
     1 + // counts
@@ -102,9 +99,6 @@ export function OverviewTab(ctx: TabCtx) {
     v.logTail.length > 0,
   );
   const shown = [...inProgress, ...waiting].slice(0, Math.max(room, inProgress.length));
-  // Next: the first attention item (the list's own order) with the command or button for it.
-  const first = v.attentionItems[0];
-  const step = first ? nextStep(first) : null;
   return (
     <Box flexDirection="column">
       <Text dimColor>{fit(sideBySide ? `${counts} · ${est}` : counts, cols)}</Text>
@@ -116,39 +110,9 @@ export function OverviewTab(ctx: TabCtx) {
       {v.attention.length > 0 ? (
         <Box flexDirection="column">
           {sectionHeader(ui, cols, 'Needs you', v.attention.length, 'yellow')}
-          {first && step && (
-            <Box flexDirection="column">
-              <AttentionRow {...ctx} a={first} keyPrefix="next" />
-              {step.command !== '' && (
-                <Button key="next-command" plain onPress={() => fillPrompt(step.command)}>
-                  {fit(`  ${step.command}`, cols)}
-                </Button>
-              )}
-              {step.opens && (
-                <Button
-                  key="next-open"
-                  label={first.pr ? `Open ${first.target} · ${first.pr}` : `Open ${first.target}`}
-                  onPress={() => openItem('task', first.target)}
-                />
-              )}
-            </Box>
-          )}
-          {ATTENTION_GROUPS.map(([action, label]) => {
-            const items = (v.showAllAttention ? v.attentionItems : v.attentionItems.slice(0, 3)).filter(
-              (a) => a.action === action,
-            );
-            if (items.length === 0) return null;
-            return (
-              <Box key={`attn-group:${action}`} flexDirection="column">
-                <Text dimColor>
-                  {label} ({items.length})
-                </Text>
-                {items.map((a) => (
-                  <AttentionRow key={`attn-row:${a.kind}:${a.target}:${a.text}`} {...ctx} a={a} />
-                ))}
-              </Box>
-            );
-          })}
+          {attnItems.map((a) => (
+            <AttentionRow key={`attn-row:${a.kind}:${a.target}:${a.text}`} {...ctx} a={a} />
+          ))}
           {v.attention.length > 3 && (
             <Button
               key="attention"

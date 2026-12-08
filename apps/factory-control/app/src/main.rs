@@ -12,6 +12,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::Root;
 use gpui_kit::*;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -73,6 +74,7 @@ struct AppShell {
     chat_text: Entity<InputState>,
     chat_scroll: ScrollHandle,
     chat_busy: bool,
+    chat_questions: HashMap<String, widgets::question::QuestionState>,
 }
 
 impl AppShell {
@@ -140,6 +142,7 @@ impl AppShell {
             chat_text,
             chat_scroll: ScrollHandle::new(),
             chat_busy: false,
+            chat_questions: HashMap::new(),
         }
     }
 
@@ -179,6 +182,82 @@ impl AppShell {
                         }
                     }
                     Err(e) => this.chat_notice = Some(e.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Keeps one set of controls per pending question of the shown session
+    /// (also after reconnecting) and drops those no longer pending.
+    fn sync_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pending = self
+            .chat
+            .as_ref()
+            .map(|s| s.conversation().pending_questions())
+            .unwrap_or_default();
+        self.chat_questions
+            .retain(|id, _| pending.iter().any(|p| &p.id == id));
+        for p in pending {
+            if !self.chat_questions.contains_key(&p.id) {
+                let state = widgets::question::QuestionState::new(&p.questions, window, cx);
+                self.chat_questions.insert(p.id, state);
+            }
+        }
+    }
+
+    fn question_toggle(&mut self, id: String, q: usize, o: usize, cx: &mut Context<Self>) {
+        if let Some(s) = self.chat_questions.get_mut(&id) {
+            s.form.toggle(q, o);
+            s.error = None;
+            cx.notify();
+        }
+    }
+
+    /// Sends the answers of a pending question; with nothing chosen it
+    /// shows what is missing instead.
+    fn question_submit(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(settings) = self.settings.clone() else {
+            return;
+        };
+        let Some(session_id) = self.chat.as_ref().map(|s| s.id().to_string()) else {
+            return;
+        };
+        let Some(state) = self.chat_questions.get_mut(&id) else {
+            return;
+        };
+        if state.busy {
+            return;
+        }
+        let texts: Vec<String> = state
+            .inputs
+            .iter()
+            .map(|i| i.read(cx).value().to_string())
+            .collect();
+        let answers = match state.form.answers(&texts) {
+            Ok(a) => a,
+            Err(e) => {
+                state.error = Some(e);
+                cx.notify();
+                return;
+            }
+        };
+        state.busy = true;
+        state.error = None;
+        let qid = id.clone();
+        let task = cx.background_executor().spawn(async move {
+            Client::new(settings).answer_question(&session_id, &qid, &answers)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if let Some(s) = this.chat_questions.get_mut(&id) {
+                    s.busy = false;
+                    if let Err(e) = result {
+                        s.error = Some(e.to_string());
+                    }
                 }
                 cx.notify();
             })
@@ -828,6 +907,7 @@ impl AppShell {
             },
             Page::Chat => pages::chat::render(
                 &self.chat,
+                &self.chat_questions,
                 &self.chat_past,
                 &self.chat_notice,
                 &self.chat_text,
@@ -839,6 +919,8 @@ impl AppShell {
                     stop: Self::chat_stop,
                     new_chat: Self::chat_new,
                     open: Self::chat_open,
+                    toggle: Self::question_toggle,
+                    submit: Self::question_submit,
                 },
             )
             .into_any_element(),
@@ -950,7 +1032,8 @@ impl AppShell {
 }
 
 impl Render for AppShell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_questions(window, cx);
         match self.screen {
             Screen::Connect => self.render_connect(cx),
             Screen::Main => self.render_main(cx),

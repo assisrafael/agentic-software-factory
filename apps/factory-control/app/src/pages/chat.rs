@@ -4,11 +4,13 @@
 //! core's `Session` and `Conversation`.
 
 use super::detail::{blocks, Follow};
+use crate::widgets::question::{self, QuestionState};
 use factory_control_core::markdown;
 use factory_control_core::{Item, Session, SessionInfo, SessionState, ToolStatus};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::*;
+use std::collections::HashMap;
 
 /// Most entries drawn at once, so a long transcript stays responsive.
 const DRAWN_ITEMS: usize = 500;
@@ -18,6 +20,9 @@ pub struct Actions<V> {
     pub stop: fn(&mut V, &mut Context<V>),
     pub new_chat: fn(&mut V, &mut Context<V>),
     pub open: fn(&mut V, String, &mut Context<V>),
+    /// Chooses or unchooses an option: question id, question, option.
+    pub toggle: fn(&mut V, String, usize, usize, &mut Context<V>),
+    pub submit: fn(&mut V, String, &mut Context<V>),
 }
 
 /// The state of a session in words.
@@ -32,7 +37,17 @@ pub fn state_label(info: &SessionInfo, working: bool) -> String {
     }
 }
 
-fn item<V: 'static>(index: usize, it: &Item, cx: &mut Context<V>, follow: Follow<V>) -> AnyElement {
+fn item<V: 'static>(
+    index: usize,
+    it: &Item,
+    forms: &HashMap<String, QuestionState>,
+    cx: &mut Context<V>,
+    follow: Follow<V>,
+    actions: (
+        fn(&mut V, String, usize, usize, &mut Context<V>),
+        fn(&mut V, String, &mut Context<V>),
+    ),
+) -> AnyElement {
     match it {
         Item::User { text } => div()
             .p_2()
@@ -69,6 +84,13 @@ fn item<V: 'static>(index: usize, it: &Item, cx: &mut Context<V>, follow: Follow
                 .into_any_element()
         }
         Item::Question {
+            id,
+            questions,
+            answers: None,
+        } if forms.contains_key(id) => {
+            question::render(id, questions, &forms[id], cx, actions.0, actions.1).into_any_element()
+        }
+        Item::Question {
             questions, answers, ..
         } => {
             let mut col = div().p_2().flex().flex_col().gap_1();
@@ -96,6 +118,7 @@ fn item<V: 'static>(index: usize, it: &Item, cx: &mut Context<V>, follow: Follow
 #[allow(clippy::too_many_arguments)]
 pub fn render<V: 'static>(
     session: &Option<Session>,
+    forms: &HashMap<String, QuestionState>,
     past: &[SessionInfo],
     notice: &Option<String>,
     input: &Entity<InputState>,
@@ -109,6 +132,8 @@ pub fn render<V: 'static>(
         stop,
         new_chat,
         open,
+        toggle,
+        submit,
     } = actions;
     let running = session.as_ref().is_some_and(|s| s.is_running());
     let header = match session {
@@ -153,7 +178,7 @@ pub fn render<V: 'static>(
                 .iter()
                 .enumerate()
                 .skip(skip)
-                .map(|(i, it)| item(i, it, cx, follow))
+                .map(|(i, it)| item(i, it, forms, cx, follow, (toggle, submit)))
                 .collect()
         }
         None => vec![div()

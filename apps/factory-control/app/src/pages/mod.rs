@@ -1,4 +1,6 @@
-//! Placeholder pages; later tasks fill them in.
+//! Pages of the app. Pages without their own module are placeholders.
+
+pub mod dashboard;
 
 use factory_control_core::Page;
 use gpui_kit::*;

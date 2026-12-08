@@ -2,8 +2,8 @@ mod keychain;
 mod pages;
 
 use factory_control_core::{
-    load_settings, save_settings, test_connection, ConnectionSettings, ConnectionState, Form, Page,
-    SecretStore,
+    load_settings, save_settings, test_connection, Client, ConnectionSettings, ConnectionState,
+    DashboardView, Form, Link, Page, SecretStore, StreamMessage,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -38,6 +38,9 @@ struct AppShell {
     token: Entity<InputState>,
     message: Option<String>,
     busy: bool,
+    dashboard: pages::dashboard::Data,
+    /// The task or project the person opened from a list.
+    selected: Option<Link>,
 }
 
 impl AppShell {
@@ -72,6 +75,8 @@ impl AppShell {
             token,
             message: None,
             busy: false,
+            dashboard: pages::dashboard::Data::Loading,
+            selected: None,
         }
     }
 
@@ -118,6 +123,7 @@ impl AppShell {
                         this.state = ConnectionState::Connected;
                         this.screen = Screen::Main;
                         this.watch(cx);
+                        this.follow_changes(cx);
                     }
                     Err(e) => this.message = Some(e.to_string()),
                 }
@@ -158,6 +164,87 @@ impl AppShell {
             }
         })
         .detach();
+    }
+
+    fn refresh_dashboard(&mut self, cx: &mut Context<Self>) {
+        let Some(settings) = self.settings.clone() else {
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { Client::new(settings).dashboard() });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.dashboard = match result {
+                    Ok(d) => pages::dashboard::Data::Ready(DashboardView::from_dashboard(&d)),
+                    Err(e) => pages::dashboard::Data::Failed(e.to_string()),
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads the server's change events and refetches the dashboard when the
+    /// stream (re)connects or reports a change.
+    fn follow_changes(&mut self, cx: &mut Context<Self>) {
+        let Some(settings) = self.settings.clone() else {
+            return;
+        };
+        self.dashboard = pages::dashboard::Data::Loading;
+        let reader = Client::new(settings).follow_events();
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            let mut refresh = false;
+            while let Some(msg) = reader.try_recv() {
+                match msg {
+                    StreamMessage::Connected => refresh = true,
+                    StreamMessage::Change(e) => refresh |= e.kind == "dashboard",
+                    _ => {}
+                }
+            }
+            let alive = this
+                .update(cx, |this, cx| {
+                    if !matches!(this.screen, Screen::Main) {
+                        return false;
+                    }
+                    if refresh {
+                        this.refresh_dashboard(cx);
+                    }
+                    true
+                })
+                .unwrap_or(false);
+            if !alive || reader.is_finished() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn open_link(&mut self, link: Link, cx: &mut Context<Self>) {
+        self.selected = Some(link);
+        self.page = Page::Detail;
+        cx.notify();
+    }
+
+    fn render_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        match self.page {
+            Page::Dashboard => {
+                pages::dashboard::render(&self.dashboard, cx, Self::open_link).into_any_element()
+            }
+            Page::Detail if self.selected.is_some() => {
+                let what = match self.selected.as_ref().unwrap() {
+                    Link::Task(n) => format!("Task {n}"),
+                    Link::Project(p) => format!("Project {p}"),
+                };
+                div().flex_1().p_6().child(what).into_any_element()
+            }
+            page => pages::placeholder(page).into_any_element(),
+        }
     }
 
     fn render_connect(&mut self, cx: &mut Context<Self>) -> Div {
@@ -215,7 +302,7 @@ impl AppShell {
                     .children(items)
                     .child(status),
             )
-            .child(pages::placeholder(self.page))
+            .child(self.render_page(cx))
     }
 }
 

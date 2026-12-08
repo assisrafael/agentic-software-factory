@@ -27,8 +27,8 @@ pub mod stream;
 pub mod watch;
 
 pub use board::{
-    cards, group, is_limited, limit_cards, short_id, short_title, waiting_on, BoardData, Card, CardColumn,
-    Column, Filter, Order, CARD_TITLE_MAX, COLUMN_LIMIT,
+    cards, group, is_limited, limit_cards, short_id, short_title, waiting_on, BoardData, Card,
+    CardColumn, Column, Filter, Order, CARD_TITLE_MAX, COLUMN_LIMIT,
 };
 pub use client::{Client, ConnectionSettings, SUPPORTED_API_VERSION};
 pub use connection::{

@@ -53,12 +53,18 @@ test('cgroup v1 is read, with total_inactive_file subtracted', () => {
 });
 
 test("cgroup 'max' falls back to the host's MemAvailable", () => {
-  const d = fixture({ 'memory.max': 'max\n', 'memory.current': String(100 * MB) });
+  const d = fixture({
+    'memory.max': 'max\n',
+    'memory.current': String(100 * MB),
+  });
   assert.deepEqual(boxMemMb(d, meminfo(d)), { used: 8192, total: 16384 });
 });
 
 test('boxCpus reads the cpu.max quota', () => {
-  const d = fixture({ 'cpu.max': '200000 100000\n', 'cpu.none': 'max 100000\n' });
+  const d = fixture({
+    'cpu.max': '200000 100000\n',
+    'cpu.none': 'max 100000\n',
+  });
   assert.equal(boxCpus(8, path.join(d, 'cpu.max')), 2);
   assert.equal(boxCpus(8, path.join(d, 'cpu.none')), 8);
 });
@@ -83,15 +89,66 @@ test('diskFreeMb multiplies free blocks by block size and is null when unreadabl
 
 test('boxLine disk segment: units, colour boundaries, unreadable and missing memory', async () => {
   const { boxLine } = await import('../hooks/shared.ts');
-  const b = { memUsedMb: 800, memTotalMb: 2970, load: 1, cpus: 3, minFreeMb: 256 };
+  const b = {
+    memUsedMb: 800,
+    memTotalMb: 2970,
+    load: 1,
+    cpus: 3,
+    minFreeMb: 256,
+  };
   const plain = boxLine(b);
   assert.equal(boxLine({ ...b, diskFreeMb: null }), plain);
-  assert.equal(boxLine({ ...b, diskFreeMb: 54 * 1024 }), `${plain} · disk 54G free`);
-  assert.equal(boxLine({ ...b, diskFreeMb: 50 * 1024 }), `${plain} · disk 50G free`);
-  assert.equal(boxLine({ ...b, diskFreeMb: 50 * 1024 - 1 }), `${plain} · \u001b[33mdisk 49G free\u001b[0m`);
-  assert.equal(boxLine({ ...b, diskFreeMb: 20 * 1024 }), `${plain} · \u001b[33mdisk 20G free\u001b[0m`);
-  assert.equal(boxLine({ ...b, diskFreeMb: 20 * 1024 - 1 }), `${plain} · \u001b[31mdisk 19G free\u001b[0m`);
-  assert.equal(boxLine({ ...b, diskFreeMb: 700 }), `${plain} · \u001b[31mdisk 700MB free\u001b[0m`);
+  assert.equal(boxLine({ ...b, diskFreeMb: 54 * 1024 }), `${plain} · disk 54G`);
+  assert.equal(boxLine({ ...b, diskFreeMb: 50 * 1024 }), `${plain} · disk 50G`);
+  assert.equal(boxLine({ ...b, diskFreeMb: 50 * 1024 - 1 }), `${plain} · \u001b[33mdisk 49G\u001b[0m`);
+  assert.equal(boxLine({ ...b, diskFreeMb: 20 * 1024 }), `${plain} · \u001b[33mdisk 20G\u001b[0m`);
+  assert.equal(boxLine({ ...b, diskFreeMb: 20 * 1024 - 1 }), `${plain} · \u001b[31mdisk 19G\u001b[0m`);
+  assert.equal(boxLine({ ...b, diskFreeMb: 700 }), `${plain} · \u001b[31mdisk 700MB\u001b[0m`);
   assert.equal(boxLine({ ...b, memTotalMb: 0, diskFreeMb: 10 }), '');
   assert.equal(boxLine(null), '');
+});
+
+test('parseDfMb reads the Available column in KiB', async () => {
+  const { parseDfMb } = await import('../src/mem.ts');
+  const out = 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 100000000 40000000 60817408 40% /w\n';
+  assert.equal(parseDfMb(out), 59392);
+  assert.equal(parseDfMb('garbage'), null);
+  assert.equal(parseDfMb(''), null);
+});
+
+test('diskFreeMbDf uses df, and statfs when df fails or is unparsable', async () => {
+  const { diskFreeMbDf } = await import('../src/mem.ts');
+  const statfs = () => ({ bavail: 2048, bsize: 1048576 });
+  const ok = async (c: string, a: string[]) => {
+    assert.deepEqual([c, a], ['df', ['-Pk', '/x']]);
+    return 'h\n/dev/x 1 1 2097152 1% /x\n';
+  };
+  assert.equal(await diskFreeMbDf('/x', ok, statfs), 2048);
+  assert.equal(await diskFreeMbDf('/x', async () => 'h\n/dev/x 1 1 5242880 1% /x\n', statfs), 5120);
+  assert.equal(
+    await diskFreeMbDf(
+      '/x',
+      async () => {
+        throw new Error('no df');
+      },
+      () => ({ bavail: 7, bsize: 1048576 }),
+    ),
+    7,
+  );
+  assert.equal(
+    await diskFreeMbDf(
+      '/x',
+      async () => 'nonsense',
+      () => ({ bavail: 9, bsize: 1048576 }),
+    ),
+    9,
+  );
+});
+
+test('refreshDiskFree caches the df figure that readBox then reports', async () => {
+  const { refreshDiskFree } = await import('../src/mem.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-'));
+  await refreshDiskFree(dir, async () => 'h\n/dev/x 1 1 5242880 1% /x\n');
+  const box = readBox(0, dir);
+  if (box) assert.equal(box.diskFreeMb, 5120);
 });

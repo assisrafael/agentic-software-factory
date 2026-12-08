@@ -17,6 +17,7 @@
     "POST /v1/dispatcher/stop": { "$ref": "#/$defs/dispatcherAction" },
     "POST /v1/tasks": { "$ref": "#/$defs/taskAdded" },
     "POST /v1/set-field": { "$ref": "#/$defs/fieldSet" },
+    "POST /v1/tasks/{name}/{action}": { "$ref": "#/$defs/fieldSet" },
     "POST /v1/projects": { "$ref": "#/$defs/projectDrafted" },
     "POST /v1/projects/{id}/{action}": { "$ref": "#/$defs/fieldSet" }
   },

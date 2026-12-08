@@ -20,6 +20,15 @@ export class SessionLimitError extends Error {
 }
 
 export type SessionState = 'running' | 'exited' | 'stopped' | 'timeout' | 'failed';
+export type QuestionItem = {
+  question: string;
+  header?: string;
+  options: { label: string; description?: string }[];
+  multiple: boolean;
+};
+/** A question Claude asked with its question tool; `id` is the tool call id the answer must carry. */
+export type PendingQuestion = { id: string; questions: QuestionItem[] };
+export const QUESTION_TOOL = 'AskUserQuestion';
 export type SessionEvent = { seq: number; at: number; dir: 'in' | 'out' | 'err'; event: unknown };
 
 export type SessionManagerOptions = {
@@ -52,6 +61,7 @@ export class Session {
   private fd: number;
   private timer: ReturnType<typeof setTimeout>;
   private requested: SessionState | null = null;
+  private pending = new Map<string, PendingQuestion>();
   private listeners = new Set<(e: SessionEvent) => void>();
 
   readonly id: string;
@@ -108,10 +118,74 @@ export class Session {
     for (const l of this.listeners) l(e);
   }
 
+  /** Questions asked and not answered yet, oldest first. */
+  get pendingQuestions(): PendingQuestion[] {
+    return [...this.pending.values()];
+  }
+
+  // Turns the question tool calls of an assistant message into `question` events (after the message itself).
+  private questionsOf(ev: unknown): PendingQuestion[] {
+    const content = (ev as { type?: string; message?: { content?: unknown } } | null)?.message?.content;
+    if (!Array.isArray(content) || (ev as { type?: string }).type !== 'assistant') return [];
+    const out: PendingQuestion[] = [];
+    for (const b of content as Record<string, any>[]) {
+      if (b?.type !== 'tool_use' || b.name !== QUESTION_TOOL || typeof b.id !== 'string') continue;
+      const qs: unknown[] = Array.isArray(b.input?.questions) ? b.input.questions : [];
+      out.push({
+        id: b.id,
+        questions: qs.map((q: any) => ({
+          question: String(q?.question ?? ''),
+          ...(q?.header ? { header: String(q.header) } : {}),
+          options: (Array.isArray(q?.options) ? q.options : []).map((o: any) => ({
+            label: String(o?.label ?? ''),
+            ...(o?.description ? { description: String(o.description) } : {}),
+          })),
+          multiple: q?.multiSelect === true,
+        })),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Answers a pending question: one entry per question, a label, several labels (multiple choice) or free text.
+   * It goes to the program as the question tool's result.
+   */
+  answer(id: string, answers: (string | string[])[]): void {
+    const q = this.pending.get(id);
+    if (!q) throw new Error(`No pending question ${id}`);
+    if (answers.length !== q.questions.length) throw new Error(`Expected ${q.questions.length} answer(s)`);
+    q.questions.forEach((item, i) => {
+      const a = answers[i]!;
+      if (Array.isArray(a) && !item.multiple) throw new Error(`Question ${i + 1} takes one answer`);
+    });
+    if (this.state !== 'running') throw new Error(`Session ${this.id} is not running (${this.state})`);
+    const text = q.questions
+      .map((item, i) => {
+        const a = answers[i]!;
+        return `"${item.question}"="${Array.isArray(a) ? a.join(', ') : a}"`;
+      })
+      .join(', ');
+    this.pending.delete(id);
+    this.sendContent([
+      {
+        type: 'tool_result',
+        tool_use_id: id,
+        content: `User has answered your questions: ${text}. You can now continue with the user's answers in mind.`,
+      },
+    ]);
+    this.record('out', { type: 'question_answered', id, answers });
+  }
+
   private parseLine(line: string): void {
     if (!line.trim()) return;
     try {
-      this.record('out', JSON.parse(line));
+      const ev = JSON.parse(line);
+      this.record('out', ev);
+      for (const q of this.questionsOf(ev)) {
+        this.pending.set(q.id, q);
+        this.record('out', { type: 'question', ...q });
+      }
     } catch {
       this.record('out', line); // not JSON: kept as text, never dropped
     }
@@ -129,8 +203,12 @@ export class Session {
 
   /** Sends a user message to the running session. */
   send(text: string): void {
+    this.sendContent(text);
+  }
+
+  private sendContent(content: unknown): void {
     if (this.state !== 'running') throw new Error(`Session ${this.id} is not running (${this.state})`);
-    const msg = { type: 'user', message: { role: 'user', content: text } };
+    const msg = { type: 'user', message: { role: 'user', content } };
     this.record('in', msg);
     this.child.stdin!.write(JSON.stringify(msg) + '\n');
   }

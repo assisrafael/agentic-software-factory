@@ -1,7 +1,8 @@
 //! Kanban grouping: columns by status in a fixed order, filters by project
 //! and text, and ordering inside a column. Pure functions over `TaskSummary`.
 
-use crate::models::TaskSummary;
+use crate::models::{Dashboard, TaskSummary};
+use std::collections::HashMap;
 
 /// Statuses in the order the board shows its columns. A task with any other
 /// status goes to a trailing `other` column so it is never dropped.
@@ -107,6 +108,77 @@ pub fn projects_of(tasks: &[TaskSummary]) -> Vec<String> {
     ids.sort();
     ids.dedup();
     ids
+}
+
+/// A card on the board: a task plus what the dashboard knows about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Card {
+    pub name: String,
+    pub title: String,
+    /// Project id; empty for an ad hoc task.
+    pub project: String,
+    /// Phase of the work (for example `building`); empty when unknown.
+    pub phase: String,
+    /// A person has to act: a human task, a merge only a person can do, or
+    /// an item on the attention list.
+    pub needs_person: bool,
+}
+
+/// A column of cards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardColumn {
+    pub status: String,
+    pub cards: Vec<Card>,
+}
+
+/// Everything the board page shows: the tasks and the dashboard facts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoardData {
+    pub tasks: Vec<TaskSummary>,
+    pub dashboard: Dashboard,
+}
+
+/// Builds the columns of cards for the filter and order. A task the dashboard
+/// does not list has an empty phase and does not need a person.
+pub fn cards(data: &BoardData, filter: &Filter, order: Order) -> Vec<CardColumn> {
+    let rows: HashMap<&str, _> = data
+        .dashboard
+        .rows
+        .iter()
+        .map(|r| (r.name.as_str(), r))
+        .collect();
+    let attention: Vec<&str> = data
+        .dashboard
+        .attention_items
+        .iter()
+        .filter(|a| a.kind == "task")
+        .map(|a| a.target.as_str())
+        .collect();
+    group(&data.tasks, filter, order)
+        .into_iter()
+        .map(|c| CardColumn {
+            status: c.status,
+            cards: c
+                .tasks
+                .into_iter()
+                .map(|t| {
+                    let row = rows.get(t.name.as_str());
+                    let open = !matches!(t.status.as_str(), "done" | "cancelled");
+                    let needs_person = attention.contains(&t.name.as_str())
+                        || row.is_some_and(|r| {
+                            open && (r.assignee == "human" || !r.human_merge.is_empty())
+                        });
+                    Card {
+                        phase: row.map(|r| r.phase.clone()).unwrap_or_default(),
+                        needs_person,
+                        name: t.name,
+                        title: t.title,
+                        project: t.project,
+                    }
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -232,5 +304,55 @@ mod tests {
     #[test]
     fn lists_distinct_projects() {
         assert_eq!(projects_of(&sample()), ["A", "B"]);
+    }
+
+    fn board_data() -> BoardData {
+        let row = |name: &str, phase: &str, assignee: &str, merge: &str| {
+            serde_json::json!({"name": name, "project": "A", "status": "todo", "phase": phase,
+                "stage": "", "assignee": assignee, "rank": 0, "conflict": "", "humanMerge": merge,
+                "verdict": "", "merge": "", "overlap": "", "unmet": "", "last": "",
+                "blockedReason": "", "info": "", "stats": "", "workSeconds": 0,
+                "review": {"mustFix": 0, "nits": 0, "rounds": []}, "records": []})
+        };
+        let dash = serde_json::json!({
+            "at": 0, "usageLimits": [], "usageHold": "", "box": null, "running": true,
+            "paused": false, "heartbeatAge": 0, "maxAgents": "1", "builders": 0, "reviewers": 0,
+            "agents": {"builders": 0, "reviewers": 0, "scouts": 0, "resolvers": 0, "total": 0},
+            "counts": {"total": 0, "todo": 0, "doing": 0, "review": 0, "blocked": 0, "done": 0, "cancelled": 0},
+            "projects": [], "rows": [row("A-0001", "building", "agent", ""),
+                row("A-0003", "waiting", "human", ""), row("adhoc-1", "merged", "human", "")],
+            "heldPrs": [], "attention": [],
+            "attentionItems": [{"text": "x", "action": "", "kind": "task", "target": "B-0002", "pr": ""}],
+            "notes": [], "logTail": [], "totals": ""
+        });
+        BoardData {
+            tasks: sample(),
+            dashboard: serde_json::from_value(dash).expect("dashboard"),
+        }
+    }
+
+    #[test]
+    fn cards_carry_phase_and_whether_a_person_must_act() {
+        let cols = cards(&board_data(), &Filter::default(), Order::Name);
+        let todo = &cols[0].cards;
+        assert_eq!(todo[0].name, "A-0001");
+        assert_eq!(todo[0].phase, "building");
+        assert!(!todo[0].needs_person);
+        assert!(todo[1].needs_person); // human task
+        assert!(cols[1].cards[0].needs_person); // on the attention list
+        assert_eq!(cols[1].cards[0].phase, "");
+        assert!(!cols[4].cards[0].needs_person); // done: nothing left to do
+        assert_eq!(cols.iter().map(|c| c.cards.len()).sum::<usize>(), 5);
+    }
+
+    #[test]
+    fn cards_follow_the_filter() {
+        let f = Filter {
+            project: Some("A".into()),
+            text: "login".into(),
+        };
+        let cols = cards(&board_data(), &f, Order::Name);
+        assert_eq!(cols.iter().map(|c| c.cards.len()).sum::<usize>(), 1);
+        assert_eq!(cols[0].cards[0].name, "A-0001");
     }
 }

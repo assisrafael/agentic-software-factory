@@ -1327,7 +1327,7 @@ impl AppShell {
         .detach();
     }
 
-    fn render_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_page(&mut self, mode: theme::Mode, cx: &mut Context<Self>) -> AnyElement {
         let connected = self.connected();
         match self.page {
             Page::Dashboard => {
@@ -1336,6 +1336,7 @@ impl AppShell {
             Page::Board => {
                 let text = self.board_text.read(cx).value().to_string();
                 pages::board::render(
+                    mode,
                     &self.board,
                     &self.board_project,
                     &self.board_text,
@@ -1535,7 +1536,7 @@ impl AppShell {
             )
     }
 
-    fn render_main(&mut self, cx: &mut Context<Self>) -> Div {
+    fn render_main(&mut self, mode: theme::Mode, cx: &mut Context<Self>) -> Div {
         let items = SIDEBAR_PAGES.into_iter().map(|(page, icon)| {
             let active = page == self.page;
             Button::new(page.title())
@@ -1627,7 +1628,7 @@ impl AppShell {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .child(self.render_page(cx)),
+                    .child(self.render_page(mode, cx)),
             );
         div()
             .size_full()
@@ -1656,12 +1657,20 @@ impl Render for AppShell {
         match self.screen {
             Screen::Folder => self.render_folder(cx),
             Screen::Connect => self.render_connect(cx),
-            Screen::Main => self.render_main(cx),
+            Screen::Main => self.render_main(window_mode(window), cx),
         }
     }
 }
 
 /// The look before the system appearance is known: dark.
+/// The window's light or dark look, for the shared widgets' status colors.
+fn window_mode(window: &Window) -> theme::Mode {
+    match window.appearance() {
+        WindowAppearance::Light | WindowAppearance::VibrantLight => theme::Mode::Light,
+        _ => theme::Mode::Dark,
+    }
+}
+
 fn default_theme_mode() -> gpui_kit::component::ThemeMode {
     gpui_kit::component::ThemeMode::Dark
 }

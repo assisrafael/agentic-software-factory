@@ -1,6 +1,8 @@
 //! The kanban board page: one column per status, one card per task. Read-only.
 //! Grouping, filters and card facts come from the core's `cards`.
 
+use crate::theme::{self, Mode};
+use crate::widgets::{empty, skeleton, tag::status_tag, task_card};
 use factory_control_core::{cards, BoardData, Filter, Link, Order};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -12,9 +14,54 @@ pub enum Data {
     Ready(Box<BoardData>),
 }
 
+/// Width of one column, in pixels.
+const COLUMN_WIDTH: f32 = 280.0;
+
+/// How many skeleton columns show while loading.
+const SKELETON_COLUMNS: usize = 4;
+
+/// One column: header (status tag and count), then its cards or an empty state.
+/// The card list scrolls on its own when the column is taller than the window.
+fn column(header: Div, id: String, body: Vec<AnyElement>) -> Div {
+    div()
+        .w(px(COLUMN_WIDTH))
+        .flex_none()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_MEDIUM))
+        .child(header)
+        .child(
+            div()
+                .id(SharedString::from(id))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_MEDIUM))
+                .children(body),
+        )
+}
+
+/// The row of columns; it scrolls sideways when they do not fit the window.
+fn board_row(columns: Vec<Div>) -> Stateful<Div> {
+    div()
+        .id("board-columns")
+        .flex_1()
+        .min_h_0()
+        .overflow_x_scroll()
+        .flex()
+        .flex_row()
+        .gap(px(theme::SPACE_LARGE))
+        .children(columns)
+}
+
 /// Renders the board. `project` and `text` are the current filters; the
 /// project buttons call `set_project`, the text box is read by the caller.
+#[allow(clippy::too_many_arguments)]
 pub fn render<V: 'static>(
+    mode: Mode,
     data: &Data,
     project: &Option<String>,
     text: &Entity<InputState>,
@@ -25,13 +72,28 @@ pub fn render<V: 'static>(
 ) -> Div {
     let page = div()
         .flex_1()
-        .p_6()
+        .min_h_0()
+        .p(px(theme::PAGE_PADDING))
         .flex()
         .flex_col()
-        .gap_4()
-        .child(div().text_xl().child("Board"));
+        .gap(px(theme::SPACE_LARGE))
+        .child(div().text_size(px(theme::TEXT_PAGE_TITLE)).child("Board"));
     let board = match data {
-        Data::Loading => return page.child(div().child("Loading...")),
+        Data::Loading => {
+            let columns = (0..SKELETON_COLUMNS)
+                .map(|i| {
+                    column(
+                        div().child(skeleton::render(mode, 1)),
+                        format!("board-skeleton-{i}"),
+                        vec![
+                            skeleton::render(mode, 3).into_any_element(),
+                            skeleton::render(mode, 3).into_any_element(),
+                        ],
+                    )
+                })
+                .collect();
+            return page.child(board_row(columns));
+        }
         Data::Ready(b) => b,
     };
     let mut choices: Vec<(String, Option<String>)> = vec![("All projects".into(), None)];
@@ -52,39 +114,48 @@ pub fn render<V: 'static>(
         project: project.clone(),
         text: text_value.to_string(),
     };
-    let columns = cards(board, &filter, Order::Name)
+    let card_columns = cards(board, &filter, Order::Name);
+    let page = page
+        .child(Input::new(text))
+        .child(div().flex().gap_1().children(filters));
+    if card_columns.iter().all(|c| c.cards.is_empty()) {
+        return page.child(empty::render(
+            mode,
+            "▭",
+            "No tasks match",
+            "Change the project or the search text to see more.",
+        ));
+    }
+    let columns = card_columns
         .into_iter()
         .map(|col| {
-            let heading = format!("{} ({})", col.status, col.cards.len());
-            let items = col.cards.into_iter().map(|card| {
-                let project = if card.project.is_empty() {
-                    "ad hoc".to_string()
-                } else {
-                    card.project.clone()
-                };
-                let mut lines = vec![card.title.clone(), project];
-                if !card.phase.is_empty() {
-                    lines.push(format!("phase: {}", card.phase));
-                }
-                if card.needs_person {
-                    lines.push("needs a person".to_string());
-                }
-                let link = Link::Task(card.name.clone());
-                Button::new(SharedString::from(format!("card-{}", card.name)))
-                    .ghost()
-                    .label(lines.join(" | "))
-                    .on_click(cx.listener(move |this, _, _, cx| open(this, link.clone(), cx)))
-            });
-            div()
-                .w(px(240.))
+            let header = div()
                 .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().text_lg().child(heading))
-                .children(items)
+                .flex_row()
+                .items_center()
+                .gap(px(theme::SPACE_MEDIUM))
+                .child(status_tag(&col.status, false, mode))
+                .child(
+                    div()
+                        .text_size(px(theme::TEXT_SMALL))
+                        .child(col.cards.len().to_string()),
+                );
+            let body: Vec<AnyElement> = if col.cards.is_empty() {
+                vec![empty::render(mode, "▭", "No tasks", "").into_any_element()]
+            } else {
+                col.cards
+                    .iter()
+                    .map(|card| {
+                        let entity = cx.entity();
+                        task_card::render(mode, card, &col.status, move |link, _, cx| {
+                            entity.update(cx, |this, cx| open(this, link, cx));
+                        })
+                        .into_any_element()
+                    })
+                    .collect()
+            };
+            column(header, format!("board-column-{}", col.status), body)
         })
-        .collect::<Vec<_>>();
-    page.child(Input::new(text))
-        .child(div().flex().gap_1().children(filters))
-        .child(div().flex().gap_3().children(columns))
+        .collect();
+    page.child(board_row(columns))
 }

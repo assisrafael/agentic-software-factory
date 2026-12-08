@@ -1,7 +1,7 @@
 // packages/sf/src/server.ts
 import crypto from "node:crypto";
-import fs34 from "node:fs";
-import path29 from "node:path";
+import fs35 from "node:fs";
+import path30 from "node:path";
 import http from "node:http";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -1948,9 +1948,9 @@ function simulateScenario(tasks, timing, limits) {
   }
   if (last2) {
     out.finishMs = last2.doneAt;
-    const path30 = [];
-    for (let n = last2.t.name; n && !path30.includes(n); n = finishedBy.get(n) ?? null) path30.unshift(n);
-    out.criticalPath = path30;
+    const path31 = [];
+    for (let n = last2.t.name; n && !path31.includes(n); n = finishedBy.get(n) ?? null) path31.unshift(n);
+    out.criticalPath = path31;
   }
   return out;
 }
@@ -6071,6 +6071,178 @@ function setField(kind, ref, field, value) {
   }
 }
 
+// packages/sf/src/sessions.ts
+import fs34 from "node:fs";
+import path29 from "node:path";
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { spawn as spawn3 } from "node:child_process";
+var SessionLimitError = class extends Error {
+  max;
+  constructor(max) {
+    super(`Too many sessions: ${max} already running; stop one or wait for it to end`);
+    this.name = "SessionLimitError";
+    this.max = max;
+  }
+};
+var SESSION_ARGS = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
+var Session = class {
+  events = [];
+  state = "running";
+  exitCode = null;
+  done;
+  child;
+  buf = "";
+  fd;
+  timer;
+  requested = null;
+  listeners = /* @__PURE__ */ new Set();
+  id;
+  transcriptPath;
+  constructor(id, transcriptPath, opts2, prompt) {
+    this.id = id;
+    this.transcriptPath = transcriptPath;
+    fs34.mkdirSync(path29.dirname(transcriptPath), { recursive: true });
+    this.fd = fs34.openSync(transcriptPath, "a", 384);
+    this.child = spawn3(opts2.command, opts2.args, { cwd: opts2.cwd, env: opts2.env, stdio: ["pipe", "pipe", "pipe"] });
+    this.child.stdin.on("error", () => {
+    });
+    this.child.stdout.on("data", (d) => this.onData(d.toString("utf8")));
+    this.child.stderr.on("data", (d) => this.record("err", d.toString("utf8")));
+    this.timer = setTimeout(() => this.end("timeout", opts2.killGraceMs), opts2.timeoutMs);
+    this.done = new Promise((resolve) => {
+      this.child.on("error", (e) => {
+        this.record("err", e.message);
+        this.finish("failed", null, resolve);
+      });
+      this.child.on("close", (code) => this.finish(this.requested ?? "exited", code, resolve));
+    });
+    this.send(prompt);
+  }
+  finish(state, code, resolve) {
+    if (this.fd < 0) return;
+    clearTimeout(this.timer);
+    if (this.buf.trim()) this.parseLine(this.buf);
+    this.buf = "";
+    this.state = state;
+    this.exitCode = code;
+    fs34.closeSync(this.fd);
+    this.fd = -1;
+    resolve();
+  }
+  record(dir, event2) {
+    if (this.fd < 0) return;
+    const e = { seq: this.events.length, at: Date.now(), dir, event: event2 };
+    this.events.push(e);
+    fs34.writeSync(this.fd, JSON.stringify(e) + "\n");
+    for (const l of this.listeners) l(e);
+  }
+  parseLine(line) {
+    if (!line.trim()) return;
+    try {
+      this.record("out", JSON.parse(line));
+    } catch {
+      this.record("out", line);
+    }
+  }
+  onData(s) {
+    this.buf += s;
+    let i;
+    while ((i = this.buf.indexOf("\n")) >= 0) {
+      const line = this.buf.slice(0, i);
+      this.buf = this.buf.slice(i + 1);
+      this.parseLine(line);
+    }
+  }
+  /** Sends a user message to the running session. */
+  send(text) {
+    if (this.state !== "running") throw new Error(`Session ${this.id} is not running (${this.state})`);
+    const msg = { type: "user", message: { role: "user", content: text } };
+    this.record("in", msg);
+    this.child.stdin.write(JSON.stringify(msg) + "\n");
+  }
+  /** Calls `fn` for every event recorded from now on; returns the unsubscribe function. */
+  onEvent(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+  end(state, graceMs) {
+    if (this.state !== "running") return;
+    this.requested ??= state;
+    this.child.stdin.end();
+    this.child.kill("SIGTERM");
+    const t = setTimeout(() => this.child.kill("SIGKILL"), graceMs);
+    t.unref();
+    void this.done.then(() => clearTimeout(t));
+  }
+  /** Ends the session: closes its input, then terminates it (killed after the grace period). */
+  async stop(graceMs = 3e3) {
+    this.end("stopped", graceMs);
+    await this.done;
+  }
+};
+var SessionManager = class {
+  sessions = /* @__PURE__ */ new Map();
+  o;
+  constructor(opts2 = {}) {
+    this.o = {
+      maxSessions: opts2.maxSessions ?? 2,
+      timeoutSeconds: opts2.timeoutSeconds ?? 1800,
+      command: opts2.command ?? "claude",
+      extraArgs: opts2.extraArgs ?? [],
+      cwd: opts2.cwd ?? CONTROL,
+      env: opts2.env ?? process.env,
+      transcriptDir: opts2.transcriptDir ?? path29.join(STATE, "sessions"),
+      killGraceMs: opts2.killGraceMs ?? 3e3
+    };
+  }
+  get running() {
+    return [...this.sessions.values()].filter((s) => s.state === "running").length;
+  }
+  /** Starts a session with its opening prompt. Throws SessionLimitError at the concurrency limit. */
+  start(prompt) {
+    if (this.running >= this.o.maxSessions) throw new SessionLimitError(this.o.maxSessions);
+    const id = randomUUID2();
+    const s = new Session(
+      id,
+      path29.join(this.o.transcriptDir, `${id}.jsonl`),
+      {
+        command: this.o.command,
+        cwd: this.o.cwd,
+        killGraceMs: this.o.killGraceMs,
+        args: [...SESSION_ARGS, ...this.o.extraArgs],
+        env: this.o.env,
+        timeoutMs: this.o.timeoutSeconds * 1e3
+      },
+      prompt
+    );
+    this.sessions.set(id, s);
+    return s;
+  }
+  get(id) {
+    return this.sessions.get(id);
+  }
+  list() {
+    return [...this.sessions.values()];
+  }
+  /** The full transcript of a session, running or ended, read from its file. */
+  transcript(id) {
+    const s = this.sessions.get(id);
+    if (!s) throw new Error(`No session ${id}`);
+    return fs34.readFileSync(s.transcriptPath, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  }
+  send(id, text) {
+    const s = this.sessions.get(id);
+    if (!s) throw new Error(`No session ${id}`);
+    s.send(text);
+  }
+  async stop(id) {
+    await this.sessions.get(id)?.stop(this.o.killGraceMs);
+  }
+  async stopAll() {
+    await Promise.all(this.list().map((s) => s.stop(this.o.killGraceMs)));
+  }
+};
+
 // packages/sf/src/server.ts
 var API_VERSION = "v1";
 var DEFAULT_PORT = 8787;
@@ -6086,15 +6258,15 @@ var HttpError = class extends Error {
   }
 };
 var routes = /* @__PURE__ */ new Map();
-function route(path30, handler, method = "GET") {
-  const methods = routes.get(path30) ?? /* @__PURE__ */ new Map();
+function route(path31, handler, method = "GET") {
+  const methods = routes.get(path31) ?? /* @__PURE__ */ new Map();
   methods.set(method.toUpperCase(), handler);
-  routes.set(path30, methods);
+  routes.set(path31, methods);
 }
-function match(path30) {
-  const exact = routes.get(path30);
+function match(path31) {
+  const exact = routes.get(path31);
   if (exact) return { methods: exact, params: {} };
-  const parts = path30.split("/");
+  const parts = path31.split("/");
   for (const [pattern, methods] of routes) {
     if (!pattern.includes("/:")) continue;
     const pp = pattern.split("/");
@@ -6115,7 +6287,11 @@ function match(path30) {
   }
   return void 0;
 }
-route("/health", () => ({ status: "ok", server: "sf-engine", api_version: API_VERSION }));
+route("/health", () => ({
+  status: "ok",
+  server: "sf-engine",
+  api_version: API_VERSION
+}));
 route("/dashboard", () => buildView());
 route("/graph", () => currentGraph(loadConfig2()));
 route("/projects", () => ({
@@ -6224,9 +6400,9 @@ route(
     if (!TASK_ACTIONS.includes(action)) throw new HttpError(404, "not_found", `unknown task action "${clean2(action)}"`);
     const t = listTasks2().find((x) => x.name === p.name);
     if (!t) throw new HttpError(404, "not_found", "unknown task");
-    const before = fs34.readFileSync(t.file, "utf8");
+    const before = fs35.readFileSync(t.file, "utf8");
     const message = action === "done" ? markDone(t.name) : await taskAction(action, t.name);
-    if (fs34.readFileSync(t.file, "utf8") === before) throw new HttpError(409, "refused", message);
+    if (fs35.readFileSync(t.file, "utf8") === before) throw new HttpError(409, "refused", message);
     return { ok: true, message };
   },
   "POST"
@@ -6261,9 +6437,9 @@ route(
     const q = (p.id ?? "").toLowerCase();
     const proj = listProjects2().find((x) => x.id.toLowerCase() === q || x.name.toLowerCase() === q);
     if (!proj) throw new HttpError(404, "not_found", "unknown project");
-    const before = fs34.readFileSync(proj.file, "utf8");
+    const before = fs35.readFileSync(proj.file, "utf8");
     const message = projectAction(action, proj.id);
-    if (fs34.readFileSync(proj.file, "utf8") === before) throw new HttpError(409, "refused", message);
+    if (fs35.readFileSync(proj.file, "utf8") === before) throw new HttpError(409, "refused", message);
     return { ok: true, message };
   },
   "POST"
@@ -6297,8 +6473,10 @@ function openSse(req, res, onClose) {
   res.on("close", close);
   res.on("error", close);
   return {
-    event: (name, data) => {
-      if (!closed) res.write(`event: ${name}
+    event: (name, data, id) => {
+      if (!closed)
+        res.write(`${id === void 0 ? "" : `id: ${id}
+`}event: ${name}
 data: ${JSON.stringify(data)}
 
 `);
@@ -6320,32 +6498,32 @@ function logStream(file = LOG) {
     if (initial.at(-1) === "") initial.pop();
     for (const line of initial.slice(-LOG_INITIAL_LINES)) sse.event("log", { line: clean2(line) });
     try {
-      offset = fs34.statSync(file).size;
+      offset = fs35.statSync(file).size;
     } catch {
     }
     const poll = () => {
       let fd;
       try {
-        fd = fs34.openSync(file, "r");
-        const size = fs34.fstatSync(fd).size;
+        fd = fs35.openSync(file, "r");
+        const size = fs35.fstatSync(fd).size;
         if (size < offset) {
           offset = 0;
           partial = "";
         }
         if (size === offset) return;
         const buf = Buffer.alloc(Math.min(size - offset, 1024 * 1024));
-        const n = fs34.readSync(fd, buf, 0, buf.length, offset);
+        const n = fs35.readSync(fd, buf, 0, buf.length, offset);
         offset += n;
         const parts = (partial + buf.toString("utf8", 0, n)).split("\n");
         partial = parts.pop() ?? "";
         for (const line of parts) sse.event("log", { line: clean2(line) });
       } catch {
       } finally {
-        if (fd !== void 0) fs34.closeSync(fd);
+        if (fd !== void 0) fs35.closeSync(fd);
       }
     };
     try {
-      watcher = fs34.watch(file, poll);
+      watcher = fs35.watch(file, poll);
       watcher.on("error", () => watcher?.close());
     } catch {
     }
@@ -6356,7 +6534,7 @@ function snapshot() {
   const out = /* @__PURE__ */ new Map();
   const add = (f) => {
     try {
-      const st = fs34.statSync(f);
+      const st = fs35.statSync(f);
       out.set(f, `${st.mtimeMs}:${st.size}`);
     } catch {
     }
@@ -6364,11 +6542,11 @@ function snapshot() {
   const walk = (dir, depth) => {
     let entries = [];
     try {
-      entries = fs34.readdirSync(dir, { withFileTypes: true });
+      entries = fs35.readdirSync(dir, { withFileTypes: true });
     } catch {
     }
     for (const e of entries) {
-      const f = path29.join(dir, e.name);
+      const f = path30.join(dir, e.name);
       if (e.isDirectory() && depth < 3) walk(f, depth + 1);
       else if (e.isFile() && e.name.endsWith(".md")) add(f);
     }
@@ -6381,9 +6559,9 @@ function snapshot() {
 }
 function describe3(f) {
   if (!f.endsWith(".md")) return void 0;
-  if (path29.basename(f) === "project.md" && f.startsWith(PROJECTS_DIR + path29.sep))
-    return { kind: "project", name: path29.basename(path29.dirname(f)) };
-  return { kind: "task", name: path29.basename(f, ".md") };
+  if (path30.basename(f) === "project.md" && f.startsWith(PROJECTS_DIR + path30.sep))
+    return { kind: "project", name: path30.basename(path30.dirname(f)) };
+  return { kind: "task", name: path30.basename(f, ".md") };
 }
 var watchers = /* @__PURE__ */ new Set();
 var pollTimer;
@@ -6430,13 +6608,114 @@ function changesStream() {
 }
 route("/log/stream", () => logStream());
 route("/events", () => changesStream());
+var manager;
+function setSessionManager(m) {
+  manager = m;
+}
+function sessions() {
+  if (!manager) {
+    const w = loadConfig2().workers;
+    const extra = [];
+    if (w.model) extra.push("--model", String(w.model));
+    if (w.permission_mode) extra.push("--permission-mode", String(w.permission_mode));
+    manager = new SessionManager({
+      command: w.claude_command || "claude",
+      extraArgs: extra
+    });
+  }
+  return manager;
+}
+var SESSION_FLOWS = {
+  project: "/sf:project:plan",
+  task: "/sf:task:add"
+};
+var sessionInfo = (s) => ({
+  id: s.id,
+  state: s.state,
+  exitCode: s.exitCode,
+  events: s.events.length,
+  startedAt: s.events[0]?.at ?? null
+});
+var getSession = (id) => {
+  const s = sessions().get(id ?? "");
+  if (!s) throw new HttpError(404, "not_found", "unknown session");
+  return s;
+};
+route("/sessions", () => ({ sessions: sessions().list().map(sessionInfo) }));
+route(
+  "/sessions",
+  async (req) => {
+    const body = await readJson(req);
+    checkFields(body, ["flow", "prompt"], ["prompt"]);
+    const flow = body.flow;
+    if (flow !== void 0 && !(flow in SESSION_FLOWS))
+      throw new HttpError(400, "invalid_request", `"flow" is one of ${Object.keys(SESSION_FLOWS).join(", ")}`);
+    const prompt = flow ? `${SESSION_FLOWS[flow]} ${body.prompt}` : body.prompt;
+    try {
+      return { ok: true, session: sessionInfo(sessions().start(prompt)) };
+    } catch (e) {
+      if (e instanceof SessionLimitError) throw new HttpError(409, "refused", e.message);
+      throw e;
+    }
+  },
+  "POST"
+);
+route("/sessions/:id", (_req, _url, p) => sessionInfo(getSession(p.id)));
+route(
+  "/sessions/:id/messages",
+  async (req, _url, p) => {
+    const s = getSession(p.id);
+    const body = await readJson(req);
+    checkFields(body, ["text"], ["text"]);
+    if (s.state !== "running") throw new HttpError(409, "refused", `session is not running (${s.state})`);
+    s.send(body.text);
+    return { ok: true, session: sessionInfo(s) };
+  },
+  "POST"
+);
+route(
+  "/sessions/:id/stop",
+  async (_req, _url, p) => {
+    const s = getSession(p.id);
+    if (s.state !== "running") throw new HttpError(409, "refused", `session is not running (${s.state})`);
+    await s.stop();
+    return { ok: true, session: sessionInfo(s) };
+  },
+  "POST"
+);
+route("/sessions/:id/events", (_req, url, p) => {
+  const s = getSession(p.id);
+  return new Stream((req, res) => {
+    let off = () => {
+    };
+    const sse = openSse(req, res, () => off());
+    const raw = req.headers["last-event-id"] ?? url.searchParams.get("after");
+    const after = raw === void 0 || raw === null || raw === "" ? -1 : Number(raw);
+    const from = Number.isInteger(after) && after >= -1 ? after : -1;
+    const emit = (e) => sse.event("session", e, e.seq);
+    for (const e of s.events) if (e.seq > from) emit(e);
+    if (s.state !== "running") {
+      sse.event("end", sessionInfo(s));
+      return sse.close();
+    }
+    off = s.onEvent(emit);
+    void s.done.then(() => {
+      sse.event("end", sessionInfo(s));
+      sse.close();
+    });
+  });
+});
 function tokenMatches(given, expected) {
   const h = (s) => crypto.createHash("sha256").update(s).digest();
   return crypto.timingSafeEqual(h(given), h(expected));
 }
 function send(res, status, body, headers = {}) {
   const text = JSON.stringify(body);
-  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers });
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    ...headers
+  });
   res.end(text);
 }
 function createServer(token) {
@@ -6474,7 +6753,10 @@ function createServer(token) {
       send(res, 200, out);
     } catch (err) {
       if (err instanceof HttpError) return send(res, err.status, { error: err.code, message: err.message });
-      send(res, 500, { error: "internal_error", message: "internal server error" });
+      send(res, 500, {
+        error: "internal_error",
+        message: "internal server error"
+      });
     }
   }
 }
@@ -6515,6 +6797,7 @@ export {
   DEFAULT_HOST,
   DEFAULT_PORT,
   HttpError,
+  SESSION_FLOWS,
   STREAM_TIMING,
   Stream,
   activeWatchers,
@@ -6524,5 +6807,6 @@ export {
   logStream,
   main,
   route,
+  setSessionManager,
   tokenMatches
 };

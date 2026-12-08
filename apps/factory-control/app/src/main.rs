@@ -1407,6 +1407,7 @@ impl AppShell {
             )
             .into_any_element(),
             Page::Graph => pages::graph::render(
+                mode,
                 &self.graph,
                 &self.graph_focus,
                 self.viewport,

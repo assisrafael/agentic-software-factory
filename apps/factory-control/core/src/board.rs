@@ -396,10 +396,10 @@ mod tests {
     #[test]
     fn short_title_never_cuts_inside_a_character() {
         let cut = short_title(
-            "caf\u{e9} \u{65e5}\u{672c}\u{8a9e} \u{1f600}\u{1f600}\u{1f600}",
+            "r\u{e9}sum\u{e9} \u{65e5}\u{672c}\u{8a9e} \u{1f600}\u{1f600}\u{1f600}",
             6,
         );
-        assert_eq!(cut, "caf\u{e9} \u{2026}");
+        assert_eq!(cut, "r\u{e9}sum\u{2026}");
         assert_eq!(cut.chars().count(), 6);
     }
 

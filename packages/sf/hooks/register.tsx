@@ -69,9 +69,7 @@ async function locate($: EngineInterface) {
 }
 // Run a view.mjs command with the factory folder passed in its environment.
 const runView = ($: EngineInterface, args: string[], timeoutMs = 10000) =>
-  $.process.run(['env', `FACTORY_CONTROL=${FACTORY}`, 'node', VIEW, ...args], {
-    timeoutMs,
-  });
+  $.process.run(['env', `FACTORY_CONTROL=${FACTORY}`, 'node', VIEW, ...args], { timeoutMs });
 const EVERY_MS = 5000;
 const WIDTH = 46;
 
@@ -85,23 +83,8 @@ const empty: DispatcherView = {
   maxAgents: '?',
   builders: 0,
   reviewers: 0,
-  agents: {
-    total: 0,
-    builders: 0,
-    reviewers: 0,
-    scouts: 0,
-    resolvers: 0,
-    planners: 0,
-  },
-  counts: {
-    total: 0,
-    doing: 0,
-    review: 0,
-    blocked: 0,
-    todo: 0,
-    done: 0,
-    cancelled: 0,
-  },
+  agents: { total: 0, builders: 0, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
+  counts: { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 },
   projects: [],
   rows: [],
   heldPrs: [],
@@ -125,9 +108,7 @@ const empty: DispatcherView = {
 };
 
 // Change the tag when DispatcherView's fields change.
-const view = atom({ plugin: 'sf', key: 'view' } as const, empty, {
-  shape: 'view-17',
-});
+const view = atom({ plugin: 'sf', key: 'view' } as const, empty, { shape: 'view-17' });
 
 const noItem: TaskViewState = {
   open: false,
@@ -147,9 +128,7 @@ const noItem: TaskViewState = {
   showAllTimeline: false,
 };
 // Change the tag when TaskViewState's fields change.
-const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, {
-  shape: 'task-view-8',
-});
+const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-8' });
 
 // The line of a Node error worth showing (`Error [ERR_X]: message`), not the first line of the stack.
 const headline = (err: string) => {
@@ -261,11 +240,7 @@ async function pollOnce($: EngineInterface) {
     const u = await $.session.usage();
     next = {
       ...next,
-      limits: u.rateLimits.map((l) => ({
-        kind: l.kind,
-        percentUsed: l.percentUsed,
-        resetsAt: l.resetsAt ?? '',
-      })),
+      limits: u.rateLimits.map((l) => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt ?? '' })),
     };
   } catch {
     /* keep the last reading */
@@ -383,14 +358,7 @@ async function notify($: EngineInterface, ok: boolean) {
     const now = Date.now();
     await update($, view, (v) => {
       const all = [
-        ...list
-          .filter((n) => n.error)
-          .map((n) => ({
-            task: n.task,
-            kind: n.kind,
-            message: n.alert,
-            at: n.at,
-          })),
+        ...list.filter((n) => n.error).map((n) => ({ task: n.task, kind: n.kind, message: n.alert, at: n.at })),
         ...v.alerts,
       ]
         .filter((a) => now - a.at < ALERT_TTL_MS && !movedOn(rows.find((r) => r.name === a.task)?.status))
@@ -446,14 +414,7 @@ async function openItem($: EngineInterface, kind: 'task' | 'project', name: stri
   await update($, taskView, () => ({ ...noItem, open: true, kind, name }));
   let placed = false;
   try {
-    const r = await $.ui.open({
-      id: OVERLAY,
-      title: name,
-      focus: true,
-      closeOnEscape: true,
-      rows: 30,
-      columns: 80,
-    });
+    const r = await $.ui.open({ id: OVERLAY, title: name, focus: true, closeOnEscape: true, rows: 30, columns: 80 });
     placed = r.isPlaced;
     if (!r.isPlaced) $.ui.log(`task overlay not opened: ${r.reason}`);
   } catch (error) {
@@ -472,11 +433,7 @@ async function taskAction($: EngineInterface, action: string, name: string) {
   } catch {
     /* keep stderr */
   }
-  await update($, taskView, (s) => ({
-    ...s,
-    confirmCancel: false,
-    actionNotice: String(message).slice(0, 600),
-  }));
+  await update($, taskView, (s) => ({ ...s, confirmCancel: false, actionNotice: String(message).slice(0, 600) }));
   await loadItem($);
 }
 
@@ -489,11 +446,7 @@ async function projectAction($: EngineInterface, action: string, id: string) {
   } catch {
     /* keep stderr */
   }
-  await update($, taskView, (s) => ({
-    ...s,
-    confirmProject: '',
-    actionNotice: String(message).slice(0, 600),
-  }));
+  await update($, taskView, (s) => ({ ...s, confirmProject: '', actionNotice: String(message).slice(0, 600) }));
   await loadItem($);
 }
 
@@ -506,11 +459,7 @@ async function sidebarProjectAction($: EngineInterface, action: string, id: stri
   } catch {
     /* keep stderr */
   }
-  await update($, view, (s) => ({
-    ...s,
-    projectConfirm: '',
-    projectNotice: String(message).slice(0, 600),
-  }));
+  await update($, view, (s) => ({ ...s, projectConfirm: '', projectNotice: String(message).slice(0, 600) }));
   await poll($);
 }
 
@@ -523,11 +472,7 @@ async function setField($: EngineInterface, kind: string, name: string, field: s
   } catch {
     /* keep stderr */
   }
-  await update($, taskView, (s) => ({
-    ...s,
-    confirmField: '',
-    actionNotice: String(message).slice(0, 600),
-  }));
+  await update($, taskView, (s) => ({ ...s, confirmField: '', actionNotice: String(message).slice(0, 600) }));
   await loadItem($);
 }
 
@@ -538,12 +483,7 @@ const FIELD_VALUES: Record<string, string[]> = {
   merge: ['auto', 'manual'],
 };
 
-const PROJECT_LABEL: Record<string, string> = {
-  approve: 'Approve',
-  resume: 'Resume',
-  pause: 'Pause',
-  close: 'Close',
-};
+const PROJECT_LABEL: Record<string, string> = { approve: 'Approve', resume: 'Resume', pause: 'Pause', close: 'Close' };
 
 const ACTION_LABEL: Record<string, string> = {
   retry: 'RETRY',
@@ -590,10 +530,7 @@ async function mergeHeld($: EngineInterface, task: string) {
   } catch {
     /* keep stderr */
   }
-  await update($, view, (v) => ({
-    ...v,
-    mergeNotice: { ...v.mergeNotice, [task]: String(message).slice(0, 300) },
-  }));
+  await update($, view, (v) => ({ ...v, mergeNotice: { ...v.mergeNotice, [task]: String(message).slice(0, 300) } }));
   await poll($);
 }
 
@@ -765,10 +702,7 @@ export const register: Register = (on) => {
                   label={ACTION_LABEL[a] ?? a}
                   onPress={() =>
                     a === 'cancel'
-                      ? update($, taskView, (s) => ({
-                          ...s,
-                          confirmCancel: true,
-                        }))
+                      ? update($, taskView, (s) => ({ ...s, confirmCancel: true }))
                       : taskAction($, a, d.name)
                   }
                 />
@@ -790,11 +724,7 @@ export const register: Register = (on) => {
                   key={`project-${a}`}
                   label={PROJECT_LABEL[a] ?? a}
                   onPress={() => {
-                    void update($, taskView, (s) => ({
-                      ...s,
-                      confirmProject: a,
-                      actionNotice: '',
-                    }));
+                    void update($, taskView, (s) => ({ ...s, confirmProject: a, actionNotice: '' }));
                     void $.clock.after(CONFIRM_MS, () =>
                       update($, taskView, (s) => (s.confirmProject === a ? { ...s, confirmProject: '' } : s)),
                     );
@@ -824,11 +754,7 @@ export const register: Register = (on) => {
                       key={`field-${id}`}
                       label={v === current ? `[${v}]` : v}
                       onPress={() => {
-                        void update($, taskView, (s) => ({
-                          ...s,
-                          confirmField: id,
-                          actionNotice: '',
-                        }));
+                        void update($, taskView, (s) => ({ ...s, confirmField: id, actionNotice: '' }));
                         void $.clock.after(CONFIRM_MS, () =>
                           update($, taskView, (s) => (s.confirmField === id ? { ...s, confirmField: '' } : s)),
                         );
@@ -848,10 +774,7 @@ export const register: Register = (on) => {
                 key="done-confirm"
                 label={`Mark ${d.name} as done? Press to confirm`}
                 onPress={async () => {
-                  await update($, taskView, (s) => ({
-                    ...s,
-                    confirmDone: false,
-                  }));
+                  await update($, taskView, (s) => ({ ...s, confirmDone: false }));
                   await taskAction($, 'done', d.name);
                 }}
               />
@@ -874,11 +797,7 @@ export const register: Register = (on) => {
                 plain
                 label={t.showTimeline ? 'hide' : 'show'}
                 onPress={() =>
-                  update($, taskView, (s) => ({
-                    ...s,
-                    showTimeline: !s.showTimeline,
-                    showAllTimeline: false,
-                  }))
+                  update($, taskView, (s) => ({ ...s, showTimeline: !s.showTimeline, showAllTimeline: false }))
                 }
               />
               {t.showTimeline && d.timeline.some((x) => x.minor) && (
@@ -886,12 +805,7 @@ export const register: Register = (on) => {
                   key="timeline-all"
                   plain
                   label={t.showAllTimeline ? 'show milestones' : 'show all'}
-                  onPress={() =>
-                    update($, taskView, (s) => ({
-                      ...s,
-                      showAllTimeline: !s.showAllTimeline,
-                    }))
-                  }
+                  onPress={() => update($, taskView, (s) => ({ ...s, showAllTimeline: !s.showAllTimeline }))}
                 />
               )}
             </Box>
@@ -927,10 +841,7 @@ export const register: Register = (on) => {
                 const open = !t.traceOpen;
                 await update($, taskView, (s) => ({ ...s, traceOpen: open }));
                 if (open && t.trace === '') {
-                  await update($, taskView, (s) => ({
-                    ...s,
-                    trace: 'Loading…',
-                  }));
+                  await update($, taskView, (s) => ({ ...s, trace: 'Loading…' }));
                   await loadTrace($, t.name);
                 }
               }}
@@ -1000,16 +911,8 @@ export const register: Register = (on) => {
                 onPress={() =>
                   v.confirm === 'x'
                     ? act($, 'stop')
-                    : (update($, view, (s) => ({
-                        ...s,
-                        confirm: 'x' as const,
-                      })),
-                      void $.clock.after(CONFIRM_MS, () =>
-                        update($, view, (s) => ({
-                          ...s,
-                          confirm: '' as const,
-                        })),
-                      ))
+                    : (update($, view, (s) => ({ ...s, confirm: 'x' as const })),
+                      void $.clock.after(CONFIRM_MS, () => update($, view, (s) => ({ ...s, confirm: '' as const }))))
                 }
               />
             </Box>

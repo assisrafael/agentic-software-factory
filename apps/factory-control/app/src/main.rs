@@ -3,7 +3,7 @@ mod pages;
 
 use factory_control_core::{
     load_settings, save_settings, test_connection, Back, BoardData, Client, ConnectionSettings,
-    ConnectionState, DashboardView, DetailView, Form, GraphView, Link, Navigator, Page,
+    ConnectionState, DashboardView, DetailView, Form, GraphView, Link, LogView, Navigator, Page,
     SecretStore, StreamMessage, Viewport,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -53,6 +53,9 @@ struct AppShell {
     )>,
     graph_focus: Option<String>,
     viewport: Viewport,
+    log: LogView,
+    log_scroll: ScrollHandle,
+    log_text: Entity<InputState>,
 }
 
 impl AppShell {
@@ -79,6 +82,8 @@ impl AppShell {
         let board_text =
             cx.new(|cx| InputState::new(window, cx).placeholder("filter by name or title"));
         cx.observe(&board_text, |_, _, cx| cx.notify()).detach();
+        let log_text = cx.new(|cx| InputState::new(window, cx).placeholder("search the log"));
+        cx.observe(&log_text, |_, _, cx| cx.notify()).detach();
         Self {
             screen: Screen::Connect,
             page: Page::default(),
@@ -100,6 +105,9 @@ impl AppShell {
             graph_source: None,
             graph_focus: None,
             viewport: Viewport::default(),
+            log: LogView::default(),
+            log_scroll: ScrollHandle::new(),
+            log_text,
         }
     }
 
@@ -147,6 +155,7 @@ impl AppShell {
                         this.screen = Screen::Main;
                         this.watch(cx);
                         this.follow_changes(cx);
+                        this.follow_log(cx);
                     }
                     Err(e) => this.message = Some(e.to_string()),
                 }
@@ -287,6 +296,55 @@ impl AppShell {
         .detach();
     }
 
+    /// Reads the dispatcher log stream. The reader reconnects by itself; the
+    /// page shows a notice while it does. Lines are applied twice a second and,
+    /// while following, the list is moved to the newest line.
+    fn follow_log(&mut self, cx: &mut Context<Self>) {
+        let Some(settings) = self.settings.clone() else {
+            return;
+        };
+        self.log = LogView::default();
+        let reader = Rc::new(Client::new(settings).follow_log());
+        // The shell keeps no second handle: the task owns the reader and
+        // stops it (by dropping) when the screen is left.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+            let mut messages = Vec::new();
+            while let Some(m) = reader.try_recv() {
+                messages.push(m);
+            }
+            let alive = this
+                .update(cx, |this, cx| {
+                    if !matches!(this.screen, Screen::Main) {
+                        return false;
+                    }
+                    let got = !messages.is_empty();
+                    for m in messages {
+                        this.log.apply(m);
+                    }
+                    if got && this.log.follows() {
+                        let max = this.log_scroll.max_offset();
+                        this.log_scroll.set_offset(point(px(0.), -max.height));
+                    } else if !got {
+                        let max = this.log_scroll.max_offset();
+                        let at_bottom = this.log_scroll.offset().y <= -max.height + px(2.);
+                        this.log.set_at_bottom(at_bottom);
+                    }
+                    if got || this.page == Page::Log {
+                        cx.notify();
+                    }
+                    true
+                })
+                .unwrap_or(false);
+            if !alive || reader.is_finished() {
+                break;
+            }
+        })
+        .detach();
+    }
+
     /// Opens a task or project from a list page.
     fn open_link(&mut self, link: Link, cx: &mut Context<Self>) {
         self.nav.open_from(self.page, link.clone());
@@ -389,6 +447,21 @@ impl AppShell {
                 },
             )
             .into_any_element(),
+            Page::Log => {
+                let text = self.log_text.read(cx).value().to_string();
+                pages::log::render(
+                    &self.log,
+                    &self.log_text,
+                    &text,
+                    &self.log_scroll,
+                    cx,
+                    |this, cx| {
+                        this.log.toggle_pause();
+                        cx.notify();
+                    },
+                )
+                .into_any_element()
+            }
             page => pages::placeholder(page).into_any_element(),
         }
     }

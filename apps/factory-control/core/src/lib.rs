@@ -10,6 +10,7 @@ pub mod detail;
 pub mod error;
 pub mod graph_view;
 pub mod layout;
+pub mod log_view;
 pub mod markdown;
 pub mod models;
 pub mod stream;
@@ -26,6 +27,7 @@ pub use detail::{Back, DepLine, DetailView, Navigator};
 pub use error::ClientError;
 pub use graph_view::{focus_choices, GraphEdgeView, GraphNodeView, GraphView, Viewport};
 pub use layout::{layout, EdgeRoute, Layout, LayoutConfig, LayoutError, NodePlacement};
+pub use log_view::{LogView, MAX_LINES};
 pub use models::*;
 pub use stream::{ChangeEvent, StreamConfig, StreamKind, StreamMessage, StreamReader};
 

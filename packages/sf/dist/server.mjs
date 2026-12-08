@@ -4507,7 +4507,11 @@ function boxMemMb(root = "/sys/fs/cgroup", meminfo = "/proc/meminfo") {
     const hostTotal = total ? Number(total[1]) * 1024 : null;
     if (lim !== null && cur !== null && (hostTotal === null || lim < hostTotal))
       return { used: mb(Math.max(0, cur)), total: mb(lim) };
-    if (hostTotal !== null && avail) return { used: mb(hostTotal - Number(avail[1]) * 1024), total: mb(hostTotal) };
+    if (hostTotal !== null && avail)
+      return {
+        used: mb(hostTotal - Number(avail[1]) * 1024),
+        total: mb(hostTotal)
+      };
   } catch {
   }
   return null;
@@ -4529,6 +4533,38 @@ function diskFreeMb(dir, statfs = fs28.statfsSync) {
     return null;
   }
 }
+function parseDfMb(out) {
+  const col = out.trim().split("\n").slice(1).join(" ").trim().split(/\s+/)[3] ?? "";
+  return /^\d+$/.test(col) ? Math.floor(Number(col) / 1024) : null;
+}
+async function diskFreeMbDf(dir, runner = run, statfs) {
+  try {
+    const mb = parseDfMb(await runner("df", ["-Pk", dir]));
+    if (mb !== null) return mb;
+  } catch {
+  }
+  return diskFreeMb(dir, statfs);
+}
+var dfCache = /* @__PURE__ */ new Map();
+var DF_TTL_MS = 3e4;
+function cachedDiskFreeMb(dir) {
+  const c = dfCache.get(dir);
+  if (!c || Date.now() - c.at >= DF_TTL_MS) void refreshDiskFree(dir);
+  return dfCache.get(dir)?.mb ?? diskFreeMb(dir);
+}
+async function refreshDiskFree(dir = CONTROL, runner) {
+  const c = dfCache.get(dir) ?? { mb: null, at: 0, busy: false };
+  dfCache.set(dir, c);
+  if (c.busy) return;
+  c.busy = true;
+  try {
+    c.mb = await diskFreeMbDf(dir, runner);
+    c.at = Date.now();
+  } catch {
+  } finally {
+    c.busy = false;
+  }
+}
 function readBox(minFreeMb, dir = CONTROL) {
   const m = boxMemMb();
   if (!m) return null;
@@ -4539,7 +4575,7 @@ function readBox(minFreeMb, dir = CONTROL) {
     load: Math.round((os2.loadavg()[0] ?? 0) * 10) / 10,
     cpus: boxCpus(),
     minFreeMb,
-    diskFreeMb: diskFreeMb(dir)
+    diskFreeMb: cachedDiskFreeMb(dir)
   };
 }
 

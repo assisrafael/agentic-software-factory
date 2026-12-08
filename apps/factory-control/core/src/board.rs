@@ -110,6 +110,35 @@ pub fn projects_of(tasks: &[TaskSummary]) -> Vec<String> {
     ids
 }
 
+/// Statuses whose column is long and shows only its latest cards at first.
+pub const LIMITED_STATUSES: [&str; 2] = ["done", "cancelled"];
+
+/// How many cards a limited column shows until it is expanded.
+pub const COLUMN_LIMIT: usize = 20;
+
+/// True when the column of `status` is limited.
+pub fn is_limited(status: &str) -> bool {
+    LIMITED_STATUSES.contains(&status)
+}
+
+/// The cards a column shows. Unless `show_all`, only the `limit` latest ones
+/// (highest task numbers, by name) are kept, newest first. The second value
+/// tells whether a Show all / Show fewer control is needed (more than `limit`).
+pub fn limit_cards<T: Clone>(
+    cards: &[T],
+    name_of: impl Fn(&T) -> &str,
+    limit: usize,
+    show_all: bool,
+) -> (Vec<T>, bool) {
+    let needs_control = cards.len() > limit;
+    if show_all || !needs_control {
+        return (cards.to_vec(), needs_control);
+    }
+    let mut sorted: Vec<&T> = cards.iter().collect();
+    sorted.sort_by(|a, b| name_of(b).cmp(name_of(a)));
+    (sorted.into_iter().take(limit).cloned().collect(), true)
+}
+
 /// Longest title, in characters, a card shows before it is cut.
 pub const CARD_TITLE_MAX: usize = 48;
 
@@ -435,5 +464,32 @@ mod tests {
         let cols = cards(&board_data(), &f, Order::Name);
         assert_eq!(cols.iter().map(|c| c.cards.len()).sum::<usize>(), 1);
         assert_eq!(cols[0].cards[0].name, "A-0001");
+    }
+
+    #[test]
+    fn limit_keeps_the_20_latest_of_45_and_show_all_returns_45() {
+        let cards: Vec<String> = (1..=45).map(|i| format!("X-{i:04}")).collect();
+        let (shown, control) = limit_cards(&cards, |c| c.as_str(), COLUMN_LIMIT, false);
+        assert!(control);
+        assert_eq!(shown.len(), 20);
+        assert_eq!(shown[0], "X-0045");
+        assert_eq!(shown[19], "X-0026");
+        let (all, control) = limit_cards(&cards, |c| c.as_str(), COLUMN_LIMIT, true);
+        assert!(control);
+        assert_eq!(all.len(), 45);
+    }
+
+    #[test]
+    fn twenty_or_fewer_has_no_control() {
+        let cards: Vec<String> = (1..=20).map(|i| format!("X-{i:04}")).collect();
+        let (shown, control) = limit_cards(&cards, |c| c.as_str(), COLUMN_LIMIT, false);
+        assert!(!control);
+        assert_eq!(shown.len(), 20);
+    }
+
+    #[test]
+    fn only_done_and_cancelled_are_limited() {
+        assert!(is_limited("done") && is_limited("cancelled"));
+        assert!(!is_limited("todo") && !is_limited("blocked"));
     }
 }

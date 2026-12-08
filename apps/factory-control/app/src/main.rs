@@ -26,10 +26,11 @@ const SIDEBAR_WIDTH: f32 = 180.0;
 
 /// The pages the sidebar lists, in order, each with its icon. New task, New project
 /// and Detail are reached from "+ New" or from a card, never from here.
-const SIDEBAR_PAGES: [(Page, IconName); 6] = [
+const SIDEBAR_PAGES: [(Page, IconName); 7] = [
     (Page::Dashboard, IconName::LayoutDashboard),
     (Page::Board, IconName::GalleryVerticalEnd),
     (Page::Graph, IconName::Network),
+    (Page::Ideas, IconName::BookOpen),
     (Page::Log, IconName::FileText),
     (Page::Control, IconName::Settings2),
     (Page::Chat, IconName::Bot),
@@ -74,9 +75,10 @@ struct AppShell {
     folder_epoch: u64,
     /// What the pages show, read from the folder's files.
     snapshot: Option<Snapshot>,
-    /// The longer pairing explanation; no longer shown above the pages (the Control page takes it over in the next task).
-    #[allow(dead_code)]
+    /// The longer pairing explanation, shown in the Control page's alert.
     banner: Option<String>,
+    /// Whether that alert is open; it starts open.
+    alert_open: bool,
     /// The log lines already shown, to add only the new ones.
     log_seen: Vec<String>,
     pairing: bool,
@@ -100,6 +102,8 @@ struct AppShell {
     dashboard: pages::dashboard::Data,
     board: pages::board::Data,
     board_project: Option<String>,
+    /// The idea open on the Ideas page.
+    idea_selected: Option<String>,
     board_text: Entity<InputState>,
     /// The tasks and projects the person opened, for the back action.
     nav: Navigator,
@@ -169,7 +173,9 @@ impl AppShell {
             epoch: 0,
             folder_epoch: 0,
             snapshot: None,
+            idea_selected: None,
             banner: None,
+            alert_open: true,
             log_seen: Vec::new(),
             pairing: false,
             folder: None,
@@ -1428,9 +1434,14 @@ impl AppShell {
             )
             .into_any_element(),
             Page::Control => pages::control::render(
+                mode,
                 &self.control,
                 self.control_busy,
                 connected,
+                Some(self.banner.as_deref().unwrap_or(
+                    "Control is not connected. Start the container on the Control page, or run `pair` for the factory.",
+                )),
+                self.alert_open,
                 self.control_notice.as_deref(),
                 cx,
                 pages::control::Actions {
@@ -1439,9 +1450,31 @@ impl AppShell {
                     stop: Self::control_ask_stop,
                     pause: |this, cx| this.control_pause(true, cx),
                     resume: |this, cx| this.control_pause(false, cx),
+                    toggle_alert: |this, cx| {
+                        this.alert_open = !this.alert_open;
+                        cx.notify();
+                    },
                 },
             )
             .into_any_element(),
+            Page::Ideas => {
+                let ideas = self
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.folder.ideas.as_slice())
+                    .unwrap_or_default();
+                pages::ideas::render(
+                    ideas,
+                    &self.idea_selected,
+                    cx,
+                    |this, id, cx| {
+                        this.idea_selected = Some(id);
+                        cx.notify();
+                    },
+                    Self::open_link,
+                )
+                .into_any_element()
+            }
             Page::Log => {
                 let text = self.log_text.read(cx).value().to_string();
                 pages::log::render(
@@ -1709,7 +1742,7 @@ mod sidebar_tests {
     use factory_control_core::Page;
 
     #[test]
-    fn sidebar_lists_only_the_six_pages() {
+    fn sidebar_lists_only_the_seven_pages() {
         let pages: Vec<Page> = SIDEBAR_PAGES.iter().map(|p| p.0).collect();
         assert_eq!(
             pages,
@@ -1717,6 +1750,7 @@ mod sidebar_tests {
                 Page::Dashboard,
                 Page::Board,
                 Page::Graph,
+                Page::Ideas,
                 Page::Log,
                 Page::Control,
                 Page::Chat

@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import { CONTROL } from './lib-config.ts';
+import { run } from './lib-run.ts';
 
 export function memTotalMb(): number | null {
   try {
@@ -60,7 +61,11 @@ export function boxMemMb(root = '/sys/fs/cgroup', meminfo = '/proc/meminfo'): { 
     const hostTotal = total ? Number(total[1]) * 1024 : null;
     if (lim !== null && cur !== null && (hostTotal === null || lim < hostTotal))
       return { used: mb(Math.max(0, cur)), total: mb(lim) };
-    if (hostTotal !== null && avail) return { used: mb(hostTotal - Number(avail[1]) * 1024), total: mb(hostTotal) };
+    if (hostTotal !== null && avail)
+      return {
+        used: mb(hostTotal - Number(avail[1]) * 1024),
+        total: mb(hostTotal),
+      };
   } catch {
     /* fall through */
   }
@@ -82,7 +87,10 @@ export function boxCpus(cpus = os.cpus().length, file = '/sys/fs/cgroup/cpu.max'
 // `statfs` is injectable for tests.
 export function diskFreeMb(
   dir: string,
-  statfs: (p: string) => { bavail: number | bigint; bsize: number | bigint } = fs.statfsSync,
+  statfs: (p: string) => {
+    bavail: number | bigint;
+    bsize: number | bigint;
+  } = fs.statfsSync,
 ): number | null {
   try {
     const s = statfs(dir);
@@ -90,6 +98,59 @@ export function diskFreeMb(
     return Number.isFinite(mb) && mb >= 0 ? mb : null;
   } catch {
     return null;
+  }
+}
+
+// Available space in MB from `df -Pk <dir>` output (the Available column, KiB); null when it cannot be parsed.
+export function parseDfMb(out: string): number | null {
+  const col = out.trim().split('\n').slice(1).join(' ').trim().split(/\s+/)[3] ?? '';
+  return /^\d+$/.test(col) ? Math.floor(Number(col) / 1024) : null;
+}
+
+// Free disk in MB, read from `df` through the engine runner (statfs reports a wrong block size on some mounts);
+// the statfs value when `df` fails or cannot be parsed. `runner` and `statfs` are injectable for tests.
+export async function diskFreeMbDf(
+  dir: string,
+  runner: (cmd: string, args: string[]) => Promise<string> = run,
+  statfs?: Parameters<typeof diskFreeMb>[1],
+): Promise<number | null> {
+  try {
+    const mb = parseDfMb(await runner('df', ['-Pk', dir]));
+    if (mb !== null) return mb;
+  } catch {
+    /* fall back to statfs */
+  }
+  return diskFreeMb(dir, statfs);
+}
+
+// The view is built synchronously, so the `df` figure is refreshed in the background (at most every 30 s) and the
+// last one is used; until the first result arrives the statfs value stands in.
+const dfCache = new Map<string, { mb: number | null; at: number; busy: boolean }>();
+const DF_TTL_MS = 30_000;
+
+function cachedDiskFreeMb(dir: string): number | null {
+  const c = dfCache.get(dir);
+  if (!c || Date.now() - c.at >= DF_TTL_MS) void refreshDiskFree(dir);
+  return dfCache.get(dir)?.mb ?? diskFreeMb(dir);
+}
+
+// Reads the `df` figure for `dir` now and caches it; one-shot processes (the status line's view.mjs) await this
+// before building the view so the first view already has the df value. `runner` is injectable for tests.
+export async function refreshDiskFree(
+  dir: string = CONTROL,
+  runner?: Parameters<typeof diskFreeMbDf>[1],
+): Promise<void> {
+  const c = dfCache.get(dir) ?? { mb: null, at: 0, busy: false };
+  dfCache.set(dir, c);
+  if (c.busy) return;
+  c.busy = true;
+  try {
+    c.mb = await diskFreeMbDf(dir, runner);
+    c.at = Date.now();
+  } catch {
+    /* keep the last value */
+  } finally {
+    c.busy = false;
   }
 }
 
@@ -104,6 +165,6 @@ export function readBox(minFreeMb: number, dir: string = CONTROL): Box | null {
     load: Math.round((os.loadavg()[0] ?? 0) * 10) / 10,
     cpus: boxCpus(),
     minFreeMb,
-    diskFreeMb: diskFreeMb(dir),
+    diskFreeMb: cachedDiskFreeMb(dir),
   };
 }

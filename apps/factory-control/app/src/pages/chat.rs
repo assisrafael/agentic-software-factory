@@ -6,7 +6,7 @@
 use super::detail::{blocks, Follow};
 use crate::widgets::question::{self, QuestionState};
 use factory_control_core::markdown;
-use factory_control_core::{Item, Session, SessionInfo, SessionState, ToolStatus};
+use factory_control_core::{file_link, Item, Session, SessionInfo, SessionState, ToolStatus};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::*;
@@ -23,6 +23,82 @@ pub struct Actions<V> {
     /// Chooses or unchooses an option: question id, question, option.
     pub toggle: fn(&mut V, String, usize, usize, &mut Context<V>),
     pub submit: fn(&mut V, String, &mut Context<V>),
+    /// Chooses a file in the files panel.
+    pub pick_file: fn(&mut V, String, &mut Context<V>),
+}
+
+/// The file chosen in the panel and what was read of it.
+#[derive(Debug, Clone, Default)]
+pub struct Chosen {
+    pub path: Option<String>,
+    pub text: Option<Result<String, String>>,
+}
+
+fn files_panel<V: 'static>(
+    session: &Option<Session>,
+    chosen: &Chosen,
+    cx: &mut Context<V>,
+    follow: Follow<V>,
+    pick: fn(&mut V, String, &mut Context<V>),
+) -> Div {
+    let files: Vec<String> = session
+        .as_ref()
+        .map(|s| {
+            s.conversation()
+                .files()
+                .iter()
+                .map(|f| f.to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut list = div().flex().flex_col().gap_1();
+    if files.is_empty() {
+        list = list.child("No files yet");
+    }
+    for (i, f) in files.iter().enumerate() {
+        let path = f.clone();
+        let mark = if chosen.path.as_deref() == Some(f.as_str()) {
+            "> "
+        } else {
+            ""
+        };
+        let mut row = div().flex().gap_1().child(
+            Button::new(SharedString::from(format!("chat-file-{i}")))
+                .ghost()
+                .label(format!("{mark}{f}"))
+                .on_click(cx.listener(move |this, _, _, cx| pick(this, path.clone(), cx))),
+        );
+        if let Some(link) = file_link(f) {
+            row = row.child(
+                Button::new(SharedString::from(format!("chat-file-open-{i}")))
+                    .ghost()
+                    .label("Open page")
+                    .on_click(cx.listener(move |this, _, _, cx| follow(this, link.clone(), cx))),
+            );
+        }
+        list = list.child(row);
+    }
+    let body: AnyElement = match (&chosen.path, &chosen.text) {
+        (None, _) => div().child("Choose a file to read it").into_any_element(),
+        (Some(_), None) => div().child("Loading...").into_any_element(),
+        (Some(_), Some(Err(e))) => div().child(e.clone()).into_any_element(),
+        (Some(_), Some(Ok(text))) => {
+            let mut ids = 9_000_000;
+            blocks(&markdown::parse_document(text), &mut ids, cx, follow).into_any_element()
+        }
+    };
+    div()
+        .id("chat-files")
+        .w(px(360.))
+        .flex_none()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().text_xl().child("Files"))
+        .child(list)
+        .child(body)
 }
 
 /// The state of a session in words.
@@ -118,6 +194,7 @@ fn item<V: 'static>(
 #[allow(clippy::too_many_arguments)]
 pub fn render<V: 'static>(
     session: &Option<Session>,
+    chosen: &Chosen,
     forms: &HashMap<String, QuestionState>,
     past: &[SessionInfo],
     notice: &Option<String>,
@@ -134,6 +211,7 @@ pub fn render<V: 'static>(
         open,
         toggle,
         submit,
+        pick_file,
     } = actions;
     let running = session.as_ref().is_some_and(|s| s.is_running());
     let header = match session {
@@ -193,9 +271,10 @@ pub fn render<V: 'static>(
         .primary()
         .label("Send")
         .on_click(cx.listener(move |this, _, window, cx| send(this, window, cx)));
-    div()
+    let panel = files_panel(session, chosen, cx, follow, pick_file);
+    let chat = div()
         .flex_1()
-        .p_6()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_2()
@@ -221,5 +300,6 @@ pub fn render<V: 'static>(
                 .gap_2()
                 .child(div().flex_1().child(Input::new(input)))
                 .child(send_button),
-        )
+        );
+    div().flex_1().p_6().flex().gap_4().child(chat).child(panel)
 }

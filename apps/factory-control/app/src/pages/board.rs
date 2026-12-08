@@ -1,11 +1,11 @@
 //! The kanban board page: one column per status, one card per task. Read-only.
 //! Grouping, filters and card facts come from the core's `cards`.
 
+use crate::theme::{self, Mode};
+use crate::widgets::{empty, skeleton, tag::status_tag, task_card};
 use factory_control_core::{cards, BoardData, Filter, Link, Order};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
-use crate::theme::{self, Mode};
-use crate::widgets::{empty, skeleton, tag::status_tag, task_card};
 use gpui_kit::*;
 
 /// What the page has to show.
@@ -77,11 +77,7 @@ pub fn render<V: 'static>(
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_LARGE))
-        .child(
-            div()
-                .text_size(px(theme::TEXT_PAGE_TITLE))
-                .child("Board"),
-        );
+        .child(div().text_size(px(theme::TEXT_PAGE_TITLE)).child("Board"));
     let board = match data {
         Data::Loading => {
             let columns = (0..SKELETON_COLUMNS)

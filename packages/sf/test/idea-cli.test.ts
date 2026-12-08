@@ -49,3 +49,24 @@ test('unknown ids and statuses fail clearly', () => {
   assert.throws(() => runIdea(root, ['add']), /title/);
   assert.throws(() => runIdea(root, []), /usage/);
 });
+
+test('link promotes the idea and adds one backlink to the project plan', () => {
+  const plan = path.join(root, 'projects', 'p1', 'project.md');
+  fs.mkdirSync(path.dirname(plan), { recursive: true });
+  fs.writeFileSync(plan, '---\nstatus: draft\n---\n\n# Plan\n\n## Goal\nx\n');
+  const idea = file('I00001-first-idea.md');
+  const ideaBefore = fs.readFileSync(idea, 'utf8');
+  assert.throws(() => runIdea(root, ['link', 'I00001', 'nope']), /no project/);
+  assert.throws(() => runIdea(root, ['link', 'I09999', 'p1']), /no idea/);
+  assert.equal(fs.readFileSync(idea, 'utf8'), ideaBefore);
+  assert.equal(fs.readFileSync(plan, 'utf8'), '---\nstatus: draft\n---\n\n# Plan\n\n## Goal\nx\n');
+  runIdea(root, ['link', 'I00001', 'p1']);
+  runIdea(root, ['link', 'I00001', 'p1']);
+  const t = fs.readFileSync(idea, 'utf8');
+  assert.match(t, /status: promoted/);
+  assert.match(t, /promoted_to: \[p1\]/);
+  assert.equal(
+    fs.readFileSync(plan, 'utf8'),
+    '---\nstatus: draft\n---\n\n# Plan\n\nIdea: ideas/I00001-first-idea.md\n\n## Goal\nx\n',
+  );
+});

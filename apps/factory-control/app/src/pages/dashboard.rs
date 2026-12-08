@@ -47,7 +47,11 @@ fn tile(label: &str, value: String, color: u32) -> Div {
 }
 
 fn tile_row() -> Div {
-    div().flex().flex_row().flex_wrap().gap(px(theme::SPACE_MEDIUM))
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(px(theme::SPACE_MEDIUM))
 }
 
 /// A row that opens its task or project when clicked.
@@ -92,9 +96,12 @@ pub fn render<V: 'static>(
                         .child(skeleton::render(mode, 2)),
                 );
             }
-            return page
-                .child(tiles)
-                .child(panel::render(mode, "Workers", None, skeleton::render(mode, 3)));
+            return page.child(tiles).child(panel::render(
+                mode,
+                "Workers",
+                None,
+                skeleton::render(mode, 3),
+            ));
         }
         Data::Ready(v) => v,
     };
@@ -107,7 +114,11 @@ pub fn render<V: 'static>(
         theme::status_color("", mode),
     ));
     for c in &view.counts {
-        tiles = tiles.child(tile(c.status, c.count.to_string(), theme::status_color(c.status, mode)));
+        tiles = tiles.child(tile(
+            c.status,
+            c.count.to_string(),
+            theme::status_color(c.status, mode),
+        ));
     }
     let mut running = rows();
     if view.running.is_empty() {

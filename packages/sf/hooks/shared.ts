@@ -345,3 +345,19 @@ export const statusLine = (
   }
   return build(0);
 };
+
+export const MIN_LOG_LINES = 4;
+export const MAX_LOG_LINES = 20;
+
+/**
+ * Splits the sidebar height between the task rows and the log lines. `fixedLines` is what the other sections use;
+ * the lines the Tasks and Log sections themselves add (headers, "more waiting", blanks) are counted here. Tasks come
+ * first, up to every task in progress or waiting (at least 3 rows); the rest goes to the log (4 to 20 lines).
+ */
+export function overviewRooms(rows: number, fixedLines: number, taskCount: number, hasLog: boolean) {
+  const own = 2 + 1 + 2 + (hasLog ? 2 : 0); // Tasks header + column header, "+N more", blanks, blank + Log header
+  const spare = Math.max(0, rows - fixedLines - own);
+  const taskRows = Math.max(3, Math.min(spare - MIN_LOG_LINES, taskCount));
+  const logLines = Math.min(MAX_LOG_LINES, Math.max(MIN_LOG_LINES, spare - Math.min(taskRows, taskCount)));
+  return { taskRows, logLines };
+}

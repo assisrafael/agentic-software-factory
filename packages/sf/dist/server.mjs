@@ -5046,7 +5046,7 @@ function buildView(now = Date.now()) {
   }).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
   const logText = readTail(LOG);
   const logLinesAll = logText.split("\n");
-  const logTail2 = logLinesAll.filter((l) => l.trim()).slice(-7).map(clean2);
+  const logTail2 = logLinesAll.filter((l) => l.trim()).slice(-20).map(clean2);
   const attention = [];
   const attentionItems = [];
   const addAttention = (text, action, target = "", kind = target ? "task" : "", front = false) => {

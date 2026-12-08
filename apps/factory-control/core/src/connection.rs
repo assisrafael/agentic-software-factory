@@ -342,9 +342,18 @@ mod tests {
 
     #[test]
     fn connection_tag_states() {
-        assert_eq!(ConnectionTag::from_flags(true, true), ConnectionTag::Connected);
-        assert_eq!(ConnectionTag::from_flags(false, true), ConnectionTag::Connecting);
-        assert_eq!(ConnectionTag::from_flags(false, false), ConnectionTag::NotConnected);
+        assert_eq!(
+            ConnectionTag::from_flags(true, true),
+            ConnectionTag::Connected
+        );
+        assert_eq!(
+            ConnectionTag::from_flags(false, true),
+            ConnectionTag::Connecting
+        );
+        assert_eq!(
+            ConnectionTag::from_flags(false, false),
+            ConnectionTag::NotConnected
+        );
         assert_eq!(ConnectionTag::NotConnected.label(), "Not connected");
         assert!(ConnectionTag::NotConnected.tooltip().contains("`pair`"));
         assert!(!ConnectionTag::Connected.tooltip().contains("pair"));

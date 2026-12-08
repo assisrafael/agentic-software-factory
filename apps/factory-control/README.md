@@ -43,3 +43,16 @@ cargo test --workspace   # also builds the app: needs the Linux packages above
 cargo test               # logic library only
 cargo run -p factory-control
 ```
+
+## Opening the downloaded app on macOS
+
+The release workflow produces `factory-control-macos.zip`. The app is signed ad hoc and not
+notarized, so macOS blocks it after a browser download ("Apple could not verify ... is free of
+malware"). The zip also holds `open-app.sh`: unzip, then in Terminal run
+
+```sh
+bash open-app.sh
+```
+
+from the unzipped folder. It removes the quarantine mark from `Factory Control.app` and opens it.
+Run it with `bash`: double-clicking the script gets the same warning.

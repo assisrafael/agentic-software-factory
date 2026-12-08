@@ -278,6 +278,20 @@ test('heldPrs lists held approved PRs with CI, verdict, reason and queued flag; 
   assert.match(await taskAction('merge', 'NOPE'), /no task/);
 });
 
+test('approved task info says who merges: protected path, held label, manual, or the dispatcher', async () => {
+  const mk = (n: string, fm: string) =>
+    write(`tasks/${n}.md`, `---\nstatus: review\nreview_verdict: approved\npr: https://x/pr/9\n${fm}---\n\n# ${n}\n`);
+  mk('INFO-1', 'merge: auto\nhuman_merge: .github/ci.yml\n');
+  mk('INFO-2', 'merge: auto\nhuman_hold: needs a second look\n');
+  mk('INFO-3', 'merge: manual\n');
+  mk('INFO-4', 'merge: auto\n');
+  const by = Object.fromEntries(buildView(Date.now()).rows.map((r) => [r.name, r.info]));
+  assert.match(by['INFO-1']!, /^approved · held for you · protected path · /);
+  assert.match(by['INFO-2']!, /^approved · held for you · needs a second look · /);
+  assert.match(by['INFO-3']!, /^approved · held for you · merge: manual · /);
+  assert.match(by['INFO-4']!, /^approved · merging · /);
+});
+
 test('weeklySummary: per week done, merged, cost, first-pass rate and cost per project; empty weeks are zeros', async () => {
   const { weeklySummary } = await import('../src/view.ts');
   const now = Date.parse('2026-12-09T12:00:00Z'); // Wednesday; week starts Monday 2026-12-07

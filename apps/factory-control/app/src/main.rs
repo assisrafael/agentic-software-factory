@@ -3,11 +3,12 @@ mod pages;
 mod widgets;
 
 use factory_control_core::{
-    box_config, confirm_stop, connect_folder, load_settings, now_ms, save_settings,
-    test_connection, wait_for_server, Back, BoardData, BoxControl, BoxState, Client, ClientError,
-    ConnectionSettings, ConnectionState, ControlView, DashboardView, DetailView, Form, GraphView,
-    Link, LogView, Navigator, Page, Pending, PendingAction, ProjectForm, RecentFolders, Session,
-    SessionFlow, SessionInfo, StreamMessage, SystemRunner, TaskForm, Viewport,
+    box_config, confirm_stop, connect_folder, control_banner, load_settings, new_lines, now_ms,
+    save_settings, tail_lines, test_connection, validate_folder, wait_for_server, Back, BoardData,
+    BoxControl, BoxState, Client, ClientError, ConnectionSettings, ConnectionState, ControlView,
+    DashboardView, DetailView, FolderWatcher, Form, GraphView, Link, LogView, Navigator, Page,
+    Pending, PendingAction, ProjectForm, RecentFolders, Session, SessionFlow, SessionInfo,
+    Snapshot, StreamMessage, SystemRunner, TaskForm, Viewport, WatchConfig, WatchEvent,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -53,6 +54,15 @@ struct AppShell {
     page: Page,
     /// Bumped on each (re)connection; background loops of an older one stop.
     epoch: u64,
+    /// Bumped each time a folder is opened; the file-following loop of an older one stops.
+    folder_epoch: u64,
+    /// What the pages show, read from the folder's files.
+    snapshot: Option<Snapshot>,
+    /// Shown above the pages while control is not connected.
+    banner: Option<String>,
+    /// The log lines already shown, to add only the new ones.
+    log_seen: Vec<String>,
+    pairing: bool,
     folder: Option<PathBuf>,
     control: pages::control::Data,
     control_busy: bool,
@@ -140,6 +150,11 @@ impl AppShell {
             folder_busy: false,
             page: Page::default(),
             epoch: 0,
+            folder_epoch: 0,
+            snapshot: None,
+            banner: None,
+            log_seen: Vec::new(),
+            pairing: false,
             folder: None,
             control: pages::control::Data::Loading,
             control_busy: false,
@@ -695,6 +710,9 @@ impl AppShell {
 
     /// Asks the person to confirm an action on the open task or project.
     fn ask_action(&mut self, action: PendingAction, cx: &mut Context<Self>) {
+        if !self.connected() {
+            return;
+        }
         self.pending = match (action, self.nav.current().cloned()) {
             (PendingAction::Task(a), Some(Link::Task(name))) => {
                 Some(Pending::task_action(a, &name))
@@ -795,14 +813,25 @@ impl AppShell {
         .detach();
     }
 
+    /// True when the server is paired and answers: writes and Claude sessions need it.
+    fn connected(&self) -> bool {
+        self.settings.is_some() && self.state == ConnectionState::Connected
+    }
+
     fn enter_main(&mut self, settings: ConnectionSettings, cx: &mut Context<Self>) {
         self.settings = Some(settings);
         self.epoch += 1;
         self.state = ConnectionState::Connected;
+        self.banner = None;
         self.screen = Screen::Main;
         self.watch(cx);
-        self.follow_changes(cx);
-        self.follow_log(cx);
+        if self.folder.is_none() {
+            // Manual connection: no folder, the server is the source of the pages.
+            self.folder_epoch += 1;
+            self.snapshot = None;
+            self.follow_changes(cx);
+            self.follow_log(cx);
+        }
     }
 
     /// Opens the native folder picker, then connects to the chosen folder.
@@ -827,15 +856,46 @@ impl AppShell {
         .detach();
     }
 
-    /// Connects a factory folder by itself: the token in the Keychain first,
-    /// then the pairing file.
+    /// Opens a factory folder: the pages read its files at once and keep
+    /// reading them as they change; pairing runs in the background and only
+    /// decides whether control is available.
     fn connect_to_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        if self.folder_busy {
+        if let Err(m) = validate_folder(&folder) {
+            self.folder_message = Some(m);
+            cx.notify();
             return;
         }
-        self.folder_busy = true;
-        self.folder_message = Some("Connecting...".into());
+        self.folder_message = None;
+        self.recent.push(&folder.to_string_lossy());
+        // The recent list is a convenience: a failed save is not worth a message.
+        let _ = self.recent.save(&recent_file());
+        self.folder = Some(folder);
+        self.settings = None;
+        self.state = ConnectionState::Lost("not paired".into());
+        self.banner = Some("Control is not connected: pairing...".into());
+        self.epoch += 1;
+        self.folder_epoch += 1;
+        self.snapshot = None;
+        self.dashboard = pages::dashboard::Data::Loading;
+        self.board = pages::board::Data::Loading;
+        self.graph = pages::graph::Data::Loading;
+        self.log = LogView::default();
+        self.log_seen.clear();
+        self.screen = Screen::Main;
+        self.reload_snapshot(cx);
+        self.reload_log(cx);
+        self.follow_folder(cx);
+        self.pair_folder(cx);
         cx.notify();
+    }
+
+    /// Pairs the open folder in the background. A failure becomes the banner.
+    fn pair_folder(&mut self, cx: &mut Context<Self>) {
+        let (Some(folder), false) = (self.folder.clone(), self.pairing) else {
+            return;
+        };
+        self.pairing = true;
+        let epoch = self.folder_epoch;
         let secrets = self.secrets.clone();
         let path = folder.clone();
         let task = cx
@@ -844,20 +904,139 @@ impl AppShell {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.folder_busy = false;
+                this.pairing = false;
+                // Another folder was opened meanwhile: this answer is not for it.
+                if this.folder_epoch != epoch {
+                    return;
+                }
                 match result {
                     Ok(c) => {
-                        this.folder = Some(folder.clone());
-                        this.recent.push(&folder.to_string_lossy());
-                        let saved = this.recent.save(&recent_file()).err();
-                        this.folder_message = c.warning.or(saved);
                         this.enter_main(c.settings, cx);
+                        this.banner = c.warning;
                     }
-                    Err(p) => this.folder_message = Some(p.to_string()),
+                    Err(p) => {
+                        this.settings = None;
+                        this.banner = Some(control_banner(&p));
+                    }
                 }
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// Reads the folder's files in the background and shows them.
+    fn reload_snapshot(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        let epoch = self.folder_epoch;
+        let task = cx
+            .background_executor()
+            .spawn(async move { Snapshot::read(&folder) });
+        cx.spawn(async move |this, cx| {
+            let snapshot = task.await;
+            this.update(cx, |this, cx| {
+                if this.folder_epoch != epoch {
+                    return;
+                }
+                this.graph_source = Some((snapshot.graph().clone(), snapshot.tasks().to_vec()));
+                this.rebuild_graph();
+                this.board = pages::board::Data::Ready(BoardData {
+                    tasks: snapshot.tasks().to_vec(),
+                    dashboard: snapshot.dashboard().clone(),
+                });
+                this.dashboard = pages::dashboard::Data::Ready(snapshot.dashboard_view());
+                this.snapshot = Some(snapshot);
+                if this.page == Page::Detail {
+                    if let Some(link) = this.nav.current().cloned() {
+                        this.load_detail(link, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads the end of the dispatcher log file and adds the lines not shown yet.
+    fn reload_log(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        let epoch = self.folder_epoch;
+        let task = cx.background_executor().spawn(async move {
+            tail_lines(&folder.join(".dispatcher").join("dispatcher.log"), 200)
+        });
+        cx.spawn(async move |this, cx| {
+            let now = task.await;
+            this.update(cx, |this, cx| {
+                if this.folder_epoch != epoch {
+                    return;
+                }
+                let fresh = new_lines(&this.log_seen, &now).to_vec();
+                this.log_seen = now;
+                if fresh.is_empty() {
+                    return;
+                }
+                for line in fresh {
+                    this.log.push(line);
+                }
+                if this.log.follows() {
+                    let max = this.log_scroll.max_offset();
+                    this.log_scroll.set_offset(point(px(0.), -max.y));
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Follows the folder's files: reloads what the watcher reports, and the
+    /// whole snapshot now and then because a stopped dispatcher writes nothing.
+    fn follow_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        let epoch = self.folder_epoch;
+        let (watcher, events) = FolderWatcher::start(&folder, WatchConfig::default());
+        cx.spawn(async move |this, cx| {
+            // Held here: dropping the watcher stops its thread when the loop ends.
+            let _watcher = watcher;
+            let mut ticks = 0u32;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+                ticks += 1;
+                let (mut snapshot, mut log) = (ticks.is_multiple_of(100), false);
+                while let Ok(e) = events.try_recv() {
+                    match e {
+                        WatchEvent::TasksChanged | WatchEvent::StateChanged => snapshot = true,
+                        WatchEvent::LogAppended => log = true,
+                    }
+                }
+                let alive = this
+                    .update(cx, |this, cx| {
+                        if !matches!(this.screen, Screen::Main) || this.folder_epoch != epoch {
+                            return false;
+                        }
+                        if snapshot {
+                            this.reload_snapshot(cx);
+                        }
+                        if log {
+                            this.reload_log(cx);
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
         })
         .detach();
     }
@@ -896,6 +1075,10 @@ impl AppShell {
     }
 
     fn refresh_dashboard(&mut self, cx: &mut Context<Self>) {
+        if self.folder.is_some() {
+            self.reload_snapshot(cx);
+            return;
+        }
         let Some(settings) = self.settings.clone() else {
             return;
         };
@@ -1070,6 +1253,18 @@ impl AppShell {
     }
 
     fn load_detail(&mut self, link: Link, cx: &mut Context<Self>) {
+        if self.folder.is_some() {
+            self.detail = match &self.snapshot {
+                // The snapshot arrives soon; it shows the page then.
+                None => pages::detail::Data::Loading,
+                Some(snap) => match snap.detail(&link) {
+                    Ok(v) => pages::detail::Data::Ready(Box::new(v)),
+                    Err(e) => pages::detail::Data::Failed(e),
+                },
+            };
+            cx.notify();
+            return;
+        }
         let Some(settings) = self.settings.clone() else {
             return;
         };
@@ -1252,6 +1447,7 @@ impl AppShell {
     }
 
     fn render_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let connected = self.connected();
         match self.page {
             Page::Dashboard => {
                 pages::dashboard::render(&self.dashboard, cx, Self::open_link).into_any_element()
@@ -1278,6 +1474,7 @@ impl AppShell {
                 Self::go_back,
                 Self::follow_link,
                 &self.action_notice,
+                connected,
                 Self::ask_action,
             )
             .into_any_element(),
@@ -1304,6 +1501,7 @@ impl AppShell {
                     inputs,
                     &self.new_task_message,
                     self.new_task_busy,
+                    connected,
                     cx,
                     Self::submit_new_task,
                     |this, cx| this.start_with_claude(SessionFlow::Task, cx),
@@ -1316,6 +1514,7 @@ impl AppShell {
                     inputs,
                     &self.new_project_message,
                     self.new_project_busy,
+                    connected,
                     cx,
                     Self::submit_new_project,
                     |this, cx| this.start_with_claude(SessionFlow::Project, cx),
@@ -1331,6 +1530,7 @@ impl AppShell {
                 &self.chat_notice,
                 &self.chat_text,
                 &self.chat_scroll,
+                connected,
                 cx,
                 Self::open_link,
                 pages::chat::Actions {
@@ -1347,6 +1547,7 @@ impl AppShell {
             Page::Control => pages::control::render(
                 &self.control,
                 self.control_busy,
+                connected,
                 self.control_notice.as_deref(),
                 cx,
                 pages::control::Actions {
@@ -1491,9 +1692,33 @@ impl AppShell {
                 button.ghost()
             }
         });
-        let status = div().child(self.state.label());
-        div()
-            .size_full()
+        let status = div().child(if self.connected() {
+            "Connected".to_string()
+        } else if self.folder.is_some() && self.settings.is_none() {
+            "Control not connected".to_string()
+        } else {
+            self.state.label()
+        });
+        let banner = self.banner.clone().map(|text| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .p_2()
+                .child(div().flex_1().child(text))
+                .child(
+                    Button::new("banner-retry")
+                        .label("Try again")
+                        .loading(self.pairing)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pair_folder(cx);
+                            cx.notify();
+                        })),
+                )
+        });
+        let body = div()
+            .flex_1()
+            .min_h_0()
             .flex()
             .child(
                 div()
@@ -1505,7 +1730,13 @@ impl AppShell {
                     .children(items)
                     .child(status),
             )
-            .child(self.render_page(cx))
+            .child(self.render_page(cx));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(banner)
+            .child(body)
             .children(match &self.pending {
                 Some(p) => Some(widgets::confirm::render(
                     &p.confirmation,

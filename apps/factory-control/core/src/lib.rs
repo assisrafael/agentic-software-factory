@@ -17,6 +17,7 @@ pub mod layout;
 pub mod log_view;
 pub mod markdown;
 pub mod models;
+pub mod offline;
 pub mod pairing;
 pub mod question_form;
 pub mod session;
@@ -47,8 +48,9 @@ pub use forms::{
 };
 pub use graph_view::{focus_choices, GraphEdgeView, GraphNodeView, GraphView, Viewport};
 pub use layout::{layout, EdgeRoute, Layout, LayoutConfig, LayoutError, NodePlacement};
-pub use log_view::{LogView, MAX_LINES};
+pub use log_view::{new_lines, LogView, MAX_LINES};
 pub use models::*;
+pub use offline::{control_banner, validate_folder, Snapshot};
 pub use pairing::{
     connect_folder, forget_folder, now_ms, pairing_path, parse_iso_ms, parse_pairing, read_pairing,
     Connected, FolderSecrets, PairingFile, PairingProblem, RecentFolders, Via,

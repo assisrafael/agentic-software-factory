@@ -9,6 +9,7 @@ use factory_control_core::markdown;
 use factory_control_core::{file_link, Item, Session, SessionInfo, SessionState, ToolStatus};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::Disableable;
 use gpui_kit::*;
 use std::collections::HashMap;
 
@@ -200,6 +201,7 @@ pub fn render<V: 'static>(
     notice: &Option<String>,
     input: &Entity<InputState>,
     scroll: &ScrollHandle,
+    enabled: bool,
     cx: &mut Context<V>,
     follow: Follow<V>,
     actions: Actions<V>,
@@ -229,12 +231,14 @@ pub fn render<V: 'static>(
             Button::new("chat-new")
                 .ghost()
                 .label("New chat")
+                .disabled(!enabled)
                 .on_click(cx.listener(move |this, _, _, cx| new_chat(this, cx))),
         );
     if running {
         bar = bar.child(
             Button::new("chat-stop")
                 .label("Stop")
+                .disabled(!enabled)
                 .on_click(cx.listener(move |this, _, _, cx| stop(this, cx))),
         );
     }
@@ -270,6 +274,7 @@ pub fn render<V: 'static>(
     let send_button = Button::new("chat-send")
         .primary()
         .label("Send")
+        .disabled(!enabled)
         .on_click(cx.listener(move |this, _, window, cx| send(this, window, cx)));
     let panel = files_panel(session, chosen, cx, follow, pick_file);
     let chat = div()

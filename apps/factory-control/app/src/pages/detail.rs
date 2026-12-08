@@ -380,12 +380,30 @@ pub fn render<V: 'static>(
         page = page.child(dep_section(mode, "Tasks", "task", &view.tasks, cx, follow));
     } else {
         page = page
-            .child(dep_section(mode, "Depends on", "dep", &view.depends_on, cx, follow))
-            .child(dep_section(mode, "Depended on by", "rdep", &view.dependents, cx, follow));
+            .child(dep_section(
+                mode,
+                "Depends on",
+                "dep",
+                &view.depends_on,
+                cx,
+                follow,
+            ))
+            .child(dep_section(
+                mode,
+                "Depended on by",
+                "rdep",
+                &view.dependents,
+                cx,
+                follow,
+            ));
     }
     if !view.document.intro.is_empty() {
         let body = text(&view.document.intro, &mut ids, cx);
-        page = page.child(panel::render(mode, "Overview", None, body).w_full().min_w_0());
+        page = page.child(
+            panel::render(mode, "Overview", None, body)
+                .w_full()
+                .min_w_0(),
+        );
     }
     for section in &view.document.sections {
         let is_log = section.title.eq_ignore_ascii_case("log");

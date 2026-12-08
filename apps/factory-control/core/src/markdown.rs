@@ -744,7 +744,8 @@ mod tests {
 
     #[test]
     fn sections_split_at_second_level_headings_and_drop_the_title() {
-        let file = "---\nstatus: todo\n---\n\n# My title\n\nIntro\n\n## Goal\nDo\nit.\n\n## Log\n- a\n";
+        let file =
+            "---\nstatus: todo\n---\n\n# My title\n\nIntro\n\n## Goal\nDo\nit.\n\n## Log\n- a\n";
         let doc = parse_sections(file, "my title");
         assert_eq!(doc.intro, vec![para("Intro")]);
         assert_eq!(doc.sections.len(), 2);

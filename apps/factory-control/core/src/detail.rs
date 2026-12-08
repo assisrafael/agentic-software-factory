@@ -297,9 +297,7 @@ mod tests {
         assert!(blocks.iter().any(|b| matches!(b, Block::Heading { .. })));
         assert!(blocks.iter().any(|b| matches!(b, Block::List { .. })));
         assert!(v.project == "A" && !v.human);
-        assert!(blocks
-            .iter()
-            .any(|b| matches!(b, Block::CodeBlock { .. })));
+        assert!(blocks.iter().any(|b| matches!(b, Block::CodeBlock { .. })));
         assert!(blocks.iter().any(|b| matches!(b, Block::Table { .. })));
         assert_eq!(v.depends_on.len(), 2);
         assert_eq!(v.depends_on[0].link, Some(Link::Task("A-1".into())));

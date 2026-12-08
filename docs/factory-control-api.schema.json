@@ -26,6 +26,8 @@
     "POST /v1/sessions/{id}/messages": { "$ref": "#/$defs/sessionStarted" },
     "GET /v1/sessions/{id}/questions": { "$ref": "#/$defs/sessionQuestions" },
     "POST /v1/sessions/{id}/questions/{qid}/answer": { "$ref": "#/$defs/sessionStarted" },
+    "GET /v1/sessions/{id}/files": { "$ref": "#/$defs/sessionFiles" },
+    "GET /v1/sessions/{id}/files/content": { "$ref": "#/$defs/sessionFile" },
     "POST /v1/sessions/{id}/stop": { "$ref": "#/$defs/sessionStarted" }
   },
   "x-errors": { "$ref": "#/$defs/error" },
@@ -73,6 +75,16 @@
       "type": "object",
       "required": ["questions"],
       "properties": { "questions": { "type": "array", "items": { "$ref": "#/$defs/pendingQuestion" } } }
+    },
+    "sessionFiles": {
+      "type": "object",
+      "required": ["files"],
+      "properties": { "files": { "type": "array", "items": { "type": "string" } } }
+    },
+    "sessionFile": {
+      "type": "object",
+      "required": ["path", "content"],
+      "properties": { "path": { "type": "string" }, "content": { "type": "string" } }
     },
     "sessionList": {
       "type": "object",

@@ -264,3 +264,40 @@ test('questions: single choice, multiple choice and free text', async () => {
     setSessionManager(mgr);
   }
 });
+
+test('files a session created are listed and readable; other paths are refused', async () => {
+  const ctl = root; // the test manager's cwd
+  fs.mkdirSync(path.join(ctl, 'projects', 'old'), { recursive: true });
+  fs.writeFileSync(path.join(ctl, 'projects', 'old', 'project.md'), 'before');
+  fs.writeFileSync(path.join(ctl, 'config.yml'), 'secret: 1');
+  const s = (await (await call('/v1/sessions', 'POST', { prompt: 'files' })).json()) as any;
+  const id = s.session.id;
+  assert.deepEqual(((await (await call(`/v1/sessions/${id}/files`)).json()) as any).files, []);
+  fs.mkdirSync(path.join(ctl, 'projects', 'new'), { recursive: true });
+  fs.writeFileSync(path.join(ctl, 'projects', 'new', 'project.md'), '# New plan');
+  fs.mkdirSync(path.join(ctl, 'tasks'), { recursive: true });
+  fs.writeFileSync(path.join(ctl, 'tasks', 'T-1.md'), '# A task');
+  fs.writeFileSync(path.join(ctl, 'projects', 'new', 'notes.txt'), 'not markdown');
+  const listed = ((await (await call(`/v1/sessions/${id}/files`)).json()) as any).files;
+  assert.deepEqual(listed, ['projects/new/project.md', 'tasks/T-1.md']);
+  const q = (rel: string) => call(`/v1/sessions/${id}/files/content?path=${encodeURIComponent(rel)}`);
+  const ok = await q('projects/new/project.md');
+  assert.equal(ok.status, 200);
+  assert.equal(((await ok.json()) as any).content, '# New plan');
+  for (const bad of [
+    'config.yml',
+    '../config.yml',
+    'projects/../config.yml',
+    'projects/new/../../config.yml',
+    '/etc/passwd',
+    'projects\\new\\project.md',
+    'projects/new/notes.txt',
+    'projects',
+    '',
+  ])
+    assert.equal((await q(bad)).status, 400, bad);
+  assert.equal((await q('projects/old/project.md')).status, 404); // allowed folder, not created by the session
+  assert.equal((await call(`/v1/sessions/${id}/files`, 'GET', undefined, null)).status, 401);
+  assert.equal((await call('/v1/sessions/nope/files')).status, 404);
+  await call(`/v1/sessions/${id}/stop`, 'POST');
+});

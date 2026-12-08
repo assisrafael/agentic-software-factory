@@ -62,6 +62,8 @@ const writeRoutes: Record<string, string> = {
   'POST /v1/sessions/{id}/messages': '',
   'POST /v1/sessions/{id}/stop': '',
   'GET /v1/sessions/{id}/questions': '',
+  'GET /v1/sessions/{id}/files': '',
+  'GET /v1/sessions/{id}/files/content': '',
   'POST /v1/sessions/{id}/questions/{qid}/answer': '',
 };
 

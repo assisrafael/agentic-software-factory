@@ -14,6 +14,7 @@ pub mod layout;
 pub mod log_view;
 pub mod markdown;
 pub mod models;
+pub mod question_form;
 pub mod session;
 pub mod stream;
 
@@ -35,9 +36,10 @@ pub use graph_view::{focus_choices, GraphEdgeView, GraphNodeView, GraphView, Vie
 pub use layout::{layout, EdgeRoute, Layout, LayoutConfig, LayoutError, NodePlacement};
 pub use log_view::{LogView, MAX_LINES};
 pub use models::*;
+pub use question_form::QuestionForm;
 pub use session::{
-    Conversation, Item, PendingQuestion, QuestionItem, QuestionOption, Session, SessionEvent,
-    SessionFlow, SessionInfo, SessionState, ToolStatus,
+    Answer, Conversation, Item, PendingQuestion, QuestionItem, QuestionOption, Session,
+    SessionEvent, SessionFlow, SessionInfo, SessionState, ToolStatus,
 };
 pub use stream::{ChangeEvent, StreamConfig, StreamKind, StreamMessage, StreamReader};
 

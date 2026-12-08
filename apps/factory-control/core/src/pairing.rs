@@ -416,7 +416,7 @@ mod tests {
                 )
             }
         } else if req.contains("Bearer tok123") {
-            (200, r#"{"tasks":[]}"#.into())
+            (200, r#"{"running":true,"paused":false}"#.into())
         } else {
             (401, r#"{"error":"unauthorized","message":"no"}"#.into())
         }

@@ -9,7 +9,6 @@ use gpui_kit::*;
 /// What the page has to show.
 pub enum Data {
     Loading,
-    Failed(String),
     /// The projects to focus on and the drawing for the current focus.
     Ready {
         projects: Vec<String>,
@@ -39,7 +38,6 @@ pub fn render<V: 'static>(
         .child(div().text_xl().child("Graph"));
     let (projects, view) = match data {
         Data::Loading => return page.child(div().child("Loading...")),
-        Data::Failed(e) => return page.child(div().child(format!("Could not load: {e}"))),
         Data::Ready { projects, view } => (projects, view),
     };
 

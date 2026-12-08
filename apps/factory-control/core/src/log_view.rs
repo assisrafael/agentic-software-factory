@@ -1,7 +1,6 @@
 //! State of the live dispatcher log page: a bounded list of lines, follow
-//! mode, pause, text search and the reconnect notice. No UI dependencies.
+//! mode, pause and text search. No UI dependencies.
 
-use crate::stream::StreamMessage;
 use std::collections::VecDeque;
 
 /// Lines kept; older ones are dropped so a long log stays responsive.
@@ -25,9 +24,6 @@ pub struct LogView {
     held: usize,
     paused: bool,
     follow: bool,
-    notice: Option<String>,
-    /// True after a drop, so the next connect is reported as a reconnect.
-    dropped: bool,
 }
 
 impl Default for LogView {
@@ -44,29 +40,6 @@ impl LogView {
             held: 0,
             paused: false,
             follow: true,
-            notice: None,
-            dropped: false,
-        }
-    }
-
-    /// Applies one message of the log stream.
-    pub fn apply(&mut self, msg: StreamMessage) {
-        match msg {
-            StreamMessage::Log(line) => self.push(line),
-            StreamMessage::Connected => {
-                self.notice = self.dropped.then(|| "Reconnected.".to_string());
-                self.dropped = false;
-            }
-            StreamMessage::Disconnected { error, retry_in } => {
-                self.dropped = true;
-                self.notice = Some(format!(
-                    "Connection lost ({error}). Reconnecting in {} s...",
-                    retry_in.as_secs().max(1)
-                ));
-            }
-            StreamMessage::Change(_)
-            | StreamMessage::Session(_)
-            | StreamMessage::SessionEnded(_) => {}
         }
     }
 
@@ -128,17 +101,11 @@ impl LogView {
     pub fn set_at_bottom(&mut self, at_bottom: bool) {
         self.follow = at_bottom;
     }
-
-    pub fn notice(&self) -> Option<&str> {
-        self.notice.as_deref()
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::ClientError;
-    use std::time::Duration;
 
     #[test]
     fn new_lines_are_those_after_the_last_seen() {
@@ -207,19 +174,5 @@ mod tests {
         assert!(!v.follows());
         v.set_at_bottom(true);
         assert!(v.follows());
-    }
-
-    #[test]
-    fn reconnect_notice() {
-        let mut v = LogView::default();
-        v.apply(StreamMessage::Connected);
-        assert_eq!(v.notice(), None);
-        v.apply(StreamMessage::Disconnected {
-            error: ClientError::Unauthorized,
-            retry_in: Duration::from_secs(2),
-        });
-        assert!(v.notice().unwrap().contains("Reconnecting in 2 s"));
-        v.apply(StreamMessage::Connected);
-        assert_eq!(v.notice(), Some("Reconnected."));
     }
 }

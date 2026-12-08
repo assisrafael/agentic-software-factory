@@ -8,7 +8,6 @@ use gpui_kit::*;
 /// What the page has to show.
 pub enum Data {
     Loading,
-    Failed(String),
     Ready(DashboardView),
 }
 
@@ -56,7 +55,6 @@ pub fn render<V: 'static>(
         .child(div().text_xl().child("Dashboard"));
     let view = match data {
         Data::Loading => return page.child(div().child("Loading...")),
-        Data::Failed(e) => return page.child(div().child(format!("Could not load: {e}"))),
         Data::Ready(v) => v,
     };
     if view.empty {

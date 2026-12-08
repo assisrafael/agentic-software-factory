@@ -9,8 +9,7 @@ use gpui_kit::*;
 /// What the page has to show.
 pub enum Data {
     Loading,
-    Failed(String),
-    Ready(BoardData),
+    Ready(Box<BoardData>),
 }
 
 /// Renders the board. `project` and `text` are the current filters; the
@@ -33,7 +32,6 @@ pub fn render<V: 'static>(
         .child(div().text_xl().child("Board"));
     let board = match data {
         Data::Loading => return page.child(div().child("Loading...")),
-        Data::Failed(e) => return page.child(div().child(format!("Could not load: {e}"))),
         Data::Ready(b) => b,
     };
     let mut choices: Vec<(String, Option<String>)> = vec![("All projects".into(), None)];

@@ -689,7 +689,6 @@ impl Session {
                 self.info = info;
                 true
             }
-            StreamMessage::Log(_) | StreamMessage::Change(_) => false,
         }
     }
 

@@ -6,9 +6,9 @@ use factory_control_core::{
     box_config, confirm_stop, connect_folder, control_banner, load_settings, new_lines, now_ms,
     save_settings, tail_lines, test_connection, validate_folder, wait_for_server, Back, BoardData,
     BoxControl, BoxState, Client, ClientError, ConnectionSettings, ConnectionState, ControlView,
-    DashboardView, DetailView, FolderWatcher, Form, GraphView, Link, LogView, Navigator, Page,
-    Pending, PendingAction, ProjectForm, RecentFolders, Session, SessionFlow, SessionInfo,
-    Snapshot, StreamMessage, SystemRunner, TaskForm, Viewport, WatchConfig, WatchEvent,
+    FolderWatcher, Form, GraphView, Link, LogView, Navigator, Page, Pending, PendingAction,
+    ProjectForm, RecentFolders, Session, SessionFlow, SessionInfo, Snapshot, SystemRunner,
+    TaskForm, Viewport, WatchConfig, WatchEvent,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -16,7 +16,6 @@ use gpui_kit::component::Root;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::time::Duration;
 
 /// Where host and port are remembered (the token is not in this file).
@@ -825,13 +824,6 @@ impl AppShell {
         self.banner = None;
         self.screen = Screen::Main;
         self.watch(cx);
-        if self.folder.is_none() {
-            // Manual connection: no folder, the server is the source of the pages.
-            self.folder_epoch += 1;
-            self.snapshot = None;
-            self.follow_changes(cx);
-            self.follow_log(cx);
-        }
     }
 
     /// Opens the native folder picker, then connects to the chosen folder.
@@ -886,6 +878,7 @@ impl AppShell {
         self.reload_log(cx);
         self.follow_folder(cx);
         self.pair_folder(cx);
+        self.keep_paired(cx);
         cx.notify();
     }
 
@@ -913,15 +906,42 @@ impl AppShell {
                     Ok(c) => {
                         this.enter_main(c.settings, cx);
                         this.banner = c.warning;
+                        this.refresh_control(cx);
                     }
                     Err(p) => {
-                        this.settings = None;
+                        if !this.connected() {
+                            this.settings = None;
+                        }
                         this.banner = Some(control_banner(&p));
                     }
                 }
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// Tries to pair again every few seconds while control is not connected,
+    /// so the buttons enable once the server is up, without restarting the app.
+    fn keep_paired(&mut self, cx: &mut Context<Self>) {
+        let epoch = self.folder_epoch;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            let alive = this
+                .update(cx, |this, cx| {
+                    if !matches!(this.screen, Screen::Main) || this.folder_epoch != epoch {
+                        return false;
+                    }
+                    if !this.connected() {
+                        this.pair_folder(cx);
+                    }
+                    true
+                })
+                .unwrap_or(false);
+            if !alive {
+                break;
+            }
         })
         .detach();
     }
@@ -943,10 +963,10 @@ impl AppShell {
                 }
                 this.graph_source = Some((snapshot.graph().clone(), snapshot.tasks().to_vec()));
                 this.rebuild_graph();
-                this.board = pages::board::Data::Ready(BoardData {
+                this.board = pages::board::Data::Ready(Box::new(BoardData {
                     tasks: snapshot.tasks().to_vec(),
                     dashboard: snapshot.dashboard().clone(),
-                });
+                }));
                 this.dashboard = pages::dashboard::Data::Ready(snapshot.dashboard_view());
                 this.snapshot = Some(snapshot);
                 if this.page == Page::Detail {
@@ -1074,55 +1094,11 @@ impl AppShell {
         .detach();
     }
 
+    /// Reads the folder's files again. The pages never ask the server.
     fn refresh_dashboard(&mut self, cx: &mut Context<Self>) {
         if self.folder.is_some() {
             self.reload_snapshot(cx);
-            return;
         }
-        let Some(settings) = self.settings.clone() else {
-            return;
-        };
-        let task = cx.background_executor().spawn(async move {
-            let client = Client::new(settings);
-            let dashboard = client.dashboard()?;
-            let tasks = client.tasks().map(|t| t.tasks);
-            let graph = client.graph();
-            Ok::<_, factory_control_core::ClientError>((dashboard, tasks, graph))
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok((d, tasks, graph)) => {
-                        match (&tasks, graph) {
-                            (Ok(t), Ok(g)) => {
-                                this.graph_source = Some((g, t.clone()));
-                                this.rebuild_graph();
-                            }
-                            (Err(e), _) => this.graph = pages::graph::Data::Failed(e.to_string()),
-                            (_, Err(e)) => this.graph = pages::graph::Data::Failed(e.to_string()),
-                        }
-                        this.board = match tasks {
-                            Ok(tasks) => pages::board::Data::Ready(BoardData {
-                                tasks,
-                                dashboard: d.clone(),
-                            }),
-                            Err(e) => pages::board::Data::Failed(e.to_string()),
-                        };
-                        this.dashboard =
-                            pages::dashboard::Data::Ready(DashboardView::from_dashboard(&d));
-                    }
-                    Err(e) => {
-                        this.board = pages::board::Data::Failed(e.to_string());
-                        this.dashboard = pages::dashboard::Data::Failed(e.to_string());
-                        this.graph = pages::graph::Data::Failed(e.to_string());
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// Lays the graph out again for the current project focus.
@@ -1136,95 +1112,6 @@ impl AppShell {
             projects: factory_control_core::focus_choices(tasks),
             view: Box::new(view),
         };
-    }
-
-    /// Reads the server's change events and refetches the dashboard when the
-    /// stream (re)connects or reports a change.
-    fn follow_changes(&mut self, cx: &mut Context<Self>) {
-        let Some(settings) = self.settings.clone() else {
-            return;
-        };
-        let epoch = self.epoch;
-        self.dashboard = pages::dashboard::Data::Loading;
-        let reader = Client::new(settings).follow_events();
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(500))
-                .await;
-            let mut refresh = false;
-            while let Some(msg) = reader.try_recv() {
-                match msg {
-                    StreamMessage::Connected => refresh = true,
-                    StreamMessage::Change(e) => refresh |= e.kind == "dashboard",
-                    _ => {}
-                }
-            }
-            let alive = this
-                .update(cx, |this, cx| {
-                    if !matches!(this.screen, Screen::Main) || this.epoch != epoch {
-                        return false;
-                    }
-                    if refresh {
-                        this.refresh_dashboard(cx);
-                    }
-                    true
-                })
-                .unwrap_or(false);
-            if !alive || reader.is_finished() {
-                break;
-            }
-        })
-        .detach();
-    }
-
-    /// Reads the dispatcher log stream. The reader reconnects by itself; the
-    /// page shows a notice while it does. Lines are applied twice a second and,
-    /// while following, the list is moved to the newest line.
-    fn follow_log(&mut self, cx: &mut Context<Self>) {
-        let Some(settings) = self.settings.clone() else {
-            return;
-        };
-        let epoch = self.epoch;
-        self.log = LogView::default();
-        let reader = Rc::new(Client::new(settings).follow_log());
-        // The shell keeps no second handle: the task owns the reader and
-        // stops it (by dropping) when the screen is left.
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(300))
-                .await;
-            let mut messages = Vec::new();
-            while let Some(m) = reader.try_recv() {
-                messages.push(m);
-            }
-            let alive = this
-                .update(cx, |this, cx| {
-                    if !matches!(this.screen, Screen::Main) || this.epoch != epoch {
-                        return false;
-                    }
-                    let got = !messages.is_empty();
-                    for m in messages {
-                        this.log.apply(m);
-                    }
-                    if got && this.log.follows() {
-                        let max = this.log_scroll.max_offset();
-                        this.log_scroll.set_offset(point(px(0.), -max.y));
-                    } else if !got {
-                        let max = this.log_scroll.max_offset();
-                        let at_bottom = this.log_scroll.offset().y <= -max.y + px(2.);
-                        this.log.set_at_bottom(at_bottom);
-                    }
-                    if got || this.page == Page::Log {
-                        cx.notify();
-                    }
-                    true
-                })
-                .unwrap_or(false);
-            if !alive || reader.is_finished() {
-                break;
-            }
-        })
-        .detach();
     }
 
     /// Opens a task or project from a list page.
@@ -1265,38 +1152,8 @@ impl AppShell {
             cx.notify();
             return;
         }
-        let Some(settings) = self.settings.clone() else {
-            return;
-        };
         self.detail = pages::detail::Data::Loading;
         cx.notify();
-        let wanted = link.clone();
-        let task = cx.background_executor().spawn(async move {
-            let client = Client::new(settings);
-            let detail = match &link {
-                Link::Task(n) => client.task(n)?,
-                Link::Project(p) => client.project(p)?,
-            };
-            let tasks = client.tasks()?.tasks;
-            let graph = client.graph()?;
-            Ok::<_, factory_control_core::ClientError>(DetailView::build(&detail, &tasks, &graph))
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                // A later click wins over a slow answer.
-                if this.nav.current() != Some(&wanted) {
-                    return;
-                }
-                this.detail = match result {
-                    Ok(view) => pages::detail::Data::Ready(Box::new(view)),
-                    Err(e) => pages::detail::Data::Failed(e.to_string()),
-                };
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// Reads the container's state and, when it runs, the dispatcher's.
@@ -1306,6 +1163,10 @@ impl AppShell {
             cx.notify();
             return;
         };
+        if !self.connected() {
+            // Control needs the server: connect now instead of waiting for the timer.
+            self.pair_folder(cx);
+        }
         let settings = self.settings.clone();
         let task = cx.background_executor().spawn(async move {
             let container = BoxControl::new(SystemRunner, control_config(&folder)).state();
@@ -1417,6 +1278,9 @@ impl AppShell {
     /// Pauses or resumes the dispatcher through the server.
     fn control_pause(&mut self, pause: bool, cx: &mut Context<Self>) {
         let (Some(settings), false) = (self.settings.clone(), self.control_busy) else {
+            self.pair_folder(cx);
+            self.control_notice = Some("Connecting to the server, try again in a moment.".into());
+            cx.notify();
             return;
         };
         self.control_busy = true;

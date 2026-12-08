@@ -1,5 +1,5 @@
 //! The live dispatcher log page: a scrolling list that follows new lines,
-//! a pause toggle, text search and the reconnect notice. What is shown and
+//! a pause toggle, text search. What is shown and
 //! when to follow comes from the core's `LogView`.
 
 use factory_control_core::LogView;
@@ -51,7 +51,6 @@ pub fn render<V: 'static>(
                 .child(div().flex_1().child(Input::new(search)))
                 .child(pause),
         )
-        .children(view.notice().map(|n| div().child(n.to_string())))
         .child(
             div()
                 .id("log-lines")

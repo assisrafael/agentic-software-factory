@@ -16,7 +16,7 @@ pub enum Data {
     Ready(Box<DetailView>),
 }
 
-type Follow<V> = fn(&mut V, Link, &mut Context<V>);
+pub type Follow<V> = fn(&mut V, Link, &mut Context<V>);
 
 fn spans<V: 'static>(
     list: &[Span],
@@ -64,7 +64,7 @@ fn spans<V: 'static>(
     row
 }
 
-fn blocks<V: 'static>(
+pub fn blocks<V: 'static>(
     list: &[Block],
     ids: &mut usize,
     cx: &mut Context<V>,

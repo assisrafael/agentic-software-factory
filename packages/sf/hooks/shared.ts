@@ -86,22 +86,6 @@ export const ATTENTION_GROUPS: [string, string][] = [
   ['dispatcher', 'dispatcher'],
 ];
 
-// What the person does for an attention item: a slash command to put in the prompt box, and for merge and review
-// a button that opens the task and its PR. `command` is '' where none applies.
-export const nextStep = (a: { action: string; target: string }) => {
-  const t = a.target;
-  const cmd: Record<string, string> = {
-    unblock: `/sf:task:retry ${t}`,
-    do: `/sf:task:done ${t}`,
-    close: `/sf:project:done ${t}`,
-    resume: `/sf:project:resume ${t}`,
-  };
-  return {
-    command: t ? (cmd[a.action] ?? '') : '',
-    opens: t !== '' && (a.action === 'merge' || a.action === 'review'),
-  };
-};
-
 export const TASK_ID = /^(?:[A-Z][A-Z0-9]*-\d+|T\d+)(?=-|$)/;
 export const PR_URL = /(?:\bPR )?https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/(\d+)\S*/g;
 // Display-only shortening of a log line (a copy of src/logline.ts): [<time-or-date> <task-id>] <message>.

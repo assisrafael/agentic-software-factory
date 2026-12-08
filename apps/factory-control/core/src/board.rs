@@ -110,6 +110,43 @@ pub fn projects_of(tasks: &[TaskSummary]) -> Vec<String> {
     ids
 }
 
+/// How many project chips the board filter shows before the rest go into More.
+pub const CHIP_LIMIT: usize = 6;
+
+/// Splits the projects into the chips shown and those held by the More menu.
+/// Projects are ranked by task count (most first, then by id); the empty id
+/// stands for ad hoc tasks. The first `limit` are shown, and the selected
+/// project is always shown, even when it ranks lower (it takes the end of
+/// the shown list and leaves the menu).
+pub fn split_chips(
+    tasks: &[TaskSummary],
+    selected: Option<&str>,
+    limit: usize,
+) -> (Vec<String>, Vec<String>) {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for t in tasks {
+        *counts.entry(t.project.as_str()).or_insert(0) += 1;
+    }
+    let mut ranked: Vec<(&str, usize)> = counts.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let mut shown: Vec<String> = Vec::new();
+    let mut more: Vec<String> = Vec::new();
+    for (i, (id, _)) in ranked.iter().enumerate() {
+        if i < limit {
+            shown.push((*id).to_string());
+        } else {
+            more.push((*id).to_string());
+        }
+    }
+    if let Some(sel) = selected {
+        if !shown.iter().any(|s| s == sel) {
+            more.retain(|m| m != sel);
+            shown.push(sel.to_string());
+        }
+    }
+    (shown, more)
+}
+
 /// Statuses whose column is long and shows only its latest cards at first.
 pub const LIMITED_STATUSES: [&str; 2] = ["done", "cancelled"];
 
@@ -155,6 +192,20 @@ pub fn short_title(title: &str, max: usize) -> String {
     let mut out: String = title.chars().take(max - 1).collect();
     out.push('\u{2026}');
     out
+}
+
+/// The short ID of a task name: the part before the slug. `APP-0028-fix-x`
+/// gives `APP-0028`; an ad hoc `T00015-fix-x` gives `T00015`; a name with no
+/// slug is returned whole.
+pub fn short_id(name: &str) -> String {
+    let mut parts = name.split('-');
+    let first = parts.next().unwrap_or("");
+    match parts.next() {
+        Some(n) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => {
+            format!("{first}-{n}")
+        }
+        _ => first.to_string(),
+    }
 }
 
 /// How many tasks a dashboard row still waits on: its `unmet` field lists the
@@ -408,6 +459,15 @@ mod tests {
     }
 
     #[test]
+    fn short_id_is_the_part_before_the_slug() {
+        assert_eq!(short_id("APP-0028-fix-the-thing"), "APP-0028");
+        assert_eq!(short_id("UIX-0023"), "UIX-0023");
+        assert_eq!(short_id("T00015-ad-hoc-thing"), "T00015");
+        assert_eq!(short_id("T00015"), "T00015");
+        assert_eq!(short_id(""), "");
+    }
+
+    #[test]
     fn short_title_keeps_a_short_title() {
         assert_eq!(short_title("Fix typo", 10), "Fix typo");
         assert_eq!(short_title("exactly10!", 10), "exactly10!");
@@ -485,6 +545,45 @@ mod tests {
         let (shown, control) = limit_cards(&cards, |c| c.as_str(), COLUMN_LIMIT, false);
         assert!(!control);
         assert_eq!(shown.len(), 20);
+    }
+
+    fn chip_tasks() -> Vec<TaskSummary> {
+        let mut v = Vec::new();
+        for (p, n) in [
+            ("P1", 5),
+            ("P2", 4),
+            ("P3", 3),
+            ("P4", 2),
+            ("P5", 1),
+            ("", 2),
+        ] {
+            for i in 0..n {
+                v.push(t(&format!("{p}-{i}"), "x", p, "todo"));
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn chips_are_ranked_by_task_count_and_split_at_the_limit() {
+        let (shown, more) = split_chips(&chip_tasks(), None, 3);
+        assert_eq!(shown, ["P1", "P2", "P3"]);
+        assert_eq!(more, ["", "P4", "P5"]);
+        let (shown, more) = split_chips(&chip_tasks(), None, 10);
+        assert_eq!(shown.len(), 6);
+        assert!(more.is_empty());
+    }
+
+    #[test]
+    fn the_selected_project_is_always_shown() {
+        let (shown, more) = split_chips(&chip_tasks(), Some("P5"), 3);
+        assert_eq!(shown, ["P1", "P2", "P3", "P5"]);
+        assert_eq!(more, ["", "P4"]);
+        let (shown, _) = split_chips(&chip_tasks(), Some("P2"), 3);
+        assert_eq!(shown, ["P1", "P2", "P3"]);
+        let (shown, more) = split_chips(&chip_tasks(), Some("GONE"), 3);
+        assert_eq!(shown.last().unwrap(), "GONE");
+        assert_eq!(more.len(), 3);
     }
 
     #[test]

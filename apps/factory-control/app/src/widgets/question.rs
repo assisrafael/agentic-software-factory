@@ -2,9 +2,12 @@
 //! buttons for a single choice, check-style buttons for several, a text
 //! field for a free answer and a submit button.
 
+use crate::theme::{self, Mode};
+use crate::widgets::panel;
 use factory_control_core::{QuestionForm, QuestionItem};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::tag::Tag;
 use gpui_kit::*;
 
 /// What the page keeps for a pending question while it is on screen.
@@ -33,6 +36,7 @@ impl QuestionState {
 /// Renders the questions with their controls. `toggle` gets the question
 /// and option index; `submit` runs when the person presses Submit.
 pub fn render<V: 'static>(
+    mode: Mode,
     id: &str,
     questions: &[QuestionItem],
     state: &QuestionState,
@@ -40,20 +44,33 @@ pub fn render<V: 'static>(
     toggle: fn(&mut V, String, usize, usize, &mut Context<V>),
     submit: fn(&mut V, String, &mut Context<V>),
 ) -> Div {
-    let mut col = div().p_2().flex().flex_col().gap_2().border_1();
+    let grey = rgb(theme::status_color("", mode));
+    let mut col = div().flex().flex_col().gap(px(theme::SPACE_LARGE));
     for (qi, q) in questions.iter().enumerate() {
-        col = col.child(
-            div()
-                .font_weight(FontWeight::BOLD)
-                .child(q.question.clone()),
-        );
+        let mut head = div()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_MEDIUM))
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child(q.question.clone()),
+            );
+        if !state.form.is_free_text(qi) {
+            head = head.child(if q.multiple {
+                Tag::secondary().child("choose several")
+            } else {
+                Tag::secondary().child("choose one")
+            });
+        }
+        col = col.child(head);
         if state.form.is_free_text(qi) {
             if let Some(input) = state.inputs.get(qi) {
                 col = col.child(Input::new(input));
             }
             continue;
         }
-        let mut options = div().flex().flex_col().gap_1();
+        let mut options = div().flex().flex_col().gap(px(theme::SPACE_SMALL));
         for (oi, opt) in q.options.iter().enumerate() {
             let chosen = state.form.is_chosen(qi, oi);
             let mark = match (q.multiple, chosen) {
@@ -62,30 +79,47 @@ pub fn render<V: 'static>(
                 (false, true) => "(o)",
                 (false, false) => "( )",
             };
-            let text = match &opt.description {
-                Some(d) => format!("{mark} {} - {d}", opt.label),
-                None => format!("{mark} {}", opt.label),
-            };
             let qid = id.to_string();
             let button = Button::new(SharedString::from(format!("q-{id}-{qi}-{oi}")))
-                .label(text)
+                .label(format!("{mark} {}", opt.label))
                 .on_click(cx.listener(move |this, _, _, cx| toggle(this, qid.clone(), qi, oi, cx)));
-            options = options.child(if chosen {
+            let button = if chosen {
                 button.primary()
             } else {
                 button.ghost()
-            });
+            };
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_MEDIUM))
+                .child(button);
+            if let Some(d) = &opt.description {
+                row = row.child(
+                    div()
+                        .text_size(px(theme::TEXT_SMALL))
+                        .text_color(grey)
+                        .child(d.clone()),
+                );
+            }
+            options = options.child(row);
         }
         col = col.child(options);
     }
     if let Some(e) = &state.error {
-        col = col.child(div().child(e.clone()));
+        col = col.child(
+            div()
+                .text_color(rgb(theme::status_color("blocked", mode)))
+                .child(e.clone()),
+        );
     }
     let qid = id.to_string();
-    col.child(
-        Button::new(SharedString::from(format!("q-{id}-submit")))
-            .primary()
-            .label(if state.busy { "Sending..." } else { "Submit" })
-            .on_click(cx.listener(move |this, _, _, cx| submit(this, qid.clone(), cx))),
-    )
+    col = col.child(
+        div().flex().child(
+            Button::new(SharedString::from(format!("q-{id}-submit")))
+                .primary()
+                .label(if state.busy { "Sending..." } else { "Submit" })
+                .on_click(cx.listener(move |this, _, _, cx| submit(this, qid.clone(), cx))),
+        ),
+    );
+    panel::render(mode, "Question from Claude", None, col)
 }

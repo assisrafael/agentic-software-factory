@@ -62,8 +62,9 @@ pub use pairing::{
 };
 pub use question_form::QuestionForm;
 pub use session::{
-    allowed_file, file_link, Answer, Conversation, Item, PendingQuestion, QuestionItem,
-    QuestionOption, Session, SessionEvent, SessionFlow, SessionInfo, SessionState, ToolStatus,
+    allowed_file, discuss_disabled_reason, file_link, idea_discussion_prompt, Answer, Conversation,
+    Item, PendingQuestion, QuestionItem, QuestionOption, Session, SessionEvent, SessionFlow,
+    SessionInfo, SessionState, ToolStatus,
 };
 pub use state::{
     heartbeat_age, is_running, read_state, read_state_at, tail_events, tail_lines, DispatcherFiles,

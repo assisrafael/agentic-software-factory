@@ -59,10 +59,11 @@ export function OverviewTab(ctx: TabCtx) {
   const { Box, Text, Button } = ui;
   const c = v.counts;
 
-  const counts = (['doing', 'review', 'blocked', 'todo'] as const)
-    .filter((s) => c[s] > 0)
-    .map((s) => `${c[s]} ${s}`)
-    .join(' · ');
+  const openIdeas = v.ideas?.open ?? 0;
+  const counts = [
+    ...(['doing', 'review', 'blocked', 'todo'] as const).filter((s) => c[s] > 0).map((s) => `${c[s]} ${s}`),
+    ...(openIdeas > 0 ? [`${openIdeas} ${openIdeas === 1 ? 'idea' : 'ideas'}`] : []),
+  ].join(' · ');
   const pending = c.doing + c.review + c.blocked + c.todo;
   const est = overallEstimateText(pending, v.estimate?.all);
   // beside the counter when both fit, else on a line of its own

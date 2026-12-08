@@ -52,6 +52,7 @@ import { statusRows, formatRow, summarize } from './status.ts';
 import { COMMANDS, usageLine } from './commands.ts';
 import { lint, hasErrors, formatFindings } from './lint.ts';
 import { gc, prune, pruneIfDue } from './prune.ts';
+import { DEFAULT_PORT, connectionFile, removeExpired, writePairing } from './pairing.ts';
 import { initFactory } from './init.ts';
 import { currentGraph, graphDot, graphSummary } from './graph.ts';
 import { addMissingKeys } from './add-missing-keys.ts';
@@ -94,7 +95,11 @@ function lockHolder(): LockInfo | null {
 }
 function acquireLock(): void {
   fs.mkdirSync(STATE, { recursive: true });
-  const mine = JSON.stringify({ pid: process.pid, started: Date.now(), host: os.hostname() });
+  const mine = JSON.stringify({
+    pid: process.pid,
+    started: Date.now(),
+    host: os.hostname(),
+  });
   for (let tries = 0; ; tries++) {
     try {
       fs.writeFileSync(LOCK, mine, { flag: 'wx' });
@@ -198,11 +203,17 @@ export async function restartDispatcher(waitMs: number): Promise<{ ok: boolean; 
       /* none */
     }
     if (h && h.pid === pid && beatOk)
-      return { ok: true, message: `dispatcher restarted (pid ${pid}); it runs the code on disk` };
+      return {
+        ok: true,
+        message: `dispatcher restarted (pid ${pid}); it runs the code on disk`,
+      };
     if (pid !== undefined && !isAlive(pid)) break;
     await sleepMs(200);
   }
-  return { ok: false, message: `dispatcher did not start (pid ${pid}); see ${path.join(STATE, 'dispatcher.log')}` };
+  return {
+    ok: false,
+    message: `dispatcher did not start (pid ${pid}); see ${path.join(STATE, 'dispatcher.log')}`,
+  };
 }
 
 import { exitWhenIdle } from './idle.ts';
@@ -346,6 +357,18 @@ async function main(): Promise<void> {
     }
     const out = prune(loadConfig(), { dryRun: args.includes('--dry-run') });
     console.log(out.length ? out.join('\n') : 'nothing to prune');
+    return;
+  }
+  if (cmd === 'pair') {
+    // Write .dispatcher/connection.json for the control app (see "Pairing" in the README). Prints no code.
+    const port = process.env.FACTORY_SERVER_PORT ? Number(process.env.FACTORY_SERVER_PORT) : DEFAULT_PORT;
+    if (process.argv.length > 3 || !Number.isInteger(port) || port < 1 || port > 65535) {
+      console.error('usage: dispatch.mjs pair   (port from FACTORY_SERVER_PORT, default 8787)');
+      process.exit(2);
+    }
+    removeExpired();
+    const p = writePairing({ port });
+    console.log(`wrote ${connectionFile()} (valid until ${p.expires_at})`);
     return;
   }
   if (cmd === 'gc') {

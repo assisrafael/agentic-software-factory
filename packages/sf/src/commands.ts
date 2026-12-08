@@ -24,6 +24,7 @@ export const COMMANDS: { name: string; usage: string; doc: string }[] = [
   { name: 'repo', usage: 'repo clone <url|name>', doc: 'clone a repo into .repos/' },
   { name: 'prune', usage: 'prune [--dry-run]', doc: 'remove old logs of finished tasks' },
   { name: 'gc', usage: 'gc [--dry-run]', doc: "remove finished tasks' leftovers" },
+  { name: 'pair', usage: 'pair', doc: 'write the one-time connection file for the control app' },
   { name: 'cancel', usage: 'cancel <task>', doc: 'cancel a task' },
   { name: 'task', usage: 'task <done|add|set|review|push|merge|show|logs|retry> ...', doc: 'task actions' },
   { name: 'history', usage: 'history <task>', doc: 'timeline of a task' },

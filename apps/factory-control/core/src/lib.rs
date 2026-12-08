@@ -25,7 +25,10 @@ pub mod state;
 pub mod stream;
 pub mod watch;
 
-pub use board::{cards, group, BoardData, Card, CardColumn, Column, Filter, Order};
+pub use board::{
+    cards, group, short_title, waiting_on, BoardData, Card, CardColumn, Column, Filter, Order,
+    CARD_TITLE_MAX,
+};
 pub use client::{Client, ConnectionSettings, SUPPORTED_API_VERSION};
 pub use connection::{
     load_settings, save_settings, test_connection, ConnectionState, Form, FormError, Page,

@@ -48,6 +48,14 @@ PLIST
 codesign --force --deep -s - "$bundle"
 codesign --verify --deep --strict --verbose=2 "$bundle"
 
-# ditto keeps the bundle's metadata and signature intact in the archive.
-ditto -c -k --keepParent "$bundle" "$out/factory-control-macos.zip"
+# The archive holds the app and open-app.sh, which clears the quarantine mark macOS puts on a
+# download (the app is not notarized). ditto keeps the bundle's metadata and signature intact.
+stage="$out/stage"
+rm -rf "$stage"
+mkdir -p "$stage"
+ditto "$bundle" "$stage/$name.app"
+cp packaging/open-app.sh "$stage/open-app.sh"
+rm -f "$out/factory-control-macos.zip"
+ditto -c -k "$stage" "$out/factory-control-macos.zip"
+rm -rf "$stage"
 echo "packaged $out/factory-control-macos.zip"

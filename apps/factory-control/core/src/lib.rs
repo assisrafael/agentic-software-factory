@@ -12,7 +12,7 @@ pub mod markdown;
 pub mod models;
 pub mod stream;
 
-pub use board::{group, Column, Filter, Order};
+pub use board::{cards, group, BoardData, Card, CardColumn, Column, Filter, Order};
 pub use client::{Client, ConnectionSettings, SUPPORTED_API_VERSION};
 pub use connection::{
     load_settings, save_settings, test_connection, ConnectionState, Form, FormError, Page,

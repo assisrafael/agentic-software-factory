@@ -1,5 +1,6 @@
 //! Pages of the app. Pages without their own module are placeholders.
 
+pub mod board;
 pub mod dashboard;
 
 use factory_control_core::Page;

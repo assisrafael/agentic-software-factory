@@ -40,7 +40,7 @@ fn files_panel<V: 'static>(
     cx: &mut Context<V>,
     follow: Follow<V>,
     pick: fn(&mut V, String, &mut Context<V>),
-) -> Div {
+) -> Stateful<Div> {
     let files: Vec<String> = session
         .as_ref()
         .map(|s| {

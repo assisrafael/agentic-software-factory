@@ -11,6 +11,8 @@ A Rust workspace, separate from the JavaScript workspace in `packages/`.
   used only for the dispatcher state and buttons, task and project writes, and Claude sessions;
   the app pairs when a folder opens and tries again every few seconds while control is not connected.
 
+Page specs and the shared design choices: [docs/page-specs.md](docs/page-specs.md).
+
 ## Component library
 
 - gpui-kit `=0.12.0`, pinned exactly in `app/Cargo.toml`; `Cargo.lock` is committed.

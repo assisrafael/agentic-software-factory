@@ -63,6 +63,25 @@ These apply to every page. A spec does not repeat them but must not contradict t
   tooltip explains the state. The long "run `pair`" explanation sits in a collapsible
   alert on the Control page. There is no top banner and no connection text in the sidebar.
 
+## Widget: the task card
+
+One task as a small card. It looks and behaves the same on every page.
+
+- **Top line.** The task ID in small muted text on the left. On the right, the human
+  marker when the task is for a human.
+- **Title.** In body text, at most two lines; a longer title is cut with an ellipsis and
+  never makes the card wider.
+- **Bottom line.** The status tag and the project tag on the left (a task with no project
+  shows "ad hoc"). On the right "waits on N", only when N is above zero.
+- **Not on the card.** Repo, pull request, cost and review rounds; they stay on the task page.
+- **States.** Normal; hover (a raised look and a pointer); waiting (N above zero);
+  human. A status the app does not know still renders, with the neutral color.
+- **Interaction.** A click opens the task page.
+- **Checked by hand.** 1. A card with dependencies shows "waits on N" and one without
+  shows nothing there. 2. A human task shows the human marker at the top right.
+  3. A three-line title shows two lines and an ellipsis. 4. Hovering raises the card and
+  shows a pointer. 5. Clicking opens the task page.
+
 ## Pages and forms that need a spec
 
 Six pages, one per sidebar entry:

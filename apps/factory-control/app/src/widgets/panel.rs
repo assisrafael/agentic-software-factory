@@ -27,7 +27,13 @@ pub fn render(
                 .child(title.into()),
         );
     if let Some(a) = action {
-        header = header.child(div().flex().flex_row().gap(px(theme::SPACE_MEDIUM)).child(a));
+        header = header.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(theme::SPACE_MEDIUM))
+                .child(a),
+        );
     }
     div()
         .flex()

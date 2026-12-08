@@ -95,6 +95,14 @@ function planningFor(name: string, now: number): string {
 // The merge mode that applies to a task: its own `merge:`, else its project's, else `merge.mode` in config.yml (as merge.ts decides).
 const mergeMode = (t: Task, cfg: Config): string => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
 
+// Why an approved PR waits for a person, in the attention list's words; '' when the dispatcher merges it itself.
+function heldReason(t: Task, cfg: Config): string {
+  const hold = clean(String(t.fm.human_hold ?? ''));
+  if (hold) return hold;
+  if (t.fm.human_merge) return 'protected path';
+  return mergeMode(t, cfg) !== 'auto' ? 'merge: manual' : '';
+}
+
 function describe(t: Task, p: TaskPhase, now: number, mtime: number, cfg: Config): string | null {
   const fm = t.fm;
   const a = age((now - mtime) / 1000);
@@ -112,8 +120,10 @@ function describe(t: Task, p: TaskPhase, now: number, mtime: number, cfg: Config
       const run = started('reviewers');
       return run != null ? `reviewing ${age(run)}` : 'reviewing';
     }
-    case 'approved_waiting_merge':
-      return mergeMode(t, cfg) !== 'auto' ? `approved · held for you · ${a}` : `approved · merging · ${a}`;
+    case 'approved_waiting_merge': {
+      const why = heldReason(t, cfg);
+      return why ? `approved · held for you · ${why} · ${a}` : `approved · merging · ${a}`;
+    }
     case 'rework_queued':
       return fm.status === 'review'
         ? `rework queued · ${a}`

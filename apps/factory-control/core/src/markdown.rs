@@ -188,7 +188,9 @@ fn lines_to_spaces(blocks: Vec<Block>) -> Vec<Block> {
 /// `##` headings. In a section whose title mentions "criteria", a paragraph
 /// of one item per line becomes a list.
 pub fn parse_sections(text: &str, title: &str) -> Document {
-    let mut blocks = parse_with(strip_front_matter(text), true).into_iter().peekable();
+    let mut blocks = parse_with(strip_front_matter(text), true)
+        .into_iter()
+        .peekable();
     let wanted = title.trim().to_lowercase();
     if let Some(Block::Heading { level: 1, spans }) = blocks.peek() {
         if spans_text(spans).trim().to_lowercase() == wanted {
@@ -725,7 +727,8 @@ mod tests {
 
     #[test]
     fn task_file_sections_parse() {
-        let file = "---\nstatus: todo\n---\n\n# T\n\n## Goal\nDo it.\n\n## Acceptance criteria\n- [ ] one\n- [x] two\n";
+        let file =
+            "---\nstatus: todo\n---\n\n# T\n\n## Goal\nDo it.\n\n## Acceptance criteria\n- [ ] one\n- [x] two\n";
         let blocks = parse_document(file);
         assert_eq!(blocks.len(), 5);
         assert_eq!(

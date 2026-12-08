@@ -59,7 +59,11 @@ pub fn task_action_block(status: &str, action: TaskAction) -> Option<String> {
     let status = status.trim();
     Some(format!(
         "Not available: the task is {}.",
-        if status.is_empty() { "in an unknown state" } else { status }
+        if status.is_empty() {
+            "in an unknown state"
+        } else {
+            status
+        }
     ))
 }
 

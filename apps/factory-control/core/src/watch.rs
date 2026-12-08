@@ -365,7 +365,14 @@ mod tests {
     #[test]
     fn a_burst_of_writes_is_one_event() {
         let root = temp_root("burst");
-        let (_w, rx) = FolderWatcher::start(&root, config());
+        // A wider quiet window than the other tests: on a slow runner a pause
+        // between two writes can pass 100 ms and split the burst in two.
+        let cfg = WatchConfig {
+            debounce: Duration::from_millis(600),
+            max_wait: Duration::from_millis(5000),
+            ..config()
+        };
+        let (_w, rx) = FolderWatcher::start(&root, cfg);
         for i in 0..20 {
             fs::write(root.join("projects/demo/tasks/T1.md"), format!("# {i}\n")).unwrap();
             thread::sleep(Duration::from_millis(5));

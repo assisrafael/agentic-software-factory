@@ -29,6 +29,7 @@ import {
   repoOf,
 } from './lib.ts';
 import type { Project, Task } from './lib.ts';
+import { ideaCounts, ideaCountsLine } from './ideas.ts';
 import { gitSync, gitOkSync, runSync, pushBranchSync } from './cli-sync.ts';
 import { lint } from './lint.ts';
 import { endRun } from './agents/run.ts';
@@ -460,5 +461,10 @@ export function listProjectsText(): string {
   }
   const adhoc = listTasks().filter((t) => !t.project);
   if (adhoc.length) lines.push(`(ad hoc) ${adhoc.length} task(s) in tasks/`);
-  return [...(lines.length ? lines : ['no projects']), ...projectProblems().map((x) => `! ${x}`)].join('\n');
+  const il = ideaCountsLine(ideaCounts(CONTROL));
+  return [
+    ...(lines.length ? lines : ['no projects']),
+    ...(il ? [il] : []),
+    ...projectProblems().map((x) => `! ${x}`),
+  ].join('\n');
 }

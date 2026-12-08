@@ -157,6 +157,20 @@ pub fn short_title(title: &str, max: usize) -> String {
     out
 }
 
+/// The short ID of a task name: the part before the slug. `APP-0028-fix-x`
+/// gives `APP-0028`; an ad hoc `T00015-fix-x` gives `T00015`; a name with no
+/// slug is returned whole.
+pub fn short_id(name: &str) -> String {
+    let mut parts = name.split('-');
+    let first = parts.next().unwrap_or("");
+    match parts.next() {
+        Some(n) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => {
+            format!("{first}-{n}")
+        }
+        _ => first.to_string(),
+    }
+}
+
 /// How many tasks a dashboard row still waits on: its `unmet` field lists the
 /// dependencies that are not done, separated by commas.
 pub fn waiting_on(unmet: &str) -> usize {
@@ -405,6 +419,15 @@ mod tests {
         assert_eq!(cols[1].cards[0].phase, "");
         assert!(!cols[4].cards[0].needs_person); // done: nothing left to do
         assert_eq!(cols.iter().map(|c| c.cards.len()).sum::<usize>(), 5);
+    }
+
+    #[test]
+    fn short_id_is_the_part_before_the_slug() {
+        assert_eq!(short_id("APP-0028-fix-the-thing"), "APP-0028");
+        assert_eq!(short_id("UIX-0023"), "UIX-0023");
+        assert_eq!(short_id("T00015-ad-hoc-thing"), "T00015");
+        assert_eq!(short_id("T00015"), "T00015");
+        assert_eq!(short_id(""), "");
     }
 
     #[test]

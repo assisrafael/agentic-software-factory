@@ -251,7 +251,9 @@ test('the overlay renders the task timeline, oldest first', async ($, on) => {
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'task:SF-0001-x' });
   const ui = await $.ui.mount(OVERLAY);
-  expect(await ui.find({ type: 'Text', text: 'Timeline' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Timeline (2)' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /builder started/ })).toBeUndefined();
+  await ui.press({ key: 'timeline-toggle' });
   expect(await ui.find({ type: 'Text', text: /2026-12-05 21:00 builder started \(round 1\)/ })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /2026-12-05 21:01 dispatcher started builder/ })).toBeDefined();
   await ui.unmount();
@@ -330,10 +332,15 @@ test('the overlay shows a header chip, labelled facts, a problem line and hides 
   expect(
     await ui.find({ type: 'Text', text: /^Review failed: .*latest review failed \(round 1 approved earlier\)$/ }),
   ).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Timeline (1)' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /status doing -> review/ })).toBeUndefined();
+  await ui.press({ key: 'timeline-toggle' });
   expect(await ui.find({ type: 'Text', text: /status doing -> review/ })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /rev-parse failed/ })).toBeUndefined();
   await ui.press({ key: 'timeline-all' });
   expect(await ui.find({ type: 'Text', text: /rev-parse failed/ })).toBeDefined();
+  await ui.press({ key: 'timeline-toggle' });
+  expect(await ui.find({ type: 'Text', text: /status doing -> review/ })).toBeUndefined();
   await ui.unmount();
   await side.unmount();
 });

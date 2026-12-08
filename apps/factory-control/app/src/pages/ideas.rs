@@ -3,8 +3,9 @@
 
 use super::detail::{blocks, Follow};
 use factory_control_core::markdown;
-use factory_control_core::{group_ideas, Idea, Link};
+use factory_control_core::{discuss_disabled_reason, group_ideas, Idea, Link};
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::Disableable;
 use gpui_kit::*;
 
 /// Shown when the folder has no idea.
@@ -18,6 +19,9 @@ pub fn render<V: 'static>(
     cx: &mut Context<V>,
     select: fn(&mut V, String, &mut Context<V>),
     open_project: Follow<V>,
+    connected: bool,
+    message: Option<&str>,
+    discuss: fn(&mut V, Idea, &mut Context<V>),
 ) -> Div {
     let page = div()
         .flex_1()
@@ -60,7 +64,7 @@ pub fn render<V: 'static>(
         .as_deref()
         .and_then(|id| ideas.iter().find(|i| i.id == id))
     {
-        Some(idea) => idea_detail(idea, cx, open_project),
+        Some(idea) => idea_detail(idea, cx, open_project, connected, message, discuss),
         None => div().child("Select an idea to read it."),
     };
     page.child(
@@ -75,13 +79,36 @@ pub fn render<V: 'static>(
     )
 }
 
-fn idea_detail<V: 'static>(idea: &Idea, cx: &mut Context<V>, open_project: Follow<V>) -> Div {
+fn idea_detail<V: 'static>(
+    idea: &Idea,
+    cx: &mut Context<V>,
+    open_project: Follow<V>,
+    connected: bool,
+    message: Option<&str>,
+    discuss: fn(&mut V, Idea, &mut Context<V>),
+) -> Div {
     let mut col = div()
         .flex()
         .flex_col()
         .gap_3()
         .child(div().text_xl().child(idea.title.clone()))
         .child(div().child(format!("{} - {}", idea.id, idea.status.as_str())));
+    let reason = discuss_disabled_reason(connected);
+    let target = idea.clone();
+    let mut button = Button::new("idea-discuss")
+        .primary()
+        .label("Discuss")
+        .on_click(cx.listener(move |this, _, _, cx| discuss(this, target.clone(), cx)));
+    if reason.is_some() {
+        button = button.disabled(true);
+    }
+    let mut row = div().flex().items_center().gap_3().child(button);
+    if let Some(r) = reason {
+        row = row.child(div().child(r));
+    } else if let Some(m) = message {
+        row = row.child(div().child(m.to_string()));
+    }
+    col = col.child(row);
     if !idea.promoted_to.is_empty() {
         let mut row = div().flex().flex_wrap().gap_2().child("Promoted to:");
         for project in &idea.promoted_to {

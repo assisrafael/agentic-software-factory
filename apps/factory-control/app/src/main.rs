@@ -120,6 +120,7 @@ struct AppShell {
     log_text: Entity<InputState>,
     new_task: Option<pages::forms::Inputs>,
     new_task_message: Option<String>,
+    idea_message: Option<String>,
     new_task_busy: bool,
     new_project: Option<pages::forms::ProjectInputs>,
     new_project_message: Option<String>,
@@ -206,6 +207,7 @@ impl AppShell {
             log_text,
             new_task: None,
             new_task_message: None,
+            idea_message: None,
             new_task_busy: false,
             new_project: None,
             new_project_message: None,
@@ -607,6 +609,43 @@ impl AppShell {
                             e => format!("Claude cannot start: {e}"),
                         })
                     }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Starts a chat about an idea; the session keeps the notes current with
+    /// the idea skills, the app writes nothing.
+    fn discuss_idea(&mut self, idea: factory_control_core::Idea, cx: &mut Context<Self>) {
+        let Some(settings) = self.settings.clone() else {
+            return;
+        };
+        if self.idea_message.as_deref() == Some("Starting Claude...") {
+            return;
+        }
+        self.idea_message = Some("Starting Claude...".into());
+        cx.notify();
+        let prompt = factory_control_core::idea_discussion_prompt(&idea.id, &idea.title);
+        let task = cx.background_executor().spawn(async move {
+            Session::start(&Client::new(settings), &prompt, SessionFlow::Free)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(session) => {
+                        this.idea_message = None;
+                        this.chat = Some(session);
+                        this.chat_notice = None;
+                        this.chat_chosen = Default::default();
+                        this.follow_chat(cx);
+                        this.refresh_chats(cx);
+                        this.page = Page::Chat;
+                    }
+                    Err(e) => this.idea_message = Some(format!("Claude cannot start: {e}")),
                 }
                 cx.notify();
             })
@@ -1472,6 +1511,9 @@ impl AppShell {
                         cx.notify();
                     },
                     Self::open_link,
+                    connected,
+                    self.idea_message.as_deref(),
+                    Self::discuss_idea,
                 )
                 .into_any_element()
             }

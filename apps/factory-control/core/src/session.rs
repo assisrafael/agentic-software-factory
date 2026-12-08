@@ -91,6 +91,23 @@ pub enum SessionFlow {
     Task,
 }
 
+/// The first message of a chat about an idea: names the idea, points at its
+/// file and tells the session to keep the notes current with the idea skills,
+/// so the app itself never writes an idea file.
+pub fn idea_discussion_prompt(id: &str, title: &str) -> String {
+    format!(
+        "Let's discuss idea {id}: {title}. Read its file (ideas/{id}-*.md in the factory folder) first, \
+then discuss it with me. As we talk, keep its notes current with the idea skills \
+(/sf:idea:note {id}, and /sf:idea:park, /sf:idea:drop or /sf:idea:reopen when its status should change); \
+do not edit the file by hand."
+    )
+}
+
+/// Why the Discuss button is disabled, or `None` when it can be used.
+pub fn discuss_disabled_reason(connected: bool) -> Option<&'static str> {
+    (!connected).then_some("Needs the server: Control is not connected.")
+}
+
 /// The answer to one question: an option label, several labels (only for a
 /// question that allows it) or free text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -732,6 +749,21 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::sync::{Arc, Mutex};
     use std::thread;
+
+    #[test]
+    fn idea_prompt_names_the_idea_and_the_skills() {
+        let p = idea_discussion_prompt("I00007", "Faster boards");
+        assert!(p.contains("I00007: Faster boards"));
+        assert!(p.contains("ideas/I00007-*.md"));
+        assert!(p.contains("/sf:idea:note I00007"));
+        assert!(p.contains("do not edit the file by hand"));
+    }
+
+    #[test]
+    fn discuss_needs_a_connection() {
+        assert!(discuss_disabled_reason(false).is_some());
+        assert!(discuss_disabled_reason(true).is_none());
+    }
 
     fn ev(seq: u64, dir: &str, event: Value) -> SessionEvent {
         SessionEvent {

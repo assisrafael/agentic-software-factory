@@ -5,8 +5,8 @@ mod widgets;
 use factory_control_core::{
     load_settings, save_settings, test_connection, Back, BoardData, Client, ConnectionSettings,
     ConnectionState, DashboardView, DetailView, Form, GraphView, Link, LogView, Navigator, Page,
-    Pending, PendingAction, ProjectForm, SecretStore, Session, SessionFlow, SessionInfo,
-    StreamMessage, TaskForm, Viewport,
+    Pending, PendingAction, ProjectForm, Session, SessionFlow, SessionInfo, StreamMessage,
+    TaskForm, Viewport,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -74,6 +74,7 @@ struct AppShell {
     chat_text: Entity<InputState>,
     chat_scroll: ScrollHandle,
     chat_busy: bool,
+    chat_chosen: pages::chat::Chosen,
     chat_questions: HashMap<String, widgets::question::QuestionState>,
 }
 
@@ -142,6 +143,7 @@ impl AppShell {
             chat_text,
             chat_scroll: ScrollHandle::new(),
             chat_busy: false,
+            chat_chosen: Default::default(),
             chat_questions: HashMap::new(),
         }
     }
@@ -292,6 +294,7 @@ impl AppShell {
 
     fn chat_new(&mut self, cx: &mut Context<Self>) {
         self.chat = None;
+        self.chat_chosen = Default::default();
         self.chat_notice = None;
         self.refresh_chats(cx);
         cx.notify();
@@ -312,6 +315,7 @@ impl AppShell {
                     Ok(s) => {
                         this.chat = Some(s);
                         this.chat_notice = None;
+                        this.chat_chosen = Default::default();
                         this.follow_chat(cx);
                     }
                     Err(e) => this.chat_notice = Some(e.to_string()),
@@ -344,6 +348,71 @@ impl AppShell {
         .detach();
     }
 
+    /// Chooses a file in the files panel and reads it.
+    fn chat_pick_file(&mut self, path: String, cx: &mut Context<Self>) {
+        self.chat_chosen = pages::chat::Chosen {
+            path: Some(path.clone()),
+            text: None,
+        };
+        self.load_chat_file(path, cx);
+        cx.notify();
+    }
+
+    /// Reads a file of the shown session in the background.
+    fn load_chat_file(&mut self, path: String, cx: &mut Context<Self>) {
+        let (Some(settings), Some(id)) = (
+            self.settings.clone(),
+            self.chat.as_ref().map(|s| s.id().to_string()),
+        ) else {
+            return;
+        };
+        let wanted = path.clone();
+        let task = cx.background_executor().spawn(async move {
+            Client::new(settings)
+                .session_file(&id, &path)
+                .map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                // A later choice wins over a slow answer.
+                if this.chat_chosen.path.as_deref() == Some(wanted.as_str()) {
+                    this.chat_chosen.text = Some(result);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Adds the files the server lists to the shown session.
+    fn refresh_chat_files(&mut self, cx: &mut Context<Self>) {
+        let (Some(settings), Some(id)) = (
+            self.settings.clone(),
+            self.chat.as_ref().map(|s| s.id().to_string()),
+        ) else {
+            return;
+        };
+        let wanted = id.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { Client::new(settings).session_files(&id) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if let (Ok(files), Some(s)) = (result, this.chat.as_mut()) {
+                    if s.id() == wanted {
+                        s.conversation_mut().add_files(&files);
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Applies what the session's stream delivered, twice a second, and keeps
     /// the list at the newest entry. Stops when another session is shown.
     fn follow_chat(&mut self, cx: &mut Context<Self>) {
@@ -359,9 +428,21 @@ impl AppShell {
                     let Some(s) = this.chat.as_mut().filter(|s| s.id() == id) else {
                         return false;
                     };
+                    let before = s.conversation().files().len();
+                    let was_working = s.conversation().is_working();
                     if s.poll() {
                         let max = this.chat_scroll.max_offset();
                         this.chat_scroll.set_offset(point(px(0.), -max.y));
+                        let files = s.conversation().files().len();
+                        let finished = was_working && !s.conversation().is_working();
+                        if files != before || finished {
+                            // New files appear while the session runs; the
+                            // server also lists ones no tool call showed.
+                            this.refresh_chat_files(cx);
+                            if let Some(path) = this.chat_chosen.path.clone() {
+                                this.load_chat_file(path, cx);
+                            }
+                        }
                         cx.notify();
                     }
                     true
@@ -907,6 +988,7 @@ impl AppShell {
             },
             Page::Chat => pages::chat::render(
                 &self.chat,
+                &self.chat_chosen,
                 &self.chat_questions,
                 &self.chat_past,
                 &self.chat_notice,
@@ -921,6 +1003,7 @@ impl AppShell {
                     open: Self::chat_open,
                     toggle: Self::question_toggle,
                     submit: Self::question_submit,
+                    pick_file: Self::chat_pick_file,
                 },
             )
             .into_any_element(),

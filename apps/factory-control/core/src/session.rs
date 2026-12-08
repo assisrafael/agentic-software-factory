@@ -319,7 +319,9 @@ impl Conversation {
     /// by comparing folders). Already known paths are skipped.
     pub fn add_files(&mut self, paths: &[String]) {
         for p in paths {
-            self.push_file(p.clone());
+            if allowed_file(p) {
+                self.push_file(p.clone());
+            }
         }
     }
 
@@ -563,6 +565,33 @@ fn factory_path(path: &str) -> Option<String> {
     (at + 1 < parts.len()).then(|| parts[at..].join("/"))
 }
 
+/// Whether a path the server listed is a markdown file inside the project
+/// or task folders (relative, no `..`). Anything else is never shown.
+pub fn allowed_file(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    path.ends_with(".md")
+        && parts.len() >= 2
+        && matches!(parts[0], "projects" | "tasks")
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && *p != "." && *p != "..")
+        && !path.contains('\\')
+}
+
+/// The task or project page a created file belongs to: `tasks/<name>.md`
+/// is a task, `projects/<id>/project.md` a project.
+pub fn file_link(path: &str) -> Option<crate::Link> {
+    if !allowed_file(path) {
+        return None;
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    match parts.as_slice() {
+        ["tasks", name] => Some(crate::Link::Task(name.trim_end_matches(".md").to_string())),
+        ["projects", id, "project.md"] => Some(crate::Link::Project(id.to_string())),
+        _ => None,
+    }
+}
+
 /// A running session: the stream of its events, the conversation built from
 /// them and the calls that write to it. Dropping it stops following (the
 /// session itself keeps running; use [`Session::stop`] to end it).
@@ -601,6 +630,11 @@ impl Session {
 
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// Lets the app add files the server lists.
+    pub fn conversation_mut(&mut self) -> &mut Conversation {
+        &mut self.conversation
     }
 
     pub fn conversation(&self) -> &Conversation {
@@ -877,6 +911,28 @@ mod tests {
                 }
             ]
         );
+    }
+
+    #[test]
+    fn only_allowed_files_are_listed_and_linked() {
+        let mut c = Conversation::default();
+        c.add_files(&[
+            "../x.md".into(),
+            "/etc/a.md".into(),
+            "src/a.md".into(),
+            "tasks/../a.md".into(),
+            "tasks/ok.md".into(),
+        ]);
+        assert_eq!(c.files(), ["tasks/ok.md"]);
+        assert_eq!(
+            file_link("tasks/ok.md"),
+            Some(crate::Link::Task("ok".into()))
+        );
+        assert_eq!(
+            file_link("projects/p/project.md"),
+            Some(crate::Link::Project("p".into()))
+        );
+        assert_eq!(file_link("projects/p/notes.md"), None);
     }
 
     #[test]

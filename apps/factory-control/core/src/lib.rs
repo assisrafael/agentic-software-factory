@@ -38,8 +38,8 @@ pub use log_view::{LogView, MAX_LINES};
 pub use models::*;
 pub use question_form::QuestionForm;
 pub use session::{
-    Answer, Conversation, Item, PendingQuestion, QuestionItem, QuestionOption, Session,
-    SessionEvent, SessionFlow, SessionInfo, SessionState, ToolStatus,
+    allowed_file, file_link, Answer, Conversation, Item, PendingQuestion, QuestionItem,
+    QuestionOption, Session, SessionEvent, SessionFlow, SessionInfo, SessionState, ToolStatus,
 };
 pub use stream::{ChangeEvent, StreamConfig, StreamKind, StreamMessage, StreamReader};
 

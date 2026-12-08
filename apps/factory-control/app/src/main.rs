@@ -5,8 +5,8 @@ mod widgets;
 use factory_control_core::{
     load_settings, save_settings, test_connection, Back, BoardData, Client, ConnectionSettings,
     ConnectionState, DashboardView, DetailView, Form, GraphView, Link, LogView, Navigator, Page,
-    Pending, PendingAction, ProjectForm, Session, SessionFlow, SessionInfo,
-    StreamMessage, TaskForm, Viewport,
+    Pending, PendingAction, ProjectForm, Session, SessionFlow, SessionInfo, StreamMessage,
+    TaskForm, Viewport,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};

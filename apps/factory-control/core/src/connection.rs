@@ -142,16 +142,18 @@ pub enum Page {
     Graph,
     Log,
     NewTask,
+    NewProject,
     Detail,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [
+    pub const ALL: [Page; 7] = [
         Page::Dashboard,
         Page::Board,
         Page::Graph,
         Page::Log,
         Page::NewTask,
+        Page::NewProject,
         Page::Detail,
     ];
 
@@ -162,6 +164,7 @@ impl Page {
             Self::Graph => "Graph",
             Self::Log => "Log",
             Self::NewTask => "New task",
+            Self::NewProject => "New project",
             Self::Detail => "Detail",
         }
     }
@@ -277,7 +280,15 @@ mod tests {
         let titles: Vec<_> = Page::ALL.iter().map(|p| p.title()).collect();
         assert_eq!(
             titles,
-            ["Dashboard", "Board", "Graph", "Log", "New task", "Detail"]
+            [
+                "Dashboard",
+                "Board",
+                "Graph",
+                "Log",
+                "New task",
+                "New project",
+                "Detail"
+            ]
         );
     }
 }

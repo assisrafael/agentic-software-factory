@@ -62,3 +62,56 @@ pub fn render<V: 'static>(
         )
         .children(message.clone().map(|m| div().child(m)))
 }
+
+/// The inputs of the new-project form.
+pub struct ProjectInputs {
+    pub name: Entity<InputState>,
+    pub id: Entity<InputState>,
+    pub priority: Entity<InputState>,
+    pub goal: Entity<InputState>,
+}
+
+impl ProjectInputs {
+    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        let make = |placeholder: &'static str, window: &mut Window, cx: &mut App| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
+        };
+        Self {
+            name: make("name", window, cx),
+            id: make("project id (short, no spaces)", window, cx),
+            priority: make("priority (optional)", window, cx),
+            goal: make("goal", window, cx),
+        }
+    }
+}
+
+/// Renders the new-project form; the engine's refusal shows under it.
+pub fn render_project<V: 'static>(
+    inputs: &ProjectInputs,
+    message: &Option<String>,
+    busy: bool,
+    cx: &mut Context<V>,
+    submit: fn(&mut V, &mut Context<V>),
+) -> Div {
+    div()
+        .flex_1()
+        .p_6()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(div().text_xl().child("New project"))
+        .child(Input::new(&inputs.name))
+        .child(Input::new(&inputs.id))
+        .child(Input::new(&inputs.priority))
+        .child(Input::new(&inputs.goal))
+        .child(
+            div().child(
+                Button::new("project-form-submit")
+                    .primary()
+                    .label("Draft project")
+                    .loading(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| submit(this, cx))),
+            ),
+        )
+        .children(message.clone().map(|m| div().child(m)))
+}

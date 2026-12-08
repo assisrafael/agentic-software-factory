@@ -88,7 +88,11 @@ pub fn render<V: 'static>(
             } else {
                 button.ghost()
             };
-            let mut row = div().flex().items_center().gap(px(theme::SPACE_MEDIUM)).child(button);
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_MEDIUM))
+                .child(button);
             if let Some(d) = &opt.description {
                 row = row.child(
                     div()

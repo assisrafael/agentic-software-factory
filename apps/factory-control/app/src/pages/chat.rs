@@ -198,7 +198,8 @@ fn item<V: 'static>(
             questions,
             answers: None,
         } if forms.contains_key(id) => {
-            question::render(mode, id, questions, &forms[id], cx, actions.0, actions.1).into_any_element()
+            question::render(mode, id, questions, &forms[id], cx, actions.0, actions.1)
+                .into_any_element()
         }
         Item::Question {
             questions, answers, ..

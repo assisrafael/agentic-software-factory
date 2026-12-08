@@ -1,10 +1,11 @@
 mod keychain;
 mod pages;
+mod widgets;
 
 use factory_control_core::{
     load_settings, save_settings, test_connection, Back, BoardData, Client, ConnectionSettings,
     ConnectionState, DashboardView, DetailView, Form, GraphView, Link, LogView, Navigator, Page,
-    SecretStore, StreamMessage, Viewport,
+    Pending, PendingAction, ProjectForm, SecretStore, StreamMessage, TaskForm, Viewport,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -56,6 +57,15 @@ struct AppShell {
     log: LogView,
     log_scroll: ScrollHandle,
     log_text: Entity<InputState>,
+    new_task: Option<pages::forms::Inputs>,
+    new_task_message: Option<String>,
+    new_task_busy: bool,
+    new_project: Option<pages::forms::ProjectInputs>,
+    new_project_message: Option<String>,
+    new_project_busy: bool,
+    /// The action waiting for the person's confirmation.
+    pending: Option<Pending>,
+    action_notice: Option<String>,
 }
 
 impl AppShell {
@@ -108,7 +118,182 @@ impl AppShell {
             log: LogView::default(),
             log_scroll: ScrollHandle::new(),
             log_text,
+            new_task: None,
+            new_task_message: None,
+            new_task_busy: false,
+            new_project: None,
+            new_project_message: None,
+            new_project_busy: false,
+            pending: None,
+            action_notice: None,
         }
+    }
+
+    /// Opens an empty add-task form.
+    fn open_new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_task = Some(pages::forms::Inputs::new(window, cx));
+        self.new_task_message = None;
+        self.page = Page::NewTask;
+        cx.notify();
+    }
+
+    /// Opens an empty new-project form.
+    fn open_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_project = Some(pages::forms::ProjectInputs::new(window, cx));
+        self.new_project_message = None;
+        self.page = Page::NewProject;
+        cx.notify();
+    }
+
+    fn submit_new_project(&mut self, cx: &mut Context<Self>) {
+        let (Some(inputs), Some(settings)) = (&self.new_project, self.settings.clone()) else {
+            return;
+        };
+        if self.new_project_busy {
+            return;
+        }
+        let read = |i: &Entity<InputState>| i.read(cx).value().to_string();
+        let form = ProjectForm {
+            name: read(&inputs.name),
+            id: read(&inputs.id),
+            priority: read(&inputs.priority),
+            goal: read(&inputs.goal),
+        };
+        let request = match form.build() {
+            Ok(r) => r,
+            Err(e) => {
+                self.new_project_message = Some(e);
+                cx.notify();
+                return;
+            }
+        };
+        self.new_project_busy = true;
+        self.new_project_message = Some("Drafting...".into());
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { Client::new(settings).draft_project(&request) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.new_project_busy = false;
+                match result {
+                    Ok(_) => {
+                        this.new_project = None;
+                        this.new_project_message = None;
+                        this.page = Page::Dashboard;
+                        this.refresh_dashboard(cx);
+                    }
+                    // The engine's reason is shown as it is; the form stays.
+                    Err(e) => this.new_project_message = Some(e.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn submit_new_task(&mut self, cx: &mut Context<Self>) {
+        let (Some(inputs), Some(settings)) = (&self.new_task, self.settings.clone()) else {
+            return;
+        };
+        if self.new_task_busy {
+            return;
+        }
+        let read = |i: &Entity<InputState>| i.read(cx).value().to_string();
+        let form = TaskForm {
+            title: read(&inputs.title),
+            project: read(&inputs.project),
+            goal: read(&inputs.goal),
+            details: read(&inputs.details),
+            acceptance: read(&inputs.acceptance),
+        };
+        let request = match form.build() {
+            Ok(r) => r,
+            Err(e) => {
+                self.new_task_message = Some(e);
+                cx.notify();
+                return;
+            }
+        };
+        self.new_task_busy = true;
+        self.new_task_message = Some("Adding...".into());
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { Client::new(settings).add_task(&request) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.new_task_busy = false;
+                match result {
+                    Ok(_) => {
+                        this.new_task = None;
+                        this.new_task_message = None;
+                        this.board_project = None;
+                        this.page = Page::Board;
+                        this.refresh_dashboard(cx);
+                    }
+                    // The engine's reason is shown as it is; the form stays.
+                    Err(e) => this.new_task_message = Some(e.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks the person to confirm an action on the open task or project.
+    fn ask_action(&mut self, action: PendingAction, cx: &mut Context<Self>) {
+        self.pending = match (action, self.nav.current().cloned()) {
+            (PendingAction::Task(a), Some(Link::Task(name))) => {
+                Some(Pending::task_action(a, &name))
+            }
+            (PendingAction::Project(a), Some(Link::Project(id))) => {
+                Some(Pending::project_action(a, &id))
+            }
+            _ => return,
+        };
+        cx.notify();
+    }
+
+    fn dismiss_pending(&mut self, cx: &mut Context<Self>) {
+        self.pending = None;
+        cx.notify();
+    }
+
+    fn run_pending(&mut self, cx: &mut Context<Self>) {
+        let (Some(p), Some(settings)) = (self.pending.take(), self.settings.clone()) else {
+            return;
+        };
+        self.action_notice = Some("Working...".into());
+        cx.notify();
+        let (target, action) = (p.target.clone(), p.action);
+        let task = cx.background_executor().spawn(async move {
+            let client = Client::new(settings);
+            match action {
+                PendingAction::Task(a) => client.task_action(&target, a),
+                PendingAction::Project(a) => client.project_action(&target, a),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.action_notice = Some(match result {
+                    Ok(done) => done.message,
+                    Err(e) => e.to_string(),
+                });
+                if let Some(link) = this.nav.current().cloned() {
+                    this.load_detail(link, cx);
+                }
+                this.refresh_dashboard(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn form(&self, cx: &App) -> Form {
@@ -347,6 +532,7 @@ impl AppShell {
 
     /// Opens a task or project from a list page.
     fn open_link(&mut self, link: Link, cx: &mut Context<Self>) {
+        self.action_notice = None;
         self.nav.open_from(self.page, link.clone());
         self.page = Page::Detail;
         self.load_detail(link, cx);
@@ -425,10 +611,15 @@ impl AppShell {
                 )
                 .into_any_element()
             }
-            Page::Detail => {
-                pages::detail::render(&self.detail, cx, Self::go_back, Self::follow_link)
-                    .into_any_element()
-            }
+            Page::Detail => pages::detail::render(
+                &self.detail,
+                cx,
+                Self::go_back,
+                Self::follow_link,
+                &self.action_notice,
+                Self::ask_action,
+            )
+            .into_any_element(),
             Page::Graph => pages::graph::render(
                 &self.graph,
                 &self.graph_focus,
@@ -447,6 +638,28 @@ impl AppShell {
                 },
             )
             .into_any_element(),
+            Page::NewTask => match &self.new_task {
+                Some(inputs) => pages::forms::render(
+                    inputs,
+                    &self.new_task_message,
+                    self.new_task_busy,
+                    cx,
+                    Self::submit_new_task,
+                )
+                .into_any_element(),
+                None => div().into_any_element(),
+            },
+            Page::NewProject => match &self.new_project {
+                Some(inputs) => pages::forms::render_project(
+                    inputs,
+                    &self.new_project_message,
+                    self.new_project_busy,
+                    cx,
+                    Self::submit_new_project,
+                )
+                .into_any_element(),
+                None => div().into_any_element(),
+            },
             Page::Log => {
                 let text = self.log_text.read(cx).value().to_string();
                 pages::log::render(
@@ -496,7 +709,25 @@ impl AppShell {
         let items = Page::ALL.iter().map(|&page| {
             let button = Button::new(page.title())
                 .label(page.title())
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if page == Page::NewTask {
+                        if this.new_task.is_none() {
+                            this.open_new_task(window, cx);
+                        } else {
+                            this.page = page;
+                            cx.notify();
+                        }
+                        return;
+                    }
+                    if page == Page::NewProject {
+                        if this.new_project.is_none() {
+                            this.open_new_project(window, cx);
+                        } else {
+                            this.page = page;
+                            cx.notify();
+                        }
+                        return;
+                    }
                     this.page = page;
                     cx.notify();
                 }));
@@ -521,6 +752,15 @@ impl AppShell {
                     .child(status),
             )
             .child(self.render_page(cx))
+            .children(match &self.pending {
+                Some(p) => Some(widgets::confirm::render(
+                    &p.confirmation,
+                    cx,
+                    Self::run_pending,
+                    Self::dismiss_pending,
+                )),
+                None => None,
+            })
     }
 }
 

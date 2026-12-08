@@ -141,15 +141,19 @@ pub enum Page {
     Board,
     Graph,
     Log,
+    NewTask,
+    NewProject,
     Detail,
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [
+    pub const ALL: [Page; 7] = [
         Page::Dashboard,
         Page::Board,
         Page::Graph,
         Page::Log,
+        Page::NewTask,
+        Page::NewProject,
         Page::Detail,
     ];
 
@@ -159,6 +163,8 @@ impl Page {
             Self::Board => "Board",
             Self::Graph => "Graph",
             Self::Log => "Log",
+            Self::NewTask => "New task",
+            Self::NewProject => "New project",
             Self::Detail => "Detail",
         }
     }
@@ -272,6 +278,17 @@ mod tests {
     fn pages_in_order_start_at_dashboard() {
         assert_eq!(Page::default(), Page::Dashboard);
         let titles: Vec<_> = Page::ALL.iter().map(|p| p.title()).collect();
-        assert_eq!(titles, ["Dashboard", "Board", "Graph", "Log", "Detail"]);
+        assert_eq!(
+            titles,
+            [
+                "Dashboard",
+                "Board",
+                "Graph",
+                "Log",
+                "New task",
+                "New project",
+                "Detail"
+            ]
+        );
     }
 }

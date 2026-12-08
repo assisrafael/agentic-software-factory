@@ -8,11 +8,13 @@ pub mod dashboard;
 pub mod deps;
 pub mod detail;
 pub mod error;
+pub mod forms;
 pub mod graph_view;
 pub mod layout;
 pub mod log_view;
 pub mod markdown;
 pub mod models;
+pub mod session;
 pub mod stream;
 
 pub use board::{cards, group, BoardData, Card, CardColumn, Column, Filter, Order};
@@ -25,10 +27,18 @@ pub use dashboard::{money, DashboardView, Link};
 pub use deps::{dependencies, DepLink, Dependencies};
 pub use detail::{Back, DepLine, DetailView, Navigator};
 pub use error::ClientError;
+pub use forms::{
+    action_label, actions_for, confirm_project_action, confirm_task_action, project_action_label,
+    project_actions_for, Confirmation, Pending, PendingAction, ProjectForm, TaskForm,
+};
 pub use graph_view::{focus_choices, GraphEdgeView, GraphNodeView, GraphView, Viewport};
 pub use layout::{layout, EdgeRoute, Layout, LayoutConfig, LayoutError, NodePlacement};
 pub use log_view::{LogView, MAX_LINES};
 pub use models::*;
+pub use session::{
+    Conversation, Item, PendingQuestion, QuestionItem, QuestionOption, Session, SessionEvent,
+    SessionFlow, SessionInfo, SessionState, ToolStatus,
+};
 pub use stream::{ChangeEvent, StreamConfig, StreamKind, StreamMessage, StreamReader};
 
 /// Returns the one-line title the app shows for a factory folder.

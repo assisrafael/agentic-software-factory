@@ -11,6 +11,7 @@
 
 use crate::client::{Client, ConnectionSettings};
 use crate::error::ClientError;
+use crate::session::{SessionEvent, SessionInfo};
 use serde::Deserialize;
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -40,7 +41,7 @@ struct LogLine {
 }
 
 /// What a reader sends to its owner.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum StreamMessage {
     /// The connection is open. After a reconnect the app should refetch what
     /// it shows: events are not replayed.
@@ -48,6 +49,11 @@ pub enum StreamMessage {
     /// A new line of the dispatcher log, never one already sent.
     Log(String),
     Change(ChangeEvent),
+    /// A new event of a session stream, never one already sent (also not
+    /// after a reconnect).
+    Session(SessionEvent),
+    /// The session ended; its stream is closed and the reader finishes.
+    SessionEnded(SessionInfo),
     /// The connection dropped or could not be made; the next try comes after
     /// `retry_in`.
     Disconnected {
@@ -60,15 +66,8 @@ pub enum StreamMessage {
 pub enum StreamKind {
     Log,
     Events,
-}
-
-impl StreamKind {
-    fn path(self) -> &'static str {
-        match self {
-            Self::Log => "/v1/log/stream",
-            Self::Events => "/v1/events",
-        }
-    }
+    /// The events of one session (the id is given to `follow_session`).
+    Session,
 }
 
 #[derive(Debug, Clone)]
@@ -149,7 +148,26 @@ impl Client {
         self.follow(StreamKind::Events, StreamConfig::default())
     }
 
+    /// Follows the events of a session. After a reconnect it resumes after
+    /// the last event received, and never sends one twice.
+    pub fn follow_session(&self, id: &str) -> StreamReader {
+        self.follow_session_with(id, StreamConfig::default())
+    }
+
+    pub fn follow_session_with(&self, id: &str, config: StreamConfig) -> StreamReader {
+        self.spawn_reader(StreamKind::Session, Some(id.to_string()), config)
+    }
+
     pub fn follow(&self, kind: StreamKind, config: StreamConfig) -> StreamReader {
+        self.spawn_reader(kind, None, config)
+    }
+
+    fn spawn_reader(
+        &self,
+        kind: StreamKind,
+        session_id: Option<String>,
+        config: StreamConfig,
+    ) -> StreamReader {
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let socket = Arc::new(Mutex::new(None));
@@ -161,6 +179,9 @@ impl Client {
             stop: stop.clone(),
             socket: socket.clone(),
             shown: VecDeque::new(),
+            session_id,
+            last_seq: None,
+            ended: false,
         };
         let handle = thread::spawn(move || worker.run());
         StreamReader {
@@ -181,6 +202,11 @@ struct Worker {
     socket: Arc<Mutex<Option<TcpStream>>>,
     /// Log lines already sent, oldest first.
     shown: VecDeque<String>,
+    /// Session streams: the session to follow, the last event received and
+    /// whether its end was seen.
+    session_id: Option<String>,
+    last_seq: Option<u64>,
+    ended: bool,
 }
 
 /// Why one connection ended.
@@ -222,6 +248,17 @@ impl Worker {
                 return;
             }
             delay = (delay * 2).min(self.config.max_delay);
+        }
+    }
+
+    fn path(&self) -> String {
+        match self.kind {
+            StreamKind::Log => "/v1/log/stream".to_string(),
+            StreamKind::Events => "/v1/events".to_string(),
+            StreamKind::Session => format!(
+                "/v1/sessions/{}/events",
+                crate::client::encode_segment(self.session_id.as_deref().unwrap_or(""))
+            ),
         }
     }
 
@@ -298,12 +335,17 @@ impl Worker {
             .map_err(|e| self.unreachable(e))?;
         let _ = stream.set_nodelay(true);
         let mut w = &stream;
+        let resume = match self.last_seq {
+            Some(n) => format!("Last-Event-ID: {n}\r\n"),
+            None => String::new(),
+        };
         write!(
             w,
-            "GET {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nAccept: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
-            self.kind.path(),
+            "GET {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nAccept: text/event-stream\r\nCache-Control: no-cache\r\n{}Connection: close\r\n\r\n",
+            self.path(),
             self.settings.address(),
-            self.settings.token
+            self.settings.token,
+            resume
         )
         .map_err(|e| self.unreachable(e))?;
         Ok(stream)
@@ -315,7 +357,7 @@ impl Worker {
         if head.status != 200 {
             return Err(match head.status {
                 401 => ClientError::Unauthorized,
-                404 => ClientError::NotFound(self.kind.path().to_string()),
+                404 => ClientError::NotFound(self.path()),
                 status => ClientError::Server {
                     status,
                     message: String::new(),
@@ -355,6 +397,9 @@ impl Worker {
                     return Ok(End::Gone);
                 }
             }
+            if self.ended {
+                return Ok(End::Gone);
+            }
         }
     }
 
@@ -390,6 +435,19 @@ impl Worker {
             (StreamKind::Events, "change") => {
                 let ev = serde_json::from_str::<ChangeEvent>(data).ok()?;
                 Some(vec![StreamMessage::Change(ev)])
+            }
+            (StreamKind::Session, "session") => {
+                let ev = serde_json::from_str::<SessionEvent>(data).ok()?;
+                if self.last_seq.is_some_and(|n| ev.seq <= n) {
+                    return None;
+                }
+                self.last_seq = Some(ev.seq);
+                Some(vec![StreamMessage::Session(ev)])
+            }
+            (StreamKind::Session, "end") => {
+                let info = serde_json::from_str::<SessionInfo>(data).ok()?;
+                self.ended = true;
+                Some(vec![StreamMessage::SessionEnded(info)])
             }
             _ => None,
         }

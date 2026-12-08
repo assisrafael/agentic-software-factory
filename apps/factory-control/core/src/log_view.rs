@@ -16,8 +16,61 @@ pub fn new_lines<'a>(seen: &[String], now: &'a [String]) -> &'a [String] {
     }
 }
 
+/// Severity of a log line, derived from its text (the log has no level field).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLevel {
+    Info,
+    Warning,
+    Error,
+    /// A line that does not follow the `[time] message` shape.
+    Other,
+}
+
+/// A log line split into time, level and message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogLine<'a> {
+    pub time: &'a str,
+    pub level: LogLevel,
+    pub message: &'a str,
+}
+
+/// Splits `[<time>] message`. The level is an explicit leading `INFO`,
+/// `WARN`, `WARNING` or `ERROR` token when there is one, otherwise it is
+/// guessed from words in the message; plain lines are info.
+pub fn parse_line(line: &str) -> LogLine<'_> {
+    let Some((time, rest)) = line.strip_prefix('[').and_then(|r| r.split_once(']')) else {
+        return LogLine {
+            time: "",
+            level: LogLevel::Other,
+            message: line,
+        };
+    };
+    let message = rest.strip_prefix(' ').unwrap_or(rest);
+    let first = message
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let lower = message.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| lower.contains(w));
+    let level = match first.as_str() {
+        "error" | "err" | "fatal" => LogLevel::Error,
+        "warn" | "warning" => LogLevel::Warning,
+        "info" => LogLevel::Info,
+        _ if has(&["error", "failed", "failure", "crash", "blocked"]) => LogLevel::Error,
+        _ if has(&["warn", "retry", "stale", "timed out", "timeout"]) => LogLevel::Warning,
+        _ => LogLevel::Info,
+    };
+    LogLine {
+        time,
+        level,
+        message,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LogView {
+    loaded: bool,
     lines: VecDeque<String>,
     cap: usize,
     /// Lines that arrived while paused and are not shown yet.
@@ -35,6 +88,7 @@ impl Default for LogView {
 impl LogView {
     pub fn with_capacity(cap: usize) -> Self {
         Self {
+            loaded: false,
             lines: VecDeque::new(),
             cap: cap.max(1),
             held: 0,
@@ -90,6 +144,24 @@ impl LogView {
         if !self.paused {
             self.held = 0;
         }
+    }
+
+    /// Whether the log file has been read at least once.
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
+    }
+
+    pub fn mark_loaded(&mut self) {
+        self.loaded = true;
+    }
+
+    /// The Follow switch of the page header.
+    pub fn follow_on(&self) -> bool {
+        self.follow
+    }
+
+    pub fn toggle_follow(&mut self) {
+        self.follow = !self.follow;
     }
 
     /// Whether the list should jump to the newest line.
@@ -174,5 +246,29 @@ mod tests {
         assert!(!v.follows());
         v.set_at_bottom(true);
         assert!(v.follows());
+    }
+
+    #[test]
+    fn parses_time_level_and_message() {
+        let l = parse_line("[2026-12-08 17:35] T1: build failed");
+        assert_eq!(l.time, "2026-12-08 17:35");
+        assert_eq!(l.level, LogLevel::Error);
+        assert_eq!(l.message, "T1: build failed");
+        assert_eq!(parse_line("[12:00] WARN low disk").level, LogLevel::Warning);
+        assert_eq!(parse_line("[12:00] retrying push").level, LogLevel::Warning);
+        assert_eq!(parse_line("[12:00] started").level, LogLevel::Info);
+        let o = parse_line("plain text");
+        assert_eq!((o.time, o.level), ("", LogLevel::Other));
+    }
+
+    #[test]
+    fn follow_toggles() {
+        let mut v = LogView::default();
+        assert!(v.follow_on());
+        v.toggle_follow();
+        assert!(!v.follows());
+        assert!(!v.is_loaded());
+        v.mark_loaded();
+        assert!(v.is_loaded());
     }
 }

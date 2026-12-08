@@ -41,6 +41,17 @@ pub fn status_color(status: &str, mode: Mode) -> u32 {
     pick(light, dark, mode)
 }
 
+/// Color of a log line's level (`info`, `warning`, `error`; anything else is neutral grey).
+pub fn level_color(level: &str, mode: Mode) -> u32 {
+    let (light, dark) = match level {
+        "info" => (0x1a62d6, 0x5b9cff),
+        "warning" => (0xb45309, 0xf5a524),
+        "error" => (0xc62828, 0xff6b6b),
+        _ => (0x707070, 0x909090),
+    };
+    pick(light, dark, mode)
+}
+
 /// Marker color for tasks that are for a human.
 pub fn human_marker_color(mode: Mode) -> u32 {
     pick(0xb45309, 0xf5a524, mode)
@@ -89,6 +100,22 @@ mod tests {
             let (r, g, b) = ((c >> 16) & 255, (c >> 8) & 255, c & 255);
             assert!(r == g && g == b);
         }
+    }
+
+    #[test]
+    fn levels_differ_in_both_modes() {
+        for mode in [Mode::Light, Mode::Dark] {
+            let c: Vec<u32> = ["info", "warning", "error", "other"]
+                .iter()
+                .map(|l| level_color(l, mode))
+                .collect();
+            for i in 0..c.len() {
+                for j in i + 1..c.len() {
+                    assert_ne!(c[i], c[j]);
+                }
+            }
+        }
+        assert_ne!(level_color("error", Mode::Light), level_color("error", Mode::Dark));
     }
 
     #[test]

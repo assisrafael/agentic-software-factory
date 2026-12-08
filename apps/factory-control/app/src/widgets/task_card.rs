@@ -9,7 +9,7 @@
 //! - top line: task ID in small muted text on the left; the human marker on the right
 //!   when the task is for a human;
 //! - the title in body text, at most two lines, cut with an ellipsis;
-//! - bottom line: status tag, project tag, and on the right "waits on N" only when N > 0.
+//! - bottom line: project tag, and on the right "waits on N" only when N > 0.
 //!
 //! States: normal, hover (raised look and a pointer), waiting (N above zero), human.
 //! A status the app does not know renders with the neutral color. Repo, PR, cost
@@ -18,7 +18,8 @@
 
 use crate::theme::{self, Mode};
 use crate::widgets::tag::{project_tag, status_tag};
-use factory_control_core::{Card, Link};
+use factory_control_core::{short_id, Card, Link};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
 
 /// Text of the "waits on N" label; `None` when the card waits on nothing.
@@ -46,9 +47,11 @@ pub fn render(
         .justify_between()
         .child(
             div()
+                .min_w_0()
+                .overflow_hidden()
                 .text_size(px(theme::TEXT_SMALL))
                 .text_color(muted)
-                .child(card.name.clone()),
+                .child(short_id(&card.name)),
         );
     if card.for_human {
         top = top.child(status_tag(status, true, mode));
@@ -63,7 +66,8 @@ pub fn render(
                 .flex()
                 .flex_row()
                 .gap(px(theme::SPACE_SMALL))
-                .child(status_tag(status, false, mode))
+                .min_w_0()
+                .overflow_hidden()
                 .child(project_tag(Some(card.project.as_str()), mode)),
         );
     if let Some(label) = waits_label(card.waiting_on) {
@@ -75,20 +79,32 @@ pub fn render(
         );
     }
     let link = open_link(card);
+    let full_name = card.name.clone();
+    let accent: Hsla = rgb(theme::status_color(status, mode)).into();
     div()
         .id(SharedString::from(format!("task-card-{}", card.name)))
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_MEDIUM))
         .p(px(theme::SPACE_MEDIUM))
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .rounded_md()
         .border_1()
+        .border_l_4()
         .border_color(muted.opacity(0.5))
+        .border_l_color(accent)
+        .shadow_sm()
         .cursor_pointer()
+        .tooltip(move |window, cx| Tooltip::new(full_name.clone()).build(window, cx))
         .hover(|s| s.shadow_md().border_color(muted))
         .on_click(move |_, window, cx| on_click(link.clone(), window, cx))
         .child(top)
         .child(
             div()
+                .min_w_0()
+                .overflow_hidden()
                 .text_size(px(theme::TEXT_BODY))
                 .line_clamp(2)
                 .text_ellipsis()

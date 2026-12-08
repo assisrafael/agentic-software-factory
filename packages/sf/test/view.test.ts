@@ -370,3 +370,18 @@ test('sidebar row: an audit task shows its lens and finding count; others are un
   assert.match(row.info, /audit security/);
   assert.doesNotMatch(v.rows.find((r) => r.name !== 'DEMO-0090-aud')?.info ?? '', /audit/);
 });
+
+test('attention items carry the ID, the PR number and the title without the long name; a project row keeps its id', () => {
+  write(
+    'tasks/APP-0021-long-name-here.md',
+    '---\nstatus: blocked\nblocked_reason: ci\npr: https://github.com/o/r/pull/342\n---\n\n# Long name here\n',
+  );
+  write('tasks/APP-0022-no-pr.md', '---\nstatus: blocked\nblocked_reason: ci\n---\n\n# No pr\n');
+  const items = buildView(Date.now()).attentionItems;
+  const a = items.find((i) => i.target === 'APP-0021-long-name-here')!;
+  assert.deepEqual([a.id, a.prNumber, a.pr], ['APP-0021', '#342', 'https://github.com/o/r/pull/342']);
+  assert.ok(a.title.startsWith('blocked'), a.title);
+  assert.ok(!a.title.includes('long-name-here'));
+  const b = items.find((i) => i.target === 'APP-0022-no-pr')!;
+  assert.deepEqual([b.id, b.prNumber, b.pr], ['APP-0022', '', '']);
+});

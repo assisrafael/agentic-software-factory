@@ -93,6 +93,9 @@ export type AttentionItem = {
   kind: 'task' | 'project' | ''
   target: string
   pr: string
+  id: string
+  prNumber: string
+  title: string
 }
 export type HeldPr = {
   task: string

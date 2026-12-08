@@ -108,14 +108,12 @@ pub fn render<V: 'static>(
         )));
     }
     if view.nodes.is_empty() {
-        return page
-            .child(legend(mode))
-            .child(empty::render(
-                mode,
-                "◇",
-                "No tasks to draw",
-                "Tasks and their dependencies appear here.",
-            ));
+        return page.child(legend(mode)).child(empty::render(
+            mode,
+            "◇",
+            "No tasks to draw",
+            "Tasks and their dependencies appear here.",
+        ));
     }
 
     // Each arrow takes the color of the task it starts from (the dependency).
@@ -242,7 +240,6 @@ fn legend(mode: Mode) -> Div {
             .child(div().text_size(px(theme::TEXT_SMALL)).child(label))
     });
     div()
-        .id("graph-legend")
         .flex()
         .flex_wrap()
         .gap(px(theme::SPACE_LARGE))

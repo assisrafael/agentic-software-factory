@@ -1384,20 +1384,43 @@ test('Needs you row: ID, PR number and a cut dim title; the link in full when th
     title: 'review failed',
     action: 'review',
   };
-  const items = [withPr, noPr];
+  const project = {
+    text: 'PRJ-1-long-project-name needs a decision',
+    action: 'review',
+    kind: 'project',
+    target: 'PRJ-1-long-project-name',
+    pr: '',
+    id: 'PRJ-1',
+    prNumber: '',
+    title: 'needs a decision from you about the plan',
+  };
+  const items = [withPr, noPr, project];
   const opened: string[] = [];
   engine(on, () => DETAIL, opened, [], { ...VIEW, attention: items.map((i) => i.text), attentionItems: items });
   await start($);
-  const side = await $.ui.mount(SIDEBAR);
+  // wide: the title shows whole next to the number
+  const wide = await $.ui.mount({ ...SIDEBAR, props: { ...SIDEBAR.props, bodyColumns: 120 } });
+  expect(await wide.find({ type: 'Text', text: '  #342' })).toBeDefined();
+  expect(await wide.find({ type: 'Text', text: `  ${withPr.title}` })).toBeDefined();
+  expect(await wide.find({ type: 'Text', text: '  https://github.com/o/r/pull/342' })).toBeDefined();
+  await wide.unmount();
+  // narrow: ID and number stay whole, the title is cut with an ellipsis
+  const side = await $.ui.mount({ ...SIDEBAR, props: { ...SIDEBAR.props, bodyColumns: 30 } });
+  expect(await side.find({ key: `attn:task:SF-0021-held:${withPr.text}` })).toBeDefined();
   expect(await side.find({ type: 'Text', text: '  #342' })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: `  ${withPr.title}` })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: '  approved, he…' })).toBeDefined();
   expect(await side.find({ type: 'Text', text: '  https://github.com/o/r/pull/342' })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /#\d+/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /review failed/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /pull\/342/ })).toBeDefined();
-  // long title is cut with an ellipsis, the ID and number stay whole
-  expect(await side.find({ type: 'Text', text: /… *$/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /because|very long explanation that must be cut$/ })).toBeUndefined();
-  await side.press({ key: 'attn:task:SF-0021-held:' + withPr.text });
+  // no PR: the ID and the title, no number
+  expect(await side.find({ key: `attn:task:SF-0022-x:${noPr.text}` })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: '  review failed' })).toBeDefined();
+  // project row: the short ID, no PR number or link, the long name is not in the title
+  expect(await side.find({ key: `attn:project:PRJ-1-long-project-name:${project.text}` })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /long-project-name/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /^  needs a decision/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /#/ })).toBeDefined(); // only #342
+  expect(await side.find({ type: 'Text', text: /#(?!342)/ })).toBeUndefined();
+  await side.press({ key: `attn:task:SF-0021-held:${withPr.text}` });
   expect(opened).toContain('task-view');
   await side.unmount();
 });

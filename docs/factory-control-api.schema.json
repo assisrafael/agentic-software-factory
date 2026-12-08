@@ -24,6 +24,8 @@
     "POST /v1/sessions": { "$ref": "#/$defs/sessionStarted" },
     "GET /v1/sessions/{id}": { "$ref": "#/$defs/sessionInfo" },
     "POST /v1/sessions/{id}/messages": { "$ref": "#/$defs/sessionStarted" },
+    "GET /v1/sessions/{id}/questions": { "$ref": "#/$defs/sessionQuestions" },
+    "POST /v1/sessions/{id}/questions/{qid}/answer": { "$ref": "#/$defs/sessionStarted" },
     "POST /v1/sessions/{id}/stop": { "$ref": "#/$defs/sessionStarted" }
   },
   "x-errors": { "$ref": "#/$defs/error" },
@@ -36,8 +38,41 @@
         "state": { "enum": ["running", "exited", "stopped", "timeout", "failed"] },
         "exitCode": { "type": ["number", "null"] },
         "events": { "type": "number" },
-        "startedAt": { "type": ["number", "null"] }
+        "startedAt": { "type": ["number", "null"] },
+        "pendingQuestions": { "type": "array", "items": { "$ref": "#/$defs/pendingQuestion" } }
       }
+    },
+    "pendingQuestion": {
+      "type": "object",
+      "required": ["id", "questions"],
+      "properties": {
+        "id": { "type": "string" },
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["question", "options", "multiple"],
+            "properties": {
+              "question": { "type": "string" },
+              "header": { "type": "string" },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["label"],
+                  "properties": { "label": { "type": "string" }, "description": { "type": "string" } }
+                }
+              },
+              "multiple": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "sessionQuestions": {
+      "type": "object",
+      "required": ["questions"],
+      "properties": { "questions": { "type": "array", "items": { "$ref": "#/$defs/pendingQuestion" } } }
     },
     "sessionList": {
       "type": "object",

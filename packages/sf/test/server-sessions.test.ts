@@ -184,3 +184,83 @@ test('refusals are clear', async () => {
   assert.match(((await over.json()) as any).message, /Too many sessions/);
   await mgr.stopAll();
 });
+
+// Fake claude that asks questions: "ask single|multi|free" makes it call the question tool, the tool result is echoed.
+const asker = path.join(root, 'fake-asker.mjs');
+fs.writeFileSync(
+  asker,
+  `#!/usr/bin/env node
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin });
+const ask = (id, multi, opts) => console.log(JSON.stringify({ type: 'assistant', message: { content: [
+  { type: 'text', text: 'asking' },
+  { type: 'tool_use', id, name: 'AskUserQuestion', input: { questions: [{ question: 'Which?', header: 'Pick', multiSelect: multi, options: opts }] } }] } }));
+rl.on('line', (l) => {
+  const c = JSON.parse(l).message.content;
+  if (Array.isArray(c)) return console.log(JSON.stringify({ type: 'assistant', got: c[0] }));
+  if (c.endsWith('single')) ask('tu_s', false, [{ label: 'A', description: 'first' }, { label: 'B' }]);
+  if (c.endsWith('multi')) ask('tu_m', true, [{ label: 'A' }, { label: 'B' }, { label: 'C' }]);
+  if (c.endsWith('free')) ask('tu_f', false, []);
+});
+rl.on('close', () => process.exit(0));
+`,
+  { mode: 0o755 },
+);
+
+test('questions: single choice, multiple choice and free text', async () => {
+  const m2 = new SessionManager({ command: asker, cwd: root, transcriptDir: path.join(root, 'tr2'), killGraceMs: 200 });
+  setSessionManager(m2);
+  try {
+    for (const [kind, tid, answer, expected] of [
+      ['single', 'tu_s', ['B'], '"Which?"="B"'],
+      ['multi', 'tu_m', [['A', 'C']], '"Which?"="A, C"'],
+      ['free', 'tu_f', ['my own idea'], '"Which?"="my own idea"'],
+    ] as const) {
+      const r = (await (await call('/v1/sessions', 'POST', { prompt: kind })).json()) as any;
+      const id = r.session.id;
+      const s = m2.get(id)!;
+      await until(() => s.pendingQuestions.length === 1);
+      const q = s.events.find((e) => (e.event as any).type === 'question')!.event as any;
+      assert.equal(q.id, tid);
+      assert.equal(q.questions[0].question, 'Which?');
+      assert.equal(q.questions[0].multiple, kind === 'multi');
+      assert.equal(q.questions[0].options.length, kind === 'free' ? 0 : kind === 'single' ? 2 : 3);
+      if (kind === 'single') assert.equal(q.questions[0].options[0].description, 'first');
+
+      // still pending after a reconnect: replayed, listed, and in the info
+      const re = await readEvents(`/v1/sessions/${id}/events`, {}, (_i) => s.events.length === _i.length);
+      assert.ok(re.events.some((e) => e.event.type === 'question' && e.event.id === tid));
+      const list = (await (await call(`/v1/sessions/${id}/questions`)).json()) as any;
+      assert.equal(list.questions[0].id, tid);
+      assert.equal(((await (await call(`/v1/sessions/${id}`)).json()) as any).pendingQuestions.length, 1);
+
+      // bad answers are refused and leave it pending
+      assert.equal((await call(`/v1/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: [] })).status, 400);
+      assert.equal((await call(`/v1/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: [[1]] })).status, 400);
+      if (kind !== 'multi')
+        assert.equal(
+          (await call(`/v1/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: [['A']] })).status,
+          400,
+        );
+      assert.equal(
+        (await call(`/v1/sessions/${id}/questions/nope/answer`, 'POST', { answers: ['A'] })).status,
+        404,
+        'nope',
+      );
+      assert.equal(s.pendingQuestions.length, 1);
+
+      assert.equal((await call(`/v1/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: answer })).status, 200);
+      await until(() => s.events.some((e) => (e.event as any).got));
+      const got = s.events.find((e) => (e.event as any).got)!.event as any;
+      assert.equal(got.got.type, 'tool_result');
+      assert.equal(got.got.tool_use_id, tid);
+      assert.ok(got.got.content.includes(expected), got.got.content);
+      assert.equal(s.pendingQuestions.length, 0);
+      assert.equal((await call(`/v1/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: answer })).status, 404);
+      await s.stop();
+    }
+  } finally {
+    await m2.stopAll();
+    setSessionManager(mgr);
+  }
+});

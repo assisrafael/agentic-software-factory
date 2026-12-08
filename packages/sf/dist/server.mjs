@@ -6085,7 +6085,42 @@ var SessionLimitError = class extends Error {
   }
 };
 var QUESTION_TOOL = "AskUserQuestion";
+var FILE_DIRS = ["projects", "tasks"];
 var SESSION_ARGS = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
+function listFiles(root) {
+  const out = /* @__PURE__ */ new Map();
+  const walk = (dir, depth) => {
+    let entries = [];
+    try {
+      entries = fs34.readdirSync(dir, { withFileTypes: true });
+    } catch {
+    }
+    for (const e of entries) {
+      const f = path29.join(dir, e.name);
+      if (e.isDirectory() && depth < 4) walk(f, depth + 1);
+      else if (e.isFile() && e.name.endsWith(".md")) {
+        const st = fs34.statSync(f);
+        out.set(path29.relative(root, f).split(path29.sep).join("/"), `${st.mtimeMs}:${st.size}`);
+      }
+    }
+  };
+  for (const d of FILE_DIRS) walk(path29.join(root, d), 0);
+  return out;
+}
+function allowedFile(root, rel) {
+  if (!rel || rel.includes("\0") || path29.isAbsolute(rel) || rel.includes("\\")) return void 0;
+  const parts = rel.split("/");
+  if (parts.some((x) => x === "" || x === "." || x === "..")) return void 0;
+  if (!FILE_DIRS.includes(parts[0]) || parts.length < 2 || !rel.endsWith(".md")) return void 0;
+  try {
+    const real = fs34.realpathSync(path29.join(root, rel));
+    const dir = fs34.realpathSync(path29.join(root, parts[0]));
+    if (!real.startsWith(dir + path29.sep) || !fs34.statSync(real).isFile()) return void 0;
+    return real;
+  } catch {
+    return void 0;
+  }
+}
 var Session = class {
   events = [];
   state = "running";
@@ -6098,10 +6133,16 @@ var Session = class {
   requested = null;
   pending = /* @__PURE__ */ new Map();
   listeners = /* @__PURE__ */ new Set();
+  root;
+  before;
+  written = /* @__PURE__ */ new Set();
+  // paths named by the session's write tool calls
   id;
   transcriptPath;
   constructor(id, transcriptPath, opts2, prompt) {
     this.id = id;
+    this.root = opts2.cwd;
+    this.before = listFiles(opts2.cwd);
     this.transcriptPath = transcriptPath;
     fs34.mkdirSync(path29.dirname(transcriptPath), { recursive: true });
     this.fd = fs34.openSync(transcriptPath, "a", 384);
@@ -6137,6 +6178,28 @@ var Session = class {
     this.events.push(e);
     fs34.writeSync(this.fd, JSON.stringify(e) + "\n");
     for (const l of this.listeners) l(e);
+  }
+  /**
+   * Project and task files (relative paths) the session created or changed: those that differ from the listing
+   * taken at its start, plus those its write tool calls named that exist.
+   */
+  files() {
+    const now = listFiles(this.root);
+    const out = /* @__PURE__ */ new Set();
+    for (const [f, sig2] of now) if (this.before.get(f) !== sig2 || this.written.has(f)) out.add(f);
+    return [...out].sort();
+  }
+  // Remembers the files an assistant message writes with a tool call (the listing diff is what confirms them).
+  trackWrites(ev) {
+    const content = ev?.message?.content;
+    if (!Array.isArray(content) || ev.type !== "assistant") return;
+    for (const b of content) {
+      if (b?.type !== "tool_use" || !["Write", "Edit", "MultiEdit"].includes(b.name)) continue;
+      const p = b.input?.file_path;
+      if (typeof p !== "string") continue;
+      const rel = path29.relative(this.root, path29.resolve(this.root, p)).split(path29.sep).join("/");
+      if (!rel.startsWith("..")) this.written.add(rel);
+    }
   }
   /** Questions asked and not answered yet, oldest first. */
   get pendingQuestions() {
@@ -6197,6 +6260,7 @@ var Session = class {
     try {
       const ev = JSON.parse(line);
       this.record("out", ev);
+      this.trackWrites(ev);
       for (const q of this.questionsOf(ev)) {
         this.pending.set(q.id, q);
         this.record("out", { type: "question", ...q });
@@ -6761,6 +6825,15 @@ route(
   },
   "POST"
 );
+route("/sessions/:id/files", (_req, _url, p) => ({ files: getSession(p.id).files() }));
+route("/sessions/:id/files/content", (_req, url, p) => {
+  const s = getSession(p.id);
+  const rel = url.searchParams.get("path") ?? "";
+  const real = allowedFile(s.root, rel);
+  if (!real) throw new HttpError(400, "invalid_request", `"path" must be a file inside ${FILE_DIRS.join(" or ")}`);
+  if (!s.files().includes(rel)) throw new HttpError(404, "not_found", "the session did not create or change that file");
+  return { path: rel, content: fs35.readFileSync(real, "utf8") };
+});
 route(
   "/sessions/:id/stop",
   async (_req, _url, p) => {

@@ -108,6 +108,8 @@ struct AppShell {
     /// The tasks and projects the person opened, for the back action.
     nav: Navigator,
     detail: pages::detail::Data,
+    /// Whether the Log panel of the detail page is open (it starts collapsed).
+    detail_log_open: bool,
     graph: pages::graph::Data,
     graph_source: Option<(
         factory_control_core::Graph,
@@ -198,6 +200,7 @@ impl AppShell {
             board_text,
             nav: Navigator::default(),
             detail: pages::detail::Data::Loading,
+            detail_log_open: false,
             graph: pages::graph::Data::Loading,
             graph_source: None,
             graph_focus: None,
@@ -1180,6 +1183,7 @@ impl AppShell {
     /// Opens a task or project from a list page.
     fn open_link(&mut self, link: Link, cx: &mut Context<Self>) {
         self.action_notice = None;
+        self.detail_log_open = false;
         self.nav.open_from(self.page, link.clone());
         self.page = Page::Detail;
         self.load_detail(link, cx);
@@ -1187,12 +1191,14 @@ impl AppShell {
 
     /// Follows a dependency link on the detail page.
     fn follow_link(&mut self, link: Link, cx: &mut Context<Self>) {
+        self.detail_log_open = false;
         self.nav.follow(link.clone());
         self.load_detail(link, cx);
     }
 
     /// Goes back to the previous task or project, or to the page before.
     fn go_back(&mut self, cx: &mut Context<Self>) {
+        self.detail_log_open = false;
         match self.nav.back() {
             Back::Link(link) => self.load_detail(link, cx),
             Back::Page(page) => {
@@ -1200,6 +1206,11 @@ impl AppShell {
                 cx.notify();
             }
         }
+    }
+
+    fn toggle_detail_log(&mut self, cx: &mut Context<Self>) {
+        self.detail_log_open = !self.detail_log_open;
+        cx.notify();
     }
 
     fn load_detail(&mut self, link: Link, cx: &mut Context<Self>) {
@@ -1404,6 +1415,9 @@ impl AppShell {
                 &self.action_notice,
                 connected,
                 Self::ask_action,
+                mode,
+                self.detail_log_open,
+                Self::toggle_detail_log,
             )
             .into_any_element(),
             Page::Graph => pages::graph::render(

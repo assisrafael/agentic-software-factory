@@ -45,7 +45,11 @@ const SKELETON_COLUMNS: usize = 4;
 /// The card list scrolls on its own when the column is taller than the window.
 fn column(header: Div, id: String, body: Vec<AnyElement>, empty: bool) -> Div {
     div()
-        .w(px(if empty { EMPTY_COLUMN_WIDTH } else { COLUMN_WIDTH }))
+        .w(px(if empty {
+            EMPTY_COLUMN_WIDTH
+        } else {
+            COLUMN_WIDTH
+        }))
         .flex_none()
         .min_h_0()
         .flex()

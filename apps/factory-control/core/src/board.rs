@@ -549,7 +549,14 @@ mod tests {
 
     fn chip_tasks() -> Vec<TaskSummary> {
         let mut v = Vec::new();
-        for (p, n) in [("P1", 5), ("P2", 4), ("P3", 3), ("P4", 2), ("P5", 1), ("", 2)] {
+        for (p, n) in [
+            ("P1", 5),
+            ("P2", 4),
+            ("P3", 3),
+            ("P4", 2),
+            ("P5", 1),
+            ("", 2),
+        ] {
             for i in 0..n {
                 v.push(t(&format!("{p}-{i}"), "x", p, "todo"));
             }

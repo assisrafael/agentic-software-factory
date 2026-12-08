@@ -4646,7 +4646,16 @@ function boxCpus(cpus = os2.cpus().length, file = "/sys/fs/cgroup/cpu.max") {
   }
   return cpus;
 }
-function readBox(minFreeMb) {
+function diskFreeMb(dir, statfs = fs28.statfsSync) {
+  try {
+    const s = statfs(dir);
+    const mb = Math.floor(Number(s.bavail) * Number(s.bsize) / 1048576);
+    return Number.isFinite(mb) && mb >= 0 ? mb : null;
+  } catch {
+    return null;
+  }
+}
+function readBox(minFreeMb, dir = CONTROL) {
   const m = boxMemMb();
   if (!m) return null;
   return {
@@ -4655,7 +4664,8 @@ function readBox(minFreeMb) {
     // os.loadavg() is the host's load: no per-container load exists, so with a cpu.max quota the ratio is approximate.
     load: Math.round((os2.loadavg()[0] ?? 0) * 10) / 10,
     cpus: boxCpus(),
-    minFreeMb
+    minFreeMb,
+    diskFreeMb: diskFreeMb(dir)
   };
 }
 

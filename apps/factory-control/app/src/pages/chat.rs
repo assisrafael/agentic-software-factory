@@ -4,7 +4,9 @@
 //! core's `Session` and `Conversation`.
 
 use super::detail::{blocks, Follow};
+use crate::theme::{self, Mode};
 use crate::widgets::question::{self, QuestionState};
+use crate::widgets::{empty, panel, skeleton};
 use factory_control_core::markdown;
 use factory_control_core::{file_link, Item, Session, SessionInfo, SessionState, ToolStatus};
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -36,6 +38,7 @@ pub struct Chosen {
 }
 
 fn files_panel<V: 'static>(
+    mode: Mode,
     session: &Option<Session>,
     chosen: &Chosen,
     cx: &mut Context<V>,
@@ -54,7 +57,12 @@ fn files_panel<V: 'static>(
         .unwrap_or_default();
     let mut list = div().flex().flex_col().gap_1();
     if files.is_empty() {
-        list = list.child("No files yet");
+        list = list.child(
+            div()
+                .text_size(px(theme::TEXT_SMALL))
+                .text_color(rgb(theme::status_color("", mode)))
+                .child("No files yet"),
+        );
     }
     for (i, f) in files.iter().enumerate() {
         let path = f.clone();
@@ -81,7 +89,7 @@ fn files_panel<V: 'static>(
     }
     let body: AnyElement = match (&chosen.path, &chosen.text) {
         (None, _) => div().child("Choose a file to read it").into_any_element(),
-        (Some(_), None) => div().child("Loading...").into_any_element(),
+        (Some(_), None) => skeleton::render(mode, 3).into_any_element(),
         (Some(_), Some(Err(e))) => div().child(e.clone()).into_any_element(),
         (Some(_), Some(Ok(text))) => {
             let mut ids = 9_000_000;
@@ -94,12 +102,12 @@ fn files_panel<V: 'static>(
         .flex_none()
         .min_h_0()
         .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(div().text_xl().child("Files"))
-        .child(list)
-        .child(body)
+        .child(panel::render(
+            mode,
+            "Files",
+            None,
+            div().flex().flex_col().gap_2().child(list).child(body),
+        ))
 }
 
 /// The state of a session in words.
@@ -114,7 +122,14 @@ pub fn state_label(info: &SessionInfo, working: bool) -> String {
     }
 }
 
+/// A neutral tint of the theme grey, for Claude's bubbles.
+fn tint(mode: Mode, alpha: f32) -> Hsla {
+    let grey: Hsla = rgb(theme::status_color("", mode)).into();
+    grey.opacity(alpha)
+}
+
 fn item<V: 'static>(
+    mode: Mode,
     index: usize,
     it: &Item,
     forms: &HashMap<String, QuestionState>,
@@ -127,17 +142,35 @@ fn item<V: 'static>(
 ) -> AnyElement {
     match it {
         Item::User { text } => div()
-            .p_2()
+            .w_full()
             .flex()
-            .gap_2()
-            .child(div().font_weight(FontWeight::BOLD).child("You"))
-            .child(div().flex_1().child(text.clone()))
+            .justify_end()
+            .child(
+                div()
+                    .max_w(relative(0.8))
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .bg(rgb(theme::status_color("doing", mode)))
+                    .text_color(rgb(0xffffff))
+                    .child(text.clone()),
+            )
             .into_any_element(),
         Item::Assistant { text } => {
             let mut ids = index * 10_000;
             div()
-                .p_2()
-                .child(blocks(&markdown::parse(text), &mut ids, cx, follow))
+                .w_full()
+                .flex()
+                .justify_start()
+                .child(
+                    div()
+                        .max_w(relative(0.8))
+                        .px_3()
+                        .py_2()
+                        .rounded_lg()
+                        .bg(tint(mode, 0.18))
+                        .child(blocks(&markdown::parse(text), &mut ids, cx, follow)),
+                )
                 .into_any_element()
         }
         Item::Tool {
@@ -165,7 +198,7 @@ fn item<V: 'static>(
             questions,
             answers: None,
         } if forms.contains_key(id) => {
-            question::render(id, questions, &forms[id], cx, actions.0, actions.1).into_any_element()
+            question::render(mode, id, questions, &forms[id], cx, actions.0, actions.1).into_any_element()
         }
         Item::Question {
             questions, answers, ..
@@ -194,6 +227,8 @@ fn item<V: 'static>(
 
 #[allow(clippy::too_many_arguments)]
 pub fn render<V: 'static>(
+    mode: Mode,
+    busy: bool,
     session: &Option<Session>,
     chosen: &Chosen,
     forms: &HashMap<String, QuestionState>,
@@ -223,7 +258,7 @@ pub fn render<V: 'static>(
         ),
         None => "Chat - new conversation".to_string(),
     };
-    let mut bar = div()
+    let bar = div()
         .flex()
         .gap_2()
         .child(div().flex_1().text_xl().child(header))
@@ -234,14 +269,6 @@ pub fn render<V: 'static>(
                 .disabled(!enabled)
                 .on_click(cx.listener(move |this, _, _, cx| new_chat(this, cx))),
         );
-    if running {
-        bar = bar.child(
-            Button::new("chat-stop")
-                .label("Stop")
-                .disabled(!enabled)
-                .on_click(cx.listener(move |this, _, _, cx| stop(this, cx))),
-        );
-    }
     let mut past_row = div().flex().flex_wrap().gap_1();
     for (i, info) in past.iter().enumerate() {
         let id = info.id.clone();
@@ -260,12 +287,17 @@ pub fn render<V: 'static>(
                 .iter()
                 .enumerate()
                 .skip(skip)
-                .map(|(i, it)| item(i, it, forms, cx, follow, (toggle, submit)))
+                .map(|(i, it)| item(mode, i, it, forms, cx, follow, (toggle, submit)))
                 .collect()
         }
-        None => vec![div()
-            .child("Write a message to start a Claude Code session.")
-            .into_any_element()],
+        None if busy => vec![skeleton::render(mode, 3).into_any_element()],
+        None => vec![empty::render(
+            mode,
+            "💬",
+            "No chat yet",
+            "Write a message below to start a Claude Code session.",
+        )
+        .into_any_element()],
     };
     let problem = session
         .as_ref()
@@ -276,7 +308,13 @@ pub fn render<V: 'static>(
         .label("Send")
         .disabled(!enabled)
         .on_click(cx.listener(move |this, _, window, cx| send(this, window, cx)));
-    let panel = files_panel(session, chosen, cx, follow, pick_file);
+    let stop_button = running.then(|| {
+        Button::new("chat-stop")
+            .label("Stop")
+            .disabled(!enabled)
+            .on_click(cx.listener(move |this, _, _, cx| stop(this, cx)))
+    });
+    let panel = files_panel(mode, session, chosen, cx, follow, pick_file);
     let chat = div()
         .flex_1()
         .min_w_0()
@@ -284,8 +322,12 @@ pub fn render<V: 'static>(
         .flex_col()
         .gap_2()
         .child(bar)
-        .child(past_row)
-        .children(problem.map(|p| div().child(p)))
+        .children((!past.is_empty()).then(|| panel::render(mode, "Chats", None, past_row)))
+        .children(problem.map(|p| {
+            div()
+                .text_color(rgb(theme::status_color("blocked", mode)))
+                .child(p)
+        }))
         .children(notice.clone().map(|n| div().child(n)))
         .child(
             div()
@@ -304,7 +346,8 @@ pub fn render<V: 'static>(
                 .flex()
                 .gap_2()
                 .child(div().flex_1().child(Input::new(input)))
-                .child(send_button),
+                .child(send_button)
+                .children(stop_button),
         );
     div().flex_1().p_6().flex().gap_4().child(chat).child(panel)
 }

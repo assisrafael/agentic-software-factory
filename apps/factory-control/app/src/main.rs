@@ -1619,7 +1619,9 @@ impl AppShell {
             sidebar_row(icon, page.title(), mode, active)
                 .id(page.title())
                 .cursor_pointer()
-                .when(!active, |d| d.hover(|h| h.bg(rgba(theme::sidebar_hover_bg(mode)))))
+                .when(!active, |d| {
+                    d.hover(|h| h.bg(rgba(theme::sidebar_hover_bg(mode))))
+                })
                 .border_l_2()
                 .border_color(if active { accent } else { rgba(0x00000000) })
                 .on_click(cx.listener(move |this, _, _, cx| {

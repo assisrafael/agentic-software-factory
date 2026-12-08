@@ -33,6 +33,11 @@ export const COMMANDS: { name: string; usage: string; doc: string }[] = [
   { name: 'eta', usage: 'eta [--project <id>] [--json]', doc: 'time and cost estimate of the pending work' },
   { name: 'resolve', usage: 'resolve <task>', doc: "bring the base branch into a task's branch now" },
   { name: 'project', usage: 'project [list | new|draft|pause|resume|done|cancel|approve ...]', doc: 'projects' },
+  {
+    name: 'idea',
+    usage: 'idea <add|list|show|set|park|drop|reopen> ...',
+    doc: 'ideas: create and manage idea files',
+  },
 ];
 
 export const usageLine = (): string => `usage: dispatch.mjs [${COMMANDS.map((c) => c.name).join('|')}]`;

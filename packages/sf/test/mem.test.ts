@@ -62,3 +62,36 @@ test('boxCpus reads the cpu.max quota', () => {
   assert.equal(boxCpus(8, path.join(d, 'cpu.max')), 2);
   assert.equal(boxCpus(8, path.join(d, 'cpu.none')), 8);
 });
+
+test('diskFreeMb multiplies free blocks by block size and is null when unreadable', async () => {
+  const { diskFreeMb } = await import('../src/mem.ts');
+  assert.equal(
+    diskFreeMb('/x', () => ({ bavail: 2048, bsize: 1048576 })),
+    2048,
+  );
+  assert.equal(
+    diskFreeMb('/x', () => ({ bavail: 5n, bsize: 4096n })),
+    0,
+  );
+  assert.equal(
+    diskFreeMb('/x', () => {
+      throw new Error('no');
+    }),
+    null,
+  );
+});
+
+test('boxLine disk segment: units, colour boundaries, unreadable and missing memory', async () => {
+  const { boxLine } = await import('../hooks/shared.ts');
+  const b = { memUsedMb: 800, memTotalMb: 2970, load: 1, cpus: 3, minFreeMb: 256 };
+  const plain = boxLine(b);
+  assert.equal(boxLine({ ...b, diskFreeMb: null }), plain);
+  assert.equal(boxLine({ ...b, diskFreeMb: 54 * 1024 }), `${plain} · disk 54G free`);
+  assert.equal(boxLine({ ...b, diskFreeMb: 50 * 1024 }), `${plain} · disk 50G free`);
+  assert.equal(boxLine({ ...b, diskFreeMb: 50 * 1024 - 1 }), `${plain} · \u001b[33mdisk 49G free\u001b[0m`);
+  assert.equal(boxLine({ ...b, diskFreeMb: 20 * 1024 }), `${plain} · \u001b[33mdisk 20G free\u001b[0m`);
+  assert.equal(boxLine({ ...b, diskFreeMb: 20 * 1024 - 1 }), `${plain} · \u001b[31mdisk 19G free\u001b[0m`);
+  assert.equal(boxLine({ ...b, diskFreeMb: 700 }), `${plain} · \u001b[31mdisk 700MB free\u001b[0m`);
+  assert.equal(boxLine({ ...b, memTotalMb: 0, diskFreeMb: 10 }), '');
+  assert.equal(boxLine(null), '');
+});

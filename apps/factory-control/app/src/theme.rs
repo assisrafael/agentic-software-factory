@@ -115,7 +115,10 @@ mod tests {
                 }
             }
         }
-        assert_ne!(level_color("error", Mode::Light), level_color("error", Mode::Dark));
+        assert_ne!(
+            level_color("error", Mode::Light),
+            level_color("error", Mode::Dark)
+        );
     }
 
     #[test]

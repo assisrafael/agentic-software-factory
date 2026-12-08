@@ -87,8 +87,13 @@ pub fn render<V: 'static>(
     let body = if !view.is_loaded() {
         skeleton::render(mode, 8).into_any_element()
     } else if rows.is_empty() {
-        empty::render(mode, "≡", "No log lines", "Lines appear here as the dispatcher writes them.")
-            .into_any_element()
+        empty::render(
+            mode,
+            "≡",
+            "No log lines",
+            "Lines appear here as the dispatcher writes them.",
+        )
+        .into_any_element()
     } else {
         div().flex().flex_col().children(rows).into_any_element()
     };

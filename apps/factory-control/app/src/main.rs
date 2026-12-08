@@ -1727,7 +1727,13 @@ impl AppShell {
                 None => None,
             })
             .children(self.stop_confirm.as_ref().map(|c| {
-                widgets::confirm::render(mode, c, cx, Self::control_stop, Self::control_dismiss_stop)
+                widgets::confirm::render(
+                    mode,
+                    c,
+                    cx,
+                    Self::control_stop,
+                    Self::control_dismiss_stop,
+                )
             }))
     }
 }

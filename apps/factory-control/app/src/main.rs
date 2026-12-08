@@ -5,7 +5,8 @@ mod widgets;
 use factory_control_core::{
     load_settings, save_settings, test_connection, Back, BoardData, Client, ConnectionSettings,
     ConnectionState, DashboardView, DetailView, Form, GraphView, Link, LogView, Navigator, Page,
-    Pending, PendingAction, ProjectForm, SecretStore, StreamMessage, TaskForm, Viewport,
+    Pending, PendingAction, ProjectForm, SecretStore, Session, SessionFlow, SessionInfo,
+    StreamMessage, TaskForm, Viewport,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -66,6 +67,12 @@ struct AppShell {
     /// The action waiting for the person's confirmation.
     pending: Option<Pending>,
     action_notice: Option<String>,
+    chat: Option<Session>,
+    chat_past: Vec<SessionInfo>,
+    chat_notice: Option<String>,
+    chat_text: Entity<InputState>,
+    chat_scroll: ScrollHandle,
+    chat_busy: bool,
 }
 
 impl AppShell {
@@ -94,6 +101,7 @@ impl AppShell {
         cx.observe(&board_text, |_, _, cx| cx.notify()).detach();
         let log_text = cx.new(|cx| InputState::new(window, cx).placeholder("search the log"));
         cx.observe(&log_text, |_, _, cx| cx.notify()).detach();
+        let chat_text = cx.new(|cx| InputState::new(window, cx).placeholder("message"));
         Self {
             screen: Screen::Connect,
             page: Page::default(),
@@ -126,7 +134,165 @@ impl AppShell {
             new_project_busy: false,
             pending: None,
             action_notice: None,
+            chat: None,
+            chat_past: Vec::new(),
+            chat_notice: None,
+            chat_text,
+            chat_scroll: ScrollHandle::new(),
+            chat_busy: false,
         }
+    }
+
+    /// Sends the typed message; the first one starts a session.
+    fn chat_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(settings) = self.settings.clone() else {
+            return;
+        };
+        let text = self.chat_text.read(cx).value().trim().to_string();
+        if text.is_empty() || self.chat_busy {
+            return;
+        }
+        if self.chat.as_ref().is_some_and(|s| !s.is_running()) {
+            return;
+        }
+        self.chat_busy = true;
+        self.chat_notice = None;
+        self.chat_text
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        let existing = self.chat.as_ref().map(|s| s.id().to_string());
+        let task = cx.background_executor().spawn(async move {
+            let client = Client::new(settings);
+            match existing {
+                Some(id) => client.send_message(&id, &text).map(|_| None),
+                None => Session::start(&client, &text, SessionFlow::Free).map(Some),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.chat_busy = false;
+                match result {
+                    Ok(started) => {
+                        if let Some(session) = started {
+                            this.chat = Some(session);
+                            this.follow_chat(cx);
+                        }
+                    }
+                    Err(e) => this.chat_notice = Some(e.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Ends the running session.
+    fn chat_stop(&mut self, cx: &mut Context<Self>) {
+        let (Some(settings), Some(id)) = (
+            self.settings.clone(),
+            self.chat.as_ref().map(|s| s.id().to_string()),
+        ) else {
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { Client::new(settings).stop_session(&id) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if let Err(e) = result {
+                    this.chat_notice = Some(e.to_string());
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn chat_new(&mut self, cx: &mut Context<Self>) {
+        self.chat = None;
+        self.chat_notice = None;
+        self.refresh_chats(cx);
+        cx.notify();
+    }
+
+    /// Opens an earlier session; its events are replayed from the start.
+    fn chat_open(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(settings) = self.settings.clone() else {
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { Session::attach(&Client::new(settings), &id) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(s) => {
+                        this.chat = Some(s);
+                        this.chat_notice = None;
+                        this.follow_chat(cx);
+                    }
+                    Err(e) => this.chat_notice = Some(e.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The sessions the server knows, for the list on the chat page.
+    fn refresh_chats(&mut self, cx: &mut Context<Self>) {
+        let Some(settings) = self.settings.clone() else {
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { Client::new(settings).sessions() });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if let Ok(list) = result {
+                    this.chat_past = list;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Applies what the session's stream delivered, twice a second, and keeps
+    /// the list at the newest entry. Stops when another session is shown.
+    fn follow_chat(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.chat.as_ref().map(|s| s.id().to_string()) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+            let alive = this
+                .update(cx, |this, cx| {
+                    let Some(s) = this.chat.as_mut().filter(|s| s.id() == id) else {
+                        return false;
+                    };
+                    if s.poll() {
+                        let max = this.chat_scroll.max_offset();
+                        this.chat_scroll.set_offset(point(px(0.), -max.y));
+                        cx.notify();
+                    }
+                    true
+                })
+                .unwrap_or(false);
+            if !alive {
+                break;
+            }
+        })
+        .detach();
     }
 
     /// Opens an empty add-task form.
@@ -660,6 +826,22 @@ impl AppShell {
                 .into_any_element(),
                 None => div().into_any_element(),
             },
+            Page::Chat => pages::chat::render(
+                &self.chat,
+                &self.chat_past,
+                &self.chat_notice,
+                &self.chat_text,
+                &self.chat_scroll,
+                cx,
+                Self::open_link,
+                pages::chat::Actions {
+                    send: Self::chat_send,
+                    stop: Self::chat_stop,
+                    new_chat: Self::chat_new,
+                    open: Self::chat_open,
+                },
+            )
+            .into_any_element(),
             Page::Log => {
                 let text = self.log_text.read(cx).value().to_string();
                 pages::log::render(
@@ -727,6 +909,9 @@ impl AppShell {
                             cx.notify();
                         }
                         return;
+                    }
+                    if page == Page::Chat {
+                        this.refresh_chats(cx);
                     }
                     this.page = page;
                     cx.notify();

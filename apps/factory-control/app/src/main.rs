@@ -2,8 +2,8 @@ mod keychain;
 mod pages;
 
 use factory_control_core::{
-    load_settings, save_settings, test_connection, Client, ConnectionSettings, ConnectionState,
-    DashboardView, Form, Link, Page, SecretStore, StreamMessage,
+    load_settings, save_settings, test_connection, BoardData, Client, ConnectionSettings,
+    ConnectionState, DashboardView, Form, Link, Page, SecretStore, StreamMessage,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -39,6 +39,9 @@ struct AppShell {
     message: Option<String>,
     busy: bool,
     dashboard: pages::dashboard::Data,
+    board: pages::board::Data,
+    board_project: Option<String>,
+    board_text: Entity<InputState>,
     /// The task or project the person opened from a list.
     selected: Option<Link>,
 }
@@ -64,6 +67,9 @@ impl AppShell {
                 .masked(true)
                 .default_value(form.token.clone())
         });
+        let board_text =
+            cx.new(|cx| InputState::new(window, cx).placeholder("filter by name or title"));
+        cx.observe(&board_text, |_, _, cx| cx.notify()).detach();
         Self {
             screen: Screen::Connect,
             page: Page::default(),
@@ -76,6 +82,9 @@ impl AppShell {
             message: None,
             busy: false,
             dashboard: pages::dashboard::Data::Loading,
+            board: pages::board::Data::Loading,
+            board_project: None,
+            board_text,
             selected: None,
         }
     }
@@ -170,16 +179,32 @@ impl AppShell {
         let Some(settings) = self.settings.clone() else {
             return;
         };
-        let task = cx
-            .background_executor()
-            .spawn(async move { Client::new(settings).dashboard() });
+        let task = cx.background_executor().spawn(async move {
+            let client = Client::new(settings);
+            let dashboard = client.dashboard()?;
+            let tasks = client.tasks().map(|t| t.tasks);
+            Ok::<_, factory_control_core::ClientError>((dashboard, tasks))
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.dashboard = match result {
-                    Ok(d) => pages::dashboard::Data::Ready(DashboardView::from_dashboard(&d)),
-                    Err(e) => pages::dashboard::Data::Failed(e.to_string()),
-                };
+                match result {
+                    Ok((d, tasks)) => {
+                        this.board = match tasks {
+                            Ok(tasks) => pages::board::Data::Ready(BoardData {
+                                tasks,
+                                dashboard: d.clone(),
+                            }),
+                            Err(e) => pages::board::Data::Failed(e.to_string()),
+                        };
+                        this.dashboard =
+                            pages::dashboard::Data::Ready(DashboardView::from_dashboard(&d));
+                    }
+                    Err(e) => {
+                        this.board = pages::board::Data::Failed(e.to_string());
+                        this.dashboard = pages::dashboard::Data::Failed(e.to_string());
+                    }
+                }
                 cx.notify();
             })
             .ok();
@@ -235,6 +260,22 @@ impl AppShell {
         match self.page {
             Page::Dashboard => {
                 pages::dashboard::render(&self.dashboard, cx, Self::open_link).into_any_element()
+            }
+            Page::Board => {
+                let text = self.board_text.read(cx).value().to_string();
+                pages::board::render(
+                    &self.board,
+                    &self.board_project,
+                    &self.board_text,
+                    &text,
+                    cx,
+                    Self::open_link,
+                    |this, project, cx| {
+                        this.board_project = project;
+                        cx.notify();
+                    },
+                )
+                .into_any_element()
             }
             Page::Detail if self.selected.is_some() => {
                 let what = match self.selected.as_ref().unwrap() {

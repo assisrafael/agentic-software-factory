@@ -2,7 +2,7 @@
 //! links. Everything shown comes from the core's `DetailView`.
 
 use factory_control_core::markdown::{Block, LinkTarget, Span};
-use factory_control_core::{DepLine, DetailView, Link};
+use factory_control_core::{action_label, actions_for, DepLine, DetailView, Link, TaskAction};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::*;
 
@@ -172,6 +172,8 @@ pub fn render<V: 'static>(
     cx: &mut Context<V>,
     back: fn(&mut V, &mut Context<V>),
     follow: Follow<V>,
+    notice: &Option<String>,
+    ask: fn(&mut V, TaskAction, &mut Context<V>),
 ) -> Div {
     let back_button = Button::new("detail-back")
         .label("Back")
@@ -208,6 +210,20 @@ pub fn render<V: 'static>(
                 .label(format!("Pull request: {pr}"))
                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
         );
+    }
+    let mut buttons = div().flex().gap_2();
+    if !view.is_project {
+        for action in actions_for(&view.status) {
+            buttons = buttons.child(
+                Button::new(SharedString::from(format!("act-{}", action.as_str())))
+                    .label(action_label(action))
+                    .on_click(cx.listener(move |this, _, _, cx| ask(this, action, cx))),
+            );
+        }
+    }
+    facts = facts.child(buttons);
+    if let Some(n) = notice {
+        facts = facts.child(div().child(n.clone()));
     }
     let mut ids = 0usize;
     let content = blocks(&view.blocks, &mut ids, cx, follow);

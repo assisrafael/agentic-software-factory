@@ -199,6 +199,7 @@ export type TaskViewState = {
   trace: string
   traceOpen: boolean
   /** the Timeline shows routine records too */
+  showTimeline: boolean
   showAllTimeline: boolean
 }
 

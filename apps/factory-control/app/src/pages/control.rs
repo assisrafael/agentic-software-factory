@@ -7,6 +7,9 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::Disableable;
 use gpui_kit::*;
 
+use crate::theme::{self, Mode};
+use crate::widgets::panel;
+
 pub enum Data {
     Loading,
     /// Connected by hand: the app does not know which folder the box works in.
@@ -20,12 +23,37 @@ pub struct Actions<V> {
     pub stop: fn(&mut V, &mut Context<V>),
     pub pause: fn(&mut V, &mut Context<V>),
     pub resume: fn(&mut V, &mut Context<V>),
+    pub toggle_alert: fn(&mut V, &mut Context<V>),
+}
+
+/// The "Control is not connected" alert: the title always shows, the
+/// explanation only while open.
+fn alert<V: 'static>(
+    mode: Mode,
+    text: &str,
+    open: bool,
+    cx: &mut Context<V>,
+    toggle: fn(&mut V, &mut Context<V>),
+) -> Div {
+    let button = Button::new("control-alert-toggle")
+        .ghost()
+        .label(if open { "Hide" } else { "Show" })
+        .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)));
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_MEDIUM))
+        .children(open.then(|| div().child(text.to_string())));
+    panel::render(mode, "Control is not connected", Some(button.into_any_element()), body)
 }
 
 pub fn render<V: 'static>(
+    mode: Mode,
     data: &Data,
     busy: bool,
     connected: bool,
+    alert_text: Option<&str>,
+    alert_open: bool,
     notice: Option<&str>,
     cx: &mut Context<V>,
     actions: Actions<V>,
@@ -36,6 +64,10 @@ pub fn render<V: 'static>(
         .flex()
         .flex_col()
         .gap_3()
+        .children(match (connected, alert_text) {
+            (false, Some(t)) => Some(alert(mode, t, alert_open, cx, actions.toggle_alert)),
+            _ => None,
+        })
         .child(div().text_xl().child("Container and dispatcher"));
     let view =
         match data {

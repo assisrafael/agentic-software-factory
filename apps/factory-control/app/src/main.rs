@@ -1627,9 +1627,16 @@ impl Render for AppShell {
     }
 }
 
+/// The look before the system appearance is known: dark.
+fn default_theme_mode() -> gpui_kit::component::ThemeMode {
+    gpui_kit::component::ThemeMode::Dark
+}
+
 fn main() {
     gpui_kit::application().run(|cx| {
         gpui_kit::init(cx);
+        // The shared theme starts dark; the window then follows the system.
+        gpui_kit::component::Theme::change(default_theme_mode(), None, cx);
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some(factory_control_core::app_title("").into()),
@@ -1638,9 +1645,26 @@ fn main() {
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, |window, cx| {
+            gpui_kit::component::Theme::sync_system_appearance(Some(&mut *window), cx);
+            // Keep following the Mac's light or dark setting while running.
+            window
+                .observe_window_appearance(|window, cx| {
+                    gpui_kit::component::Theme::sync_system_appearance(Some(window), cx);
+                })
+                .detach();
             let view = cx.new(|cx| AppShell::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx))
         })
         .expect("failed to open the window");
     });
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::default_theme_mode;
+
+    #[test]
+    fn theme_starts_dark() {
+        assert!(default_theme_mode().is_dark());
+    }
 }

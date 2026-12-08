@@ -45,6 +45,12 @@ export interface AttentionItem {
   kind: 'task' | 'project' | '';
   target: string;
   pr: string;
+  /** the short ID (`APP-0021`, or the project id) shown first in the row */
+  id: string;
+  /** the PR number (`#342`) when `pr` is a pull-request link, else '' */
+  prNumber: string;
+  /** the text without the long name: what the row says, to be cut to the room left */
+  title: string;
 }
 
 /** The estimate of one project, or of all pending tasks: raw numbers (seconds, usd) for the sidebar to format. */

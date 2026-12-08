@@ -7,10 +7,11 @@ import {
   colorOf,
   look,
   ICON,
-  NEXT,
   ATTENTION_GROUPS,
   age,
   fit,
+  isClosed,
+  overviewRooms,
   localDate,
   logParts,
   nextStep,
@@ -70,10 +71,37 @@ export function OverviewTab(ctx: TabCtx) {
   const longest = Math.max(0, ...v.rows.map((r) => r.name.length));
   const namew = Math.max(12, Math.min(longest, Math.floor((cols * 2) / 5) - 3));
   const infow = cols - 10 - namew - 1;
-  const room = Math.max(3, rows - 24 - (v.showAllAttention ? v.attention.length : Math.min(3, v.attention.length)));
   const inProgress = visible.filter((r) => r.status === 'doing' || r.status === 'review');
-  const upcoming = visible.filter((r) => r.status === 'blocked' || r.status === 'todo').slice(0, NEXT);
-  const shown = [...inProgress, ...upcoming].slice(0, Math.max(room, inProgress.length));
+  const waiting = visible.filter((r) => r.status === 'blocked' || r.status === 'todo');
+  const projs = v.projects.filter((p) => !isClosed(p.status) || p.counts.total > p.counts.done);
+  const attnItems = v.showAllAttention ? v.attentionItems : v.attentionItems.slice(0, 3);
+  const attnLines =
+    v.attention.length === 0
+      ? 0
+      : 1 + // header
+        (v.attentionItems[0] ? 3 + (v.attentionItems[0].pr ? 1 : 0) : 0) + // Next: row, PR line, command, Open
+        ATTENTION_GROUPS.reduce((n, [action]) => {
+          const items = attnItems.filter((a) => a.action === action);
+          return n + (items.length ? 1 + items.reduce((m, a) => m + 1 + (a.pr ? 1 : 0), 0) : 0);
+        }, 0) +
+        (v.attention.length > 3 ? 1 : 0);
+  const fixedLines =
+    1 + // counts
+    (est !== '' && !sideBySide ? 1 : 0) +
+    1 + // blank
+    (projs.length > 0 ? 5 + projs.length + 1 : 1) + // Projects header, table frame, rows
+    attnLines +
+    v.notes.length +
+    (v.attention.length > 0 || v.notes.length > 0 ? 1 : 0) +
+    (v.alerts.length > 0 ? v.alerts.length + 3 : 0) + // header, Clear, blank
+    v.heldPrs.reduce((n, hp) => n + 4 + (v.mergeNotice[hp.task] ? 1 : 0), v.heldPrs.length > 0 ? 2 : 0);
+  const { taskRows: room, logLines: logRoom } = overviewRooms(
+    rows,
+    fixedLines,
+    inProgress.length + waiting.length,
+    v.logTail.length > 0,
+  );
+  const shown = [...inProgress, ...waiting].slice(0, Math.max(room, inProgress.length));
   // Next: the first attention item (the list's own order) with the command or button for it.
   const first = v.attentionItems[0];
   const step = first ? nextStep(first) : null;
@@ -218,7 +246,7 @@ export function OverviewTab(ctx: TabCtx) {
       <Text> </Text>
       {v.logTail.length > 0 && <Text> </Text>}
       {v.logTail.length > 0 && sectionHeader(ui, cols, 'Log')}
-      {v.logTail.slice(-4).map((l, i) => {
+      {v.logTail.slice(-logRoom).map((l, i) => {
         const p = logParts(
           l,
           v.rows.map((r) => r.name),

@@ -258,7 +258,7 @@ export function buildView(now = Date.now()) {
   const logLinesAll = logText.split('\n');
   const logTail = logLinesAll
     .filter((l) => l.trim())
-    .slice(-7)
+    .slice(-20)
     .map(clean);
 
   // Needs you / notes.

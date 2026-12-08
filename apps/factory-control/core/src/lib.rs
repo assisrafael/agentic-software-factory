@@ -32,8 +32,8 @@ pub use board::{
 };
 pub use client::{Client, ConnectionSettings, SUPPORTED_API_VERSION};
 pub use connection::{
-    load_settings, save_settings, test_connection, ConnectionState, Form, FormError, Page,
-    Remembered, SecretStore,
+    load_settings, save_settings, test_connection, ConnectionState, ConnectionTag, Form, FormError,
+    Page, Remembered, SecretStore,
 };
 pub use container::{
     BoxConfig, BoxControl, BoxState, CommandRunner, SystemRunner, Token as ServerToken,

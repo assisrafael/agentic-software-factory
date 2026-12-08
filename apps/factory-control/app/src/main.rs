@@ -6,10 +6,10 @@ mod widgets;
 use factory_control_core::{
     box_config, confirm_stop, connect_folder, control_banner, load_settings, new_lines, now_ms,
     save_settings, tail_lines, test_connection, validate_folder, wait_for_server, Back, BoardData,
-    BoxControl, BoxState, Client, ClientError, ConnectionSettings, ConnectionState, ControlView,
-    FolderWatcher, Form, GraphView, Link, LogView, Navigator, Page, Pending, PendingAction,
-    ProjectForm, RecentFolders, Session, SessionFlow, SessionInfo, Snapshot, SystemRunner,
-    TaskForm, Viewport, WatchConfig, WatchEvent,
+    BoxControl, BoxState, Client, ClientError, ConnectionSettings, ConnectionState, ConnectionTag,
+    ControlView, FolderWatcher, Form, GraphView, Link, LogView, Navigator, Page, Pending,
+    PendingAction, ProjectForm, RecentFolders, Session, SessionFlow, SessionInfo, Snapshot,
+    SystemRunner, TaskForm, Viewport, WatchConfig, WatchEvent,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -74,8 +74,10 @@ struct AppShell {
     folder_epoch: u64,
     /// What the pages show, read from the folder's files.
     snapshot: Option<Snapshot>,
-    /// Shown above the pages while control is not connected.
+    /// The longer pairing explanation, shown in the Control page's alert.
     banner: Option<String>,
+    /// Whether that alert is open; it starts open.
+    alert_open: bool,
     /// The log lines already shown, to add only the new ones.
     log_seen: Vec<String>,
     pairing: bool,
@@ -169,6 +171,7 @@ impl AppShell {
             folder_epoch: 0,
             snapshot: None,
             banner: None,
+            alert_open: true,
             log_seen: Vec::new(),
             pairing: false,
             folder: None,
@@ -1427,9 +1430,14 @@ impl AppShell {
             )
             .into_any_element(),
             Page::Control => pages::control::render(
+                mode,
                 &self.control,
                 self.control_busy,
                 connected,
+                Some(self.banner.as_deref().unwrap_or(
+                    "Control is not connected. Start the container on the Control page, or run `pair` for the factory.",
+                )),
+                self.alert_open,
                 self.control_notice.as_deref(),
                 cx,
                 pages::control::Actions {
@@ -1438,6 +1446,10 @@ impl AppShell {
                     stop: Self::control_ask_stop,
                     pause: |this, cx| this.control_pause(true, cx),
                     resume: |this, cx| this.control_pause(false, cx),
+                    toggle_alert: |this, cx| {
+                        this.alert_open = !this.alert_open;
+                        cx.notify();
+                    },
                 },
             )
             .into_any_element(),
@@ -1591,23 +1603,13 @@ impl AppShell {
                     }),
                 )
             });
-        let banner = self.banner.clone().map(|text| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .p_2()
-                .child(div().flex_1().child(text))
-                .child(
-                    Button::new("banner-retry")
-                        .label("Try again")
-                        .loading(self.pairing)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.pair_folder(cx);
-                            cx.notify();
-                        })),
-                )
-        });
+        let tag = ConnectionTag::from_flags(self.connected(), self.pairing);
+        let mode = if gpui_kit::component::Theme::global(cx).mode.is_dark() {
+            theme::Mode::Dark
+        } else {
+            theme::Mode::Light
+        };
+        let status_bar = widgets::status_bar::render(tag, mode);
         let body = div()
             .flex_1()
             .min_h_0()
@@ -1634,8 +1636,8 @@ impl AppShell {
             .size_full()
             .flex()
             .flex_col()
-            .children(banner)
             .child(body)
+            .child(status_bar)
             .children(match &self.pending {
                 Some(p) => Some(widgets::confirm::render(
                     &p.confirmation,

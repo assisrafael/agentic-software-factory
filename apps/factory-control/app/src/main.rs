@@ -326,10 +326,10 @@ impl AppShell {
                     }
                     if got && this.log.follows() {
                         let max = this.log_scroll.max_offset();
-                        this.log_scroll.set_offset(point(px(0.), -max.height));
+                        this.log_scroll.set_offset(point(px(0.), -max.y));
                     } else if !got {
                         let max = this.log_scroll.max_offset();
-                        let at_bottom = this.log_scroll.offset().y <= -max.height + px(2.);
+                        let at_bottom = this.log_scroll.offset().y <= -max.y + px(2.);
                         this.log.set_at_bottom(at_bottom);
                     }
                     if got || this.page == Page::Log {
@@ -462,7 +462,6 @@ impl AppShell {
                 )
                 .into_any_element()
             }
-            page => pages::placeholder(page).into_any_element(),
         }
     }
 

@@ -199,6 +199,46 @@ impl ConnectionState {
     }
 }
 
+/// What the status bar's connection tag shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionTag {
+    Connected,
+    Connecting,
+    NotConnected,
+}
+
+impl ConnectionTag {
+    /// `connected`: control answers; `pairing`: a pairing attempt is running.
+    pub fn from_flags(connected: bool, pairing: bool) -> Self {
+        if connected {
+            Self::Connected
+        } else if pairing {
+            Self::Connecting
+        } else {
+            Self::NotConnected
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Connected => "Connected",
+            Self::Connecting => "Connecting",
+            Self::NotConnected => "Not connected",
+        }
+    }
+
+    /// What the state means; when not connected, how to fix it.
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            Self::Connected => "Control is connected: you can change tasks and start Claude sessions.",
+            Self::Connecting => "Pairing with the control server for this folder...",
+            Self::NotConnected => {
+                "Control is not connected, so the pages are read-only. Run `pair` for the folder, then the app connects by itself."
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,5 +338,15 @@ mod tests {
                 "Detail"
             ]
         );
+    }
+
+    #[test]
+    fn connection_tag_states() {
+        assert_eq!(ConnectionTag::from_flags(true, true), ConnectionTag::Connected);
+        assert_eq!(ConnectionTag::from_flags(false, true), ConnectionTag::Connecting);
+        assert_eq!(ConnectionTag::from_flags(false, false), ConnectionTag::NotConnected);
+        assert_eq!(ConnectionTag::NotConnected.label(), "Not connected");
+        assert!(ConnectionTag::NotConnected.tooltip().contains("`pair`"));
+        assert!(!ConnectionTag::Connected.tooltip().contains("pair"));
     }
 }

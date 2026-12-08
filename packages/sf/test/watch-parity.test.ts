@@ -75,7 +75,8 @@ test('watch --once shows the plan-usage line in its header, with the hold marker
 const dataSections: Record<string, RegExp> = {
   Projects: /COST AND BURN\n\s+DEMO /,
   Tasks: /STAGE\s+TASK/,
-  Attention: /NEEDS YOU/,
+  'Needs you': /NEEDS YOU/,
+  Alerts: /NOTIFICATIONS/,
   'Held PRs': /HELD PRS/,
   Cost: /COST AND BURN/,
   'Looking back': /WEEKLY SUMMARY/,

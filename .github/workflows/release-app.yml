@@ -31,8 +31,11 @@ jobs:
       - name: Package and sign
         run: ./package.sh dist
 
+      # package.sh already zips the bundle (ditto keeps the signature and permissions), so upload
+      # that file as-is: archive: false avoids a second zip around it. The artifact is named after
+      # the file, factory-control-macos.zip.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: factory-control-macos
           path: apps/factory-control/dist/factory-control-macos.zip
+          archive: false
           if-no-files-found: error

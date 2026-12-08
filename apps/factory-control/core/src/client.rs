@@ -115,15 +115,90 @@ impl Client {
         self.get(&format!("/v1/tasks/{}", encode_segment(name)))
     }
 
+    /// Adds a task. A refusal of the engine is `ClientError::Refused`.
+    pub fn add_task(&self, task: &NewTask) -> Result<TaskAdded, ClientError> {
+        self.post("/v1/tasks", Some(to_json(task)?))
+    }
+
+    /// Sets `priority` or `merge` on a task or project.
+    pub fn set_field(
+        &self,
+        target: FieldTarget,
+        name: &str,
+        field: &str,
+        value: &str,
+    ) -> Result<WriteDone, ClientError> {
+        let kind = match target {
+            FieldTarget::Task => "task",
+            FieldTarget::Project => "project",
+        };
+        let body = serde_json::json!({"kind": kind, "name": name, "field": field, "value": value});
+        self.post("/v1/set-field", Some(body.to_string()))
+    }
+
+    /// Drafts a project.
+    pub fn draft_project(&self, project: &NewProject) -> Result<ProjectDrafted, ClientError> {
+        self.post("/v1/projects", Some(to_json(project)?))
+    }
+
+    pub fn project_action(
+        &self,
+        id: &str,
+        action: ProjectAction,
+    ) -> Result<WriteDone, ClientError> {
+        self.post(
+            &format!("/v1/projects/{}/{}", encode_segment(id), action.as_str()),
+            None,
+        )
+    }
+
+    pub fn task_action(&self, name: &str, action: TaskAction) -> Result<WriteDone, ClientError> {
+        self.post(
+            &format!("/v1/tasks/{}/{}", encode_segment(name), action.as_str()),
+            None,
+        )
+    }
+
     fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        self.send("GET", path, None)
+    }
+
+    fn post<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: Option<String>,
+    ) -> Result<T, ClientError> {
+        self.send("POST", path, Some(body.unwrap_or_default()))
+    }
+
+    fn send<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<String>,
+    ) -> Result<T, ClientError> {
         let url = format!("http://{}{}", self.settings.address(), path);
-        let mut response = self
-            .agent
-            .get(&url)
-            .header("Authorization", &format!("Bearer {}", self.settings.token))
-            .header("Accept", "application/json")
-            .call()
-            .map_err(|e| self.unreachable(&e))?;
+        let auth = format!("Bearer {}", self.settings.token);
+        let result = match (method, body) {
+            ("POST", body) => {
+                let req = self
+                    .agent
+                    .post(&url)
+                    .header("Authorization", &auth)
+                    .header("Accept", "application/json");
+                match body.filter(|b| !b.is_empty()) {
+                    Some(b) => req.header("Content-Type", "application/json").send(b),
+                    None => req.send_empty(),
+                }
+            }
+            _ => self
+                .agent
+                .get(&url)
+                .header("Authorization", &auth)
+                .header("Accept", "application/json")
+                .call(),
+        };
+        let mut response = result.map_err(|e| self.unreachable(&e))?;
         let status = response.status().as_u16();
         let body = response
             .body_mut()
@@ -144,6 +219,12 @@ impl Client {
             } else {
                 message
             }),
+            409 => ClientError::Refused(if message.is_empty() {
+                "the engine refused the request".to_string()
+            } else {
+                message
+            }),
+            400 | 413 => ClientError::Invalid(message),
             _ => ClientError::Server { status, message },
         })
     }
@@ -163,6 +244,10 @@ impl Client {
             text.replace(&self.settings.token, "<hidden>")
         }
     }
+}
+
+fn to_json<T: serde::Serialize>(value: &T) -> Result<String, ClientError> {
+    serde_json::to_string(value).map_err(|e| ClientError::BadData(e.to_string()))
 }
 
 /// Percent-encodes everything but unreserved characters, so a name never

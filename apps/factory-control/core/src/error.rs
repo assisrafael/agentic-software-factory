@@ -15,6 +15,10 @@ pub enum ClientError {
     BadData(String),
     /// Unknown route, project or task (HTTP 404).
     NotFound(String),
+    /// The engine refused a write (HTTP 409); the text says why.
+    Refused(String),
+    /// The server rejected the request body (HTTP 400 or 413).
+    Invalid(String),
     /// Any other error answer from the server.
     Server { status: u16, message: String },
 }
@@ -37,6 +41,8 @@ impl fmt::Display for ClientError {
             }
             Self::BadData(why) => write!(f, "the server sent data the app cannot read: {why}"),
             Self::NotFound(what) => write!(f, "not found: {what}"),
+            Self::Refused(why) => write!(f, "{why}"),
+            Self::Invalid(why) => write!(f, "the server rejected the request: {why}"),
             Self::Server { status, message } => {
                 write!(f, "the server answered {status}: {message}")
             }

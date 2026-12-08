@@ -3,7 +3,7 @@
 //! API allows the server to add fields within v1. Fields the schema leaves
 //! open stay `serde_json::Value`.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -298,4 +298,108 @@ pub struct Graph {
 pub struct ErrorBody {
     pub error: String,
     pub message: String,
+}
+
+/// A task to add (`POST /v1/tasks`). Only the title is required.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct NewTask {
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acceptance: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlap: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge: Option<String>,
+}
+
+/// A project to draft (`POST /v1/projects`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct NewProject {
+    pub name: String,
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
+}
+
+/// What a field change applies to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldTarget {
+    Task,
+    Project,
+}
+
+/// A project action (`POST /v1/projects/{id}/{action}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectAction {
+    Approve,
+    Pause,
+    Resume,
+    Cancel,
+    Done,
+}
+
+impl ProjectAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Approve => "approve",
+            Self::Pause => "pause",
+            Self::Resume => "resume",
+            Self::Cancel => "cancel",
+            Self::Done => "done",
+        }
+    }
+}
+
+/// A task action (`POST /v1/tasks/{name}/{action}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskAction {
+    Retry,
+    Cancel,
+    Done,
+}
+
+impl TaskAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Retry => "retry",
+            Self::Cancel => "cancel",
+            Self::Done => "done",
+        }
+    }
+}
+
+/// Answer of a write that only reports what the engine said.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct WriteDone {
+    pub ok: bool,
+    #[serde(default)]
+    pub message: String,
+}
+
+/// Answer of `POST /v1/tasks`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TaskAdded {
+    pub ok: bool,
+    #[serde(default)]
+    pub message: String,
+    pub task: String,
+}
+
+/// Answer of `POST /v1/projects`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ProjectDrafted {
+    pub ok: bool,
+    #[serde(default)]
+    pub message: String,
+    pub project: String,
 }

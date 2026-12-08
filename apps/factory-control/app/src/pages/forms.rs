@@ -3,11 +3,11 @@
 //! and Submit (primary) with Cancel (secondary) at the bottom. The engine's
 //! refusal shows under the form as it comes.
 
+use crate::theme::{self, Mode};
+use crate::widgets::panel;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::Disableable;
-use crate::theme::{self, Mode};
-use crate::widgets::panel;
 use gpui_kit::*;
 
 /// The inputs of one open form (made new each time the form opens, so it
@@ -99,11 +99,7 @@ fn shell(
         body = body.child(f);
     }
     if let Some(m) = message {
-        body = body.child(
-            div()
-                .text_size(px(theme::TEXT_SMALL))
-                .child(m.clone()),
-        );
+        body = body.child(div().text_size(px(theme::TEXT_SMALL)).child(m.clone()));
     }
     body = body.child(buttons);
     div()
@@ -111,7 +107,12 @@ fn shell(
         .p(px(theme::PAGE_PADDING))
         .flex()
         .justify_center()
-        .child(div().w_full().max_w(px(640.)).child(panel::render(mode, title, None, body)))
+        .child(
+            div()
+                .w_full()
+                .max_w(px(640.))
+                .child(panel::render(mode, title, None, body)),
+        )
 }
 
 #[allow(clippy::too_many_arguments)]

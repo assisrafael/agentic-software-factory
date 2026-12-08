@@ -5,6 +5,7 @@ use super::detail::{blocks, Follow};
 use factory_control_core::markdown;
 use factory_control_core::{discuss_disabled_reason, group_ideas, Idea, Link};
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::Disableable;
 use gpui_kit::*;
 
 /// Shown when the folder has no idea.

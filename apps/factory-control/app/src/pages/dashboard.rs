@@ -1,6 +1,8 @@
 //! The dashboard page: counts, running agents, attention, held pull requests,
 //! spend and the weekly trend. All numbers come from `DashboardView`.
 
+use crate::theme::{self, Mode};
+use crate::widgets::{empty, panel, skeleton, tag::status_tag};
 use factory_control_core::{money, DashboardView, Link};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::*;
@@ -11,16 +13,41 @@ pub enum Data {
     Ready(DashboardView),
 }
 
-fn section(title: &str) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(div().text_lg().child(title.to_string()))
+/// A column of rows for the body of a panel.
+fn rows() -> Div {
+    div().flex().flex_col().gap_1()
 }
 
 fn empty_line(text: &str) -> Div {
     div().child(text.to_string())
+}
+
+/// One stat tile: a big number in the status color over a label.
+fn tile(label: &str, value: String, color: u32) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_SMALL))
+        .p(px(theme::SPACE_LARGE))
+        .min_w(px(110.0))
+        .border_1()
+        .border_color(rgb(color))
+        .child(
+            div()
+                .text_size(px(theme::TEXT_PAGE_TITLE))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(color))
+                .child(value),
+        )
+        .child(
+            div()
+                .text_size(px(theme::TEXT_SMALL))
+                .child(label.to_string()),
+        )
+}
+
+fn tile_row() -> Div {
+    div().flex().flex_row().flex_wrap().gap(px(theme::SPACE_MEDIUM))
 }
 
 /// A row that opens its task or project when clicked.
@@ -42,6 +69,7 @@ fn link_row<V: 'static>(
 }
 
 pub fn render<V: 'static>(
+    mode: Mode,
     data: &Data,
     cx: &mut Context<V>,
     open: fn(&mut V, Link, &mut Context<V>),
@@ -54,32 +82,56 @@ pub fn render<V: 'static>(
         .gap_4()
         .child(div().text_xl().child("Dashboard"));
     let view = match data {
-        Data::Loading => return page.child(div().child("Loading...")),
+        Data::Loading => {
+            let mut tiles = tile_row();
+            for _ in 0..7 {
+                tiles = tiles.child(
+                    div()
+                        .p(px(theme::SPACE_LARGE))
+                        .w(px(110.0))
+                        .child(skeleton::render(mode, 2)),
+                );
+            }
+            return page
+                .child(tiles)
+                .child(panel::render(mode, "Workers", None, skeleton::render(mode, 3)));
+        }
         Data::Ready(v) => v,
     };
     if view.empty {
         return page.child(div().child("The factory is empty: no projects or tasks yet."));
     }
-    let counts = view
-        .counts
-        .iter()
-        .map(|c| format!("{}: {}", c.status, c.count))
-        .collect::<Vec<_>>()
-        .join("   ");
-    let mut running = section("Running agents");
+    let mut tiles = tile_row().child(tile(
+        "dispatcher",
+        view.dispatcher.clone(),
+        theme::status_color("", mode),
+    ));
+    for c in &view.counts {
+        tiles = tiles.child(tile(c.status, c.count.to_string(), theme::status_color(c.status, mode)));
+    }
+    let mut running = rows();
     if view.running.is_empty() {
-        running = running.child(empty_line("No agent is running."));
+        running = running.child(empty::render(mode, "▭", "No workers running", ""));
     }
     for (i, r) in view.running.iter().enumerate() {
-        running = running.child(link_row(
-            format!("run-{i}"),
-            format!("{} ({}) {}", r.task, r.project, r.stage),
-            Some(r.link.clone()),
-            cx,
-            open,
-        ));
+        running = running.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(theme::SPACE_MEDIUM))
+                .child(link_row(
+                    format!("run-{i}"),
+                    format!("{} ({})", r.task, r.project),
+                    Some(r.link.clone()),
+                    cx,
+                    open,
+                ))
+                .child(div().child(r.stage.clone()))
+                .child(status_tag("doing", false, mode)),
+        );
     }
-    let mut attention = section("Needs attention");
+    let mut attention = rows();
     if view.attention.is_empty() {
         attention = attention.child(empty_line("Nothing needs attention."));
     }
@@ -97,7 +149,7 @@ pub fn render<V: 'static>(
             open,
         ));
     }
-    let mut held = section("Held pull requests");
+    let mut held = rows();
     if view.held_prs.is_empty() {
         held = held.child(empty_line("No pull request is held."));
     }
@@ -110,8 +162,7 @@ pub fn render<V: 'static>(
             open,
         ));
     }
-    let mut spend =
-        section("Spend").child(div().child(format!("Total {}", money(view.spend_total))));
+    let mut spend = rows().child(div().child(format!("Total {}", money(view.spend_total))));
     for (i, s) in view.spend.iter().enumerate() {
         let limit = s
             .max_usd
@@ -125,7 +176,7 @@ pub fn render<V: 'static>(
             open,
         ));
     }
-    let mut weekly = section("Weekly trend");
+    let mut weekly = rows();
     if view.weekly.is_empty() {
         weekly = weekly.child(empty_line("No weekly data yet."));
     }
@@ -139,11 +190,10 @@ pub fn render<V: 'static>(
             w.first_pass_rate * 100.0
         )));
     }
-    page.child(div().child(format!("Dispatcher {}", view.dispatcher)))
-        .child(section("Tasks by status").child(div().child(counts)))
-        .child(running)
-        .child(attention)
-        .child(held)
-        .child(spend)
-        .child(weekly)
+    page.child(tiles)
+        .child(panel::render(mode, "Workers", None, running))
+        .child(panel::render(mode, "Needs attention", None, attention))
+        .child(panel::render(mode, "Held pull requests", None, held))
+        .child(panel::render(mode, "Spend", None, spend))
+        .child(panel::render(mode, "Weekly trend", None, weekly))
 }

@@ -6,10 +6,10 @@ mod widgets;
 use factory_control_core::{
     box_config, confirm_stop, connect_folder, control_banner, load_settings, new_lines, now_ms,
     save_settings, tail_lines, test_connection, validate_folder, wait_for_server, Back, BoardData,
-    BoxControl, BoxState, Client, ClientError, ConnectionSettings, ConnectionState, ControlView,
-    FolderWatcher, Form, GraphView, Link, LogView, Navigator, Page, Pending, PendingAction,
-    ProjectForm, RecentFolders, Session, SessionFlow, SessionInfo, Snapshot, SystemRunner,
-    TaskForm, Viewport, WatchConfig, WatchEvent,
+    BoxControl, BoxState, Client, ClientError, ConnectionSettings, ConnectionState, ConnectionTag,
+    ControlView, FolderWatcher, Form, GraphView, Link, LogView, Navigator, Page, Pending,
+    PendingAction, ProjectForm, RecentFolders, Session, SessionFlow, SessionInfo, Snapshot,
+    SystemRunner, TaskForm, Viewport, WatchConfig, WatchEvent,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -74,7 +74,8 @@ struct AppShell {
     folder_epoch: u64,
     /// What the pages show, read from the folder's files.
     snapshot: Option<Snapshot>,
-    /// Shown above the pages while control is not connected.
+    /// The longer pairing explanation; no longer shown above the pages (the Control page takes it over in the next task).
+    #[allow(dead_code)]
     banner: Option<String>,
     /// The log lines already shown, to add only the new ones.
     log_seen: Vec<String>,
@@ -1327,7 +1328,7 @@ impl AppShell {
         .detach();
     }
 
-    fn render_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_page(&mut self, mode: theme::Mode, cx: &mut Context<Self>) -> AnyElement {
         let connected = self.connected();
         match self.page {
             Page::Dashboard => {
@@ -1336,6 +1337,7 @@ impl AppShell {
             Page::Board => {
                 let text = self.board_text.read(cx).value().to_string();
                 pages::board::render(
+                    mode,
                     &self.board,
                     &self.board_project,
                     &self.board_text,
@@ -1535,7 +1537,7 @@ impl AppShell {
             )
     }
 
-    fn render_main(&mut self, cx: &mut Context<Self>) -> Div {
+    fn render_main(&mut self, mode: theme::Mode, cx: &mut Context<Self>) -> Div {
         let items = SIDEBAR_PAGES.into_iter().map(|(page, icon)| {
             let active = page == self.page;
             Button::new(page.title())
@@ -1590,23 +1592,13 @@ impl AppShell {
                     }),
                 )
             });
-        let banner = self.banner.clone().map(|text| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .p_2()
-                .child(div().flex_1().child(text))
-                .child(
-                    Button::new("banner-retry")
-                        .label("Try again")
-                        .loading(self.pairing)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.pair_folder(cx);
-                            cx.notify();
-                        })),
-                )
-        });
+        let tag = ConnectionTag::from_flags(self.connected(), self.pairing);
+        let mode = if gpui_kit::component::Theme::global(cx).mode.is_dark() {
+            theme::Mode::Dark
+        } else {
+            theme::Mode::Light
+        };
+        let status_bar = widgets::status_bar::render(tag, mode);
         let body = div()
             .flex_1()
             .min_h_0()
@@ -1627,14 +1619,14 @@ impl AppShell {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .child(self.render_page(cx)),
+                    .child(self.render_page(mode, cx)),
             );
         div()
             .size_full()
             .flex()
             .flex_col()
-            .children(banner)
             .child(body)
+            .child(status_bar)
             .children(match &self.pending {
                 Some(p) => Some(widgets::confirm::render(
                     &p.confirmation,
@@ -1656,12 +1648,20 @@ impl Render for AppShell {
         match self.screen {
             Screen::Folder => self.render_folder(cx),
             Screen::Connect => self.render_connect(cx),
-            Screen::Main => self.render_main(cx),
+            Screen::Main => self.render_main(window_mode(window), cx),
         }
     }
 }
 
 /// The look before the system appearance is known: dark.
+/// The window's light or dark look, for the shared widgets' status colors.
+fn window_mode(window: &Window) -> theme::Mode {
+    match window.appearance() {
+        WindowAppearance::Light | WindowAppearance::VibrantLight => theme::Mode::Light,
+        _ => theme::Mode::Dark,
+    }
+}
+
 fn default_theme_mode() -> gpui_kit::component::ThemeMode {
     gpui_kit::component::ThemeMode::Dark
 }

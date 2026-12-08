@@ -7,7 +7,7 @@ import { IDEA_STATUSES, createIdea, ideasDir, listIdeas, readIdea, updateIdea } 
 import type { Idea, IdeaStatus } from './ideas.ts';
 
 export const IDEA_USAGE =
-  'usage: dispatch.mjs idea add <title> | list [--status <s>] | show <id> | set <id> <status> | park <id> <reason> | drop <id> <reason> | reopen <id>';
+  'usage: dispatch.mjs idea add <title> | list [--status <s>] | show <id> | set <id> <status> | park <id> <reason> | drop <id> <reason> | reopen <id> | link <id> <project>';
 
 const REASON_RE = /^Status reason: .*(?:\r?\n|$)/m;
 
@@ -37,6 +37,21 @@ function writeReason(root: string, idea: Idea, reason: string | null): void {
     text = `${text.slice(0, at)}Status reason: ${reason}${eol}${text.slice(at)}`;
   }
   fs.writeFileSync(p, text);
+}
+
+/** Adds `Idea: ideas/<file>` right under the title of the project's plan (once); everything else is kept. */
+function backlink(planPath: string, idea: Idea): void {
+  const text = fs.readFileSync(planPath, 'utf8');
+  const target = `ideas/${idea.file}`;
+  if (new RegExp(`^Idea: ${target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]*$`, 'm').test(text)) return;
+  const m = /^# .*\r?\n/m.exec(text);
+  if (!m) throw new Error(`the plan of the project has no title`);
+  const at = m.index + m[0].length;
+  const eol = m[0].endsWith('\r\n') ? '\r\n' : '\n';
+  fs.writeFileSync(
+    planPath,
+    `${text.slice(0, at)}${eol === '\n' ? '\n' : '\r\n'}Idea: ${target}${eol}${text.slice(at)}`,
+  );
 }
 
 const line = (i: Idea): string => `${i.id}  ${i.status.padEnd(10)}  ${i.title}`;
@@ -79,6 +94,16 @@ export function runIdea(root: string, args: string[]): string {
         throw new Error(`idea ${i.id} is ${i.status}, not parked or dropped`);
       writeReason(root, i, null);
       return line(updateIdea(root, i.id, { status: 'open' }));
+    }
+    case 'link': {
+      const i = needIdea(root, a);
+      const pid = rest[0];
+      if (!pid || !/^[\w.-]+$/.test(pid)) throw new Error(IDEA_USAGE);
+      const plan = path.join(root, 'projects', pid, 'project.md');
+      if (!fs.existsSync(plan)) throw new Error(`no project ${pid}`);
+      backlink(plan, i);
+      const promoted = i.promoted_to.includes(pid) ? i.promoted_to : [...i.promoted_to, pid];
+      return line(updateIdea(root, i.id, { status: 'promoted', promoted_to: promoted }));
     }
     default:
       throw new Error(IDEA_USAGE);

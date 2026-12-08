@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import { CONTROL } from './lib-config.ts';
+import { run } from './lib-run.ts';
 
 export function memTotalMb(): number | null {
   try {
@@ -93,6 +94,53 @@ export function diskFreeMb(
   }
 }
 
+// Available space in MB from `df -Pk <dir>` output (the Available column, KiB); null when it cannot be parsed.
+export function parseDfMb(out: string): number | null {
+  const line = out.trim().split('\n').slice(1).join(' ').trim();
+  const kb = Number(line.split(/\s+/)[3]);
+  return /^\d+$/.test(line.split(/\s+/)[3] ?? '') && Number.isFinite(kb) ? Math.floor(kb / 1024) : null;
+}
+
+// Free disk in MB, read from `df` through the engine runner (statfs reports a wrong block size on some mounts);
+// the statfs value when `df` fails or cannot be parsed. `runner` and `statfs` are injectable for tests.
+export async function diskFreeMbDf(
+  dir: string,
+  runner: (cmd: string, args: string[]) => Promise<string> = run,
+  statfs?: Parameters<typeof diskFreeMb>[1],
+): Promise<number | null> {
+  try {
+    const mb = parseDfMb(await runner('df', ['-Pk', dir]));
+    if (mb !== null) return mb;
+  } catch {
+    /* fall back to statfs */
+  }
+  return diskFreeMb(dir, statfs);
+}
+
+// The view is built synchronously, so the `df` figure is refreshed in the background (at most every 30 s) and the
+// last one is used; until the first result arrives the statfs value stands in.
+const dfCache = new Map<string, { mb: number | null; at: number; busy: boolean }>();
+const DF_TTL_MS = 30_000;
+
+function cachedDiskFreeMb(dir: string): number | null {
+  const c = dfCache.get(dir) ?? { mb: null, at: 0, busy: false };
+  dfCache.set(dir, c);
+  if (!c.busy && Date.now() - c.at >= DF_TTL_MS) {
+    c.busy = true;
+    void (async () => {
+      try {
+        c.mb = await diskFreeMbDf(dir);
+        c.at = Date.now();
+      } catch {
+        /* keep the last value */
+      } finally {
+        c.busy = false;
+      }
+    })();
+  }
+  return c.mb ?? diskFreeMb(dir);
+}
+
 // The box's memory, CPU and free disk for the view's `box` field; null when memory cannot be read.
 export function readBox(minFreeMb: number, dir: string = CONTROL): Box | null {
   const m = boxMemMb();
@@ -104,6 +152,6 @@ export function readBox(minFreeMb: number, dir: string = CONTROL): Box | null {
     load: Math.round((os.loadavg()[0] ?? 0) * 10) / 10,
     cpus: boxCpus(),
     minFreeMb,
-    diskFreeMb: diskFreeMb(dir),
+    diskFreeMb: cachedDiskFreeMb(dir),
   };
 }

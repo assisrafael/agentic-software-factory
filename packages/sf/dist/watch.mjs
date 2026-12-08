@@ -5740,6 +5740,36 @@ function diskFreeMb(dir, statfs = fs32.statfsSync) {
     return null;
   }
 }
+function parseDfMb(out) {
+  const line2 = out.trim().split("\n").slice(1).join(" ").trim();
+  const kb = Number(line2.split(/\s+/)[3]);
+  return /^\d+$/.test(line2.split(/\s+/)[3] ?? "") && Number.isFinite(kb) ? Math.floor(kb / 1024) : null;
+}
+async function diskFreeMbDf(dir, runner = run, statfs) {
+  try {
+    const mb = parseDfMb(await runner("df", ["-Pk", dir]));
+    if (mb !== null) return mb;
+  } catch {
+  }
+  return diskFreeMb(dir, statfs);
+}
+function cachedDiskFreeMb(dir) {
+  const c = dfCache.get(dir) ?? { mb: null, at: 0, busy: false };
+  dfCache.set(dir, c);
+  if (!c.busy && Date.now() - c.at >= DF_TTL_MS) {
+    c.busy = true;
+    void (async () => {
+      try {
+        c.mb = await diskFreeMbDf(dir);
+        c.at = Date.now();
+      } catch {
+      } finally {
+        c.busy = false;
+      }
+    })();
+  }
+  return c.mb ?? diskFreeMb(dir);
+}
 function readBox(minFreeMb, dir = CONTROL) {
   const m = boxMemMb();
   if (!m) return null;
@@ -5750,14 +5780,15 @@ function readBox(minFreeMb, dir = CONTROL) {
     load: Math.round((os3.loadavg()[0] ?? 0) * 10) / 10,
     cpus: boxCpus(),
     minFreeMb,
-    diskFreeMb: diskFreeMb(dir)
+    diskFreeMb: cachedDiskFreeMb(dir)
   };
 }
-var num2, stat;
+var num2, stat, dfCache, DF_TTL_MS;
 var init_mem = __esm({
   "packages/sf/src/mem.ts"() {
     "use strict";
     init_lib_config();
+    init_lib_run();
     num2 = (f) => {
       try {
         const s = fs32.readFileSync(f, "utf8").trim();
@@ -5774,6 +5805,8 @@ var init_mem = __esm({
         return null;
       }
     };
+    dfCache = /* @__PURE__ */ new Map();
+    DF_TTL_MS = 3e4;
   }
 });
 

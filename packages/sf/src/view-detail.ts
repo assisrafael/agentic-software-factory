@@ -42,8 +42,14 @@ export interface TaskFacts {
     counts: string;
     findings: { severity: string; where: string; evidence: string; fix: string; validation: string }[];
   } | null;
-  /** one entry per recorded agent run, oldest first (the last 20) */
-  runs: { role: string; tokens: number; cost: number | null }[];
+  /** one entry per recorded agent run, oldest first (the last 20); `round` counts the runs of that role */
+  runs: { role: string; round: number; tokens: number; cost: number | null; secs: number | null }[];
+  /** the status chip text: `review · awaiting review` */
+  chip: string;
+  /** the one problem line, '' when the task has no problem */
+  problem: string;
+  /** set when the latest review differs from the last review block: `latest review failed (round 1 approved earlier)` */
+  reviewNote: string;
 }
 
 export const OVERLAY_ACTIONS = ['retry', 'review', 'resolve', 'cancel', 'merge', 'pr', 'lastrun'] as const;
@@ -129,27 +135,70 @@ function runsOf(name: string): TaskFacts['runs'] {
   const out: TaskFacts['runs'] = [];
   try {
     for (const l of readEventLines().lines) {
-      let e: { task?: string; type?: string; usage?: { in?: number; out?: number; cost_usd?: number | null } };
+      let e: {
+        task?: string;
+        type?: string;
+        wall_ms?: number;
+        usage?: { in?: number; out?: number; cost_usd?: number | null };
+      };
       try {
         e = JSON.parse(l);
       } catch {
         continue;
       }
       if (e.task !== name || !e.usage || !String(e.type).endsWith('_finished')) continue;
+      const role = clean(
+        String(e.type)
+          .replace(/_finished$/, '')
+          .replace('worker', 'builder'),
+      );
       out.push({
-        role: clean(
-          String(e.type)
-            .replace(/_finished$/, '')
-            .replace('worker', 'builder'),
-        ),
+        role,
+        round: 0,
         tokens: (e.usage.in || 0) + (e.usage.out || 0),
         cost: typeof e.usage.cost_usd === 'number' ? e.usage.cost_usd : null,
+        secs: typeof e.wall_ms === 'number' && e.wall_ms >= 0 ? Math.round(e.wall_ms / 1000) : null,
       });
     }
   } catch {
     /* none */
   }
+  const seen = new Map<string, number>();
+  for (const r of out) {
+    r.round = (seen.get(r.role) ?? 0) + 1;
+    seen.set(r.role, r.round);
+  }
   return out.slice(-20);
+}
+
+// A text cut at a word boundary, with an ellipsis, never mid-word.
+export function cutWords(s: string, max: number): string {
+  const t = s.replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const head = t.slice(0, max);
+  const sp = head.lastIndexOf(' ');
+  return `${(sp > max / 2 ? head.slice(0, sp) : head).replace(/[\s,;:.-]+$/, '')}…`;
+}
+
+// The one problem line of a task (a blocked task, a failed review) and the note on a review that contradicts an
+// earlier one. Both are '' for a task with no problem.
+export function problemOf(
+  fm: Record<string, unknown>,
+  last: TaskFacts['review'],
+  reason: string,
+  detail: string,
+): { problem: string; reviewNote: string } {
+  const verdict = String(fm.review_verdict ?? '');
+  let reviewNote = '';
+  if (verdict && last && last.verdict && last.verdict !== verdict) {
+    reviewNote = `latest review ${verdict} (round ${last.round ?? '?'} ${last.verdict} earlier)`;
+  }
+  let problem = '';
+  if (fm.status === 'blocked')
+    problem = `Blocked: ${cutWords(reason || 'no reason recorded', 80)}${detail ? ` — ${cutWords(detail, 120)}` : ''}`;
+  else if (verdict === 'failed') problem = 'Review failed: the reviewer could not record its verdict';
+  if (problem && reviewNote) problem = `${problem}; ${reviewNote}`;
+  return { problem, reviewNote };
 }
 
 export function factsOf(t: Task): TaskFacts {
@@ -159,24 +208,28 @@ export function factsOf(t: Task): TaskFacts {
   try {
     const s = showTask(t.name);
     const r = s.last_run;
-    if (r)
-      lastRun = clean(
-        `${r.role}${r.is_error ? ' (error)' : ''}: ${(r.result ?? '').replace(/\s+/g, ' ').slice(0, 200)}`,
-      );
+    if (r) lastRun = clean(`${r.role}${r.is_error ? ' (error)' : ''}: ${cutWords(r.result ?? '', 200)}`);
   } catch {
     /* none */
   }
   const sp = spendBySubject().get(t.name);
   const blocked = fm.status === 'blocked';
+  const reason = blocked ? clean(fm.blocked_reason ?? '') : '';
+  const detail = blocked ? clean(fm.blocked_detail ?? '').slice(0, 300) : '';
+  const review = lastReviewOf(t.file);
+  const { problem, reviewNote } = problemOf(fm, review, reason, detail);
   return {
-    reason: blocked ? clean(fm.blocked_reason ?? '') : '',
-    detail: blocked ? clean(fm.blocked_detail ?? '').slice(0, 300) : '',
+    reason,
+    detail,
+    chip: '',
+    problem,
+    reviewNote,
     rounds: { rework: n('rework_round'), ci: n('ci_round'), conflict: n('conflict_round') },
     retries: n('retries'),
     tokens: sp?.tokens ?? 0,
     cost: sp && sp.usd > 0 ? sp.usd : null,
     lastRun,
-    review: lastReviewOf(t.file),
+    review,
     audit: auditOf(t.file),
     runs: runsOf(t.name),
   };
@@ -293,6 +346,7 @@ export function taskDetail(query: unknown): Detail {
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : '';
   d.facts = factsOf(t);
+  d.facts.chip = d.phase ? `${String(t.fm.status ?? '')} · ${d.phase}` : String(t.fm.status ?? '');
   d.actions = actionsOf(t);
   return d;
 }

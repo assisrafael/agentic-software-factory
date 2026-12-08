@@ -4,7 +4,20 @@ import type { EngineInterface, Register } from 'claude-code';
 import { MetricsTab } from './MetricsTab.tsx';
 import { OverviewTab } from './OverviewTab.tsx';
 import { ProjectsTab } from './ProjectsTab.tsx';
-import { CONFIRM_MS, TABS, age, colorOf, fit, logParts, until, usageLine, boxLine, statusLine } from './shared.ts';
+import {
+  CONFIRM_MS,
+  TABS,
+  TASK_ID,
+  age,
+  colorOf,
+  fit,
+  logParts,
+  tokenCount,
+  until,
+  usageLine,
+  boxLine,
+  statusLine,
+} from './shared.ts';
 import type { TabCtx } from './shared.ts';
 import type { DetailView, DispatcherView, TaskViewState, ViewProject, ViewRow } from '../types';
 
@@ -111,9 +124,10 @@ const noItem: TaskViewState = {
   actionNotice: '',
   trace: '',
   traceOpen: false,
+  showAllTimeline: false,
 };
 // Change the tag when TaskViewState's fields change.
-const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-6' });
+const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-7' });
 
 // The line of a Node error worth showing (`Error [ERR_X]: message`), not the first line of the stack.
 const headline = (err: string) => {
@@ -578,20 +592,44 @@ export const register: Register = (on) => {
     const t = await read($, taskView);
     const d = t.detail;
     const fm = d?.frontmatter ?? {};
-    const summary = [
-      fm.status && `status ${fm.status}${d?.phase ? ` (${d.phase})` : ''}`,
-      d?.project && `project ${d.project}`,
-      fm.review_verdict && `review ${fm.review_verdict}`,
-      fm.branch && `branch ${fm.branch}`,
-      fm.pr && `PR ${fm.pr}`,
-    ].filter(Boolean);
+    const cols = Math.max(30, e.props.bodyColumns ?? 80);
+    const taskId = d?.kind === 'task' ? (TASK_ID.exec(d.name)?.[0] ?? '') : '';
+    const chip =
+      d?.kind === 'task'
+        ? (d.facts?.chip ?? fm.status ?? '')
+        : [fm.status, d?.project && `project ${d.project}`].filter(Boolean).join(' · ');
+    const prNumber = /\/pull\/(\d+)/.exec(fm.pr ?? '')?.[1] ?? '';
+    const LABEL = 8;
+    const fact = (label: string, value: string) => (
+      <Text key={label}>
+        <Text dimColor>{label.padEnd(LABEL)}</Text>
+        {fit(value, cols - LABEL - 1)}
+      </Text>
+    );
+    const secsText = (n: number | null | undefined) =>
+      n == null ? '-' : n >= 60 ? `${Math.floor(n / 60)}m${String(n % 60).padStart(2, '0')}s` : `${n}s`;
+    const runRows = (d?.facts?.runs ?? []).map((r) => [
+      r.role,
+      r.round ? `r${r.round}` : '',
+      tokenCount(r.tokens),
+      r.cost !== null ? `$${r.cost.toFixed(2)}` : '-',
+      secsText(r.secs),
+    ]);
+    const runHead = ['role', 'round', 'tokens', 'cost', 'time'];
+    const runW = runHead.map((h, i) => Math.max(h.length, ...runRows.map((r) => (r[i] ?? '').length)));
+    const runLine = (r: string[]) =>
+      r.map((c, i) => (i === 0 ? c.padEnd(runW[i] ?? 0) : c.padStart(runW[i] ?? 0))).join('  ');
     return (
       <Box flexDirection="column">
         <Box justifyContent="space-between">
-          <Text bold>{d?.title || d?.name || t.name}</Text>
-          <Button key="close" label="✕" plain onPress={() => closeItem($)} />
+          <Box flexShrink={1}>
+            <Text bold>{fit(`${taskId ? `${taskId}  ` : ''}${d?.title || d?.name || t.name}`, cols - 6)}</Text>
+          </Box>
+          <Box marginLeft={2}>
+            <Button key="close" label="✕" plain onPress={() => closeItem($)} />
+          </Box>
         </Box>
-        {summary.length > 0 && <Text dimColor>{summary.join(' · ')}</Text>}
+        {chip !== '' && <Text dimColor>{fit(chip, cols - 2)}</Text>}
         {t.gone && (
           <Text color={colorOf('waiting')}>
             This {t.kind} no longer exists ({t.error}). Showing its last content.
@@ -601,18 +639,24 @@ export const register: Register = (on) => {
         {d === null && t.error === '' && <Text dimColor>Loading…</Text>}
         {d?.kind === 'task' && d.facts && (
           <Box flexDirection="column">
-            <Text>
-              {[
-                d.facts.reason && `blocked: ${d.facts.reason}${d.facts.detail ? ` — ${d.facts.detail}` : ''}`,
-                `rounds rework ${d.facts.rounds.rework} · CI ${d.facts.rounds.ci} · conflict ${d.facts.rounds.conflict}`,
-                d.facts.retries > 0 && `retries ${d.facts.retries}`,
-                d.facts.tokens > 0 && `tokens ${d.facts.tokens}`,
-                d.facts.cost !== null && `cost $${d.facts.cost.toFixed(2)}`,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </Text>
-            {d.facts.lastRun !== '' && <Text dimColor>last run {d.facts.lastRun}</Text>}
+            {fm.branch && fact('Branch', fm.branch)}
+            {fm.pr && fact('PR', prNumber ? `#${prNumber}` : fm.pr)}
+            {fm.pr && prNumber && <Text dimColor>{`  ${fm.pr}`}</Text>}
+            {fact(
+              'Rounds',
+              `rework ${d.facts.rounds.rework} · CI ${d.facts.rounds.ci} · conflicts ${d.facts.rounds.conflict}${d.facts.retries > 0 ? ` · retries ${d.facts.retries}` : ''}`,
+            )}
+            {(d.facts.cost !== null || d.facts.tokens > 0) &&
+              fact(
+                'Cost',
+                [
+                  d.facts.cost !== null && `$${d.facts.cost.toFixed(2)}`,
+                  d.facts.tokens > 0 && `${tokenCount(d.facts.tokens)} tokens`,
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              )}
+            {d.facts.problem && <Text color={colorOf('blocked')}>{d.facts.problem}</Text>}
             {d.facts.review && (d.facts.review.findings.length > 0 || d.facts.review.verdict !== '') && (
               <Box flexDirection="column">
                 <Text bold>
@@ -625,13 +669,12 @@ export const register: Register = (on) => {
                 ))}
               </Box>
             )}
-            {d.facts.runs && d.facts.runs.length > 0 && (
+            {runRows.length > 0 && (
               <Box flexDirection="column">
                 <Text bold>Runs</Text>
-                {d.facts.runs.map((r, i) => (
-                  <Text key={i} dimColor>
-                    {`${r.role} · tokens ${r.tokens}${r.cost !== null ? ` · cost $${r.cost.toFixed(2)}` : ''}`}
-                  </Text>
+                <Text dimColor>{runLine(runHead)}</Text>
+                {runRows.map((r, i) => (
+                  <Text key={i}>{runLine(r)}</Text>
                 ))}
               </Box>
             )}
@@ -648,7 +691,7 @@ export const register: Register = (on) => {
           </Box>
         )}
         {d?.kind === 'task' && d.actions && d.actions.length > 0 && (
-          <Box flexDirection="row">
+          <Box flexDirection="row" gap={1}>
             {d.actions.map((a) =>
               a === 'cancel' && t.confirmCancel ? (
                 <Button
@@ -671,7 +714,7 @@ export const register: Register = (on) => {
           </Box>
         )}
         {d?.kind === 'project' && d.projectActions && d.projectActions.length > 0 && (
-          <Box flexDirection="row">
+          <Box flexDirection="row" gap={1}>
             {d.projectActions.map((a) =>
               t.confirmProject === a ? (
                 <Button
@@ -699,8 +742,8 @@ export const register: Register = (on) => {
           (d.kind === 'project' ? ['priority', 'merge'] : ['merge']).map((field) => {
             const current = d.frontmatter[field] ?? '';
             return (
-              <Box key={`field-${field}`} flexDirection="row">
-                <Text dimColor>{field}: </Text>
+              <Box key={`field-${field}`} flexDirection="row" gap={1}>
+                <Text dimColor>{field === 'merge' ? 'Merge:' : 'Priority:'}</Text>
                 {(FIELD_VALUES[field] ?? []).map((v) => {
                   const id = `${field}:${v}`;
                   return t.confirmField === id ? (
@@ -750,12 +793,24 @@ export const register: Register = (on) => {
         {d?.kind === 'task' && d.timeline && d.timeline.length > 0 && (
           <Box flexDirection="column">
             <Text> </Text>
-            <Text bold>Timeline</Text>
-            {d.timeline.map((e, i) => (
-              <Text key={i} dimColor={e.source === 'event'}>
-                {clockOf(e.at)} {e.text}
-              </Text>
-            ))}
+            <Box flexDirection="row" gap={2}>
+              <Text bold>Timeline</Text>
+              {d.timeline.some((x) => x.minor) && (
+                <Button
+                  key="timeline-all"
+                  plain
+                  label={t.showAllTimeline ? 'show milestones' : 'show all'}
+                  onPress={() => update($, taskView, (s) => ({ ...s, showAllTimeline: !s.showAllTimeline }))}
+                />
+              )}
+            </Box>
+            {d.timeline
+              .filter((x) => t.showAllTimeline || !x.minor)
+              .map((e, i) => (
+                <Text key={i} dimColor={e.source === 'event'}>
+                  {clockOf(e.at)} {e.text}
+                </Text>
+              ))}
           </Box>
         )}
         {d?.kind === 'task' && d.records && d.records.length > 0 && (

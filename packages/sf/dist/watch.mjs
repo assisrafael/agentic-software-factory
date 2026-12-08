@@ -3686,6 +3686,7 @@ var init_graph2 = __esm({
 // packages/sf/src/history.ts
 import fs20 from "node:fs";
 function describe(e) {
+  const why = [e.reason, e.error, e.why].find((x) => typeof x === "string" && x !== "");
   const files = Array.isArray(e.files) ? ` (${e.files.length} file${e.files.length === 1 ? "" : "s"})` : "";
   switch (e.type) {
     case "status":
@@ -3733,7 +3734,7 @@ function describe(e) {
       return `${role} run ended after ${secs2}: ${models}, ${k(u.in ?? 0)} in / ${k(u.out ?? 0)} out tokens${extra.length ? `; ${extra.join("; ")}` : ""}`;
     }
     case "cmd":
-      return `${e.kind ?? "command"} failed after ${Math.round(Number(e.ms ?? 0) / 1e3)} s`;
+      return `${e.kind ?? "command"} failed after ${Math.round(Number(e.ms ?? 0) / 1e3)} s${why ? `: ${why}` : ""}`;
     default:
       return e.type.replace(/_/g, " ");
   }
@@ -3774,7 +3775,8 @@ function historyOf(name, taskText, eventsFile = EVENTS) {
     ...eventsOf(name, eventsFile).filter(inTimeline).map((e) => ({
       at: e.t,
       source: "event",
-      text: describe(e)
+      text: describe(e),
+      ...MINOR_EVENTS.has(e.type) ? { minor: true } : {}
     })),
     ...logOf(taskText)
   ];
@@ -3783,13 +3785,25 @@ function historyOf(name, taskText, eventsFile = EVENTS) {
     (a, b) => key2(a.it) - key2(b.it) || (a.it.source === b.it.source ? a.n - b.n : a.it.source === "event" ? -1 : 1)
   ).map((x) => x.it);
 }
-var k, inTimeline;
+var k, inTimeline, MINOR_EVENTS;
 var init_history2 = __esm({
   "packages/sf/src/history.ts"() {
     "use strict";
     init_lib();
     k = (n) => n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
     inTimeline = (e) => e.type === "cmd" ? e.ok === false : e.type !== "pass";
+    MINOR_EVENTS = /* @__PURE__ */ new Set([
+      "eligible",
+      "journal_applied",
+      "journal_dropped",
+      "task_edit_reverted",
+      "cmd",
+      "pass",
+      "scout_started",
+      "scout_finished",
+      "planner_started",
+      "planner_finished"
+    ]);
   }
 });
 
@@ -3824,7 +3838,13 @@ function recordsOf(file) {
 }
 function timelineOf(name, file) {
   try {
-    return historyOf(name, fs21.readFileSync(file, "utf8")).slice(-100).map((i) => ({ at: i.at, source: i.source, text: clean2(i.text).slice(0, 300) }));
+    return historyOf(name, fs21.readFileSync(file, "utf8")).slice(-100).map((i) => ({
+      at: i.at,
+      source: i.source,
+      // the dispatcher's placeholder for the worktree becomes the real folder name
+      text: clean2(i.text).replaceAll("<worktree>", name).slice(0, 300),
+      ...i.minor ? { minor: true } : {}
+    }));
   } catch {
     return [];
   }
@@ -6852,17 +6872,45 @@ function runsOf(name) {
         continue;
       }
       if (e.task !== name || !e.usage || !String(e.type).endsWith("_finished")) continue;
+      const role = clean2(
+        String(e.type).replace(/_finished$/, "").replace("worker", "builder")
+      );
       out.push({
-        role: clean2(
-          String(e.type).replace(/_finished$/, "").replace("worker", "builder")
-        ),
+        role,
+        round: 0,
         tokens: (e.usage.in || 0) + (e.usage.out || 0),
-        cost: typeof e.usage.cost_usd === "number" ? e.usage.cost_usd : null
+        cost: typeof e.usage.cost_usd === "number" ? e.usage.cost_usd : null,
+        secs: typeof e.wall_ms === "number" && e.wall_ms >= 0 ? Math.round(e.wall_ms / 1e3) : null
       });
     }
   } catch {
   }
+  const seen = /* @__PURE__ */ new Map();
+  for (const r of out) {
+    r.round = (seen.get(r.role) ?? 0) + 1;
+    seen.set(r.role, r.round);
+  }
   return out.slice(-20);
+}
+function cutWords(s, max) {
+  const t = s.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const head = t.slice(0, max);
+  const sp = head.lastIndexOf(" ");
+  return `${(sp > max / 2 ? head.slice(0, sp) : head).replace(/[\s,;:.-]+$/, "")}\u2026`;
+}
+function problemOf(fm, last, reason, detail2) {
+  const verdict = String(fm.review_verdict ?? "");
+  let reviewNote = "";
+  if (verdict && last && last.verdict && last.verdict !== verdict) {
+    reviewNote = `latest review ${verdict} (round ${last.round ?? "?"} ${last.verdict} earlier)`;
+  }
+  let problem = "";
+  if (fm.status === "blocked")
+    problem = `Blocked: ${cutWords(reason || "no reason recorded", 80)}${detail2 ? ` \u2014 ${cutWords(detail2, 120)}` : ""}`;
+  else if (verdict === "failed") problem = "Review failed: the reviewer could not record its verdict";
+  if (problem && reviewNote) problem = `${problem}; ${reviewNote}`;
+  return { problem, reviewNote };
 }
 function factsOf(t) {
   const fm = t.fm;
@@ -6871,23 +6919,27 @@ function factsOf(t) {
   try {
     const s = showTask(t.name);
     const r = s.last_run;
-    if (r)
-      lastRun = clean2(
-        `${r.role}${r.is_error ? " (error)" : ""}: ${(r.result ?? "").replace(/\s+/g, " ").slice(0, 200)}`
-      );
+    if (r) lastRun = clean2(`${r.role}${r.is_error ? " (error)" : ""}: ${cutWords(r.result ?? "", 200)}`);
   } catch {
   }
   const sp = spendBySubject().get(t.name);
   const blocked = fm.status === "blocked";
+  const reason = blocked ? clean2(fm.blocked_reason ?? "") : "";
+  const detail2 = blocked ? clean2(fm.blocked_detail ?? "").slice(0, 300) : "";
+  const review = lastReviewOf(t.file);
+  const { problem, reviewNote } = problemOf(fm, review, reason, detail2);
   return {
-    reason: blocked ? clean2(fm.blocked_reason ?? "") : "",
-    detail: blocked ? clean2(fm.blocked_detail ?? "").slice(0, 300) : "",
+    reason,
+    detail: detail2,
+    chip: "",
+    problem,
+    reviewNote,
     rounds: { rework: n("rework_round"), ci: n("ci_round"), conflict: n("conflict_round") },
     retries: n("retries"),
     tokens: sp?.tokens ?? 0,
     cost: sp && sp.usd > 0 ? sp.usd : null,
     lastRun,
-    review: lastReviewOf(t.file),
+    review,
     audit: auditOf2(t.file),
     runs: runsOf(t.name)
   };
@@ -6958,6 +7010,7 @@ function taskDetail(query) {
   d.canDone = canMarkDone(t, tasks);
   d.checkFailing = d.canDone ? failingCheck(t) : "";
   d.facts = factsOf(t);
+  d.facts.chip = d.phase ? `${String(t.fm.status ?? "")} \xB7 ${d.phase}` : String(t.fm.status ?? "");
   d.actions = actionsOf(t);
   return d;
 }

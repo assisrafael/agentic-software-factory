@@ -9,6 +9,8 @@ export interface HistoryItem {
   at: number;
   source: 'event' | 'log';
   text: string;
+  /** a routine record (a failed internal command, a journal, a scout run): shown only on "show all" */
+  minor?: boolean;
 }
 
 const k = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
@@ -21,6 +23,7 @@ const clock = (ms: number): string => {
 type Ev = Record<string, unknown> & { t: number; type: string };
 
 function describe(e: Ev): string {
+  const why = [e.reason, e.error, e.why].find((x) => typeof x === 'string' && x !== '');
   const files = Array.isArray(e.files) ? ` (${e.files.length} file${e.files.length === 1 ? '' : 's'})` : '';
   switch (e.type) {
     case 'status':
@@ -78,7 +81,7 @@ function describe(e: Ev): string {
       return `${role} run ended after ${secs}: ${models}, ${k(u.in ?? 0)} in / ${k(u.out ?? 0)} out tokens${extra.length ? `; ${extra.join('; ')}` : ''}`;
     }
     case 'cmd':
-      return `${e.kind ?? 'command'} failed after ${Math.round(Number(e.ms ?? 0) / 1000)} s`;
+      return `${e.kind ?? 'command'} failed after ${Math.round(Number(e.ms ?? 0) / 1000)} s${why ? `: ${why}` : ''}`;
     default:
       return e.type.replace(/_/g, ' ');
   }
@@ -131,6 +134,19 @@ function logOf(text: string): HistoryItem[] {
 /** Command timings and scheduling passes only feed the reports; a failed command stays visible. */
 const inTimeline = (e: Ev): boolean => (e.type === 'cmd' ? e.ok === false : e.type !== 'pass');
 
+const MINOR_EVENTS = new Set([
+  'eligible',
+  'journal_applied',
+  'journal_dropped',
+  'task_edit_reverted',
+  'cmd',
+  'pass',
+  'scout_started',
+  'scout_finished',
+  'planner_started',
+  'planner_finished',
+]);
+
 /** Events and Log lines merged oldest first; at equal times events come first, and each source keeps its order. */
 export function historyOf(name: string, taskText: string, eventsFile = EVENTS): HistoryItem[] {
   const items: HistoryItem[] = [
@@ -140,6 +156,7 @@ export function historyOf(name: string, taskText: string, eventsFile = EVENTS): 
         at: e.t,
         source: 'event' as const,
         text: describe(e),
+        ...(MINOR_EVENTS.has(e.type) ? { minor: true } : {}),
       })),
     ...logOf(taskText),
   ];

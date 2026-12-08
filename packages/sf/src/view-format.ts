@@ -105,7 +105,13 @@ export function timelineOf(name: string, file: string) {
   try {
     return historyOf(name, fs.readFileSync(file, 'utf8'))
       .slice(-100)
-      .map((i) => ({ at: i.at, source: i.source, text: clean(i.text).slice(0, 300) }));
+      .map((i) => ({
+        at: i.at,
+        source: i.source,
+        // the dispatcher's placeholder for the worktree becomes the real folder name
+        text: clean(i.text).replaceAll('<worktree>', name).slice(0, 300),
+        ...(i.minor ? { minor: true } : {}),
+      }));
   } catch {
     return [];
   }

@@ -59,34 +59,34 @@ fn serve() -> (u16, Seen) {
                     )
                 } else {
                     match path.as_str() {
-                        "/v1/tasks" if body.contains("\"dup\"") => (
+                        "/v2/tasks" if body.contains("\"dup\"") => (
                             409,
                             format!(
                                 r#"{{"error":"refused","message":"task exists, token {TOKEN}"}}"#
                             ),
                         ),
-                        "/v1/tasks" if body.contains("\"title\":\"\"") => (
+                        "/v2/tasks" if body.contains("\"title\":\"\"") => (
                             400,
                             r#"{"error":"invalid_request","message":"title is required"}"#.into(),
                         ),
-                        "/v1/tasks" => (
+                        "/v2/tasks" => (
                             200,
                             r#"{"ok":true,"message":"added","task":"APP-0001-x"}"#.into(),
                         ),
-                        "/v1/set-field" if body.contains("\"bogus\"") => (
+                        "/v2/set-field" if body.contains("\"bogus\"") => (
                             409,
                             r#"{"error":"refused","message":"value not allowed"}"#.into(),
                         ),
-                        "/v1/set-field"
-                        | "/v1/tasks/APP-0001-x/retry"
-                        | "/v1/projects/APP/approve" => {
+                        "/v2/set-field"
+                        | "/v2/tasks/APP-0001-x/retry"
+                        | "/v2/projects/APP/approve" => {
                             (200, r#"{"ok":true,"message":"done"}"#.into())
                         }
-                        "/v1/projects" => (
+                        "/v2/projects" => (
                             200,
                             r#"{"ok":true,"message":"drafted","project":"APP"}"#.into(),
                         ),
-                        "/v1/tasks/APP-0001-x/cancel" => (
+                        "/v2/tasks/APP-0001-x/cancel" => (
                             409,
                             r#"{"error":"refused","message":"task has a live agent"}"#.into(),
                         ),
@@ -192,7 +192,7 @@ fn draft_project_and_project_actions() {
             .message,
         "done"
     );
-    assert_eq!(seen.lock().unwrap()[1].1, "/v1/projects/APP/approve");
+    assert_eq!(seen.lock().unwrap()[1].1, "/v2/projects/APP/approve");
     assert_eq!(seen.lock().unwrap()[1].2, "|");
     assert!(matches!(
         c.project_action("nope", ProjectAction::Done),
@@ -205,7 +205,7 @@ fn task_actions_decode_success_and_refusal() {
     let (port, seen) = serve();
     let c = client(port);
     assert!(c.task_action("APP-0001-x", TaskAction::Retry).unwrap().ok);
-    assert_eq!(seen.lock().unwrap()[0].1, "/v1/tasks/APP-0001-x/retry");
+    assert_eq!(seen.lock().unwrap()[0].1, "/v2/tasks/APP-0001-x/retry");
     assert_eq!(
         c.task_action("APP-0001-x", TaskAction::Cancel).unwrap_err(),
         ClientError::Refused("task has a live agent".into())

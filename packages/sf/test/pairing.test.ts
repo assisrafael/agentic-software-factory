@@ -16,11 +16,11 @@ const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 test.after(() => server.close());
 const file = P.connectionFile();
 const pair = (code?: unknown) =>
-  fetch(base + '/v1/pair', {
+  fetch(base + '/v2/pair', {
     method: 'POST',
     body: JSON.stringify(code === undefined ? {} : { code }),
   });
-const health = (t: string) => fetch(base + '/v1/health', { headers: { authorization: `Bearer ${t}` } });
+const health = (t: string) => fetch(base + '/v2/health', { headers: { authorization: `Bearer ${t}` } });
 const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 test('pair writes the file with the fields, mode 0600, and replaces an unexpired one', () => {
@@ -28,7 +28,7 @@ test('pair writes the file with the fields, mode 0600, and replaces an unexpired
   assert.deepEqual(Object.keys(read()).sort(), ['api_version', 'code', 'expires_at', 'host', 'port']);
   assert.equal(a.host, '127.0.0.1');
   assert.equal(read().port, 8787);
-  assert.equal(read().api_version, 'v1');
+  assert.equal(read().api_version, 'v2');
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.equal(fs.readdirSync(path.dirname(file)).filter((f) => f.endsWith('.tmp')).length, 0);
   const left = Date.parse(read().expires_at) - Date.now();
@@ -81,7 +81,7 @@ test('wrong, missing and malformed codes get one generic refusal that echoes not
     assert.equal(r.status, 401);
     bodies.push(await r.text());
   }
-  const bad = await fetch(base + '/v1/pair', {
+  const bad = await fetch(base + '/v2/pair', {
     method: 'POST',
     body: 'not json',
   });
@@ -109,7 +109,7 @@ test('a minted token is refused after the memory is cleared (a restart)', async 
   assert.equal((await health(token)).status, 401);
 });
 
-test('other routes still need a token; GET /v1/pair is not open', async () => {
-  assert.equal((await fetch(base + '/v1/health')).status, 401);
-  assert.equal((await fetch(base + '/v1/pair')).status, 401);
+test('other routes still need a token; GET /v2/pair is not open', async () => {
+  assert.equal((await fetch(base + '/v2/health')).status, 401);
+  assert.equal((await fetch(base + '/v2/pair')).status, 401);
 });

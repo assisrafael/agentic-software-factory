@@ -1,5 +1,5 @@
 //! Reader for the server-sent event stream of one Claude session
-//! (`/v1/sessions/<id>/events`). The pages read the factory folder, so no read
+//! (`/v2/sessions/<id>/events`). The pages read the factory folder, so no read
 //! stream is kept.
 //!
 //! A reader runs on its own thread, sends what arrives over a channel, and
@@ -217,7 +217,7 @@ impl Worker {
     fn path(&self) -> String {
         match self.kind {
             StreamKind::Session => format!(
-                "/v1/sessions/{}/events",
+                "/v2/sessions/{}/events",
                 crate::client::encode_segment(self.session_id.as_deref().unwrap_or(""))
             ),
         }

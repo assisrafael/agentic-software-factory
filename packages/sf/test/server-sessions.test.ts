@@ -102,12 +102,12 @@ async function readEvents(
 
 test('every session route needs the token', async () => {
   for (const [p, m] of [
-    ['/v1/sessions', 'GET'],
-    ['/v1/sessions', 'POST'],
-    ['/v1/sessions/x', 'GET'],
-    ['/v1/sessions/x/events', 'GET'],
-    ['/v1/sessions/x/messages', 'POST'],
-    ['/v1/sessions/x/stop', 'POST'],
+    ['/v2/sessions', 'GET'],
+    ['/v2/sessions', 'POST'],
+    ['/v2/sessions/x', 'GET'],
+    ['/v2/sessions/x/events', 'GET'],
+    ['/v2/sessions/x/messages', 'POST'],
+    ['/v2/sessions/x/stop', 'POST'],
   ] as const) {
     assert.equal((await call(p, m, undefined, null)).status, 401, `${m} ${p}`);
     assert.equal((await call(p, m, undefined, 'wrong')).status, 401);
@@ -115,7 +115,7 @@ test('every session route needs the token', async () => {
 });
 
 test('start, list, stream with reconnect, message and stop', async () => {
-  const r = await call('/v1/sessions', 'POST', {
+  const r = await call('/v2/sessions', 'POST', {
     flow: 'task',
     prompt: 'add a thing',
   });
@@ -125,18 +125,18 @@ test('start, list, stream with reconnect, message and stop', async () => {
   const id = session.id;
   const s = mgr.get(id)!;
   assert.equal((s.events[0]!.event as any).message.content, '/sf:task:add add a thing');
-  assert.ok((((await (await call('/v1/sessions')).json()) as any).sessions as any[]).some((x) => x.id === id));
+  assert.ok((((await (await call('/v2/sessions')).json()) as any).sessions as any[]).some((x) => x.id === id));
   await until(() => s.events.length >= 3); // in, init, echo
 
-  const first = await readEvents(`/v1/sessions/${id}/events`, {}, (ids) => ids.length >= 3);
+  const first = await readEvents(`/v2/sessions/${id}/events`, {}, (ids) => ids.length >= 3);
   assert.deepEqual(first.ids.slice(0, 3), [0, 1, 2]); // replay from the start
   const last = first.ids.at(-1)!;
 
-  assert.equal((await call(`/v1/sessions/${id}/messages`, 'POST', { text: 'second' })).status, 200);
+  assert.equal((await call(`/v2/sessions/${id}/messages`, 'POST', { text: 'second' })).status, 200);
   await until(() => s.events.some((e) => (e.event as any).echo === 'second'));
   const total = s.events.length;
   const second = await readEvents(
-    `/v1/sessions/${id}/events`,
+    `/v2/sessions/${id}/events`,
     { 'last-event-id': String(last) },
     (ids) => ids.length >= total - 1 - last,
   );
@@ -151,35 +151,35 @@ test('start, list, stream with reconnect, message and stop', async () => {
   );
 
   // a live follower receives events written after it connected, then the end
-  const live = readEvents(`/v1/sessions/${id}/events?after=${total - 1}`, {}, (_ids, ended) => ended);
+  const live = readEvents(`/v2/sessions/${id}/events?after=${total - 1}`, {}, (_ids, ended) => ended);
   await new Promise((r) => setTimeout(r, 100));
-  assert.equal((await call(`/v1/sessions/${id}/stop`, 'POST')).status, 200);
+  assert.equal((await call(`/v2/sessions/${id}/stop`, 'POST')).status, 200);
   const l = await live;
   assert.ok(l.ended);
-  assert.equal(((await (await call(`/v1/sessions/${id}`)).json()) as any).state, 'stopped');
+  assert.equal(((await (await call(`/v2/sessions/${id}`)).json()) as any).state, 'stopped');
 
   // an ended session refuses messages and stop, clearly
   for (const p of ['messages', 'stop']) {
-    const x = await call(`/v1/sessions/${id}/${p}`, 'POST', { text: 'late' });
+    const x = await call(`/v2/sessions/${id}/${p}`, 'POST', { text: 'late' });
     assert.equal(x.status, 409);
     assert.match(((await x.json()) as any).message, /not running/);
   }
   // and still replays its whole history
-  const again = await readEvents(`/v1/sessions/${id}/events`, {}, (_i, ended) => ended);
+  const again = await readEvents(`/v2/sessions/${id}/events`, {}, (_i, ended) => ended);
   assert.equal(again.ids.length, s.events.length);
 });
 
 test('refusals are clear', async () => {
-  assert.equal((await call('/v1/sessions', 'POST', {})).status, 400);
-  assert.equal((await call('/v1/sessions', 'POST', { prompt: 'x', flow: 'nope' })).status, 400);
-  assert.equal((await call('/v1/sessions', 'POST', { prompt: 'x', extra: 'y' })).status, 400);
-  assert.equal((await call('/v1/sessions/none')).status, 404);
-  assert.equal((await call('/v1/sessions/none/stop', 'POST')).status, 404);
-  assert.equal((await call('/v1/sessions/none/events')).status, 404);
-  const a = (await (await call('/v1/sessions', 'POST', { prompt: 'a' })).json()) as any;
-  assert.equal((await call(`/v1/sessions/${a.session.id}/messages`, 'POST', {})).status, 400);
-  await call('/v1/sessions', 'POST', { prompt: 'b' });
-  const over = await call('/v1/sessions', 'POST', { prompt: 'c' });
+  assert.equal((await call('/v2/sessions', 'POST', {})).status, 400);
+  assert.equal((await call('/v2/sessions', 'POST', { prompt: 'x', flow: 'nope' })).status, 400);
+  assert.equal((await call('/v2/sessions', 'POST', { prompt: 'x', extra: 'y' })).status, 400);
+  assert.equal((await call('/v2/sessions/none')).status, 404);
+  assert.equal((await call('/v2/sessions/none/stop', 'POST')).status, 404);
+  assert.equal((await call('/v2/sessions/none/events')).status, 404);
+  const a = (await (await call('/v2/sessions', 'POST', { prompt: 'a' })).json()) as any;
+  assert.equal((await call(`/v2/sessions/${a.session.id}/messages`, 'POST', {})).status, 400);
+  await call('/v2/sessions', 'POST', { prompt: 'b' });
+  const over = await call('/v2/sessions', 'POST', { prompt: 'c' });
   assert.equal(over.status, 409);
   assert.match(((await over.json()) as any).message, /Too many sessions/);
   await mgr.stopAll();
@@ -216,7 +216,7 @@ test('questions: single choice, multiple choice and free text', async () => {
       ['multi', 'tu_m', [['A', 'C']], '"Which?"="A, C"'],
       ['free', 'tu_f', ['my own idea'], '"Which?"="my own idea"'],
     ] as const) {
-      const r = (await (await call('/v1/sessions', 'POST', { prompt: kind })).json()) as any;
+      const r = (await (await call('/v2/sessions', 'POST', { prompt: kind })).json()) as any;
       const id = r.session.id;
       const s = m2.get(id)!;
       await until(() => s.pendingQuestions.length === 1);
@@ -228,35 +228,35 @@ test('questions: single choice, multiple choice and free text', async () => {
       if (kind === 'single') assert.equal(q.questions[0].options[0].description, 'first');
 
       // still pending after a reconnect: replayed, listed, and in the info
-      const re = await readEvents(`/v1/sessions/${id}/events`, {}, (_i) => s.events.length === _i.length);
+      const re = await readEvents(`/v2/sessions/${id}/events`, {}, (_i) => s.events.length === _i.length);
       assert.ok(re.events.some((e) => e.event.type === 'question' && e.event.id === tid));
-      const list = (await (await call(`/v1/sessions/${id}/questions`)).json()) as any;
+      const list = (await (await call(`/v2/sessions/${id}/questions`)).json()) as any;
       assert.equal(list.questions[0].id, tid);
-      assert.equal(((await (await call(`/v1/sessions/${id}`)).json()) as any).pendingQuestions.length, 1);
+      assert.equal(((await (await call(`/v2/sessions/${id}`)).json()) as any).pendingQuestions.length, 1);
 
       // bad answers are refused and leave it pending
-      assert.equal((await call(`/v1/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: [] })).status, 400);
-      assert.equal((await call(`/v1/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: [[1]] })).status, 400);
+      assert.equal((await call(`/v2/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: [] })).status, 400);
+      assert.equal((await call(`/v2/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: [[1]] })).status, 400);
       if (kind !== 'multi')
         assert.equal(
-          (await call(`/v1/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: [['A']] })).status,
+          (await call(`/v2/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: [['A']] })).status,
           400,
         );
       assert.equal(
-        (await call(`/v1/sessions/${id}/questions/nope/answer`, 'POST', { answers: ['A'] })).status,
+        (await call(`/v2/sessions/${id}/questions/nope/answer`, 'POST', { answers: ['A'] })).status,
         404,
         'nope',
       );
       assert.equal(s.pendingQuestions.length, 1);
 
-      assert.equal((await call(`/v1/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: answer })).status, 200);
+      assert.equal((await call(`/v2/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: answer })).status, 200);
       await until(() => s.events.some((e) => (e.event as any).got));
       const got = s.events.find((e) => (e.event as any).got)!.event as any;
       assert.equal(got.got.type, 'tool_result');
       assert.equal(got.got.tool_use_id, tid);
       assert.ok(got.got.content.includes(expected), got.got.content);
       assert.equal(s.pendingQuestions.length, 0);
-      assert.equal((await call(`/v1/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: answer })).status, 404);
+      assert.equal((await call(`/v2/sessions/${id}/questions/${tid}/answer`, 'POST', { answers: answer })).status, 404);
       await s.stop();
     }
   } finally {
@@ -270,17 +270,17 @@ test('files a session created are listed and readable; other paths are refused',
   fs.mkdirSync(path.join(ctl, 'projects', 'old'), { recursive: true });
   fs.writeFileSync(path.join(ctl, 'projects', 'old', 'project.md'), 'before');
   fs.writeFileSync(path.join(ctl, 'config.yml'), 'secret: 1');
-  const s = (await (await call('/v1/sessions', 'POST', { prompt: 'files' })).json()) as any;
+  const s = (await (await call('/v2/sessions', 'POST', { prompt: 'files' })).json()) as any;
   const id = s.session.id;
-  assert.deepEqual(((await (await call(`/v1/sessions/${id}/files`)).json()) as any).files, []);
+  assert.deepEqual(((await (await call(`/v2/sessions/${id}/files`)).json()) as any).files, []);
   fs.mkdirSync(path.join(ctl, 'projects', 'new'), { recursive: true });
   fs.writeFileSync(path.join(ctl, 'projects', 'new', 'project.md'), '# New plan');
   fs.mkdirSync(path.join(ctl, 'tasks'), { recursive: true });
   fs.writeFileSync(path.join(ctl, 'tasks', 'T-1.md'), '# A task');
   fs.writeFileSync(path.join(ctl, 'projects', 'new', 'notes.txt'), 'not markdown');
-  const listed = ((await (await call(`/v1/sessions/${id}/files`)).json()) as any).files;
+  const listed = ((await (await call(`/v2/sessions/${id}/files`)).json()) as any).files;
   assert.deepEqual(listed, ['projects/new/project.md', 'tasks/T-1.md']);
-  const q = (rel: string) => call(`/v1/sessions/${id}/files/content?path=${encodeURIComponent(rel)}`);
+  const q = (rel: string) => call(`/v2/sessions/${id}/files/content?path=${encodeURIComponent(rel)}`);
   const ok = await q('projects/new/project.md');
   assert.equal(ok.status, 200);
   assert.equal(((await ok.json()) as any).content, '# New plan');
@@ -297,7 +297,7 @@ test('files a session created are listed and readable; other paths are refused',
   ])
     assert.equal((await q(bad)).status, 400, bad);
   assert.equal((await q('projects/old/project.md')).status, 404); // allowed folder, not created by the session
-  assert.equal((await call(`/v1/sessions/${id}/files`, 'GET', undefined, null)).status, 401);
-  assert.equal((await call('/v1/sessions/nope/files')).status, 404);
-  await call(`/v1/sessions/${id}/stop`, 'POST');
+  assert.equal((await call(`/v2/sessions/${id}/files`, 'GET', undefined, null)).status, 401);
+  assert.equal((await call('/v2/sessions/nope/files')).status, 404);
+  await call(`/v2/sessions/${id}/stop`, 'POST');
 });

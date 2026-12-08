@@ -132,11 +132,11 @@ struct FileContent {
 
 impl Client {
     pub fn sessions(&self) -> Result<Vec<SessionInfo>, ClientError> {
-        Ok(self.get::<SessionList>("/v1/sessions")?.sessions)
+        Ok(self.get::<SessionList>("/v2/sessions")?.sessions)
     }
 
     pub fn session_info(&self, id: &str) -> Result<SessionInfo, ClientError> {
-        self.get(&format!("/v1/sessions/{}", encode_segment(id)))
+        self.get(&format!("/v2/sessions/{}", encode_segment(id)))
     }
 
     /// Starts a session. At the limit of sessions: `ClientError::Refused`.
@@ -152,7 +152,7 @@ impl Client {
             SessionFlow::Task => body["flow"] = "task".into(),
         }
         Ok(self
-            .post::<Started>("/v1/sessions", Some(body.to_string()))?
+            .post::<Started>("/v2/sessions", Some(body.to_string()))?
             .session)
     }
 
@@ -161,7 +161,7 @@ impl Client {
         let body = serde_json::json!({ "text": text });
         Ok(self
             .post::<Started>(
-                &format!("/v1/sessions/{}/messages", encode_segment(id)),
+                &format!("/v2/sessions/{}/messages", encode_segment(id)),
                 Some(body.to_string()),
             )?
             .session)
@@ -178,7 +178,7 @@ impl Client {
         Ok(self
             .post::<Started>(
                 &format!(
-                    "/v1/sessions/{}/questions/{}/answer",
+                    "/v2/sessions/{}/questions/{}/answer",
                     encode_segment(id),
                     encode_segment(question_id)
                 ),
@@ -189,21 +189,21 @@ impl Client {
 
     pub fn stop_session(&self, id: &str) -> Result<SessionInfo, ClientError> {
         Ok(self
-            .post::<Started>(&format!("/v1/sessions/{}/stop", encode_segment(id)), None)?
+            .post::<Started>(&format!("/v2/sessions/{}/stop", encode_segment(id)), None)?
             .session)
     }
 
     /// Project and task files the session created or changed.
     pub fn session_files(&self, id: &str) -> Result<Vec<String>, ClientError> {
         Ok(self
-            .get::<FileList>(&format!("/v1/sessions/{}/files", encode_segment(id)))?
+            .get::<FileList>(&format!("/v2/sessions/{}/files", encode_segment(id)))?
             .files)
     }
 
     pub fn session_file(&self, id: &str, path: &str) -> Result<String, ClientError> {
         Ok(self
             .get::<FileContent>(&format!(
-                "/v1/sessions/{}/files/content?path={}",
+                "/v2/sessions/{}/files/content?path={}",
                 encode_segment(id),
                 encode_segment(path)
             ))?
@@ -1066,7 +1066,7 @@ mod tests {
         let log = seen.clone();
         let events = recorded();
         let port = serve(move |req| {
-            if req.path == "/v1/sessions/s1" {
+            if req.path == "/v2/sessions/s1" {
                 return Resp::Json(
                     200,
                     json!({"id":"s1","state":"running","exitCode":null,"events":0,"startedAt":1})
@@ -1136,7 +1136,7 @@ mod tests {
             if req.path.ends_with("/events") {
                 return Resp::Sse(end_event("exited"));
             }
-            if req.path == "/v1/sessions/s1/files" {
+            if req.path == "/v2/sessions/s1/files" {
                 return Resp::Json(200, json!({"files":["tasks/a.md"]}).to_string());
             }
             if req.path.contains("/files/content") {
@@ -1176,17 +1176,17 @@ mod tests {
         let calls = calls.lock().unwrap();
         let post = |path: &str| calls.iter().find(|c| c.0 == "POST" && c.1 == path).cloned();
         assert_eq!(
-            post("/v1/sessions").unwrap().2,
+            post("/v2/sessions").unwrap().2,
             r#"{"flow":"project","prompt":"make it"}"#
         );
         assert_eq!(
-            post("/v1/sessions/s1/messages").unwrap().2,
+            post("/v2/sessions/s1/messages").unwrap().2,
             r#"{"text":"hello"}"#
         );
         assert_eq!(
-            post("/v1/sessions/s1/questions/q%201/answer").unwrap().2,
+            post("/v2/sessions/s1/questions/q%201/answer").unwrap().2,
             r#"{"answers":["Rust",["a","b"]]}"#
         );
-        assert!(post("/v1/sessions/s1/stop").is_some());
+        assert!(post("/v2/sessions/s1/stop").is_some());
     }
 }

@@ -8,7 +8,7 @@ use std::fmt;
 use std::time::Duration;
 
 /// The API version this client speaks.
-pub const SUPPORTED_API_VERSION: &str = "v1";
+pub const SUPPORTED_API_VERSION: &str = "v2";
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct ConnectionSettings {
@@ -76,10 +76,10 @@ impl Client {
 
     /// Health of the server, without checking its version.
     pub fn health(&self) -> Result<Health, ClientError> {
-        self.get("/v1/health")
+        self.get("/v2/health")
     }
 
-    /// Fails with `UnsupportedVersion` unless the server speaks v1.
+    /// Fails with `UnsupportedVersion` unless the server speaks v2.
     pub fn check_version(&self) -> Result<Health, ClientError> {
         let health = self.health()?;
         if health.api_version != SUPPORTED_API_VERSION {
@@ -99,13 +99,13 @@ impl Client {
             token: String,
         }
         let body = serde_json::json!({ "code": code }).to_string();
-        let paired: Paired = self.post("/v1/pair", Some(body))?;
+        let paired: Paired = self.post("/v2/pair", Some(body))?;
         Ok(paired.token)
     }
 
     /// Adds a task. A refusal of the engine is `ClientError::Refused`.
     pub fn add_task(&self, task: &NewTask) -> Result<TaskAdded, ClientError> {
-        self.post("/v1/tasks", Some(to_json(task)?))
+        self.post("/v2/tasks", Some(to_json(task)?))
     }
 
     /// Sets `priority` or `merge` on a task or project.
@@ -121,12 +121,12 @@ impl Client {
             FieldTarget::Project => "project",
         };
         let body = serde_json::json!({"kind": kind, "name": name, "field": field, "value": value});
-        self.post("/v1/set-field", Some(body.to_string()))
+        self.post("/v2/set-field", Some(body.to_string()))
     }
 
     /// Drafts a project.
     pub fn draft_project(&self, project: &NewProject) -> Result<ProjectDrafted, ClientError> {
-        self.post("/v1/projects", Some(to_json(project)?))
+        self.post("/v2/projects", Some(to_json(project)?))
     }
 
     pub fn project_action(
@@ -135,29 +135,29 @@ impl Client {
         action: ProjectAction,
     ) -> Result<WriteDone, ClientError> {
         self.post(
-            &format!("/v1/projects/{}/{}", encode_segment(id), action.as_str()),
+            &format!("/v2/projects/{}/{}", encode_segment(id), action.as_str()),
             None,
         )
     }
 
     pub fn task_action(&self, name: &str, action: TaskAction) -> Result<WriteDone, ClientError> {
         self.post(
-            &format!("/v1/tasks/{}/{}", encode_segment(name), action.as_str()),
+            &format!("/v2/tasks/{}/{}", encode_segment(name), action.as_str()),
             None,
         )
     }
 
     /// Whether the dispatcher runs and is paused.
     pub fn dispatcher(&self) -> Result<DispatcherState, ClientError> {
-        self.get("/v1/dispatcher")
+        self.get("/v2/dispatcher")
     }
 
     pub fn pause_dispatcher(&self) -> Result<DispatcherDone, ClientError> {
-        self.post("/v1/dispatcher/pause", None)
+        self.post("/v2/dispatcher/pause", None)
     }
 
     pub fn resume_dispatcher(&self) -> Result<DispatcherDone, ClientError> {
-        self.post("/v1/dispatcher/resume", None)
+        self.post("/v2/dispatcher/resume", None)
     }
 
     pub(crate) fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {

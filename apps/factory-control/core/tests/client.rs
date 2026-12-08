@@ -8,11 +8,11 @@ use std::thread;
 
 const TOKEN: &str = "s3cret-token-value";
 
-const HEALTH: &str = r#"{"status":"ok","server":"sf-engine","api_version":"v1","extra":1}"#;
+const HEALTH: &str = r#"{"status":"ok","server":"sf-engine","api_version":"v2","extra":1}"#;
 const DISPATCHER: &str = r#"{"running":true,"paused":false,"heartbeatAge":2.5}"#;
 const DONE: &str = r#"{"ok":true,"message":"done"}"#;
 
-/// Serves requests until the process ends. `version` goes into /v1/health.
+/// Serves requests until the process ends. `version` goes into /v2/health.
 fn serve(version: &'static str) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -42,11 +42,11 @@ fn serve(version: &'static str) -> u16 {
                     )
                 } else {
                     match path.as_str() {
-                        "/v1/health" => (200, HEALTH.replace("v1", version)),
-                        "/v1/dispatcher" => (200, DISPATCHER.to_string()),
-                        "/v1/tasks/ok/retry" => (200, DONE.to_string()),
-                        "/v1/tasks/bad/retry" => (200, r#"{"nope":true}"#.to_string()),
-                        "/v1/tasks/boom/retry" => (
+                        "/v2/health" => (200, HEALTH.replace("v2", version)),
+                        "/v2/dispatcher" => (200, DISPATCHER.to_string()),
+                        "/v2/tasks/ok/retry" => (200, DONE.to_string()),
+                        "/v2/tasks/bad/retry" => (200, r#"{"nope":true}"#.to_string()),
+                        "/v2/tasks/boom/retry" => (
                             500,
                             r#"{"error":"internal_error","message":"internal error"}"#.to_string(),
                         ),
@@ -74,7 +74,7 @@ fn client(port: u16, token: &str) -> Client {
 
 #[test]
 fn health_and_dispatcher_state_decode() {
-    let c = client(serve("v1"), TOKEN);
+    let c = client(serve("v2"), TOKEN);
     assert_eq!(c.check_version().unwrap().server, "sf-engine");
     let d = c.dispatcher().unwrap();
     assert!(d.running && !d.paused);
@@ -84,7 +84,7 @@ fn health_and_dispatcher_state_decode() {
 
 #[test]
 fn wrong_token_closed_port_and_old_version_differ() {
-    let port = serve("v2");
+    let port = serve("v9");
     let wrong = client(port, "nope").health().unwrap_err();
     assert_eq!(wrong, ClientError::Unauthorized);
 
@@ -96,7 +96,7 @@ fn wrong_token_closed_port_and_old_version_differ() {
     assert!(matches!(unreachable, ClientError::Unreachable { .. }));
 
     let version = client(port, TOKEN).check_version().unwrap_err();
-    assert!(matches!(version, ClientError::UnsupportedVersion { ref found, .. } if found == "v2"));
+    assert!(matches!(version, ClientError::UnsupportedVersion { ref found, .. } if found == "v9"));
 
     let messages = [
         wrong.to_string(),
@@ -108,7 +108,7 @@ fn wrong_token_closed_port_and_old_version_differ() {
 
 #[test]
 fn bad_data_not_found_and_server_errors() {
-    let c = client(serve("v1"), TOKEN);
+    let c = client(serve("v2"), TOKEN);
     assert!(matches!(
         c.task_action("bad", TaskAction::Retry).unwrap_err(),
         ClientError::BadData(_)
@@ -125,7 +125,7 @@ fn bad_data_not_found_and_server_errors() {
 
 #[test]
 fn token_never_shows_in_errors_or_debug() {
-    let port = serve("v1");
+    let port = serve("v9");
     let c = client(port, TOKEN);
     assert!(!format!("{c:?}").contains(TOKEN));
     assert!(!format!("{:?}", c.settings()).contains(TOKEN));

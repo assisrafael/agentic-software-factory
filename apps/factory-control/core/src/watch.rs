@@ -19,7 +19,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 /// What changed in the folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum WatchEvent {
-    /// A task or project file was edited, created or deleted.
+    /// A task, project or idea file was edited, created or deleted.
     TasksChanged,
     /// A dispatcher state file (heartbeat, queues, graph, events) changed.
     StateChanged,
@@ -62,7 +62,7 @@ const STATE_FILES: [&str; 5] = [
     "graph.json",
     "events.jsonl",
 ];
-const WATCHED_DIRS: [&str; 3] = ["projects", "tasks", ".dispatcher"];
+const WATCHED_DIRS: [&str; 4] = ["projects", "tasks", "ideas", ".dispatcher"];
 
 /// Sorts a path under `root` into the event it causes, or `None` when the
 /// path is of no interest (other files, temporary files, other folders).
@@ -72,7 +72,9 @@ pub fn classify(root: &Path, path: &Path) -> Option<WatchEvent> {
     match parts.as_slice() {
         [".dispatcher", "dispatcher.log"] => Some(WatchEvent::LogAppended),
         [".dispatcher", name] if STATE_FILES.contains(name) => Some(WatchEvent::StateChanged),
-        ["projects" | "tasks", .., last] if last.ends_with(".md") => Some(WatchEvent::TasksChanged),
+        ["projects" | "tasks" | "ideas", .., last] if last.ends_with(".md") => {
+            Some(WatchEvent::TasksChanged)
+        }
         _ => None,
     }
 }
@@ -340,6 +342,7 @@ mod tests {
         assert_eq!(c("projects/a/tasks/T1.md"), Some(WatchEvent::TasksChanged));
         assert_eq!(c("projects/a/project.md"), Some(WatchEvent::TasksChanged));
         assert_eq!(c("tasks/T1.md"), Some(WatchEvent::TasksChanged));
+        assert_eq!(c("ideas/I00001-a.md"), Some(WatchEvent::TasksChanged));
         assert_eq!(c(".dispatcher/heartbeat"), Some(WatchEvent::StateChanged));
         assert_eq!(c(".dispatcher/graph.json"), Some(WatchEvent::StateChanged));
         assert_eq!(

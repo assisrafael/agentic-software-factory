@@ -6084,6 +6084,7 @@ var SessionLimitError = class extends Error {
     this.max = max;
   }
 };
+var QUESTION_TOOL = "AskUserQuestion";
 var SESSION_ARGS = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
 var Session = class {
   events = [];
@@ -6095,6 +6096,7 @@ var Session = class {
   fd;
   timer;
   requested = null;
+  pending = /* @__PURE__ */ new Map();
   listeners = /* @__PURE__ */ new Set();
   id;
   transcriptPath;
@@ -6136,10 +6138,69 @@ var Session = class {
     fs34.writeSync(this.fd, JSON.stringify(e) + "\n");
     for (const l of this.listeners) l(e);
   }
+  /** Questions asked and not answered yet, oldest first. */
+  get pendingQuestions() {
+    return [...this.pending.values()];
+  }
+  // Turns the question tool calls of an assistant message into `question` events (after the message itself).
+  questionsOf(ev) {
+    const content = ev?.message?.content;
+    if (!Array.isArray(content) || ev.type !== "assistant") return [];
+    const out = [];
+    for (const b of content) {
+      if (b?.type !== "tool_use" || b.name !== QUESTION_TOOL || typeof b.id !== "string") continue;
+      const qs = Array.isArray(b.input?.questions) ? b.input.questions : [];
+      out.push({
+        id: b.id,
+        questions: qs.map((q) => ({
+          question: String(q?.question ?? ""),
+          ...q?.header ? { header: String(q.header) } : {},
+          options: (Array.isArray(q?.options) ? q.options : []).map((o) => ({
+            label: String(o?.label ?? ""),
+            ...o?.description ? { description: String(o.description) } : {}
+          })),
+          multiple: q?.multiSelect === true
+        }))
+      });
+    }
+    return out;
+  }
+  /**
+   * Answers a pending question: one entry per question, a label, several labels (multiple choice) or free text.
+   * It goes to the program as the question tool's result.
+   */
+  answer(id, answers) {
+    const q = this.pending.get(id);
+    if (!q) throw new Error(`No pending question ${id}`);
+    if (answers.length !== q.questions.length) throw new Error(`Expected ${q.questions.length} answer(s)`);
+    q.questions.forEach((item, i) => {
+      const a = answers[i];
+      if (Array.isArray(a) && !item.multiple) throw new Error(`Question ${i + 1} takes one answer`);
+    });
+    if (this.state !== "running") throw new Error(`Session ${this.id} is not running (${this.state})`);
+    const text = q.questions.map((item, i) => {
+      const a = answers[i];
+      return `"${item.question}"="${Array.isArray(a) ? a.join(", ") : a}"`;
+    }).join(", ");
+    this.pending.delete(id);
+    this.sendContent([
+      {
+        type: "tool_result",
+        tool_use_id: id,
+        content: `User has answered your questions: ${text}. You can now continue with the user's answers in mind.`
+      }
+    ]);
+    this.record("out", { type: "question_answered", id, answers });
+  }
   parseLine(line) {
     if (!line.trim()) return;
     try {
-      this.record("out", JSON.parse(line));
+      const ev = JSON.parse(line);
+      this.record("out", ev);
+      for (const q of this.questionsOf(ev)) {
+        this.pending.set(q.id, q);
+        this.record("out", { type: "question", ...q });
+      }
     } catch {
       this.record("out", line);
     }
@@ -6155,8 +6216,11 @@ var Session = class {
   }
   /** Sends a user message to the running session. */
   send(text) {
+    this.sendContent(text);
+  }
+  sendContent(content) {
     if (this.state !== "running") throw new Error(`Session ${this.id} is not running (${this.state})`);
-    const msg = { type: "user", message: { role: "user", content: text } };
+    const msg = { type: "user", message: { role: "user", content } };
     this.record("in", msg);
     this.child.stdin.write(JSON.stringify(msg) + "\n");
   }
@@ -6634,7 +6698,8 @@ var sessionInfo = (s) => ({
   state: s.state,
   exitCode: s.exitCode,
   events: s.events.length,
-  startedAt: s.events[0]?.at ?? null
+  startedAt: s.events[0]?.at ?? null,
+  pendingQuestions: s.pendingQuestions
 });
 var getSession = (id) => {
   const s = sessions().get(id ?? "");
@@ -6669,6 +6734,29 @@ route(
     checkFields(body, ["text"], ["text"]);
     if (s.state !== "running") throw new HttpError(409, "refused", `session is not running (${s.state})`);
     s.send(body.text);
+    return { ok: true, session: sessionInfo(s) };
+  },
+  "POST"
+);
+route("/sessions/:id/questions", (_req, _url, p) => ({ questions: getSession(p.id).pendingQuestions }));
+route(
+  "/sessions/:id/questions/:qid/answer",
+  async (req, _url, p) => {
+    const s = getSession(p.id);
+    const body = await readJson(req);
+    const extra = Object.keys(body).find((k2) => k2 !== "answers");
+    if (extra) throw new HttpError(400, "invalid_request", `unknown field "${extra.slice(0, 40)}"`);
+    const a = body.answers;
+    if (!Array.isArray(a) || !a.every((x) => typeof x === "string" || Array.isArray(x) && x.every((y) => typeof y === "string")))
+      throw new HttpError(400, "invalid_request", '"answers" is a list with a text or a list of texts per question');
+    if (!s.pendingQuestions.some((q) => q.id === p.qid))
+      throw new HttpError(404, "not_found", "no such pending question");
+    if (s.state !== "running") throw new HttpError(409, "refused", `session is not running (${s.state})`);
+    try {
+      s.answer(p.qid, a);
+    } catch (e) {
+      throw new HttpError(400, "invalid_request", e.message);
+    }
     return { ok: true, session: sessionInfo(s) };
   },
   "POST"

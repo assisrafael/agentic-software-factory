@@ -61,6 +61,8 @@ const writeRoutes: Record<string, string> = {
   'GET /v1/sessions/{id}': '',
   'POST /v1/sessions/{id}/messages': '',
   'POST /v1/sessions/{id}/stop': '',
+  'GET /v1/sessions/{id}/questions': '',
+  'POST /v1/sessions/{id}/questions/{qid}/answer': '',
 };
 
 test('the schema covers every documented route and nothing else', () => {

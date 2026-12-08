@@ -171,3 +171,23 @@ export function updateIdea(root: string, id: string, change: { status?: IdeaStat
   fs.writeFileSync(p, out);
   return readIdea(root, id) as Idea;
 }
+
+export interface IdeaCounts {
+  /** ideas that are open or being discussed */
+  open: number;
+  parked: number;
+}
+
+/** Counts for status output; read only on request, never by the dispatcher pass. */
+export function ideaCounts(root: string): IdeaCounts {
+  const all = listIdeas(root);
+  return {
+    open: all.filter((i) => i.status === 'open' || i.status === 'discussing').length,
+    parked: all.filter((i) => i.status === 'parked').length,
+  };
+}
+
+/** One line for text output, or null when there are no open or parked ideas. */
+export function ideaCountsLine(c: IdeaCounts): string | null {
+  return c.open || c.parked ? `ideas: ${c.open} open, ${c.parked} parked` : null;
+}

@@ -41,6 +41,7 @@ import { sleepUntil } from './wake.ts';
 import { readBuilder } from './agents/builder.ts';
 import * as proj from './projects.ts';
 import { runIdea } from './idea-cli.ts';
+import { ideaCounts, ideaCountsLine } from './ideas.ts';
 import { resolveNow, releaseTask } from './merge.ts';
 import { doneHumanTask } from './human.ts';
 import { taskAdd } from './task-add.ts';
@@ -241,9 +242,15 @@ async function main(): Promise<void> {
     }
     const rows = statusRows({ open: args.includes('--open'), project });
     if (args.includes('--json'))
-      console.log(JSON.stringify({ dispatcher: h ? { pid: h.pid } : null, tasks: rows }, null, 2));
-    else if (args.includes('--summary')) console.log(summarize(rows));
-    else for (const r of rows) console.log(formatRow(r));
+      console.log(
+        JSON.stringify({ dispatcher: h ? { pid: h.pid } : null, tasks: rows, ideas: ideaCounts(CONTROL) }, null, 2),
+      );
+    else {
+      if (args.includes('--summary')) console.log(summarize(rows));
+      else for (const r of rows) console.log(formatRow(r));
+      const il = ideaCountsLine(ideaCounts(CONTROL));
+      if (il) console.log(il);
+    }
     return;
   }
   if (cmd === 'init') {

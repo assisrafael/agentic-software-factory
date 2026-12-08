@@ -9317,10 +9317,6 @@ function graphSummary(g) {
 import fs46 from "node:fs";
 import path35 from "node:path";
 
-// packages/sf/src/lint.ts
-import fs45 from "node:fs";
-import path34 from "node:path";
-
 // packages/sf/src/ideas.ts
 import fs44 from "node:fs";
 import path33 from "node:path";
@@ -9448,8 +9444,20 @@ ${text2}`;
   fs44.writeFileSync(p, out);
   return readIdea(root, id);
 }
+function ideaCounts(root) {
+  const all = listIdeas(root);
+  return {
+    open: all.filter((i) => i.status === "open" || i.status === "discussing").length,
+    parked: all.filter((i) => i.status === "parked").length
+  };
+}
+function ideaCountsLine(c) {
+  return c.open || c.parked ? `ideas: ${c.open} open, ${c.parked} parked` : null;
+}
 
 // packages/sf/src/lint.ts
+import fs45 from "node:fs";
+import path34 from "node:path";
 var PROJECT_ID = /^[A-Z]{2,6}$/;
 var PROJECT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 var TASK_NAME = /^([A-Z]{2,6})-(\d{4})-[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -10035,7 +10043,12 @@ function listProjectsText() {
   }
   const adhoc = listTasks2().filter((t) => !t.project);
   if (adhoc.length) lines.push(`(ad hoc) ${adhoc.length} task(s) in tasks/`);
-  return [...lines.length ? lines : ["no projects"], ...projectProblems().map((x) => `! ${x}`)].join("\n");
+  const il = ideaCountsLine(ideaCounts(CONTROL));
+  return [
+    ...lines.length ? lines : ["no projects"],
+    ...il ? [il] : [],
+    ...projectProblems().map((x) => `! ${x}`)
+  ].join("\n");
 }
 
 // packages/sf/src/pass.ts
@@ -11960,9 +11973,15 @@ async function main() {
     }
     const rows2 = statusRows({ open: args.includes("--open"), project });
     if (args.includes("--json"))
-      console.log(JSON.stringify({ dispatcher: h ? { pid: h.pid } : null, tasks: rows2 }, null, 2));
-    else if (args.includes("--summary")) console.log(summarize(rows2));
-    else for (const r of rows2) console.log(formatRow(r));
+      console.log(
+        JSON.stringify({ dispatcher: h ? { pid: h.pid } : null, tasks: rows2, ideas: ideaCounts(CONTROL) }, null, 2)
+      );
+    else {
+      if (args.includes("--summary")) console.log(summarize(rows2));
+      else for (const r of rows2) console.log(formatRow(r));
+      const il = ideaCountsLine(ideaCounts(CONTROL));
+      if (il) console.log(il);
+    }
     return;
   }
   if (cmd === "init") {

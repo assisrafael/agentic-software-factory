@@ -13,11 +13,27 @@ use factory_control_core::{
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::Root;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::{IconName, Root};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
+
+/// Width of the sidebar in pixels.
+const SIDEBAR_WIDTH: f32 = 180.0;
+
+/// The pages the sidebar lists, in order, each with its icon. New task, New project
+/// and Detail are reached from "+ New" or from a card, never from here.
+const SIDEBAR_PAGES: [(Page, IconName); 6] = [
+    (Page::Dashboard, IconName::LayoutDashboard),
+    (Page::Board, IconName::GalleryVerticalEnd),
+    (Page::Graph, IconName::Network),
+    (Page::Log, IconName::FileText),
+    (Page::Control, IconName::Settings2),
+    (Page::Chat, IconName::Bot),
+];
 
 /// Where host and port are remembered (the token is not in this file).
 /// The box settings for a factory folder, from the environment and the home folder.
@@ -1520,28 +1536,17 @@ impl AppShell {
     }
 
     fn render_main(&mut self, cx: &mut Context<Self>) -> Div {
-        let items = Page::ALL.iter().map(|&page| {
-            let button = Button::new(page.title())
+        let items = SIDEBAR_PAGES.into_iter().map(|(page, icon)| {
+            // Detail belongs to the task it was opened from, so the Board stays lit then.
+            let active = page == self.page;
+            Button::new(page.title())
+                .icon(icon)
                 .label(page.title())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if page == Page::NewTask {
-                        if this.new_task.is_none() {
-                            this.open_new_task(window, cx);
-                        } else {
-                            this.page = page;
-                            cx.notify();
-                        }
-                        return;
-                    }
-                    if page == Page::NewProject {
-                        if this.new_project.is_none() {
-                            this.open_new_project(window, cx);
-                        } else {
-                            this.page = page;
-                            cx.notify();
-                        }
-                        return;
-                    }
+                .w_full()
+                .justify_start()
+                .when(active, |b| b.primary())
+                .when(!active, |b| b.ghost())
+                .on_click(cx.listener(move |this, _, _, cx| {
                     if page == Page::Chat {
                         this.refresh_chats(cx);
                     }
@@ -1550,20 +1555,42 @@ impl AppShell {
                     }
                     this.page = page;
                     cx.notify();
-                }));
-            if page == self.page {
-                button.primary()
-            } else {
-                button.ghost()
-            }
+                }))
         });
-        let status = div().child(if self.connected() {
-            "Connected".to_string()
-        } else if self.folder.is_some() && self.settings.is_none() {
-            "Control not connected".to_string()
-        } else {
-            self.state.label()
-        });
+        let view = cx.entity();
+        let new_button = Button::new("sidebar-new")
+            .icon(IconName::Plus)
+            .label("New")
+            .w_full()
+            .justify_start()
+            .dropdown_menu(move |menu, _, _| {
+                let task_view = view.clone();
+                let project_view = view.clone();
+                menu.item(
+                    PopupMenuItem::new("New task").on_click(move |_, window, cx| {
+                        task_view.update(cx, |this, cx| {
+                            if this.new_task.is_none() {
+                                this.open_new_task(window, cx);
+                            } else {
+                                this.page = Page::NewTask;
+                                cx.notify();
+                            }
+                        });
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("New project").on_click(move |_, window, cx| {
+                        project_view.update(cx, |this, cx| {
+                            if this.new_project.is_none() {
+                                this.open_new_project(window, cx);
+                            } else {
+                                this.page = Page::NewProject;
+                                cx.notify();
+                            }
+                        });
+                    }),
+                )
+            });
         let banner = self.banner.clone().map(|text| {
             div()
                 .flex()
@@ -1587,15 +1614,22 @@ impl AppShell {
             .flex()
             .child(
                 div()
-                    .w(px(180.))
+                    .w(px(SIDEBAR_WIDTH))
+                    .flex_none()
                     .p_2()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .children(items)
-                    .child(status),
+                    .child(new_button)
+                    .children(items),
             )
-            .child(self.render_page(cx));
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(self.render_page(cx)),
+            );
         div()
             .size_full()
             .flex()
@@ -1667,5 +1701,27 @@ mod theme_tests {
     #[test]
     fn theme_starts_dark() {
         assert!(default_theme_mode().is_dark());
+    }
+}
+
+#[cfg(test)]
+mod sidebar_tests {
+    use super::SIDEBAR_PAGES;
+    use factory_control_core::Page;
+
+    #[test]
+    fn sidebar_lists_only_the_six_pages() {
+        let pages: Vec<Page> = SIDEBAR_PAGES.iter().map(|p| p.0).collect();
+        assert_eq!(
+            pages,
+            [
+                Page::Dashboard,
+                Page::Board,
+                Page::Graph,
+                Page::Log,
+                Page::Control,
+                Page::Chat
+            ]
+        );
     }
 }

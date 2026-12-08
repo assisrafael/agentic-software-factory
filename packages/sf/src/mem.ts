@@ -1,6 +1,7 @@
 // Box memory probe for doctor and the dispatcher.
 import fs from 'node:fs';
 import os from 'node:os';
+import { CONTROL } from './lib-config.ts';
 
 export function memTotalMb(): number | null {
   try {
@@ -11,7 +12,14 @@ export function memTotalMb(): number | null {
   }
 }
 
-export type Box = { memUsedMb: number; memTotalMb: number; load: number; cpus: number; minFreeMb: number };
+export type Box = {
+  memUsedMb: number;
+  memTotalMb: number;
+  load: number;
+  cpus: number;
+  minFreeMb: number;
+  diskFreeMb?: number | null;
+};
 
 const num = (f: string): number | null => {
   try {
@@ -70,8 +78,23 @@ export function boxCpus(cpus = os.cpus().length, file = '/sys/fs/cgroup/cpu.max'
   return cpus;
 }
 
-// The box's memory and CPU for the view's `box` field; null when memory cannot be read.
-export function readBox(minFreeMb: number): Box | null {
+// Free disk space in MB (blocks available to non-root users) on the disk holding `dir`; null when unreadable.
+// `statfs` is injectable for tests.
+export function diskFreeMb(
+  dir: string,
+  statfs: (p: string) => { bavail: number | bigint; bsize: number | bigint } = fs.statfsSync,
+): number | null {
+  try {
+    const s = statfs(dir);
+    const mb = Math.floor((Number(s.bavail) * Number(s.bsize)) / 1048576);
+    return Number.isFinite(mb) && mb >= 0 ? mb : null;
+  } catch {
+    return null;
+  }
+}
+
+// The box's memory, CPU and free disk for the view's `box` field; null when memory cannot be read.
+export function readBox(minFreeMb: number, dir: string = CONTROL): Box | null {
   const m = boxMemMb();
   if (!m) return null;
   return {
@@ -81,5 +104,6 @@ export function readBox(minFreeMb: number): Box | null {
     load: Math.round((os.loadavg()[0] ?? 0) * 10) / 10,
     cpus: boxCpus(),
     minFreeMb,
+    diskFreeMb: diskFreeMb(dir),
   };
 }

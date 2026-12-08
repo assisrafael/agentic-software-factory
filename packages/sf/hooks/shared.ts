@@ -258,9 +258,21 @@ export type TabCtx = {
 
 // The box part of the status line: `mem 0.8/2.9 GB · cpu 1.2/3`, '' when unreadable. Yellow when free memory is
 // below the dispatcher's hold threshold (min_free_mb), red below half of it; cpu yellow when the load is above the CPUs.
+export const DISK_YELLOW_MB = 50 * 1024; // free disk below this: yellow
+export const DISK_RED_MB = 20 * 1024; // below this: red
 const paint = (code: number, t: string) => `\u001b[${code}m${t}\u001b[0m`;
 export const boxLine = (
-  b: { memUsedMb: number; memTotalMb: number; load: number; cpus: number; minFreeMb: number } | null | undefined,
+  b:
+    | {
+        memUsedMb: number;
+        memTotalMb: number;
+        load: number;
+        cpus: number;
+        minFreeMb: number;
+        diskFreeMb?: number | null;
+      }
+    | null
+    | undefined,
 ) => {
   if (!b || !(b.memTotalMb > 0)) return '';
   const free = b.memTotalMb - b.memUsedMb;
@@ -273,7 +285,11 @@ export const boxLine = (
         ? paint(33, mem)
         : mem;
   const cpu = `cpu ${b.load}/${b.cpus}`;
-  return `${memText} · ${b.load > b.cpus ? paint(33, cpu) : cpu}`;
+  const base = `${memText} · ${b.load > b.cpus ? paint(33, cpu) : cpu}`;
+  const d = b.diskFreeMb;
+  if (typeof d !== 'number' || !Number.isFinite(d) || d < 0) return base;
+  const disk = `disk ${d < 1024 ? `${Math.floor(d)}MB` : `${Math.floor(d / 1024)}G`} free`;
+  return `${base} · ${d < DISK_RED_MB ? paint(31, disk) : d < DISK_YELLOW_MB ? paint(33, disk) : disk}`;
 };
 
 // The task bar of the status line: one symbol per stage, blocked marked apart. Cells are shared out by count (largest

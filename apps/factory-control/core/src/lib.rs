@@ -10,6 +10,7 @@ pub mod dashboard;
 pub mod deps;
 pub mod detail;
 pub mod error;
+pub mod folder;
 pub mod forms;
 pub mod graph_view;
 pub mod layout;
@@ -37,6 +38,7 @@ pub use dashboard::{money, DashboardView, Link};
 pub use deps::{dependencies, DepLink, Dependencies};
 pub use detail::{Back, DepLine, DetailView, Navigator};
 pub use error::ClientError;
+pub use folder::{read_folder, FolderData, Section, Unreadable};
 pub use forms::{
     action_label, actions_for, confirm_project_action, confirm_task_action, project_action_label,
     project_actions_for, Confirmation, Pending, PendingAction, ProjectForm, TaskForm,

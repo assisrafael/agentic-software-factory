@@ -4,6 +4,7 @@
 pub mod board;
 pub mod client;
 pub mod connection;
+pub mod dashboard;
 pub mod deps;
 pub mod error;
 pub mod layout;
@@ -17,6 +18,7 @@ pub use connection::{
     load_settings, save_settings, test_connection, ConnectionState, Form, FormError, Page,
     Remembered, SecretStore,
 };
+pub use dashboard::{money, DashboardView, Link};
 pub use deps::{dependencies, DepLink, Dependencies};
 pub use error::ClientError;
 pub use layout::{layout, EdgeRoute, Layout, LayoutConfig, LayoutError, NodePlacement};

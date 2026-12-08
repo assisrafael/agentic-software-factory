@@ -3,10 +3,13 @@
 
 use crate::theme::{self, Mode};
 use crate::widgets::{empty, skeleton, tag::status_tag, task_card};
-use factory_control_core::{cards, BoardData, Filter, Link, Order};
+use factory_control_core::{
+    cards, is_limited, limit_cards, BoardData, Filter, Link, Order, COLUMN_LIMIT,
+};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the page has to show.
 pub enum Data {
@@ -16,6 +19,19 @@ pub enum Data {
 
 /// Width of one column, in pixels.
 const COLUMN_WIDTH: f32 = 280.0;
+
+/// Whether the done and cancelled columns are expanded. Kept for as long as
+/// the app runs, so the choice survives leaving and returning to the board.
+static SHOW_ALL_DONE: AtomicBool = AtomicBool::new(false);
+static SHOW_ALL_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+fn expanded(status: &str) -> &'static AtomicBool {
+    if status == "done" {
+        &SHOW_ALL_DONE
+    } else {
+        &SHOW_ALL_CANCELLED
+    }
+}
 
 /// How many skeleton columns show while loading.
 const SKELETON_COLUMNS: usize = 4;
@@ -115,9 +131,17 @@ pub fn render<V: 'static>(
         text: text_value.to_string(),
     };
     let card_columns = cards(board, &filter, Order::Name);
-    let page = page
-        .child(Input::new(text))
-        .child(div().flex().gap_1().children(filters));
+    // The filter row wraps, so nothing is clipped at a narrow window.
+    let page = page.child(
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(theme::SPACE_MEDIUM))
+            .child(div().min_w(px(180.0)).flex_1().child(Input::new(text)))
+            .child(div().flex().flex_row().flex_wrap().gap_1().children(filters)),
+    );
     if card_columns.iter().all(|c| c.cards.is_empty()) {
         return page.child(empty::render(
             mode,
@@ -129,6 +153,14 @@ pub fn render<V: 'static>(
     let columns = card_columns
         .into_iter()
         .map(|col| {
+            let limited = is_limited(&col.status);
+            let show_all = limited && expanded(&col.status).load(Ordering::Relaxed);
+            let total = col.cards.len();
+            let (shown, control) = if limited {
+                limit_cards(&col.cards, |c| c.name.as_str(), COLUMN_LIMIT, show_all)
+            } else {
+                (col.cards.clone(), false)
+            };
             let header = div()
                 .flex()
                 .flex_row()
@@ -138,12 +170,12 @@ pub fn render<V: 'static>(
                 .child(
                     div()
                         .text_size(px(theme::TEXT_SMALL))
-                        .child(col.cards.len().to_string()),
+                        .child(total.to_string()),
                 );
-            let body: Vec<AnyElement> = if col.cards.is_empty() {
+            let mut body: Vec<AnyElement> = if shown.is_empty() {
                 vec![empty::render(mode, "▭", "No tasks", "").into_any_element()]
             } else {
-                col.cards
+                shown
                     .iter()
                     .map(|card| {
                         let entity = cx.entity();
@@ -154,6 +186,21 @@ pub fn render<V: 'static>(
                     })
                     .collect()
             };
+            if control {
+                let status = col.status.clone();
+                let label = if show_all { "Show fewer" } else { "Show all" };
+                body.push(
+                    Button::new(SharedString::from(format!("board-more-{status}")))
+                        .label(label)
+                        .ghost()
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            let flag = expanded(&status);
+                            flag.store(!flag.load(Ordering::Relaxed), Ordering::Relaxed);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+            }
             column(header, format!("board-column-{}", col.status), body)
         })
         .collect();

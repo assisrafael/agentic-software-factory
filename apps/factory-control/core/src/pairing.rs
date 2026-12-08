@@ -559,12 +559,12 @@ mod tests {
     fn unsupported_version_in_the_file_is_refused() {
         let dir = folder_with(
             "ver-file",
-            Some(&file_text(1, "v2", "goodcode", "2999-01-01T00:00:00Z")),
+            Some(&file_text(1, "v9", "goodcode", "2999-01-01T00:00:00Z")),
         );
         let err = connect_folder(&dir, &Memory::default(), NOW).unwrap_err();
         assert_eq!(
             err,
-            PairingProblem::UnsupportedVersion { found: "v2".into() }
+            PairingProblem::UnsupportedVersion { found: "v9".into() }
         );
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -573,19 +573,19 @@ mod tests {
     fn unsupported_version_on_the_server_is_refused() {
         let port = serve(|req| {
             if req.starts_with("GET /v2/health") {
-                (200, health("v2"))
+                (200, health("v9"))
             } else {
                 (500, "{}".into())
             }
         });
         let dir = folder_with(
             "ver-server",
-            Some(&file_text(port, "v2", "goodcode", "2999-01-01T00:00:00Z")),
+            Some(&file_text(port, "v9", "goodcode", "2999-01-01T00:00:00Z")),
         );
         let err = connect_folder(&dir, &Memory::default(), NOW).unwrap_err();
         assert_eq!(
             err,
-            PairingProblem::UnsupportedVersion { found: "v2".into() }
+            PairingProblem::UnsupportedVersion { found: "v9".into() }
         );
         std::fs::remove_dir_all(dir).unwrap();
     }

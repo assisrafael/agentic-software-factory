@@ -14,6 +14,8 @@ Input (`$ARGUMENTS`): a concept (free text) or the id/name of an existing projec
 - The target repo(s) the concept implies (a GitHub URL not yet in `.repos/` is cloned by `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs repo clone <url>`: offer it to the user, and `project approve` clones any `repos:` URL still missing): structure, stack, conventions, tests, README. If the repo is unclear, ask in round 1.
 - For an existing project id: its `project.md`, its tasks (status, goals) and the repo state.
 
+**Seeded from an idea.** When the input is an idea id (e.g. `I00001`; used by `/sf:idea:promote`), read it with `node ${CLAUDE_PLUGIN_ROOT}/dist/dispatch.mjs idea show <id>` and treat its summary, decisions, leaning and rejected items as the concept and as settled context. In the interview skip every question the idea already answers (carry its decisions into Decisions and its rejected items into Non-goals or Decisions), and ask the idea's open questions. This skill does not change the idea's status: linking is done by the caller with `idea link` once the draft exists. A plain concept or project id works exactly as before.
+
 ## 2. Expand the concept
 
 Write, in chat, a short expansion: what you understand the goal to be, the main parts, assumptions you are making, risks, and what you cannot tell from the repo. Keep it under about 15 lines. Label guesses as guesses.

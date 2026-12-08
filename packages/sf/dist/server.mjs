@@ -4911,6 +4911,12 @@ function planningFor(name, now) {
   return r && r.started && isAlive(r) ? age(Math.floor((now - r.started) / 1e3)) : "";
 }
 var mergeMode = (t, cfg) => String(t.fm.merge ?? t.project?.fm.merge ?? cfg.merge.mode);
+function heldReason(t, cfg) {
+  const hold = clean2(String(t.fm.human_hold ?? ""));
+  if (hold) return hold;
+  if (t.fm.human_merge) return "protected path";
+  return mergeMode(t, cfg) !== "auto" ? "merge: manual" : "";
+}
 function describe2(t, p, now, mtime, cfg) {
   const fm = t.fm;
   const a = age((now - mtime) / 1e3);
@@ -4928,8 +4934,10 @@ function describe2(t, p, now, mtime, cfg) {
       const run2 = started("reviewers");
       return run2 != null ? `reviewing ${age(run2)}` : "reviewing";
     }
-    case "approved_waiting_merge":
-      return mergeMode(t, cfg) !== "auto" ? `approved \xB7 held for you \xB7 ${a}` : `approved \xB7 merging \xB7 ${a}`;
+    case "approved_waiting_merge": {
+      const why = heldReason(t, cfg);
+      return why ? `approved \xB7 held for you \xB7 ${why} \xB7 ${a}` : `approved \xB7 merging \xB7 ${a}`;
+    }
     case "rework_queued":
       return fm.status === "review" ? `rework queued \xB7 ${a}` : p.reason === "ci" ? phaseLabel(p) : `${p.reason === "human" ? "\u270E feedback \xB7 " : ""}rework ${fm.rework_round} queued`;
     case "awaiting_ci":

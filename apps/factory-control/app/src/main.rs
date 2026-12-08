@@ -1382,7 +1382,7 @@ impl AppShell {
         let connected = self.connected();
         match self.page {
             Page::Dashboard => {
-                pages::dashboard::render(&self.dashboard, cx, Self::open_link).into_any_element()
+                pages::dashboard::render(mode, &self.dashboard, cx, Self::open_link).into_any_element()
             }
             Page::Board => {
                 let text = self.board_text.read(cx).value().to_string();

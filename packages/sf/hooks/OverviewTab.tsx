@@ -23,8 +23,8 @@ import { ProjectsTable } from './ProjectsTable.tsx';
 // One Needs you row: `! ID  #PR  title`. The ID opens the task (or project); the PR number is a button only when the
 // host can open a link, which it cannot (the UI only opens panes), so the full link follows as plain text. The ID and
 // the number are never cut: the dim title takes what is left.
-function AttentionRow(ctx: TabCtx & { a: AttentionItem }) {
-  const { ui, cols, openItem, a } = ctx;
+function AttentionRow(ctx: TabCtx & { a: AttentionItem; keyPrefix?: string }) {
+  const { ui, cols, openItem, a, keyPrefix = 'attn' } = ctx;
   const { Box, Text, Button } = ui;
   if (!a.target)
     return (
@@ -38,7 +38,7 @@ function AttentionRow(ctx: TabCtx & { a: AttentionItem }) {
     <Box flexDirection="column">
       <Box>
         <Button
-          key={`attn:${a.kind}:${a.target}:${a.text}`}
+          key={`${keyPrefix}:${a.kind}:${a.target}:${a.text}`}
           plain
           onPress={() => openItem(a.kind as 'task' | 'project', a.target)}
         >
@@ -91,7 +91,7 @@ export function OverviewTab(ctx: TabCtx) {
           {first && step && (
             <Box flexDirection="column">
               <Text color={ORANGE}>Next:</Text>
-              <AttentionRow {...ctx} a={first} />
+              <AttentionRow {...ctx} a={first} keyPrefix="next" />
               {step.command !== '' && (
                 <Button key="next-command" plain onPress={() => fillPrompt(step.command)}>
                   {fit(`  ${step.command}`, cols)}

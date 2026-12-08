@@ -171,6 +171,19 @@ impl Client {
         )
     }
 
+    /// Whether the dispatcher runs and is paused.
+    pub fn dispatcher(&self) -> Result<DispatcherState, ClientError> {
+        self.get("/v1/dispatcher")
+    }
+
+    pub fn pause_dispatcher(&self) -> Result<DispatcherDone, ClientError> {
+        self.post("/v1/dispatcher/pause", None)
+    }
+
+    pub fn resume_dispatcher(&self) -> Result<DispatcherDone, ClientError> {
+        self.post("/v1/dispatcher/resume", None)
+    }
+
     pub(crate) fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
         self.send("GET", path, None)
     }

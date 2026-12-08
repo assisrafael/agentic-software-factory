@@ -3,10 +3,11 @@ mod pages;
 mod widgets;
 
 use factory_control_core::{
-    connect_folder, load_settings, now_ms, save_settings, test_connection, Back, BoardData, Client,
-    ClientError, ConnectionSettings, ConnectionState, DashboardView, DetailView, Form, GraphView,
+    box_config, confirm_stop, connect_folder, load_settings, now_ms, save_settings,
+    test_connection, wait_for_server, Back, BoardData, BoxControl, BoxState, Client, ClientError,
+    ConnectionSettings, ConnectionState, ControlView, DashboardView, DetailView, Form, GraphView,
     Link, LogView, Navigator, Page, Pending, PendingAction, ProjectForm, RecentFolders, Session,
-    SessionFlow, SessionInfo, StreamMessage, TaskForm, Viewport,
+    SessionFlow, SessionInfo, StreamMessage, SystemRunner, TaskForm, Viewport,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -18,6 +19,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 /// Where host and port are remembered (the token is not in this file).
+/// The box settings for a factory folder, from the environment and the home folder.
+fn control_config(folder: &std::path::Path) -> factory_control_core::BoxConfig {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    box_config(folder, &home, |k| std::env::var(k).ok())
+}
+
 fn settings_file() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -42,6 +51,13 @@ enum Screen {
 struct AppShell {
     screen: Screen,
     page: Page,
+    /// Bumped on each (re)connection; background loops of an older one stop.
+    epoch: u64,
+    folder: Option<PathBuf>,
+    control: pages::control::Data,
+    control_busy: bool,
+    control_notice: Option<String>,
+    stop_confirm: Option<factory_control_core::Confirmation>,
     state: ConnectionState,
     settings: Option<ConnectionSettings>,
     secrets: std::sync::Arc<keychain::Keychain>,
@@ -123,6 +139,12 @@ impl AppShell {
             folder_message: None,
             folder_busy: false,
             page: Page::default(),
+            epoch: 0,
+            folder: None,
+            control: pages::control::Data::Loading,
+            control_busy: false,
+            control_notice: None,
+            stop_confirm: None,
             state: ConnectionState::Connected,
             settings: None,
             secrets,
@@ -761,6 +783,7 @@ impl AppShell {
                                 .map(|e| {
                                     format!("connected, but the settings were not saved: {e}")
                                 });
+                        this.folder = None;
                         this.enter_main(settings, cx);
                     }
                     Err(e) => this.message = Some(e.to_string()),
@@ -774,6 +797,7 @@ impl AppShell {
 
     fn enter_main(&mut self, settings: ConnectionSettings, cx: &mut Context<Self>) {
         self.settings = Some(settings);
+        self.epoch += 1;
         self.state = ConnectionState::Connected;
         self.screen = Screen::Main;
         self.watch(cx);
@@ -823,6 +847,7 @@ impl AppShell {
                 this.folder_busy = false;
                 match result {
                     Ok(c) => {
+                        this.folder = Some(folder.clone());
                         this.recent.push(&folder.to_string_lossy());
                         let saved = this.recent.save(&recent_file()).err();
                         this.folder_message = c.warning.or(saved);
@@ -842,6 +867,7 @@ impl AppShell {
         let Some(settings) = self.settings.clone() else {
             return;
         };
+        let epoch = self.epoch;
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(5)).await;
             let s = settings.clone();
@@ -852,7 +878,7 @@ impl AppShell {
             let state = ConnectionState::from_check(&result);
             let alive = this
                 .update(cx, |this, cx| {
-                    if !matches!(this.screen, Screen::Main) {
+                    if !matches!(this.screen, Screen::Main) || this.epoch != epoch {
                         return false;
                     }
                     if this.state != state {
@@ -935,6 +961,7 @@ impl AppShell {
         let Some(settings) = self.settings.clone() else {
             return;
         };
+        let epoch = self.epoch;
         self.dashboard = pages::dashboard::Data::Loading;
         let reader = Client::new(settings).follow_events();
         cx.spawn(async move |this, cx| loop {
@@ -951,7 +978,7 @@ impl AppShell {
             }
             let alive = this
                 .update(cx, |this, cx| {
-                    if !matches!(this.screen, Screen::Main) {
+                    if !matches!(this.screen, Screen::Main) || this.epoch != epoch {
                         return false;
                     }
                     if refresh {
@@ -974,6 +1001,7 @@ impl AppShell {
         let Some(settings) = self.settings.clone() else {
             return;
         };
+        let epoch = self.epoch;
         self.log = LogView::default();
         let reader = Rc::new(Client::new(settings).follow_log());
         // The shell keeps no second handle: the task owns the reader and
@@ -988,7 +1016,7 @@ impl AppShell {
             }
             let alive = this
                 .update(cx, |this, cx| {
-                    if !matches!(this.screen, Screen::Main) {
+                    if !matches!(this.screen, Screen::Main) || this.epoch != epoch {
                         return false;
                     }
                     let got = !messages.is_empty();
@@ -1069,6 +1097,153 @@ impl AppShell {
                     Ok(view) => pages::detail::Data::Ready(Box::new(view)),
                     Err(e) => pages::detail::Data::Failed(e.to_string()),
                 };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads the container's state and, when it runs, the dispatcher's.
+    fn refresh_control(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.folder.clone() else {
+            self.control = pages::control::Data::NoFolder;
+            cx.notify();
+            return;
+        };
+        let settings = self.settings.clone();
+        let task = cx.background_executor().spawn(async move {
+            let container = BoxControl::new(SystemRunner, control_config(&folder)).state();
+            let dispatcher = match (&container, settings) {
+                (Ok(BoxState::Running), Some(s)) => Client::new(s).dispatcher().ok(),
+                _ => None,
+            };
+            (container, dispatcher)
+        });
+        cx.spawn(async move |this, cx| {
+            let (container, dispatcher) = task.await;
+            this.update(cx, |this, cx| {
+                this.control = pages::control::Data::Ready(ControlView::build(
+                    &container,
+                    dispatcher.as_ref(),
+                ));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Starts the box with a new token, waits for the server, then connects to it.
+    fn control_start(&mut self, cx: &mut Context<Self>) {
+        let (Some(folder), false) = (self.folder.clone(), self.control_busy) else {
+            return;
+        };
+        self.control_busy = true;
+        self.control_notice = Some("Starting the container...".into());
+        cx.notify();
+        let config = control_config(&folder);
+        let port = config.port;
+        let task = cx.background_executor().spawn(async move {
+            let token = BoxControl::new(SystemRunner, config)
+                .start()
+                .map_err(|e| e.to_string())?;
+            let settings = ConnectionSettings::new("127.0.0.1", port, token.expose());
+            wait_for_server(&settings, 30, Duration::from_secs(1))?;
+            Ok::<_, String>(settings)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.control_busy = false;
+                match result {
+                    Ok(settings) => {
+                        this.control_notice =
+                            save_settings(&settings_file(), this.secrets.as_ref(), &settings)
+                                .err()
+                                .map(|e| format!("connected, but the settings were not saved: {e}"))
+                                .or(Some(
+                                    "The container is running and the app is connected.".into(),
+                                ));
+                        this.enter_main(settings, cx);
+                    }
+                    Err(e) => this.control_notice = Some(e),
+                }
+                this.refresh_control(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn control_ask_stop(&mut self, cx: &mut Context<Self>) {
+        self.stop_confirm = Some(confirm_stop());
+        cx.notify();
+    }
+
+    fn control_dismiss_stop(&mut self, cx: &mut Context<Self>) {
+        self.stop_confirm = None;
+        cx.notify();
+    }
+
+    fn control_stop(&mut self, cx: &mut Context<Self>) {
+        self.stop_confirm = None;
+        let (Some(folder), false) = (self.folder.clone(), self.control_busy) else {
+            return;
+        };
+        self.control_busy = true;
+        self.control_notice = Some("Stopping the container...".into());
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            BoxControl::new(SystemRunner, control_config(&folder))
+                .stop()
+                .map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.control_busy = false;
+                match result {
+                    Ok(()) => {
+                        this.state = ConnectionState::Lost("the container was stopped".into());
+                        this.control_notice = Some("The container is stopped.".into());
+                    }
+                    Err(e) => this.control_notice = Some(e),
+                }
+                this.refresh_control(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Pauses or resumes the dispatcher through the server.
+    fn control_pause(&mut self, pause: bool, cx: &mut Context<Self>) {
+        let (Some(settings), false) = (self.settings.clone(), self.control_busy) else {
+            return;
+        };
+        self.control_busy = true;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            let client = Client::new(settings);
+            if pause {
+                client.pause_dispatcher()
+            } else {
+                client.resume_dispatcher()
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.control_busy = false;
+                this.control_notice = Some(match result {
+                    Ok(d) => d.message,
+                    Err(e) => e.to_string(),
+                });
+                this.refresh_control(cx);
+                this.refresh_dashboard(cx);
                 cx.notify();
             })
             .ok();
@@ -1166,6 +1341,20 @@ impl AppShell {
                     toggle: Self::question_toggle,
                     submit: Self::question_submit,
                     pick_file: Self::chat_pick_file,
+                },
+            )
+            .into_any_element(),
+            Page::Control => pages::control::render(
+                &self.control,
+                self.control_busy,
+                self.control_notice.as_deref(),
+                cx,
+                pages::control::Actions {
+                    refresh: Self::refresh_control,
+                    start: Self::control_start,
+                    stop: Self::control_ask_stop,
+                    pause: |this, cx| this.control_pause(true, cx),
+                    resume: |this, cx| this.control_pause(false, cx),
                 },
             )
             .into_any_element(),
@@ -1290,6 +1479,9 @@ impl AppShell {
                     if page == Page::Chat {
                         this.refresh_chats(cx);
                     }
+                    if page == Page::Control {
+                        this.refresh_control(cx);
+                    }
                     this.page = page;
                     cx.notify();
                 }));
@@ -1323,6 +1515,9 @@ impl AppShell {
                 )),
                 None => None,
             })
+            .children(self.stop_confirm.as_ref().map(|c| {
+                widgets::confirm::render(c, cx, Self::control_stop, Self::control_dismiss_stop)
+            }))
     }
 }
 

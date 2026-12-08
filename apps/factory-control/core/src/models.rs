@@ -403,3 +403,21 @@ pub struct ProjectDrafted {
     pub message: String,
     pub project: String,
 }
+
+/// Answer of `GET /v1/dispatcher`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DispatcherState {
+    pub running: bool,
+    pub paused: bool,
+    #[serde(rename = "heartbeatAge", default)]
+    pub heartbeat_age: Option<f64>,
+}
+
+/// Answer of `POST /v1/dispatcher/pause` and `/resume`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DispatcherDone {
+    pub ok: bool,
+    #[serde(default)]
+    pub message: String,
+    pub state: DispatcherState,
+}

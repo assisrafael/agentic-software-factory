@@ -85,7 +85,6 @@ const dataSections: Record<string, RegExp> = {
 // here (layout only, the terminal dashboard waits for the sidebar's look to be validated) or to `dataSections`.
 // The status grid and the progress bar are not section headers; they are listed for the record.
 const sidebarOnly: Record<string, string> = {
-  Next: 'layout: the most urgent item with its command or button; the terminal dashboard has NEEDS YOU',
   Log: 'layout: the log tail has no header in the terminal dashboard and only shows on tall panes',
   'status grid': 'layout: one block per task, not a section header',
   'progress bar': 'layout: N% done bar, not a section header',

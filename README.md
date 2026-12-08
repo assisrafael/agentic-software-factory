@@ -37,7 +37,7 @@ The plugin gives you:
 | `/sf:project:done <id>`, `/sf:project:cancel <id>` | Close a finished project, or cancel one (its tasks must be finished or cancelled first). |
 | `/sf:task:cancel <task>` | Cancel one task. |
 | `/sf:task:done <task>` | Close a human task (`assignee: human`) once you have done the step. |
-| `/sf:idea:add <words>`, `/sf:idea:note <id>`, `/sf:idea:park <id> <reason>`, `/sf:idea:drop <id> <reason>`, `/sf:idea:reopen <id>` | Manage ideas: create one, keep its notes current, set it aside or drop it with a reason, bring it back. |
+| `/sf:idea:add <words>`, `/sf:idea:note <id>`, `/sf:idea:park <id> <reason>`, `/sf:idea:drop <id> <reason>`, `/sf:idea:reopen <id>`, `/sf:idea:promote <id>` | Manage ideas: create one, keep its notes current, set it aside or drop it with a reason, bring it back, or promote it to a project. |
 | `/sf:task:retry <task> [--reset-rounds]` | Put a blocked task back to `todo` (`--all --reason <blocked_reason>` for every task blocked for that reason). |
 | `/sf:task:resolve <task>` | Bring the base branch into a task's branch and PR now; a resolver handles conflicts. Works with any merge mode. |
 | `/sf:dispatcher:start` | Start the dispatcher in the background. |

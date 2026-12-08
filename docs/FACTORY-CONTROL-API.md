@@ -29,7 +29,7 @@ curl -H "Authorization: Bearer $FACTORY_SERVER_TOKEN" http://127.0.0.1:8787/v1/h
 - **Token.** Every request, including unknown routes, must send `Authorization: Bearer <token>`. A missing or wrong token gets `401` and no data. The token is compared in constant time and never echoed in a response. Pick a long random secret and keep it out of the repository.
 - **Loopback-only publishing.** The server binds `0.0.0.0` inside the box because the box's network is not the host's. Publish the port on the host's loopback address only (for example `127.0.0.1:8787:8787`), never on a public interface. The token is a second layer, not a substitute.
 - **No transport encryption.** The traffic is plain HTTP on the loopback; do not forward the port over an untrusted network.
-- **Writes.** Only the dispatcher routes under "Write routes" are `POST` and change anything; every other route is `GET`. A wrong method gets `405`. Detail names are looked up among the tasks and projects the engine already lists and are never turned into file paths, so a name such as `../secret` is "not found". Unexpected errors give a generic `500` without details.
+- **Writes.** Only the routes marked write (dispatcher, task, project and session routes) are `POST` and change anything; every other route is `GET`. A wrong method gets `405`. Detail names are looked up among the tasks and projects the engine already lists and are never turned into file paths, so a name such as `../secret` is "not found". Unexpected errors give a generic `500` without details.
 
 ## Versioning
 
@@ -132,3 +132,20 @@ Token required, no body. The action is the same as the matching command; a refus
 | Route | Kind | Does | Schema |
 |---|---|---|---|
 | `POST /v1/tasks/{name}/{action}` | **write** | Runs a task action by task name. `action` is `retry` (a blocked task back to todo), `cancel` or `done` (closes a human task). Unknown task or action: `404`. Returns `{ "ok": true, "message" }`. | `fieldSet` |
+
+## Claude Code sessions
+
+Headless Claude Code sessions, run in the factory folder by the session manager (at most 2 at once, each ended after 30 minutes). All routes need the token. Session `state` is `running`, `exited`, `stopped`, `timeout` or `failed`. A session info is `{ "id", "state", "exitCode", "events" (count), "startedAt" (ms, or null) }`.
+
+| Route                             | Kind      | Does                                                                                                                                                                                                                                                                         | Schema           |
+| --------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `GET /v1/sessions`                | read      | `{ "sessions": [info] }`                                                                                                                                                                                                                                                     | `sessionList`    |
+| `POST /v1/sessions`               | **write** | Starts a session. Body: `prompt` (required), `flow` (`project` starts `/sf:project:plan <prompt>`, `task` starts `/sf:task:add <prompt>`; omit it to send the prompt as is). Returns `{ "ok": true, "session": info }`. At the limit: `409` `refused` ("Too many sessions"). | `sessionStarted` |
+| `GET /v1/sessions/{id}`           | read      | One session's info. Unknown id: `404`.                                                                                                                                                                                                                                       | `sessionInfo`    |
+| `POST /v1/sessions/{id}/messages` | **write** | Sends a message. Body: `{ "text" }`. Refused (`409`) when the session is not running.                                                                                                                                                                                        | `sessionStarted` |
+| `POST /v1/sessions/{id}/stop`     | **write** | Stops the session. Refused (`409`) when it is not running.                                                                                                                                                                                                                   | `sessionStarted` |
+| `GET /v1/sessions/{id}/events`    | stream    | The session's events (server-sent events), below.                                                                                                                                                                                                                            | none             |
+
+### `GET /v1/sessions/{id}/events`
+
+Sends every event of the session from the start, then each new one as it happens. Each is `event: session` with `id: <seq>` and data `{ "seq", "at", "dir": "in" | "out" | "err", "event" }` (`event` is the program's stream-json event, or text). When the session ends it sends `event: end` (data: the session info) and closes. To reconnect without loss or repeats, send the last `id` you received as the `Last-Event-ID` header (or `?after=<id>`): the server replays only later events. The same events stay readable after the session ends.

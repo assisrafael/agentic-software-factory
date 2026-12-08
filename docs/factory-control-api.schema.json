@@ -19,10 +19,36 @@
     "POST /v1/set-field": { "$ref": "#/$defs/fieldSet" },
     "POST /v1/tasks/{name}/{action}": { "$ref": "#/$defs/fieldSet" },
     "POST /v1/projects": { "$ref": "#/$defs/projectDrafted" },
-    "POST /v1/projects/{id}/{action}": { "$ref": "#/$defs/fieldSet" }
+    "POST /v1/projects/{id}/{action}": { "$ref": "#/$defs/fieldSet" },
+    "GET /v1/sessions": { "$ref": "#/$defs/sessionList" },
+    "POST /v1/sessions": { "$ref": "#/$defs/sessionStarted" },
+    "GET /v1/sessions/{id}": { "$ref": "#/$defs/sessionInfo" },
+    "POST /v1/sessions/{id}/messages": { "$ref": "#/$defs/sessionStarted" },
+    "POST /v1/sessions/{id}/stop": { "$ref": "#/$defs/sessionStarted" }
   },
   "x-errors": { "$ref": "#/$defs/error" },
   "$defs": {
+    "sessionInfo": {
+      "type": "object",
+      "required": ["id", "state", "exitCode", "events", "startedAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "state": { "enum": ["running", "exited", "stopped", "timeout", "failed"] },
+        "exitCode": { "type": ["number", "null"] },
+        "events": { "type": "number" },
+        "startedAt": { "type": ["number", "null"] }
+      }
+    },
+    "sessionList": {
+      "type": "object",
+      "required": ["sessions"],
+      "properties": { "sessions": { "type": "array", "items": { "$ref": "#/$defs/sessionInfo" } } }
+    },
+    "sessionStarted": {
+      "type": "object",
+      "required": ["ok", "session"],
+      "properties": { "ok": { "enum": [true] }, "session": { "$ref": "#/$defs/sessionInfo" } }
+    },
     "error": {
       "type": "object",
       "required": ["error", "message"],

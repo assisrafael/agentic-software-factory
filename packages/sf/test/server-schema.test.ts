@@ -18,7 +18,10 @@ await listen(server, 0, '127.0.0.1');
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 test.after(() => server.close());
 const get = (p: string, token: string | null = TOKEN, method = 'GET') =>
-  fetch(base + p, { method, headers: token === null ? {} : { authorization: `Bearer ${token}` } });
+  fetch(base + p, {
+    method,
+    headers: token === null ? {} : { authorization: `Bearer ${token}` },
+  });
 
 const w = (rel: string, text: string) => {
   const f = path.join(process.env.FACTORY_CONTROL!, rel);
@@ -43,6 +46,7 @@ const routes: Record<string, string> = {
   'GET /v1/projects/{id}': '/v1/projects/AAA',
   'GET /v1/tasks/{name}': '/v1/tasks/AAA-0002-y',
   'GET /v1/dispatcher': '/v1/dispatcher',
+  'GET /v1/sessions': '/v1/sessions',
   'POST /v1/dispatcher/pause': '/v1/dispatcher/pause',
 };
 const writeRoutes: Record<string, string> = {
@@ -53,6 +57,10 @@ const writeRoutes: Record<string, string> = {
   'POST /v1/tasks/{name}/{action}': '',
   'POST /v1/projects': '',
   'POST /v1/projects/{id}/{action}': '',
+  'POST /v1/sessions': '',
+  'GET /v1/sessions/{id}': '',
+  'POST /v1/sessions/{id}/messages': '',
+  'POST /v1/sessions/{id}/stop': '',
 };
 
 test('the schema covers every documented route and nothing else', () => {
@@ -74,14 +82,28 @@ test('task write responses match the schema, refusals match the error schema', a
   const post = (p: string, body: object) =>
     fetch(base + p, {
       method: 'POST',
-      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        'content-type': 'application/json',
+      },
       body: JSON.stringify(body),
     });
-  const add = await post('/v1/tasks', { project: 'AAA', title: 'New one', goal: 'g', details: 'd', acceptance: 'a' });
+  const add = await post('/v1/tasks', {
+    project: 'AAA',
+    title: 'New one',
+    goal: 'g',
+    details: 'd',
+    acceptance: 'a',
+  });
   assert.equal(add.status, 200);
   const added = await add.json();
   assert.deepEqual(validate(schema, schema['x-routes']['POST /v1/tasks'], added), []);
-  const set = await post('/v1/set-field', { kind: 'task', name: added.task, field: 'merge', value: 'manual' });
+  const set = await post('/v1/set-field', {
+    kind: 'task',
+    name: added.task,
+    field: 'merge',
+    value: 'manual',
+  });
   assert.equal(set.status, 200);
   assert.deepEqual(validate(schema, schema['x-routes']['POST /v1/set-field'], await set.json()), []);
   for (const r of [await post('/v1/tasks', { project: 'NOPE', title: 'x' }), await post('/v1/tasks', {})]) {
@@ -94,10 +116,17 @@ test('project write responses match the schema', async () => {
   const post = (p: string, body?: object) =>
     fetch(base + p, {
       method: 'POST',
-      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        'content-type': 'application/json',
+      },
       body: body ? JSON.stringify(body) : undefined,
     });
-  const d = await post('/v1/projects', { name: 'sch-proj', id: 'SCH', goal: 'A real goal' });
+  const d = await post('/v1/projects', {
+    name: 'sch-proj',
+    id: 'SCH',
+    goal: 'A real goal',
+  });
   assert.equal(d.status, 200);
   assert.deepEqual(validate(schema, schema['x-routes']['POST /v1/projects'], await d.json()), []);
   const a = await post('/v1/projects/SCH/approve');

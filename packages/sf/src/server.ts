@@ -27,6 +27,7 @@ import {
   SET_FIELDS,
 } from './view-actions.ts';
 import { newProject } from './projects.ts';
+import { SessionLimitError, SessionManager, type Session } from './sessions.ts';
 import { PROJECT_ACTIONS } from './view-detail.ts';
 
 export const API_VERSION = 'v1';
@@ -82,7 +83,11 @@ function match(path: string): { methods: Map<string, Handler>; params: Params } 
   return undefined;
 }
 
-route('/health', () => ({ status: 'ok', server: 'sf-engine', api_version: API_VERSION }));
+route('/health', () => ({
+  status: 'ok',
+  server: 'sf-engine',
+  api_version: API_VERSION,
+}));
 
 // The dashboard snapshot: exactly what `view json` prints, computed by the engine's view code.
 route('/dashboard', () => buildView());
@@ -123,7 +128,11 @@ function dispatcherState() {
   const v = buildView();
   return { running: v.running, paused: v.paused, heartbeatAge: v.heartbeatAge };
 }
-function act(message: string): { ok: true; message: string; state: ReturnType<typeof dispatcherState> } {
+function act(message: string): {
+  ok: true;
+  message: string;
+  state: ReturnType<typeof dispatcherState>;
+} {
   if (/^(dispatcher is not running|could not find)/.test(message)) throw new HttpError(409, 'refused', message);
   return { ok: true, message, state: dispatcherState() };
 }
@@ -293,8 +302,9 @@ function openSse(req: http.IncomingMessage, res: http.ServerResponse, onClose: (
   res.on('close', close);
   res.on('error', close);
   return {
-    event: (name: string, data: unknown) => {
-      if (!closed) res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+    event: (name: string, data: unknown, id?: number) => {
+      if (!closed)
+        res.write(`${id === undefined ? '' : `id: ${id}\n`}event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
     },
     close,
   };
@@ -431,6 +441,108 @@ export function changesStream(): Stream {
 route('/log/stream', () => logStream());
 route('/events', () => changesStream());
 
+// ---------------------------------------------------------------- Claude Code sessions
+// Headless sessions run by the session manager. A flow starts one from a ready-made prompt (the plugin's own
+// commands); no flow means the text is sent as is. The event stream replays from the start (or after the
+// `Last-Event-ID` header / `after` query value) and then follows live: replay and subscription happen in the same
+// tick, so a reconnect loses and repeats nothing. Event ids are the session's event sequence numbers.
+let manager: SessionManager | undefined;
+export function setSessionManager(m: SessionManager | undefined): void {
+  manager = m;
+}
+function sessions(): SessionManager {
+  if (!manager) {
+    const w = loadConfig().workers;
+    const extra: string[] = [];
+    if (w.model) extra.push('--model', String(w.model));
+    if (w.permission_mode) extra.push('--permission-mode', String(w.permission_mode));
+    manager = new SessionManager({
+      command: w.claude_command || 'claude',
+      extraArgs: extra,
+    });
+  }
+  return manager;
+}
+export const SESSION_FLOWS: Record<string, string> = {
+  project: '/sf:project:plan',
+  task: '/sf:task:add',
+};
+const sessionInfo = (s: Session) => ({
+  id: s.id,
+  state: s.state,
+  exitCode: s.exitCode,
+  events: s.events.length,
+  startedAt: s.events[0]?.at ?? null,
+});
+const getSession = (id: string | undefined): Session => {
+  const s = sessions().get(id ?? '');
+  if (!s) throw new HttpError(404, 'not_found', 'unknown session');
+  return s;
+};
+route('/sessions', () => ({ sessions: sessions().list().map(sessionInfo) }));
+route(
+  '/sessions',
+  async (req) => {
+    const body = await readJson(req);
+    checkFields(body, ['flow', 'prompt'], ['prompt']);
+    const flow = body.flow as string | undefined;
+    if (flow !== undefined && !(flow in SESSION_FLOWS))
+      throw new HttpError(400, 'invalid_request', `"flow" is one of ${Object.keys(SESSION_FLOWS).join(', ')}`);
+    const prompt = flow ? `${SESSION_FLOWS[flow]} ${body.prompt as string}` : (body.prompt as string);
+    try {
+      return { ok: true, session: sessionInfo(sessions().start(prompt)) };
+    } catch (e) {
+      if (e instanceof SessionLimitError) throw new HttpError(409, 'refused', e.message);
+      throw e;
+    }
+  },
+  'POST',
+);
+route('/sessions/:id', (_req, _url, p) => sessionInfo(getSession(p.id)));
+route(
+  '/sessions/:id/messages',
+  async (req, _url, p) => {
+    const s = getSession(p.id);
+    const body = await readJson(req);
+    checkFields(body, ['text'], ['text']);
+    if (s.state !== 'running') throw new HttpError(409, 'refused', `session is not running (${s.state})`);
+    s.send(body.text as string);
+    return { ok: true, session: sessionInfo(s) };
+  },
+  'POST',
+);
+route(
+  '/sessions/:id/stop',
+  async (_req, _url, p) => {
+    const s = getSession(p.id);
+    if (s.state !== 'running') throw new HttpError(409, 'refused', `session is not running (${s.state})`);
+    await s.stop();
+    return { ok: true, session: sessionInfo(s) };
+  },
+  'POST',
+);
+route('/sessions/:id/events', (_req, url, p) => {
+  const s = getSession(p.id);
+  return new Stream((req, res) => {
+    let off = () => {};
+    const sse = openSse(req, res, () => off());
+    const raw = req.headers['last-event-id'] ?? url.searchParams.get('after');
+    const after = raw === undefined || raw === null || raw === '' ? -1 : Number(raw);
+    const from = Number.isInteger(after) && after >= -1 ? after : -1;
+    const emit = (e: (typeof s.events)[number]) => sse.event('session', e, e.seq);
+    for (const e of s.events) if (e.seq > from) emit(e);
+    if (s.state !== 'running') {
+      sse.event('end', sessionInfo(s));
+      return sse.close();
+    }
+    off = s.onEvent(emit);
+    void s.done.then(() => {
+      sse.event('end', sessionInfo(s));
+      sse.close();
+    });
+  });
+});
+
 // Constant-time comparison; hashing first makes both sides the same length.
 export function tokenMatches(given: string, expected: string): boolean {
   const h = (s: string) => crypto.createHash('sha256').update(s).digest();
@@ -439,7 +551,11 @@ export function tokenMatches(given: string, expected: string): boolean {
 
 function send(res: http.ServerResponse, status: number, body: unknown, headers: http.OutgoingHttpHeaders = {}): void {
   const text = JSON.stringify(body);
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    ...headers,
+  });
   res.end(text);
 }
 
@@ -479,7 +595,10 @@ export function createServer(token: string): http.Server {
       send(res, 200, out);
     } catch (err) {
       if (err instanceof HttpError) return send(res, err.status, { error: err.code, message: err.message });
-      send(res, 500, { error: 'internal_error', message: 'internal server error' }); // never echo the error: it could carry secrets
+      send(res, 500, {
+        error: 'internal_error',
+        message: 'internal server error',
+      }); // never echo the error: it could carry secrets
     }
   }
 }

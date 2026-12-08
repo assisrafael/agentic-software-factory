@@ -91,6 +91,18 @@ impl Client {
         Ok(health)
     }
 
+    /// Exchanges the one-time code of a pairing file for a token. The route
+    /// needs no token; every refusal is `Unauthorized`.
+    pub fn pair(&self, code: &str) -> Result<String, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Paired {
+            token: String,
+        }
+        let body = serde_json::json!({ "code": code }).to_string();
+        let paired: Paired = self.post("/v1/pair", Some(body))?;
+        Ok(paired.token)
+    }
+
     pub fn dashboard(&self) -> Result<Dashboard, ClientError> {
         self.get("/v1/dashboard")
     }

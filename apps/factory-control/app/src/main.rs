@@ -3,10 +3,10 @@ mod pages;
 mod widgets;
 
 use factory_control_core::{
-    load_settings, save_settings, test_connection, Back, BoardData, Client, ClientError,
-    ConnectionSettings, ConnectionState, DashboardView, DetailView, Form, GraphView, Link, LogView,
-    Navigator, Page, Pending, PendingAction, ProjectForm, Session, SessionFlow, SessionInfo,
-    StreamMessage, TaskForm, Viewport,
+    connect_folder, load_settings, now_ms, save_settings, test_connection, Back, BoardData, Client,
+    ClientError, ConnectionSettings, ConnectionState, DashboardView, DetailView, Form, GraphView,
+    Link, LogView, Navigator, Page, Pending, PendingAction, ProjectForm, RecentFolders, Session,
+    SessionFlow, SessionInfo, StreamMessage, TaskForm, Viewport,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -26,7 +26,15 @@ fn settings_file() -> PathBuf {
     base.join("factory-control").join("connection.json")
 }
 
+/// Where the recently chosen factory folders are remembered (no secrets).
+fn recent_file() -> PathBuf {
+    settings_file().with_file_name("recent-folders.json")
+}
+
 enum Screen {
+    /// First screen: choose a factory folder.
+    Folder,
+    /// The manual form (host, port, token): the advanced option.
     Connect,
     Main,
 }
@@ -36,7 +44,11 @@ struct AppShell {
     page: Page,
     state: ConnectionState,
     settings: Option<ConnectionSettings>,
-    secrets: Rc<keychain::Keychain>,
+    secrets: std::sync::Arc<keychain::Keychain>,
+    recent: RecentFolders,
+    folder_message: Option<String>,
+    /// Set when the last folder attempt failed in a way the manual form can help with.
+    folder_busy: bool,
     host: Entity<InputState>,
     port: Entity<InputState>,
     token: Entity<InputState>,
@@ -80,7 +92,7 @@ struct AppShell {
 
 impl AppShell {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let secrets = Rc::new(keychain::Keychain::new());
+        let secrets = std::sync::Arc::new(keychain::Keychain::new());
         let saved = load_settings(&settings_file(), secrets.as_ref());
         let form = saved.as_ref().map(Form::from_settings).unwrap_or_default();
         let host = cx.new(|cx| {
@@ -106,7 +118,10 @@ impl AppShell {
         cx.observe(&log_text, |_, _, cx| cx.notify()).detach();
         let chat_text = cx.new(|cx| InputState::new(window, cx).placeholder("message"));
         Self {
-            screen: Screen::Connect,
+            screen: Screen::Folder,
+            recent: RecentFolders::load(&recent_file()),
+            folder_message: None,
+            folder_busy: false,
             page: Page::default(),
             state: ConnectionState::Connected,
             settings: None,
@@ -746,14 +761,74 @@ impl AppShell {
                                 .map(|e| {
                                     format!("connected, but the settings were not saved: {e}")
                                 });
-                        this.settings = Some(settings);
-                        this.state = ConnectionState::Connected;
-                        this.screen = Screen::Main;
-                        this.watch(cx);
-                        this.follow_changes(cx);
-                        this.follow_log(cx);
+                        this.enter_main(settings, cx);
                     }
                     Err(e) => this.message = Some(e.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn enter_main(&mut self, settings: ConnectionSettings, cx: &mut Context<Self>) {
+        self.settings = Some(settings);
+        self.state = ConnectionState::Connected;
+        self.screen = Screen::Main;
+        self.watch(cx);
+        self.follow_changes(cx);
+        self.follow_log(cx);
+    }
+
+    /// Opens the native folder picker, then connects to the chosen folder.
+    fn choose_folder(&mut self, cx: &mut Context<Self>) {
+        if self.folder_busy {
+            return;
+        }
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose the factory folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                if let Some(path) = paths.into_iter().next() {
+                    this.update(cx, |this, cx| this.connect_to_folder(path, cx))
+                        .ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Connects a factory folder by itself: the token in the Keychain first,
+    /// then the pairing file.
+    fn connect_to_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        if self.folder_busy {
+            return;
+        }
+        self.folder_busy = true;
+        self.folder_message = Some("Connecting...".into());
+        cx.notify();
+        let secrets = self.secrets.clone();
+        let path = folder.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { connect_folder(&path, secrets.as_ref(), now_ms()) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.folder_busy = false;
+                match result {
+                    Ok(c) => {
+                        this.recent.push(&folder.to_string_lossy());
+                        let saved = this.recent.save(&recent_file()).err();
+                        this.folder_message = c.warning.or(saved);
+                        this.enter_main(c.settings, cx);
+                    }
+                    Err(p) => this.folder_message = Some(p.to_string()),
                 }
                 cx.notify();
             })
@@ -1112,6 +1187,48 @@ impl AppShell {
         }
     }
 
+    fn render_folder(&mut self, cx: &mut Context<Self>) -> Div {
+        let recent: Vec<String> = self.recent.folders.clone();
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(460.))
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(div().text_xl().child("Choose the factory folder"))
+                    .child(
+                        Button::new("choose-folder")
+                            .primary()
+                            .label("Choose folder...")
+                            .loading(self.folder_busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
+                    )
+                    .children((!recent.is_empty()).then(|| div().child("Recent folders")))
+                    .children(recent.into_iter().enumerate().map(|(i, folder)| {
+                        let path = PathBuf::from(&folder);
+                        Button::new(("recent-folder", i))
+                            .label(folder)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.connect_to_folder(path.clone(), cx)
+                            }))
+                    }))
+                    .children(self.folder_message.clone().map(|m| div().child(m)))
+                    .child(
+                        Button::new("manual")
+                            .label("Connect manually (host, port, token)")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.screen = Screen::Connect;
+                                cx.notify();
+                            })),
+                    ),
+            )
+    }
+
     fn render_connect(&mut self, cx: &mut Context<Self>) -> Div {
         div()
             .size_full()
@@ -1134,6 +1251,14 @@ impl AppShell {
                             .label("Connect")
                             .loading(self.busy)
                             .on_click(cx.listener(|this, _, _, cx| this.connect(cx))),
+                    )
+                    .child(
+                        Button::new("back-to-folder")
+                            .label("Choose a factory folder instead")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.screen = Screen::Folder;
+                                cx.notify();
+                            })),
                     )
                     .children(self.message.clone().map(|m| div().child(m))),
             )
@@ -1205,6 +1330,7 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_questions(window, cx);
         match self.screen {
+            Screen::Folder => self.render_folder(cx),
             Screen::Connect => self.render_connect(cx),
             Screen::Main => self.render_main(cx),
         }

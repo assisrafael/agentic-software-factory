@@ -1071,7 +1071,12 @@ impl AppShell {
                 }
                 let fresh = new_lines(&this.log_seen, &now).to_vec();
                 this.log_seen = now;
+                let first = !this.log.is_loaded();
+                this.log.mark_loaded();
                 if fresh.is_empty() {
+                    if first {
+                        cx.notify();
+                    }
                     return;
                 }
                 for line in fresh {
@@ -1535,6 +1540,7 @@ impl AppShell {
             Page::Log => {
                 let text = self.log_text.read(cx).value().to_string();
                 pages::log::render(
+                    mode,
                     &self.log,
                     &self.log_text,
                     &text,
@@ -1542,6 +1548,14 @@ impl AppShell {
                     cx,
                     |this, cx| {
                         this.log.toggle_pause();
+                        cx.notify();
+                    },
+                    |this, cx| {
+                        this.log.toggle_follow();
+                        if this.log.follows() {
+                            let max = this.log_scroll.max_offset();
+                            this.log_scroll.set_offset(point(px(0.), -max.y));
+                        }
                         cx.notify();
                     },
                 )

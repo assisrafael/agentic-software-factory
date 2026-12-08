@@ -14,7 +14,11 @@ const OVERLAY = {
     scroll: { offset: 0, bodyRows: 30 },
   },
 } as const;
-const SIDEBAR = { ...OVERLAY, requestId: 'dispatcher-status', props: { ...OVERLAY.props, bodyColumns: 46 } } as const;
+const SIDEBAR = {
+  ...OVERLAY,
+  requestId: 'dispatcher-status',
+  props: { ...OVERLAY.props, bodyColumns: 46 },
+} as const;
 
 const DETAIL = {
   kind: 'task',
@@ -34,8 +38,23 @@ const VIEW: Record<string, unknown> = {
   state: 'ok',
   running: true,
   paused: false,
-  counts: { total: 1, doing: 0, review: 1, blocked: 0, todo: 0, done: 0, cancelled: 0 },
-  agents: { total: 0, builders: 0, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
+  counts: {
+    total: 1,
+    doing: 0,
+    review: 1,
+    blocked: 0,
+    todo: 0,
+    done: 0,
+    cancelled: 0,
+  },
+  agents: {
+    total: 0,
+    builders: 0,
+    reviewers: 0,
+    scouts: 0,
+    resolvers: 0,
+    planners: 0,
+  },
   projects: [
     {
       id: 'OPEN',
@@ -44,7 +63,15 @@ const VIEW: Record<string, unknown> = {
       priority: 'medium',
       planning: '',
       workSeconds: 0,
-      counts: { total: 2, doing: 0, review: 1, blocked: 0, todo: 0, done: 1, cancelled: 0 },
+      counts: {
+        total: 2,
+        doing: 0,
+        review: 1,
+        blocked: 0,
+        todo: 0,
+        done: 1,
+        cancelled: 0,
+      },
     },
     {
       id: 'OLD',
@@ -53,7 +80,15 @@ const VIEW: Record<string, unknown> = {
       priority: 'medium',
       planning: '',
       workSeconds: 600,
-      counts: { total: 3, doing: 0, review: 0, blocked: 0, todo: 0, done: 3, cancelled: 0 },
+      counts: {
+        total: 3,
+        doing: 0,
+        review: 0,
+        blocked: 0,
+        todo: 0,
+        done: 3,
+        cancelled: 0,
+      },
     },
   ],
   attention: [],
@@ -107,31 +142,73 @@ function engine(
   o('process.run', (_: unknown, e: { argv: string[] }) => {
     const a = e.argv;
     if (a[0] === 'printenv')
-      return { value: { exitCode: 0, stdout: a[1] === 'FACTORY_CONTROL' ? '/f' : '/p', stderr: '' } };
+      return {
+        value: {
+          exitCode: 0,
+          stdout: a[1] === 'FACTORY_CONTROL' ? '/f' : '/p',
+          stderr: '',
+        },
+      };
     if (a[0] === 'tail') return { value: { exitCode: 0, stdout: eventsText, stderr: '' } };
     const cmd = a.slice(a.indexOf('node') + 2);
     if (['pause', 'resume', 'start', 'stop'].includes(cmd[0] ?? '')) {
       actions.push(cmd[0] as string);
-      return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'ok' }), stderr: '' } };
+      return {
+        value: {
+          exitCode: 0,
+          stdout: JSON.stringify({ message: 'ok' }),
+          stderr: '',
+        },
+      };
     }
     if (cmd[0] === 'done') {
       actions.push(`done ${cmd[1]}`);
-      return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'marked done' }), stderr: '' } };
+      return {
+        value: {
+          exitCode: 0,
+          stdout: JSON.stringify({ message: 'marked done' }),
+          stderr: '',
+        },
+      };
     }
     if (cmd[0] === 'merge') {
       actions.push(`merge ${cmd[1]}`);
       if (refuseMerge)
-        return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'CI is failing' }), stderr: '' } };
+        return {
+          value: {
+            exitCode: 0,
+            stdout: JSON.stringify({ message: 'CI is failing' }),
+            stderr: '',
+          },
+        };
       queued = true;
-      return { value: { exitCode: 0, stdout: JSON.stringify({ message: 'merge queued' }), stderr: '' } };
+      return {
+        value: {
+          exitCode: 0,
+          stdout: JSON.stringify({ message: 'merge queued' }),
+          stderr: '',
+        },
+      };
     }
     if (cmd[0] === 'project-action') {
       actions.push(`project-action ${cmd[1]} ${cmd[2]}`);
-      return { value: { exitCode: 0, stdout: JSON.stringify({ message: ANSWER || REFUSAL }), stderr: '' } };
+      return {
+        value: {
+          exitCode: 0,
+          stdout: JSON.stringify({ message: ANSWER || REFUSAL }),
+          stderr: '',
+        },
+      };
     }
     if (cmd[0] === 'set-field') {
       actions.push(`set-field ${cmd.slice(1).join(' ')}`);
-      return { value: { exitCode: 0, stdout: JSON.stringify({ message: REFUSAL }), stderr: '' } };
+      return {
+        value: {
+          exitCode: 0,
+          stdout: JSON.stringify({ message: REFUSAL }),
+          stderr: '',
+        },
+      };
     }
     if (cmd[0] === 'json' && (view as { state?: string }).state === 'error')
       return { value: { exitCode: 1, stdout: '', stderr: 'no reading' } };
@@ -166,7 +243,9 @@ function engine(
     return { value: undefined };
   });
   o('clock.every', () => ({ value: () => {} }));
-  o('command.register', () => ({ value: { command: 'sf-dispatcher-sidebar' } }));
+  o('command.register', () => ({
+    value: { command: 'sf-dispatcher-sidebar' },
+  }));
   o('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }));
 }
 
@@ -197,8 +276,39 @@ test('a click on a task row opens the overlay with the fetched content, the X cl
   await side.unmount();
 });
 
+for (const kind of ['task', 'project'])
+  test(`the ${kind} overlay draws a dim line and an empty line under the title row`, async ($, on) => {
+    const D = {
+      ...DETAIL,
+      kind,
+      name: kind === 'project' ? 'Open' : DETAIL.name,
+    };
+    engine(on, () => D, []);
+    await start($);
+    const side = await $.ui.mount(SIDEBAR);
+    await side.press({
+      key: kind === 'project' ? 'project:OPEN' : 'task:SF-0001-x',
+    });
+    const ui = await $.ui.mount(OVERLAY);
+    const line = await ui.find({ type: 'Text', text: /^─+$/ });
+    expect(line).toBeDefined();
+    expect(line.text.length).toBeLessThanOrEqual(OVERLAY.props.bodyColumns ?? 46);
+    expect(line.props.dimColor).toBe(true);
+    expect(await ui.find({ type: 'Text', text: /^ $/ })).toBeDefined();
+    await ui.unmount();
+    await side.unmount();
+  });
+
 test('Overview: the task bar, the percent-done bar and the agents line are gone', async ($, on) => {
-  const counts = { total: 3, doing: 0, review: 1, blocked: 0, todo: 1, done: 1, cancelled: 4 };
+  const counts = {
+    total: 3,
+    doing: 0,
+    review: 1,
+    blocked: 0,
+    todo: 1,
+    done: 1,
+    cancelled: 4,
+  };
   engine(on, () => DETAIL, [], [], { ...VIEW, counts });
   await start($);
   const side = await $.ui.mount(SIDEBAR);
@@ -209,7 +319,15 @@ test('Overview: the task bar, the percent-done bar and the agents line are gone'
 });
 
 test('Overview: the stage counters stay', async ($, on) => {
-  const counts = { total: 3, doing: 0, review: 1, blocked: 0, todo: 1, done: 1, cancelled: 4 };
+  const counts = {
+    total: 3,
+    doing: 0,
+    review: 1,
+    blocked: 0,
+    todo: 1,
+    done: 1,
+    cancelled: 4,
+  };
   engine(on, () => DETAIL, [], [], { ...VIEW, counts });
   await start($);
   const side = await $.ui.mount(SIDEBAR);
@@ -228,15 +346,15 @@ test('Overview: no grid of squares and no closed-projects action', async ($, on)
   await side.unmount();
 });
 
-test('[ hide ] in the title row closes the sidebar', async ($, on) => {
+test('the header row has no [ hide ] button', async ($, on) => {
   const opened: string[] = [];
   const closed: string[] = [];
   engine(on, () => DETAIL, opened, closed);
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   expect(await side.find({ type: 'Text', text: /running/ })).toBeDefined();
-  await side.press({ key: 'hide' });
-  expect(closed).toContain('dispatcher-status');
+  expect(await side.find({ key: 'hide' })).toBeUndefined();
+  expect(closed).toEqual([]);
   await side.unmount();
 });
 
@@ -254,8 +372,18 @@ test('the overlay renders the task timeline, oldest first', async ($, on) => {
   expect(await ui.find({ type: 'Text', text: 'Timeline (2)' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /builder started/ })).toBeUndefined();
   await ui.press({ key: 'timeline-toggle' });
-  expect(await ui.find({ type: 'Text', text: /2026-12-05 21:00 builder started \(round 1\)/ })).toBeDefined();
-  expect(await ui.find({ type: 'Text', text: /2026-12-05 21:01 dispatcher started builder/ })).toBeDefined();
+  expect(
+    await ui.find({
+      type: 'Text',
+      text: /2026-12-05 21:00 builder started \(round 1\)/,
+    }),
+  ).toBeDefined();
+  expect(
+    await ui.find({
+      type: 'Text',
+      text: /2026-12-05 21:01 dispatcher started builder/,
+    }),
+  ).toBeDefined();
   await ui.unmount();
   await side.unmount();
 });
@@ -295,7 +423,12 @@ test('the overlay renders the last review findings and the runs', async ($, on) 
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'task:SF-0001-x' });
   const ui = await $.ui.mount(OVERLAY);
-  expect(await ui.find({ type: 'Text', text: /Last review \(round 2\) - changes_requested/ })).toBeDefined();
+  expect(
+    await ui.find({
+      type: 'Text',
+      text: /Last review \(round 2\) - changes_requested/,
+    }),
+  ).toBeDefined();
   expect(await ui.find({ type: 'Text', text: 'must-fix src/b.ts:7: broken thing' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /^builder +r1 +150 +\$0\.50 +12s$/ })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /^role +round +tokens +cost +time$/ })).toBeDefined();
@@ -319,7 +452,12 @@ test('the overlay shows a header chip, labelled facts, a problem line and hides 
   const at = new Date(2026, 11, 5, 21, 0).getTime();
   const timeline = [
     { at, source: 'event', text: 'status doing -> review' },
-    { at: at + 1000, source: 'event', text: 'git rev-parse failed after 0 s', minor: true },
+    {
+      at: at + 1000,
+      source: 'event',
+      text: 'git rev-parse failed after 0 s',
+      minor: true,
+    },
   ];
   engine(on, () => ({ ...DETAIL, facts, timeline, name: 'T00011-x' }), [], []);
   await start($);
@@ -330,7 +468,10 @@ test('the overlay shows a header chip, labelled facts, a problem line and hides 
   expect(await ui.find({ type: 'Text', text: /^Branch +task\/SF-0001-x$/ })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /^Cost +\$0\.46 · 7\.7k tokens$/ })).toBeDefined();
   expect(
-    await ui.find({ type: 'Text', text: /^Review failed: .*latest review failed \(round 1 approved earlier\)$/ }),
+    await ui.find({
+      type: 'Text',
+      text: /^Review failed: .*latest review failed \(round 1 approved earlier\)$/,
+    }),
   ).toBeDefined();
   expect(await ui.find({ type: 'Text', text: 'Timeline (1)' })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /status doing -> review/ })).toBeUndefined();
@@ -443,7 +584,11 @@ test('plan-usage reset countdowns switch to days from 24 hours', async ($, on) =
   const H = 3600_000;
   const at = (ms: number) => new Date(Date.now() + ms).toISOString();
   const limits = [
-    { kind: 'five_hour', percentUsed: 10, resetsAt: at(4 * H + 52 * 60_000 + 30_000) },
+    {
+      kind: 'five_hour',
+      percentUsed: 10,
+      resetsAt: at(4 * H + 52 * 60_000 + 30_000),
+    },
     { kind: 'seven_day', percentUsed: 20, resetsAt: at(24 * H + 30_000) },
   ];
   usageLimits = limits;
@@ -498,7 +643,13 @@ test('the status line leads with the task bar, done/total, and agents, then usag
   await side.unmount();
 });
 
-const BOX = (memUsedMb: number, load: number) => ({ memUsedMb, memTotalMb: 2970, load, cpus: 3, minFreeMb: 256 });
+const BOX = (memUsedMb: number, load: number) => ({
+  memUsedMb,
+  memTotalMb: 2970,
+  load,
+  cpus: 3,
+  minFreeMb: 256,
+});
 async function boxStatus(
   $: Parameters<Parameters<typeof test>[1]>[0],
   on: Parameters<typeof engine>[0],
@@ -546,7 +697,11 @@ test('log lines show [time-or-date task-id] with short PR links and a task butto
     ...VIEW,
     rows: [
       ...VIEW.rows,
-      { ...VIEW.rows[0], name: 'FHD-0041-quality-report-count-only-gating-workflows-and-m', project: 'FHD' },
+      {
+        ...VIEW.rows[0],
+        name: 'FHD-0041-quality-report-count-only-gating-workflows-and-m',
+        project: 'FHD',
+      },
       { ...VIEW.rows[0], name: 'T00003-adhoc', project: '' },
       { ...VIEW.rows[0], name: 'old-adhoc-name', project: '' },
     ],
@@ -607,7 +762,7 @@ test('the first click on Stop asks to confirm and does not stop; the second stop
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'stop' });
   expect(actions).toEqual([]);
-  expect(await labels(side)).toContain('Stop the dispatcher? Click to confirm');
+  expect(await labels(side)).toContain('Confirm stop');
   await side.press({ key: 'stop' });
   expect(actions).toEqual(['stop']);
   await side.unmount();
@@ -636,17 +791,31 @@ const withEstimate = (estimate: unknown, status = 'active') => {
   return { ...VIEW, projects: [{ ...open, status, estimate }, old] };
 };
 
-const ALL = (over: Record<string, unknown> = {}) => ({ all: EST(over), projects: {} });
+const ALL = (over: Record<string, unknown> = {}) => ({
+  all: EST(over),
+  projects: {},
+});
 const overviewCase = (title: string, view: Record<string, unknown>, re: RegExp | null, cols = 46, gone?: RegExp) =>
   test(`Overview estimate: ${title}`, async ($, on) => {
     engine(on, () => DETAIL, [], [], { ...VIEW, ...view });
     await start($);
-    const side = await $.ui.mount({ ...SIDEBAR, props: { ...SIDEBAR.props, bodyColumns: cols } });
+    const side = await $.ui.mount({
+      ...SIDEBAR,
+      props: { ...SIDEBAR.props, bodyColumns: cols },
+    });
     if (re) expect(await side.find({ type: 'Text', text: re })).toBeDefined();
     if (gone) expect(await side.find({ type: 'Text', text: gone })).toBeUndefined();
     await side.unmount();
   });
-const PEND = { total: 3, doing: 0, review: 1, blocked: 0, todo: 1, done: 1, cancelled: 0 };
+const PEND = {
+  total: 3,
+  doing: 0,
+  review: 1,
+  blocked: 0,
+  todo: 1,
+  done: 1,
+  cancelled: 0,
+};
 overviewCase(
   'shows a time and cost range next to the counter',
   { counts: PEND, estimate: ALL() },
@@ -654,7 +823,10 @@ overviewCase(
 );
 overviewCase(
   'says no data yet below 3 finished tasks',
-  { counts: PEND, estimate: ALL({ noData: true, timeSeconds: null, usd: null }) },
+  {
+    counts: PEND,
+    estimate: ALL({ noData: true, timeSeconds: null, usd: null }),
+  },
   /no data yet/,
   46,
   /\$3/,
@@ -736,7 +908,10 @@ test('Overview table: paused and done projects show no estimate', async ($, on) 
 test('Overview table: on a narrow pane the estimate is dropped and rows keep one width', async ($, on) => {
   engine(on, () => DETAIL, [], [], withEstimate(EST()));
   await start($);
-  const side = await $.ui.mount({ ...SIDEBAR, props: { ...SIDEBAR.props, bodyColumns: 30 } });
+  const side = await $.ui.mount({
+    ...SIDEBAR,
+    props: { ...SIDEBAR.props, bodyColumns: 30 },
+  });
   expect(await side.find({ type: 'Text', text: /1\.5h|\$3/ })).toBeUndefined();
   const rows = (await side.findAll({ type: 'Text', text: /OPEN|ID +│/ })).map(
     (t: any) => String(t.props.text ?? t.text ?? '').length,
@@ -746,13 +921,21 @@ test('Overview table: on a narrow pane the estimate is dropped and rows keep one
 });
 
 test('the project overlay shows the buttons of its status; one click confirms, two run, a refusal shows', async ($, on) => {
-  const PROJECT = { ...DETAIL, kind: 'project', name: 'Open', projectActions: ['pause', 'close'] };
+  const PROJECT = {
+    ...DETAIL,
+    kind: 'project',
+    name: 'Open',
+    projectActions: ['pause', 'close'],
+  };
   engine(on, () => PROJECT, []);
   actions.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'project:OPEN' });
-  const ui = await $.ui.mount({ ...OVERLAY, props: { ...OVERLAY.props, title: 'Open' } });
+  const ui = await $.ui.mount({
+    ...OVERLAY,
+    props: { ...OVERLAY.props, title: 'Open' },
+  });
   expect(await labels(ui)).toEqual(expect.arrayContaining(['Pause', 'Close']));
   expect(await labels(ui)).not.toContain('Approve');
   await ui.press({ key: 'project-pause' });
@@ -772,7 +955,12 @@ test('held PRs: listed with CI, verdict and why; MERGE confirms before acting; q
   queued = false;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  expect(await side.find({ type: 'Text', text: /CI success · approved · protected path/ })).toBeDefined();
+  expect(
+    await side.find({
+      type: 'Text',
+      text: /CI success · approved · protected path/,
+    }),
+  ).toBeDefined();
   await side.press({ key: 'held-open:SF-0001-x' });
   await side.press({ key: 'merge:SF-0001-x' });
   expect(actions).not.toContain('merge SF-0001-x');
@@ -875,7 +1063,11 @@ test('sections: Needs you and Alerts each appear only with rows; an approval is 
   const rowsBefore = [...(VIEW.rows as unknown[])];
   (VIEW.rows as { verdict?: string }[])[0]!.verdict = 'approved';
   eventsText = '';
-  engine(on, () => DETAIL, [], [], { ...VIEW, attention: [], attentionItems: [] });
+  engine(on, () => DETAIL, [], [], {
+    ...VIEW,
+    attention: [],
+    attentionItems: [],
+  });
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   const poll = async () => {
@@ -889,11 +1081,22 @@ test('sections: Needs you and Alerts each appear only with rows; an approval is 
   expect(await side.find({ type: 'Text', text: /^Alerts/ })).toBeUndefined();
   expect(await side.find({ key: 'alerts-clear' })).toBeUndefined();
   // an approval is not an alert
-  eventsText = JSON.stringify({ t: now - 1000, type: 'reviewer_finished', task: 'SF-0001-x' });
+  eventsText = JSON.stringify({
+    t: now - 1000,
+    type: 'reviewer_finished',
+    task: 'SF-0001-x',
+  });
   await poll();
   expect(await side.find({ type: 'Text', text: /^Alerts/ })).toBeUndefined();
   // a blocked task is
-  eventsText += '\n' + JSON.stringify({ t: now - 500, type: 'status', to: 'blocked', task: 'SF-0002-b' });
+  eventsText +=
+    '\n' +
+    JSON.stringify({
+      t: now - 500,
+      type: 'status',
+      to: 'blocked',
+      task: 'SF-0002-b',
+    });
   await poll();
   expect(await side.find({ type: 'Text', text: /^Alerts ─+ 1$/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^Needs you/ })).toBeUndefined();
@@ -1038,7 +1241,11 @@ const ITEMS = [
 
 test('attention: one flat list, entry click opens the task, badge counts folded and unfolded', async ($, on) => {
   const opened: string[] = [];
-  const v = { ...VIEW, attention: ITEMS.map((i) => i.text), attentionItems: ITEMS };
+  const v = {
+    ...VIEW,
+    attention: ITEMS.map((i) => i.text),
+    attentionItems: ITEMS,
+  };
   engine(on, () => DETAIL, opened, [], v);
   await start($);
   const side = await $.ui.mount(SIDEBAR);
@@ -1050,19 +1257,29 @@ test('attention: one flat list, entry click opens the task, badge counts folded 
   await side.press({ key: 'attention' });
   expect(await labels(side)).toContain('show less');
   expect(await side.find({ type: 'Text', text: /^Needs you ─+ 4$/ })).toBeDefined();
-  await side.press({ key: 'attn:task:SF-0003-z:SF-0003-z approved, held for you: merge it by hand' });
+  await side.press({
+    key: 'attn:task:SF-0003-z:SF-0003-z approved, held for you: merge it by hand',
+  });
   expect(opened).toContain('task-view');
   await side.unmount();
 });
 
 test('the project overlay has a button per priority and merge value, marks the current, confirms, shows a refusal', async ($, on) => {
-  const PROJECT = { ...DETAIL, kind: 'project', name: 'Open', frontmatter: { priority: 'medium', merge: 'auto' } };
+  const PROJECT = {
+    ...DETAIL,
+    kind: 'project',
+    name: 'Open',
+    frontmatter: { priority: 'medium', merge: 'auto' },
+  };
   engine(on, () => PROJECT, []);
   actions.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'project:OPEN' });
-  const ui = await $.ui.mount({ ...OVERLAY, props: { ...OVERLAY.props, title: 'Open' } });
+  const ui = await $.ui.mount({
+    ...OVERLAY,
+    props: { ...OVERLAY.props, title: 'Open' },
+  });
   expect(await labels(ui)).toEqual(expect.arrayContaining(['low', '[medium]', 'high', 'critical', '[auto]', 'manual']));
   await ui.press({ key: 'field-priority:high' });
   expect(actions).toEqual([]);
@@ -1075,7 +1292,15 @@ test('the project overlay has a button per priority and merge value, marks the c
 });
 
 test('the task overlay has merge buttons only, confirmed before acting', async ($, on) => {
-  engine(on, () => ({ ...DETAIL, frontmatter: { ...DETAIL.frontmatter, merge: 'manual' } }), [], []);
+  engine(
+    on,
+    () => ({
+      ...DETAIL,
+      frontmatter: { ...DETAIL.frontmatter, merge: 'manual' },
+    }),
+    [],
+    [],
+  );
   actions.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
@@ -1147,12 +1372,21 @@ test('Needs you: one flat list ordered by action, no Next block, no group labels
     item('merge', 'SF-0003-z', 'SF-0003-z held'),
     item('review', 'SF-0004-r', 'SF-0004-r review'),
   ];
-  engine(on, () => DETAIL, [], [], { ...VIEW, attention: items.map((i) => i.text), attentionItems: items });
+  engine(on, () => DETAIL, [], [], {
+    ...VIEW,
+    attention: items.map((i) => i.text),
+    attentionItems: items,
+  });
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   expect(await side.find({ type: 'Text', text: /^Needs you ─+ 4$/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /^Next/ })).toBeUndefined();
-  expect(await side.find({ type: 'Text', text: /^(merge|review|do|unblock) \(\d+\)$/ })).toBeUndefined();
+  expect(
+    await side.find({
+      type: 'Text',
+      text: /^(merge|review|do|unblock) \(\d+\)$/,
+    }),
+  ).toBeUndefined();
   expect(await side.find({ type: 'Text', text: /SF-0003-z held/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /SF-0004-r review/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /SF-0005-d do/ })).toBeDefined();
@@ -1162,7 +1396,11 @@ test('Needs you: one flat list ordered by action, no Next block, no group labels
 });
 
 test('Needs you: with nothing needing the person it says so', async ($, on) => {
-  engine(on, () => DETAIL, [], [], { ...VIEW, attention: [], attentionItems: [] });
+  engine(on, () => DETAIL, [], [], {
+    ...VIEW,
+    attention: [],
+    attentionItems: [],
+  });
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   expect(await side.find({ type: 'Text', text: 'Nothing needs you' })).toBeUndefined();
@@ -1171,8 +1409,23 @@ test('Needs you: with nothing needing the person it says so', async ($, on) => {
 });
 
 const SL_VIEW = {
-  counts: { total: 10, doing: 2, review: 1, blocked: 1, todo: 3, done: 3, cancelled: 0 },
-  agents: { total: 2, builders: 2, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
+  counts: {
+    total: 10,
+    doing: 2,
+    review: 1,
+    blocked: 1,
+    todo: 3,
+    done: 3,
+    cancelled: 0,
+  },
+  agents: {
+    total: 2,
+    builders: 2,
+    reviewers: 0,
+    scouts: 0,
+    resolvers: 0,
+    planners: 0,
+  },
   maxAgents: '3',
   attention: ['a', 'b'],
   limits: [{ kind: 'five_hour', percentUsed: 62, resetsAt: '' }],
@@ -1200,7 +1453,15 @@ test('status line: no tasks leaves no bar and keeps the rest', () => {
   const t = statusLine(
     {
       ...(SL_VIEW as object),
-      counts: { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 },
+      counts: {
+        total: 0,
+        doing: 0,
+        review: 0,
+        blocked: 0,
+        todo: 0,
+        done: 0,
+        cancelled: 0,
+      },
     } as never,
     0,
   );
@@ -1308,7 +1569,10 @@ const detailCase = (
   test(`Project detail: ${title}`, async ($, on) => {
     engine(on, () => DETAIL, [], [], costView(project));
     await start($);
-    const side = await $.ui.mount({ ...SIDEBAR, props: { ...SIDEBAR.props, bodyColumns: cols } });
+    const side = await $.ui.mount({
+      ...SIDEBAR,
+      props: { ...SIDEBAR.props, bodyColumns: cols },
+    });
     await side.press({ key: 'tab:projects' });
     await side.press({ key: 'pick:OPEN' });
     for (const re of present) expect(await side.find({ type: 'Text', text: re })).toBeDefined();
@@ -1318,14 +1582,31 @@ const detailCase = (
 detailCase(
   'shows spend against both budgets, and the estimate range, cost and waits',
   {
-    cost: { usd: 4.5, maxUsd: 20, tokens: 1500000, maxTokens: 5000000, share: 0.2, perDay: [] },
+    cost: {
+      usd: 4.5,
+      maxUsd: 20,
+      tokens: 1500000,
+      maxTokens: 5000000,
+      share: 0.2,
+      perDay: [],
+    },
     estimate: EST({ waits: 2 }),
   },
   [/spent \$4\.50 of \$20/, /tokens 1\.5M of 5M/, /time 1\.5–3h/, /cost \$3–8/, /waits 2/],
 );
 detailCase(
   'says no limit without budgets',
-  { cost: { usd: 1, maxUsd: null, tokens: 10, maxTokens: null, share: null, perDay: [] }, estimate: null },
+  {
+    cost: {
+      usd: 1,
+      maxUsd: null,
+      tokens: 10,
+      maxTokens: null,
+      share: null,
+      perDay: [],
+    },
+    estimate: null,
+  },
   [/of no limit/, /tokens 10 of no limit/],
   [/time /],
 );
@@ -1491,26 +1772,50 @@ test('Needs you row: ID, PR number and a cut dim title; the link in full when th
   };
   const items = [withPr, noPr, project];
   const opened: string[] = [];
-  engine(on, () => DETAIL, opened, [], { ...VIEW, attention: items.map((i) => i.text), attentionItems: items });
+  engine(on, () => DETAIL, opened, [], {
+    ...VIEW,
+    attention: items.map((i) => i.text),
+    attentionItems: items,
+  });
   await start($);
   // wide: the title shows whole next to the number
-  const wide = await $.ui.mount({ ...SIDEBAR, props: { ...SIDEBAR.props, bodyColumns: 120 } });
+  const wide = await $.ui.mount({
+    ...SIDEBAR,
+    props: { ...SIDEBAR.props, bodyColumns: 120 },
+  });
   expect(await wide.find({ type: 'Text', text: '  #342' })).toBeDefined();
   expect(await wide.find({ type: 'Text', text: `  ${withPr.title}` })).toBeDefined();
-  expect(await wide.find({ type: 'Text', text: '  https://github.com/o/r/pull/342' })).toBeDefined();
+  expect(
+    await wide.find({
+      type: 'Text',
+      text: '  https://github.com/o/r/pull/342',
+    }),
+  ).toBeDefined();
   await wide.unmount();
   // narrow: ID and number stay whole, the title is cut with an ellipsis
-  const side = await $.ui.mount({ ...SIDEBAR, props: { ...SIDEBAR.props, bodyColumns: 30 } });
+  const side = await $.ui.mount({
+    ...SIDEBAR,
+    props: { ...SIDEBAR.props, bodyColumns: 30 },
+  });
   expect(await side.find({ key: `attn:task:SF-0021-held:${withPr.text}` })).toBeDefined();
   expect(await side.find({ type: 'Text', text: '  #342' })).toBeDefined();
   expect(await side.find({ type: 'Text', text: `  ${withPr.title}` })).toBeUndefined();
   expect(await side.find({ type: 'Text', text: '  approved, he…' })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: '  https://github.com/o/r/pull/342' })).toBeDefined();
+  expect(
+    await side.find({
+      type: 'Text',
+      text: '  https://github.com/o/r/pull/342',
+    }),
+  ).toBeDefined();
   // no PR: the ID and the title, no number
   expect(await side.find({ key: `attn:task:SF-0022-x:${noPr.text}` })).toBeDefined();
   expect(await side.find({ type: 'Text', text: '  review failed' })).toBeDefined();
   // project row: the short ID, no PR number or link, the long name is not in the title
-  expect(await side.find({ key: `attn:project:PRJ-1-long-project-name:${project.text}` })).toBeDefined();
+  expect(
+    await side.find({
+      key: `attn:project:PRJ-1-long-project-name:${project.text}`,
+    }),
+  ).toBeDefined();
   expect(await side.find({ type: 'Text', text: /long-project-name/ })).toBeUndefined();
   expect(await side.find({ type: 'Text', text: /^  needs a decision/ })).toBeDefined();
   expect(await side.find({ type: 'Text', text: /#/ })).toBeDefined(); // only #342

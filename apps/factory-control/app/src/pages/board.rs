@@ -140,7 +140,14 @@ pub fn render<V: 'static>(
             .items_center()
             .gap(px(theme::SPACE_MEDIUM))
             .child(div().min_w(px(180.0)).flex_1().child(Input::new(text)))
-            .child(div().flex().flex_row().flex_wrap().gap_1().children(filters)),
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(filters),
+            ),
     );
     if card_columns.iter().all(|c| c.cards.is_empty()) {
         return page.child(empty::render(

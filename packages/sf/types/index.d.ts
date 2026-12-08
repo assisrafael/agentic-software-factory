@@ -134,6 +134,8 @@ export type DispatcherView = {
   /** running agent processes per kind, and in all (the slots in use) */
   agents: { total: number; builders: number; reviewers: number; scouts: number; resolvers: number; planners: number }
   counts: { total: number; doing: number; review: number; blocked: number; todo: number; done: number; cancelled: number }
+  /** open (and discussed) and parked ideas; absent in older view data */
+  ideas?: { open: number; parked: number }
   projects: ViewProject[]
   /** the estimate for all pending tasks; null when it could not be computed */
   estimate?: { all: EstimateSummary; projects: Record<string, EstimateSummary> } | null

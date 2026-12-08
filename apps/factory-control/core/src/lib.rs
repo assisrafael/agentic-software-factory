@@ -26,7 +26,10 @@ pub use dashboard::{money, DashboardView, Link};
 pub use deps::{dependencies, DepLink, Dependencies};
 pub use detail::{Back, DepLine, DetailView, Navigator};
 pub use error::ClientError;
-pub use forms::{action_label, actions_for, confirm_task_action, Confirmation, Pending, TaskForm};
+pub use forms::{
+    action_label, actions_for, confirm_project_action, confirm_task_action, project_action_label,
+    project_actions_for, Confirmation, Pending, PendingAction, ProjectForm, TaskForm,
+};
 pub use graph_view::{focus_choices, GraphEdgeView, GraphNodeView, GraphView, Viewport};
 pub use layout::{layout, EdgeRoute, Layout, LayoutConfig, LayoutError, NodePlacement};
 pub use log_view::{LogView, MAX_LINES};

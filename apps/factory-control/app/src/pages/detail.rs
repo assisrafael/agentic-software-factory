@@ -2,7 +2,10 @@
 //! links. Everything shown comes from the core's `DetailView`.
 
 use factory_control_core::markdown::{Block, LinkTarget, Span};
-use factory_control_core::{action_label, actions_for, DepLine, DetailView, Link, TaskAction};
+use factory_control_core::{
+    action_label, actions_for, project_action_label, project_actions_for, DepLine, DetailView,
+    Link, PendingAction,
+};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::*;
 
@@ -173,7 +176,7 @@ pub fn render<V: 'static>(
     back: fn(&mut V, &mut Context<V>),
     follow: Follow<V>,
     notice: &Option<String>,
-    ask: fn(&mut V, TaskAction, &mut Context<V>),
+    ask: fn(&mut V, PendingAction, &mut Context<V>),
 ) -> Div {
     let back_button = Button::new("detail-back")
         .label("Back")
@@ -212,12 +215,24 @@ pub fn render<V: 'static>(
         );
     }
     let mut buttons = div().flex().gap_2();
-    if !view.is_project {
+    if view.is_project {
+        for action in project_actions_for(&view.status) {
+            buttons = buttons.child(
+                Button::new(SharedString::from(format!("pact-{}", action.as_str())))
+                    .label(project_action_label(action))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        ask(this, PendingAction::Project(action), cx)
+                    })),
+            );
+        }
+    } else {
         for action in actions_for(&view.status) {
             buttons = buttons.child(
                 Button::new(SharedString::from(format!("act-{}", action.as_str())))
                     .label(action_label(action))
-                    .on_click(cx.listener(move |this, _, _, cx| ask(this, action, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        ask(this, PendingAction::Task(action), cx)
+                    })),
             );
         }
     }

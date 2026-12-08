@@ -3,10 +3,10 @@ mod pages;
 mod widgets;
 
 use factory_control_core::{
-    load_settings, save_settings, test_connection, Back, BoardData, Client, ConnectionSettings,
-    ConnectionState, DashboardView, DetailView, Form, GraphView, Link, LogView, Navigator, Page,
-    Pending, PendingAction, ProjectForm, Session, SessionFlow, SessionInfo, StreamMessage,
-    TaskForm, Viewport,
+    load_settings, save_settings, test_connection, Back, BoardData, Client, ClientError,
+    ConnectionSettings, ConnectionState, DashboardView, DetailView, Form, GraphView, Link, LogView,
+    Navigator, Page, Pending, PendingAction, ProjectForm, Session, SessionFlow, SessionInfo,
+    StreamMessage, TaskForm, Viewport,
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -451,6 +451,91 @@ impl AppShell {
             if !alive {
                 break;
             }
+        })
+        .detach();
+    }
+
+    /// Starts a planning (project) or add-task session from the text typed
+    /// in the open form and shows the chat. A server that cannot be reached
+    /// (container stopped) is explained under the form.
+    fn start_with_claude(&mut self, flow: SessionFlow, cx: &mut Context<Self>) {
+        let Some(settings) = self.settings.clone() else {
+            return;
+        };
+        let read = |i: &Entity<InputState>| i.read(cx).value().trim().to_string();
+        let prompt = match flow {
+            SessionFlow::Project => self
+                .new_project
+                .as_ref()
+                .map(|i| [read(&i.name), read(&i.id), read(&i.goal)])
+                .map(|v| {
+                    v.into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(": ")
+                }),
+            _ => self
+                .new_task
+                .as_ref()
+                .map(|i| [read(&i.title), read(&i.goal)])
+                .map(|v| {
+                    v.into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(": ")
+                }),
+        }
+        .unwrap_or_default();
+        let prompt = if prompt.is_empty() {
+            "Help me create it.".to_string()
+        } else {
+            prompt
+        };
+        let (busy, message) = match flow {
+            SessionFlow::Project => (&mut self.new_project_busy, &mut self.new_project_message),
+            _ => (&mut self.new_task_busy, &mut self.new_task_message),
+        };
+        if *busy {
+            return;
+        }
+        *busy = true;
+        *message = Some("Starting Claude...".into());
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { Session::start(&Client::new(settings), &prompt, flow) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                let (busy, message) = match flow {
+                    SessionFlow::Project => {
+                        (&mut this.new_project_busy, &mut this.new_project_message)
+                    }
+                    _ => (&mut this.new_task_busy, &mut this.new_task_message),
+                };
+                *busy = false;
+                match result {
+                    Ok(session) => {
+                        *message = None;
+                        this.chat = Some(session);
+                        this.chat_notice = None;
+                        this.chat_chosen = Default::default();
+                        this.follow_chat(cx);
+                        this.refresh_chats(cx);
+                        this.page = Page::Chat;
+                    }
+                    Err(e) => {
+                        *message = Some(match e {
+                            ClientError::Unreachable { .. } => format!(
+                                "Claude cannot start: the container or server is not running. {e}"
+                            ),
+                            e => format!("Claude cannot start: {e}"),
+                        })
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }
@@ -971,6 +1056,7 @@ impl AppShell {
                     self.new_task_busy,
                     cx,
                     Self::submit_new_task,
+                    |this, cx| this.start_with_claude(SessionFlow::Task, cx),
                 )
                 .into_any_element(),
                 None => div().into_any_element(),
@@ -982,6 +1068,7 @@ impl AppShell {
                     self.new_project_busy,
                     cx,
                     Self::submit_new_project,
+                    |this, cx| this.start_with_claude(SessionFlow::Project, cx),
                 )
                 .into_any_element(),
                 None => div().into_any_element(),

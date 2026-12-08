@@ -38,6 +38,7 @@ pub fn render<V: 'static>(
     busy: bool,
     cx: &mut Context<V>,
     submit: fn(&mut V, &mut Context<V>),
+    with_claude: fn(&mut V, &mut Context<V>),
 ) -> Div {
     div()
         .flex_1()
@@ -52,13 +53,21 @@ pub fn render<V: 'static>(
         .child(Input::new(&inputs.details))
         .child(Input::new(&inputs.acceptance))
         .child(
-            div().child(
-                Button::new("form-submit")
-                    .primary()
-                    .label("Add task")
-                    .loading(busy)
-                    .on_click(cx.listener(move |this, _, _, cx| submit(this, cx))),
-            ),
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    Button::new("form-submit")
+                        .primary()
+                        .label("Add task")
+                        .loading(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| submit(this, cx))),
+                )
+                .child(
+                    Button::new("form-claude")
+                        .label("Create with Claude")
+                        .on_click(cx.listener(move |this, _, _, cx| with_claude(this, cx))),
+                ),
         )
         .children(message.clone().map(|m| div().child(m)))
 }
@@ -92,6 +101,7 @@ pub fn render_project<V: 'static>(
     busy: bool,
     cx: &mut Context<V>,
     submit: fn(&mut V, &mut Context<V>),
+    with_claude: fn(&mut V, &mut Context<V>),
 ) -> Div {
     div()
         .flex_1()
@@ -105,13 +115,21 @@ pub fn render_project<V: 'static>(
         .child(Input::new(&inputs.priority))
         .child(Input::new(&inputs.goal))
         .child(
-            div().child(
-                Button::new("project-form-submit")
-                    .primary()
-                    .label("Draft project")
-                    .loading(busy)
-                    .on_click(cx.listener(move |this, _, _, cx| submit(this, cx))),
-            ),
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    Button::new("project-form-submit")
+                        .primary()
+                        .label("Draft project")
+                        .loading(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| submit(this, cx))),
+                )
+                .child(
+                    Button::new("project-form-claude")
+                        .label("Create with Claude")
+                        .on_click(cx.listener(move |this, _, _, cx| with_claude(this, cx))),
+                ),
         )
         .children(message.clone().map(|m| div().child(m)))
 }

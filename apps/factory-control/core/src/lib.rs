@@ -3,6 +3,7 @@
 
 pub mod board;
 pub mod client;
+pub mod connection;
 pub mod deps;
 pub mod error;
 pub mod layout;
@@ -12,6 +13,10 @@ pub mod stream;
 
 pub use board::{group, Column, Filter, Order};
 pub use client::{Client, ConnectionSettings, SUPPORTED_API_VERSION};
+pub use connection::{
+    load_settings, save_settings, test_connection, ConnectionState, Form, FormError, Page,
+    Remembered, SecretStore,
+};
 pub use deps::{dependencies, DepLink, Dependencies};
 pub use error::ClientError;
 pub use layout::{layout, EdgeRoute, Layout, LayoutConfig, LayoutError, NodePlacement};

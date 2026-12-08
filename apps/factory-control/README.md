@@ -4,8 +4,9 @@ A Rust workspace, separate from the JavaScript workspace in `packages/`.
 
 - `core/` (`factory-control-core`): the logic library. It has no UI
   dependencies, so it builds and tests on Linux.
-- `app/` (`factory-control`): the app program. It opens an empty window with
-  gpui-kit; there is no real screen yet.
+- `app/` (`factory-control`): the app program: connection screen (host, port, token; the
+  token in the macOS Keychain, host and port in a small config file), then a window with a
+  sidebar over placeholder pages. The UI is thin; the logic is in `core/src/connection.rs`.
 
 ## Component library
 

@@ -27,7 +27,7 @@ import {
   SET_FIELDS,
 } from './view-actions.ts';
 import { newProject } from './projects.ts';
-import { SessionLimitError, SessionManager, type Session } from './sessions.ts';
+import { SessionLimitError, SessionManager, allowedFile, FILE_DIRS, type Session } from './sessions.ts';
 import { PROJECT_ACTIONS } from './view-detail.ts';
 
 export const API_VERSION = 'v1';
@@ -538,6 +538,17 @@ route(
   },
   'POST',
 );
+// Files a session created or changed (project and task files only), read-only. The path is a query value and is
+// checked before anything is read: relative, no parent folders, inside projects/ or tasks/, and in the session's list.
+route('/sessions/:id/files', (_req, _url, p) => ({ files: getSession(p.id).files() }));
+route('/sessions/:id/files/content', (_req, url, p) => {
+  const s = getSession(p.id);
+  const rel = url.searchParams.get('path') ?? '';
+  const real = allowedFile(s.root, rel);
+  if (!real) throw new HttpError(400, 'invalid_request', `"path" must be a file inside ${FILE_DIRS.join(' or ')}`);
+  if (!s.files().includes(rel)) throw new HttpError(404, 'not_found', 'the session did not create or change that file');
+  return { path: rel, content: fs.readFileSync(real, 'utf8') };
+});
 route(
   '/sessions/:id/stop',
   async (_req, _url, p) => {

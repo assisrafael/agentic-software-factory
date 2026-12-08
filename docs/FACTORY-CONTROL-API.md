@@ -146,7 +146,13 @@ Headless Claude Code sessions, run in the factory folder by the session manager 
 | `POST /v1/sessions/{id}/stop`     | **write** | Stops the session. Refused (`409`) when it is not running.                                                                                                                                                                                                                   | `sessionStarted` |
 | `GET /v1/sessions/{id}/questions` | read      | `{ "questions": [pending question] }`: questions Claude asked that are not answered yet.                                                                                                                                                                                     | `sessionQuestions` |
 | `POST /v1/sessions/{id}/questions/{qid}/answer` | **write** | Answers a pending question. Body: `{ "answers": [...] }`, one entry per question: an option label, a list of labels (only when the question allows several) or free text. Unknown or already answered question: `404`; wrong shape: `400`; session not running: `409`. | `sessionStarted` |
+| `GET /v1/sessions/{id}/files` | read | `{ "files": [path] }`: project and task files the session created or changed, below. | `sessionFiles` |
+| `GET /v1/sessions/{id}/files/content` | read | Query `path`: `{ "path", "content" }` of one of those files. Not allowed: `400`; not created by the session: `404`. | `sessionFile` |
 | `GET /v1/sessions/{id}/events`    | stream    | The session's events (server-sent events), below.                                                                                                                                                                                                                            | none             |
+
+### Files a session created
+
+Read-only. `GET /v1/sessions/{id}/files` returns `{ "files": ["projects/<name>/project.md", ...] }`: the project and task files (`.md` under `projects/` and `tasks/` of the factory folder) the session created or changed, found by comparing a listing taken when it started with the current one and by the paths its write tool calls named. `GET /v1/sessions/{id}/files/content?path=<one of those paths>` returns `{ "path", "content" }`. A path that is absolute, uses `..` or backslashes, is outside `projects/` and `tasks/` or is not a `.md` file gives `400` (`invalid_request`); an allowed path the session did not create or change gives `404`; an unknown session gives `404`. Schemas: `sessionFiles`, `sessionFile`.
 
 ### Questions
 

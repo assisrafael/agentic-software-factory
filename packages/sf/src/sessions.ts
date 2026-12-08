@@ -29,6 +29,8 @@ export type QuestionItem = {
 /** A question Claude asked with its question tool; `id` is the tool call id the answer must carry. */
 export type PendingQuestion = { id: string; questions: QuestionItem[] };
 export const QUESTION_TOOL = 'AskUserQuestion';
+/** Folders of the factory folder a session may be shown files from. */
+export const FILE_DIRS = ['projects', 'tasks'];
 export type SessionEvent = { seq: number; at: number; dir: 'in' | 'out' | 'err'; event: unknown };
 
 export type SessionManagerOptions = {
@@ -51,6 +53,43 @@ export type SessionManagerOptions = {
 
 export const SESSION_ARGS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'];
 
+// path (relative to root, with `/`) -> "mtime:size" of every .md file under projects/ and tasks/.
+function listFiles(root: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const walk = (dir: string, depth: number) => {
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {}
+    for (const e of entries) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory() && depth < 4) walk(f, depth + 1);
+      else if (e.isFile() && e.name.endsWith('.md')) {
+        const st = fs.statSync(f);
+        out.set(path.relative(root, f).split(path.sep).join('/'), `${st.mtimeMs}:${st.size}`);
+      }
+    }
+  };
+  for (const d of FILE_DIRS) walk(path.join(root, d), 0);
+  return out;
+}
+
+/** Resolves a relative path to a file inside projects/ or tasks/ of `root`; undefined when it is not one. */
+export function allowedFile(root: string, rel: string): string | undefined {
+  if (!rel || rel.includes('\0') || path.isAbsolute(rel) || rel.includes('\\')) return undefined;
+  const parts = rel.split('/');
+  if (parts.some((x) => x === '' || x === '.' || x === '..')) return undefined;
+  if (!FILE_DIRS.includes(parts[0]!) || parts.length < 2 || !rel.endsWith('.md')) return undefined;
+  try {
+    const real = fs.realpathSync(path.join(root, rel));
+    const dir = fs.realpathSync(path.join(root, parts[0]!));
+    if (!real.startsWith(dir + path.sep) || !fs.statSync(real).isFile()) return undefined;
+    return real;
+  } catch {
+    return undefined;
+  }
+}
+
 export class Session {
   readonly events: SessionEvent[] = [];
   state: SessionState = 'running';
@@ -63,6 +102,9 @@ export class Session {
   private requested: SessionState | null = null;
   private pending = new Map<string, PendingQuestion>();
   private listeners = new Set<(e: SessionEvent) => void>();
+  readonly root: string;
+  private before: Map<string, string>;
+  private written = new Set<string>(); // paths named by the session's write tool calls
 
   readonly id: string;
   readonly transcriptPath: string;
@@ -78,6 +120,8 @@ export class Session {
     prompt: string,
   ) {
     this.id = id;
+    this.root = opts.cwd;
+    this.before = listFiles(opts.cwd);
     this.transcriptPath = transcriptPath;
     fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
     this.fd = fs.openSync(transcriptPath, 'a', 0o600);
@@ -116,6 +160,30 @@ export class Session {
     this.events.push(e);
     fs.writeSync(this.fd, JSON.stringify(e) + '\n');
     for (const l of this.listeners) l(e);
+  }
+
+  /**
+   * Project and task files (relative paths) the session created or changed: those that differ from the listing
+   * taken at its start, plus those its write tool calls named that exist.
+   */
+  files(): string[] {
+    const now = listFiles(this.root);
+    const out = new Set<string>();
+    for (const [f, sig] of now) if (this.before.get(f) !== sig || this.written.has(f)) out.add(f);
+    return [...out].sort();
+  }
+
+  // Remembers the files an assistant message writes with a tool call (the listing diff is what confirms them).
+  private trackWrites(ev: unknown): void {
+    const content = (ev as { type?: string; message?: { content?: unknown } } | null)?.message?.content;
+    if (!Array.isArray(content) || (ev as { type?: string }).type !== 'assistant') return;
+    for (const b of content as Record<string, any>[]) {
+      if (b?.type !== 'tool_use' || !['Write', 'Edit', 'MultiEdit'].includes(b.name)) continue;
+      const p = b.input?.file_path;
+      if (typeof p !== 'string') continue;
+      const rel = path.relative(this.root, path.resolve(this.root, p)).split(path.sep).join('/');
+      if (!rel.startsWith('..')) this.written.add(rel);
+    }
   }
 
   /** Questions asked and not answered yet, oldest first. */
@@ -182,6 +250,7 @@ export class Session {
     try {
       const ev = JSON.parse(line);
       this.record('out', ev);
+      this.trackWrites(ev);
       for (const q of this.questionsOf(ev)) {
         this.pending.set(q.id, q);
         this.record('out', { type: 'question', ...q });

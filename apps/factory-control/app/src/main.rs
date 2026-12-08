@@ -1537,7 +1537,6 @@ impl AppShell {
 
     fn render_main(&mut self, cx: &mut Context<Self>) -> Div {
         let items = SIDEBAR_PAGES.into_iter().map(|(page, icon)| {
-            // Detail belongs to the task it was opened from, so the Board stays lit then.
             let active = page == self.page;
             Button::new(page.title())
                 .icon(icon)

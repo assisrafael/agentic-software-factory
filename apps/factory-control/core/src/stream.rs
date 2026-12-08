@@ -1,5 +1,6 @@
-//! Readers for the two server-sent event streams of the control server: the
-//! dispatcher log (`/v1/log/stream`) and the change events (`/v1/events`).
+//! Reader for the server-sent event stream of one Claude session
+//! (`/v1/sessions/<id>/events`). The pages read the factory folder, so no read
+//! stream is kept.
 //!
 //! A reader runs on its own thread, sends what arrives over a channel, and
 //! reconnects with a growing delay when the connection drops. Stopping it
@@ -12,8 +13,6 @@
 use crate::client::{Client, ConnectionSettings};
 use crate::error::ClientError;
 use crate::session::{SessionEvent, SessionInfo};
-use serde::Deserialize;
-use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,33 +21,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-/// How many shown log lines are remembered to avoid repeating them after a
-/// reconnect. The server replays 200 lines on connect.
-const REMEMBERED_LINES: usize = 1000;
-
-/// One change event, as the server sends it. `name` is set for `task` and
-/// `project` events.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ChangeEvent {
-    pub kind: String,
-    #[serde(default)]
-    pub name: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct LogLine {
-    line: String,
-}
-
 /// What a reader sends to its owner.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StreamMessage {
     /// The connection is open. After a reconnect the app should refetch what
     /// it shows: events are not replayed.
     Connected,
-    /// A new line of the dispatcher log, never one already sent.
-    Log(String),
-    Change(ChangeEvent),
     /// A new event of a session stream, never one already sent (also not
     /// after a reconnect).
     Session(SessionEvent),
@@ -64,8 +42,6 @@ pub enum StreamMessage {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamKind {
-    Log,
-    Events,
     /// The events of one session (the id is given to `follow_session`).
     Session,
 }
@@ -138,16 +114,6 @@ impl Drop for StreamReader {
 }
 
 impl Client {
-    /// Follows the dispatcher log.
-    pub fn follow_log(&self) -> StreamReader {
-        self.follow(StreamKind::Log, StreamConfig::default())
-    }
-
-    /// Follows the change events.
-    pub fn follow_events(&self) -> StreamReader {
-        self.follow(StreamKind::Events, StreamConfig::default())
-    }
-
     /// Follows the events of a session. After a reconnect it resumes after
     /// the last event received, and never sends one twice.
     pub fn follow_session(&self, id: &str) -> StreamReader {
@@ -178,7 +144,6 @@ impl Client {
             tx,
             stop: stop.clone(),
             socket: socket.clone(),
-            shown: VecDeque::new(),
             session_id,
             last_seq: None,
             ended: false,
@@ -200,8 +165,6 @@ struct Worker {
     tx: Sender<StreamMessage>,
     stop: Arc<AtomicBool>,
     socket: Arc<Mutex<Option<TcpStream>>>,
-    /// Log lines already sent, oldest first.
-    shown: VecDeque<String>,
     /// Session streams: the session to follow, the last event received and
     /// whether its end was seen.
     session_id: Option<String>,
@@ -253,8 +216,6 @@ impl Worker {
 
     fn path(&self) -> String {
         match self.kind {
-            StreamKind::Log => "/v1/log/stream".to_string(),
-            StreamKind::Events => "/v1/events".to_string(),
             StreamKind::Session => format!(
                 "/v1/sessions/{}/events",
                 crate::client::encode_segment(self.session_id.as_deref().unwrap_or(""))
@@ -375,7 +336,6 @@ impl Worker {
         };
         let mut lines = BufReader::new(body);
         let mut sse = SseParser::default();
-        let mut resync = Resync::new(&self.shown);
         let mut buf = Vec::new();
         loop {
             buf.clear();
@@ -388,7 +348,7 @@ impl Worker {
             let Some((event, data)) = sse.feed(line.trim_end_matches(['\n', '\r'])) else {
                 continue;
             };
-            let messages = match self.decode(&event, &data, &mut resync) {
+            let messages = match self.decode(&event, &data) {
                 Some(m) => m,
                 None => continue,
             };
@@ -414,28 +374,8 @@ impl Worker {
 
     /// Turns one event into the messages to send (none when it is a repeat
     /// or unknown).
-    fn decode(
-        &mut self,
-        event: &str,
-        data: &str,
-        resync: &mut Resync,
-    ) -> Option<Vec<StreamMessage>> {
+    fn decode(&mut self, event: &str, data: &str) -> Option<Vec<StreamMessage>> {
         match (self.kind, event) {
-            (StreamKind::Log, "log") => {
-                let line = serde_json::from_str::<LogLine>(data).ok()?.line;
-                let fresh = resync.accept(line, &self.shown);
-                for l in &fresh {
-                    self.shown.push_back(l.clone());
-                    if self.shown.len() > REMEMBERED_LINES {
-                        self.shown.pop_front();
-                    }
-                }
-                Some(fresh.into_iter().map(StreamMessage::Log).collect())
-            }
-            (StreamKind::Events, "change") => {
-                let ev = serde_json::from_str::<ChangeEvent>(data).ok()?;
-                Some(vec![StreamMessage::Change(ev)])
-            }
             (StreamKind::Session, "session") => {
                 let ev = serde_json::from_str::<SessionEvent>(data).ok()?;
                 if self.last_seq.is_some_and(|n| ev.seq <= n) {
@@ -451,58 +391,6 @@ impl Worker {
             }
             _ => None,
         }
-    }
-}
-
-/// Drops the lines the server replays on connect that were already shown.
-///
-/// On a new connection the server first sends its latest lines again. The
-/// replay is a window of the log, so it starts at some line already shown
-/// and runs up to the end of what was shown (then new lines follow). Lines
-/// are held back while some alignment of the replay with the end of the
-/// shown lines is still possible; when one reaches the end, the held lines
-/// were repeats. When none is left, the log was rotated or lines were
-/// missed, and the held lines are new.
-struct Resync {
-    /// Snapshot of the shown lines when the connection opened.
-    base: Vec<String>,
-    /// Start offsets in `base` the replay may still be aligned with.
-    alive: Vec<usize>,
-    pending: Vec<String>,
-    done: bool,
-}
-
-impl Resync {
-    fn new(shown: &VecDeque<String>) -> Self {
-        let base: Vec<String> = shown.iter().cloned().collect();
-        Self {
-            alive: (0..base.len()).collect(),
-            done: base.is_empty(),
-            base,
-            pending: Vec::new(),
-        }
-    }
-
-    fn accept(&mut self, line: String, _shown: &VecDeque<String>) -> Vec<String> {
-        if self.done {
-            return vec![line];
-        }
-        let i = self.pending.len();
-        self.pending.push(line);
-        let n = self.base.len();
-        let line = &self.pending[i];
-        self.alive
-            .retain(|&s| s + i < n && self.base[s + i] == *line);
-        if self.alive.is_empty() {
-            self.done = true;
-            return std::mem::take(&mut self.pending);
-        }
-        if self.alive.iter().any(|&s| s + i == n - 1) {
-            // The replay reached the end of what was shown: all repeats.
-            self.done = true;
-            self.pending.clear();
-        }
-        Vec::new()
     }
 }
 
@@ -653,28 +541,6 @@ mod tests {
                 ("message".to_string(), "x".to_string())
             ]
         );
-    }
-
-    #[test]
-    fn resync_drops_replayed_lines_only() {
-        let shown: VecDeque<String> = ["a", "b", "c"].map(String::from).into();
-        let mut r = Resync::new(&shown);
-        let mut out = Vec::new();
-        for l in ["b", "c", "d", "e"] {
-            out.extend(r.accept(l.to_string(), &shown));
-        }
-        assert_eq!(out, ["d", "e"]);
-    }
-
-    #[test]
-    fn resync_keeps_lines_of_a_rotated_log() {
-        let shown: VecDeque<String> = ["a", "b"].map(String::from).into();
-        let mut r = Resync::new(&shown);
-        let mut out = Vec::new();
-        for l in ["x", "y"] {
-            out.extend(r.accept(l.to_string(), &shown));
-        }
-        assert_eq!(out, ["x", "y"]);
     }
 
     #[test]

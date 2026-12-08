@@ -64,7 +64,7 @@ pub use state::{
     heartbeat_age, is_running, read_state, read_state_at, tail_events, tail_lines, DispatcherFiles,
     HEARTBEAT_FRESH_S, NOT_AVAILABLE_OFFLINE,
 };
-pub use stream::{ChangeEvent, StreamConfig, StreamKind, StreamMessage, StreamReader};
+pub use stream::{StreamConfig, StreamKind, StreamMessage, StreamReader};
 pub use watch::{classify, FolderWatcher, WatchConfig, WatchEvent, WatchMode};
 
 /// Returns the one-line title the app shows for a factory folder.

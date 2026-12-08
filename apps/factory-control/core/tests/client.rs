@@ -9,31 +9,8 @@ use std::thread;
 const TOKEN: &str = "s3cret-token-value";
 
 const HEALTH: &str = r#"{"status":"ok","server":"sf-engine","api_version":"v1","extra":1}"#;
-const PROJECTS: &str = r#"{"projects":[{"id":"APP","name":"factory-control-app","title":"Control app","status":"active","priority":"high"}]}"#;
-const TASKS: &str = r#"{"tasks":[{"name":"APP-0013-x","title":"X","project":"APP","status":"doing"},{"name":"adhoc","title":"A","project":"","status":"todo"}]}"#;
-const TASK: &str = r##"{"kind":"task","name":"APP-0013-x","title":"X","project":"APP","frontmatter":{"status":"doing"},"body":"# X","updated":1765000000000,
-"canDone":false,"phase":"building","waitsFor":["APP-0001"],"checkFailing":"",
-"records":[{"a":1}],"timeline":[{"at":1.5,"source":"log","text":"hi"}],
-"facts":{"reason":"","detail":"","rounds":{"rework":0,"ci":1,"conflict":0},"retries":0,"tokens":10,"cost":null,"lastRun":"","review":null,"audit":null,"runs":[{"role":"builder","tokens":5,"cost":0.5}]},
-"actions":["retry"]}"##;
-const PROJECT: &str = r#"{"kind":"project","name":"factory-control-app","title":"Control app","project":"APP","frontmatter":{},"body":"b","updated":1,"projectActions":["pause"]}"#;
-const GRAPH: &str = r#"{"nodes":[{"id":"task:a","type":"task","label":"a"},{"id":"task:b","type":"task","label":"b"}],"edges":[{"from":"task:a","to":"task:b","type":"depends_on","dangling":true}],"computedAt":"2026-12-07T10:00:00Z"}"#;
-const COUNTS: &str =
-    r#"{"total":2,"doing":1,"review":0,"blocked":0,"todo":1,"done":0,"cancelled":0}"#;
-
-fn dashboard() -> String {
-    format!(
-        r#"{{"at":1,"usageLimits":[],"usageHold":"","box":null,"running":true,"paused":false,"heartbeatAge":2,"maxAgents":"1","builders":1,"reviewers":0,
-"agents":{{"total":1}},"counts":{c},
-"projects":[{{"id":"APP","name":"app","status":"active","priority":"high","planning":"","counts":{c},"workSeconds":10,"goal":"g","milestones":"",
-"cost":{{"usd":1.5,"maxUsd":null,"tokens":100,"maxTokens":null,"remaining":null,"share":null,"perDay":[{{"day":"2026-12-07","usd":1.5}}]}}}}],
-"estimate":null,
-"rows":[{{"name":"APP-0013-x","project":"APP","status":"doing","phase":"p","stage":"s","assignee":"agent","rank":1,"conflict":"","humanMerge":"","verdict":"","merge":"","overlap":"","unmet":"","last":"","blockedReason":"","info":"","stats":"","workSeconds":5,"review":{{"mustFix":0,"nits":1,"rounds":[]}},"records":[]}}],
-"heldPrs":[{{"task":"t","project":"APP","pr":"PR 1","ci":"green","verdict":"ok","why":"","paths":"","queued":false}}],
-"weekly":{{}},"attention":["look"],"attentionItems":[{{"text":"t","action":"a","kind":"task","target":"x","pr":""}}],"notes":[],"logTail":["l"],"totals":"t"}}"#,
-        c = COUNTS
-    )
-}
+const DISPATCHER: &str = r#"{"running":true,"paused":false,"heartbeatAge":2.5}"#;
+const DONE: &str = r#"{"ok":true,"message":"done"}"#;
 
 /// Serves requests until the process ends. `version` goes into /v1/health.
 fn serve(version: &'static str) -> u16 {
@@ -66,14 +43,10 @@ fn serve(version: &'static str) -> u16 {
                 } else {
                     match path.as_str() {
                         "/v1/health" => (200, HEALTH.replace("v1", version)),
-                        "/v1/dashboard" => (200, dashboard()),
-                        "/v1/graph" => (200, GRAPH.to_string()),
-                        "/v1/projects" => (200, PROJECTS.to_string()),
-                        "/v1/tasks" => (200, TASKS.to_string()),
-                        "/v1/tasks/APP-0013" => (200, TASK.to_string()),
-                        "/v1/projects/APP" => (200, PROJECT.to_string()),
-                        "/v1/tasks/bad" => (200, r#"{"nope":true}"#.to_string()),
-                        "/v1/tasks/boom" => (
+                        "/v1/dispatcher" => (200, DISPATCHER.to_string()),
+                        "/v1/tasks/ok/retry" => (200, DONE.to_string()),
+                        "/v1/tasks/bad/retry" => (200, r#"{"nope":true}"#.to_string()),
+                        "/v1/tasks/boom/retry" => (
                             500,
                             r#"{"error":"internal_error","message":"internal error"}"#.to_string(),
                         ),
@@ -100,28 +73,13 @@ fn client(port: u16, token: &str) -> Client {
 }
 
 #[test]
-fn every_read_route_decodes() {
+fn health_and_dispatcher_state_decode() {
     let c = client(serve("v1"), TOKEN);
     assert_eq!(c.check_version().unwrap().server, "sf-engine");
-    let d = c.dashboard().unwrap();
-    assert!(d.running);
-    assert_eq!(d.counts.total, 2.0);
-    assert_eq!(d.projects[0].cost.per_day[0].usd, 1.5);
-    assert_eq!(d.rows[0].review.nits, 1.0);
-    assert_eq!(d.attention_items[0].kind, "task");
-    assert!(d.box_info.is_none());
-    let g = c.graph().unwrap();
-    assert_eq!(g.edges[0].kind, "depends_on");
-    assert!(g.edges[0].dangling && !g.edges[0].computed);
-    assert_eq!(c.projects().unwrap().projects[0].id, "APP");
-    assert_eq!(c.tasks().unwrap().tasks[1].project, "");
-    let t = c.task("APP-0013").unwrap();
-    assert_eq!(t.kind, DetailKind::Task);
-    assert_eq!(t.waits_for, ["APP-0001"]);
-    assert_eq!(t.facts.unwrap().runs[0].cost, Some(0.5));
-    let p = c.project("APP").unwrap();
-    assert_eq!(p.kind, DetailKind::Project);
-    assert_eq!(p.project_actions, ["pause"]);
+    let d = c.dispatcher().unwrap();
+    assert!(d.running && !d.paused);
+    assert_eq!(d.heartbeat_age, Some(2.5));
+    assert!(c.task_action("ok", TaskAction::Retry).unwrap().ok);
 }
 
 #[test]
@@ -152,15 +110,15 @@ fn wrong_token_closed_port_and_old_version_differ() {
 fn bad_data_not_found_and_server_errors() {
     let c = client(serve("v1"), TOKEN);
     assert!(matches!(
-        c.task("bad").unwrap_err(),
+        c.task_action("bad", TaskAction::Retry).unwrap_err(),
         ClientError::BadData(_)
     ));
     assert!(matches!(
-        c.task("missing").unwrap_err(),
+        c.task_action("missing", TaskAction::Retry).unwrap_err(),
         ClientError::NotFound(_)
     ));
     assert!(matches!(
-        c.task("boom").unwrap_err(),
+        c.task_action("boom", TaskAction::Retry).unwrap_err(),
         ClientError::Server { status: 500, .. }
     ));
 }
@@ -178,7 +136,7 @@ fn token_never_shows_in_errors_or_debug() {
     let errors = [
         client(port, "other").health().unwrap_err(),
         client(closed, TOKEN).health().unwrap_err(),
-        c.task("bad").unwrap_err(),
+        c.task_action("bad", TaskAction::Retry).unwrap_err(),
     ];
     for e in errors {
         assert!(!e.to_string().contains(TOKEN));

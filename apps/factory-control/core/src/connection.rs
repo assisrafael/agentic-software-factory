@@ -80,7 +80,7 @@ pub fn test_connection(settings: &ConnectionSettings) -> Result<Health, ClientEr
     let client = Client::new(settings.clone());
     let health = client.check_version()?;
     // The health route needs no token, so a protected route proves the token.
-    client.tasks()?;
+    client.dispatcher()?;
     Ok(health)
 }
 

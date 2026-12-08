@@ -103,30 +103,6 @@ impl Client {
         Ok(paired.token)
     }
 
-    pub fn dashboard(&self) -> Result<Dashboard, ClientError> {
-        self.get("/v1/dashboard")
-    }
-
-    pub fn graph(&self) -> Result<Graph, ClientError> {
-        self.get("/v1/graph")
-    }
-
-    pub fn projects(&self) -> Result<ProjectList, ClientError> {
-        self.get("/v1/projects")
-    }
-
-    pub fn tasks(&self) -> Result<TaskList, ClientError> {
-        self.get("/v1/tasks")
-    }
-
-    pub fn project(&self, id: &str) -> Result<Detail, ClientError> {
-        self.get(&format!("/v1/projects/{}", encode_segment(id)))
-    }
-
-    pub fn task(&self, name: &str) -> Result<Detail, ClientError> {
-        self.get(&format!("/v1/tasks/{}", encode_segment(name)))
-    }
-
     /// Adds a task. A refusal of the engine is `ClientError::Refused`.
     pub fn add_task(&self, task: &NewTask) -> Result<TaskAdded, ClientError> {
         self.post("/v1/tasks", Some(to_json(task)?))

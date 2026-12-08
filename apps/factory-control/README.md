@@ -7,6 +7,9 @@ A Rust workspace, separate from the JavaScript workspace in `packages/`.
 - `app/` (`factory-control`): the app program: first screen: choose the factory folder (native picker, recent folders), the app pairs by itself from `.dispatcher/connection.json` and keeps the token per folder in the Keychain; manual connection screen (host, port, token; the
   token in the macOS Keychain, host and port in a small config file), then a window with a
   sidebar over placeholder pages. The UI is thin; the logic is in `core/src/connection.rs`.
+  The pages read the factory folder's files and never call the server. The server client is
+  used only for the dispatcher state and buttons, task and project writes, and Claude sessions;
+  the app pairs when a folder opens and tries again every few seconds while control is not connected.
 
 ## Component library
 

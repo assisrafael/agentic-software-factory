@@ -1249,6 +1249,58 @@ test('status line: the usage hold marker still shows', () => {
   );
 });
 
+const slv = (over: Record<string, unknown>) => ({ ...(SL_VIEW as object), ...over }) as never;
+const held = (queued: boolean) => ({ task: 'T1', queued });
+const doItem = { action: 'do', text: 'x' };
+
+test('status line: no attention segment and no state when everything is 0 or healthy', () => {
+  const t = statusLine(
+    slv({
+      counts: { total: 4, doing: 1, review: 0, blocked: 0, todo: 2, done: 1, cancelled: 0 },
+      running: true,
+      paused: false,
+      heldPrs: [held(true)],
+      attentionItems: [{ action: 'unblock', text: 'y' }],
+    }),
+    0,
+  );
+  expect(t).not.toMatch(/◆|to merge|human step|paused|stopped/);
+});
+
+test('status line: each attention part alone and all together', () => {
+  const zero = { total: 4, doing: 1, review: 0, blocked: 0, todo: 2, done: 1, cancelled: 0 };
+  expect(statusLine(slv({ counts: { ...zero, blocked: 2 } }), 0)).toContain('agents 2/3 · ◆ 2 blocked · 5h');
+  expect(statusLine(slv({ counts: zero, heldPrs: [held(false), held(true)] }), 0)).toContain(
+    'agents 2/3 · 1 to merge · 5h',
+  );
+  expect(statusLine(slv({ counts: zero, attentionItems: [doItem] }), 0)).toContain('agents 2/3 · 1 human step · 5h');
+  expect(statusLine(slv({ counts: zero, attentionItems: [doItem, doItem] }), 0)).toContain('2 human steps');
+  expect(
+    statusLine(
+      slv({
+        counts: { ...zero, blocked: 2 },
+        heldPrs: [held(false)],
+        attentionItems: [doItem, { action: 'unblock', text: 'z' }],
+      }),
+      0,
+    ),
+  ).toContain('agents 2/3 · ◆ 2 blocked · 1 to merge · 1 human step · 5h');
+});
+
+test('status line: paused, stopped and running', () => {
+  const zero = { total: 4, doing: 1, review: 0, blocked: 0, todo: 2, done: 1, cancelled: 0 };
+  expect(statusLine(slv({ counts: zero, running: true, paused: true }), 0)).toContain('agents 2/3 · ⏸ paused · 5h');
+  expect(statusLine(slv({ counts: zero, running: false, paused: false }), 0)).toContain('agents 2/3 · ⏹ stopped · 5h');
+  expect(statusLine(slv({ counts: zero, running: true, paused: false }), 0)).not.toMatch(/⏸ paused|⏹/);
+});
+
+test('status line: the attention segment and state marker survive a narrow width', () => {
+  const v = slv({ running: false, heldPrs: [held(false)], attentionItems: [doItem] });
+  const t = statusLine(v, 0, 20);
+  expect(t).toContain('◆ 1 blocked · 1 to merge · 1 human step · ⏹ stopped');
+  expect(t.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
+});
+
 const row = (name: string, status: string, over: Record<string, unknown> = {}) => ({
   name,
   project: 'OPEN',

@@ -304,24 +304,37 @@ export const taskBar = (counts: Partial<Record<keyof typeof BAR_SYMBOL, number>>
 };
 
 // The whole factory status line, plain text: `▒▒░░ 3/9 · agents 1/3 · 5h … · mem … · cpu …`.
-// Order: task bar, done/total, agent slots, plan usage (with the hold marker), memory and CPU. Too wide for
+// Order: task bar, done/total, agent slots, attention items, dispatcher state, plan usage (with the hold marker), memory and CPU. Too wide for
 // `width`: the bar shrinks first (full, a few cells, none), everything else stays.
 export const BAR_FULL = 20;
 export const BAR_SHORT = 5;
 export const statusLine = (
-  v: Pick<DispatcherView, 'counts' | 'agents' | 'maxAgents' | 'limits' | 'box'> & {
-    usageHold?: string;
-  },
+  v: Pick<DispatcherView, 'counts' | 'agents' | 'maxAgents' | 'limits' | 'box'> &
+    Partial<Pick<DispatcherView, 'running' | 'paused' | 'heldPrs' | 'attentionItems'>> & {
+      usageHold?: string;
+    },
   now: number,
   width = Infinity,
 ) => {
   const c = v.counts;
   const strip = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
   const tail = [usageLine(v.limits ?? [], v.usageHold ?? '', now), strip(boxLine(v.box))].filter(Boolean);
+  // What waits on the person: blocked tasks, approved PRs held for a merge (a queued one is already handed to the
+  // dispatcher), human steps (the 'do' attention items; a blocked task is 'unblock', so nothing counts twice).
+  const toMerge = (v.heldPrs ?? []).filter((h) => !h.queued).length;
+  const human = (v.attentionItems ?? []).filter((a) => a.action === 'do').length;
+  const attn = [
+    c.blocked > 0 ? `◆ ${c.blocked} blocked` : '',
+    toMerge > 0 ? `${toMerge} to merge` : '',
+    human > 0 ? `${human} human step${human === 1 ? '' : 's'}` : '',
+  ].filter(Boolean);
+  // Dispatcher state: nothing when it runs normally. Unknown (field absent) shows nothing.
+  const state = v.running === false ? '⏹ stopped' : v.paused ? '⏸ paused' : '';
+  const mid = [attn.join(' · '), state].filter(Boolean);
   const build = (cells: number) => {
     const bar = taskBar(c, cells);
     const head = `${bar ? `${bar} ` : ''}${c.done}/${c.total}`;
-    return [head, `agents ${v.agents.total}/${v.maxAgents}`, ...tail].join(' · ');
+    return [head, `agents ${v.agents.total}/${v.maxAgents}`, ...mid, ...tail].join(' · ');
   };
   for (const cells of [BAR_FULL, BAR_SHORT]) {
     const s = build(cells);

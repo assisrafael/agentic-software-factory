@@ -15,6 +15,8 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `touches` | task | list |  | agent | person, planner or scout | Files, directories or globs the task will edit; overlapping tasks run one at a time. |
 | `assignee` | task | enum | `agent`, `human` | human | person or planner | `human` marks a step only a person can do. |
 | `audit` | task | string |  | human | person or planner | Marks the task as an audit and names its lens, one lowercase word such as `security`. Needs a `repo`; never a human task. |
+| `category` | task | string |  | agent | gardener | Gardener records only: the clean-up category the record belongs to. |
+| `dir_hash` | task | string |  | agent | gardener | Gardener records only: hash of the directory the clean-up covers, to tell when it changed. |
 | `check` | task | string |  | human | person or planner | Human tasks only: a shell command whose exit 0 completes the task. |
 | `merge` | task, project | enum | `auto`, `manual` | human | person | Overrides `merge.mode` for the task or project. |
 | `overlap` | task, project | enum | `serialize`, `off` | human | person | Overrides `scheduler.overlap` for the task or project. |

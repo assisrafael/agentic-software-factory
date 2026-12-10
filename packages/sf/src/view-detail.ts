@@ -2,7 +2,7 @@
 
 import fs from 'node:fs';
 import { parseReview } from '@software-factory/core';
-import { findingsOfFile, formatCounts } from './findings-view.ts';
+import { findingLocation, findingsOfFile, formatCounts } from './findings-view.ts';
 import type { LogRecord, Config } from '@software-factory/core';
 import { listProjects, parseFrontmatter, fmtValue, listTasks, depRefs, resolveDep, loadConfig } from './lib.ts';
 import type { Task, Project } from './lib.ts';
@@ -100,7 +100,7 @@ function auditOf(file: string): TaskFacts['audit'] {
       .slice(0, 50)
       .map((x) => ({
         severity: x.severity,
-        where: clean(x.line !== undefined ? `${x.file}:${x.line}` : x.file),
+        where: clean(findingLocation(x)),
         evidence: clean(x.evidence).slice(0, 300),
         fix: clean(x.fix).slice(0, 300),
         validation: clean(

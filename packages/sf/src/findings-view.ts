@@ -70,7 +70,14 @@ export function auditNote(file: string, lens: string): string {
   return `audit ${l}: ${f.counts.total} finding${f.counts.total === 1 ? '' : 's'}${pending ? ` (${pending} pending)` : ''}`;
 }
 
-const where = (f: AuditFinding): string => (f.line !== undefined ? `${f.file}:${f.line}` : f.file);
+/** A finding's location for people: `file:line`, `file`, `dir/ (folder)` or `whole repo` (written as `.`). */
+export function findingLocation(f: { file: string; line?: number }): string {
+  if (f.file === '.') return 'whole repo';
+  if (f.file.endsWith('/')) return `${f.file} (folder)`;
+  return f.line !== undefined ? `${f.file}:${f.line}` : f.file;
+}
+
+const where = findingLocation;
 
 /** One finding with all its fields, as lines (the task view and the trace). */
 export function formatFinding(f: AuditFinding, indent = '  '): string[] {

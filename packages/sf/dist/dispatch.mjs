@@ -577,7 +577,7 @@ function listProjects(ctx2) {
   }
   return out;
 }
-function readTask(full, project = null, source = "adhoc") {
+function readTask(full, project = null, source = "adhoc", withText = false) {
   const text2 = fs3.readFileSync(full, "utf8");
   const file = path2.basename(full);
   return {
@@ -586,7 +586,8 @@ function readTask(full, project = null, source = "adhoc") {
     fm: parseFrontmatter(text2),
     title: (text2.match(/^# (.+)$/m) || [])[1] || file,
     project,
-    source: project ? "project" : source
+    source: project ? "project" : source,
+    ...withText ? { text: text2 } : {}
   };
 }
 function listTasks(ctx2, opts2 = {}) {
@@ -595,15 +596,15 @@ function listTasks(ctx2, opts2 = {}) {
   if (want.has("project"))
     for (const p of listProjects(ctx2)) {
       const dir = path2.join(p.dir, "tasks");
-      for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p));
+      for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p, "adhoc", opts2.withText));
     }
   if (want.has("adhoc")) {
     const adhoc = tasksDir(ctx2);
-    for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null, "adhoc"));
+    for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null, "adhoc", opts2.withText));
   }
   if (want.has("gardener")) {
     const dir = gardenerDir(ctx2);
-    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), null, "gardener"));
+    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), null, "gardener", opts2.withText));
   }
   return tasks;
 }
@@ -8932,19 +8933,38 @@ var archives = () => {
     return [];
   }
 };
-function readEventLines() {
+function pushLines(buf, out, skip) {
+  const needles = skip.map((x) => Buffer.from(x));
+  let start = 0;
+  while (start < buf.length) {
+    let end = buf.indexOf(10, start);
+    if (end < 0) end = buf.length;
+    if (end > start) {
+      const line3 = buf.subarray(start, end);
+      if (!needles.some((n) => line3.includes(n))) out.push(line3.toString("utf8"));
+    }
+    start = end + 1;
+  }
+}
+function readEventLines(skip = []) {
   const lines = [];
   const skipped = [];
   for (const f of archives()) {
     try {
-      const text2 = zlib.gunzipSync(fs40.readFileSync(path29.join(STATE, f))).toString("utf8");
-      for (const l of text2.split("\n")) if (l) lines.push(l);
+      const buf = zlib.gunzipSync(fs40.readFileSync(path29.join(STATE, f)));
+      const mark = lines.length;
+      try {
+        pushLines(buf, lines, skip);
+      } catch (e) {
+        lines.length = mark;
+        throw e;
+      }
     } catch {
       skipped.push(f);
     }
   }
   try {
-    for (const l of fs40.readFileSync(EVENTS, "utf8").split("\n")) if (l) lines.push(l);
+    pushLines(fs40.readFileSync(EVENTS), lines, skip);
   } catch {
   }
   return { lines, skipped };
@@ -9160,9 +9180,9 @@ var merge = (s, o) => {
   s.usd += o.usd;
   s.runs += o.runs;
 };
-function spendBySubject() {
+function spendBySubject(lines = readEventLines().lines) {
   const by = /* @__PURE__ */ new Map();
-  for (const l of readEventLines().lines) {
+  for (const l of lines) {
     let e;
     try {
       e = JSON.parse(l);
@@ -9183,12 +9203,12 @@ function spendBySubject() {
   }
   return by;
 }
-function projectSpend() {
+function projectSpend(lines, tasks = listTasks2()) {
   const owner = /* @__PURE__ */ new Map();
-  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const t of tasks) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
   const used = /* @__PURE__ */ new Map();
-  for (const [subject, s] of spendBySubject()) {
+  for (const [subject, s] of spendBySubject(lines)) {
     const id = owner.get(subject);
     if (!id) continue;
     let t = used.get(id);
@@ -11307,11 +11327,10 @@ function finishedFromEvents(lines, tasks) {
   }
   return out;
 }
-function gatherEstimateInput(cfg = loadConfig2(), now = Date.now()) {
-  const all = listTasks2();
+function gatherEstimateInput(cfg = loadConfig2(), now = Date.now(), lines = readEventLines().lines, all = listTasks2()) {
   const projects = listProjects2();
   const spent = /* @__PURE__ */ new Map();
-  const finished = finishedFromEvents(readEventLines().lines, all);
+  const finished = finishedFromEvents(lines, all);
   for (const f of finished) if (f.project) spent.set(f.project, (spent.get(f.project) ?? 0) + (f.usd ?? 0));
   const pending = all.filter((t) => PENDING.has(String(t.fm.status)));
   const tasks = pending.map((t) => {

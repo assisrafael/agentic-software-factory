@@ -37,6 +37,8 @@ export {
 const ctx = { control: CONTROL };
 export const listProjects = (): Project[] => coreListProjects(ctx);
 export const listTasks = (): Task[] => coreListTasks(ctx);
+/** Like listTasks, with each file's text on `Task.text` (one read per file for a caller that needs the text). */
+export const listTasksWithText = (): Task[] => coreListTasks(ctx, { withText: true });
 export const findTask = (ref: string | number): Task | null => coreFindTask(ctx, String(ref));
 
 // Task files of tasks with a journal-bound agent are shadowed in .dispatcher/snapshots/: every write the factory

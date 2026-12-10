@@ -3,6 +3,7 @@
 
 import { estimateEta } from '@software-factory/core';
 import type { Estimate, Range } from '@software-factory/core';
+import type { Task } from '@software-factory/core';
 import { gatherEstimateInput } from './eta-input.ts';
 import type { EstimateSummary, ViewEstimate } from './view-types.ts';
 
@@ -49,7 +50,9 @@ export function summarizeEstimate(e: Estimate, statuses: Map<string, string>): V
 export function viewEstimate(
   statuses: Map<string, string>,
   now: number,
-  compute: () => Estimate = () => estimateEta(gatherEstimateInput(undefined, now)),
+  compute: () => Estimate = () => estimateEta(gatherEstimateInput(undefined, now, lines, tasks)),
+  lines?: string[],
+  tasks?: Task[],
 ): ViewEstimate | null {
   try {
     return summarizeEstimate(compute(), statuses);

@@ -39,6 +39,8 @@ export const DEFAULT_TASK_SOURCES: readonly TaskSource[] = ['project', 'adhoc'];
 export interface TaskReadOptions {
   /** The sources wanted; default project and ad hoc tasks only. */
   sources?: readonly TaskSource[];
+  /** Keep each file's text on the task (`Task.text`), so a caller that needs it does not read the file again. */
+  withText?: boolean;
 }
 
 export interface Task {
@@ -51,4 +53,6 @@ export interface Task {
   project: Project | null;
   /** Where the task comes from. */
   source: TaskSource;
+  /** The file's text; only set when read with `withText`. */
+  text?: string;
 }

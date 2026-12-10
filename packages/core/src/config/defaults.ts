@@ -100,6 +100,16 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     effort: null,
   },
   auditor: { model: 'opus', effort: 'high', max_minutes: 30, max_parallel_auditors: 1 },
+  gardener: {
+    model: 'sonnet',
+    effort: 'low',
+    max_tokens: 200000,
+    max_files: 5,
+    max_changed_lines: 150,
+    pr_timeout_days: 7,
+    tools: {},
+    forbidden_paths: {},
+  },
   workers: {
     run_tests: true,
     on_ambiguity: 'assume',

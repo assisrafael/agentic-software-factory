@@ -180,3 +180,35 @@ test('loadConfig: freeze_gap_minutes and weekly_usage_guard_pct are validated', 
   assert.equal(bad.dispatcher.freeze_gap_minutes, 30);
   assert.ok(bad.warnings?.some((w) => w.includes('freeze_gap_minutes')));
 });
+
+test('gardener: defaults, overrides with per-repo maps, invalid values warn', () => {
+  const d = loadConfig(write('')).gardener;
+  assert.deepEqual(d, DEFAULTS.gardener);
+  assert.equal(d.model, 'sonnet');
+  assert.equal(d.effort, 'low');
+  assert.equal(d.max_files, 5);
+  assert.equal(d.max_changed_lines, 150);
+  assert.equal(d.pr_timeout_days, 7);
+  assert.deepEqual(d.tools, {});
+  const o = loadConfig(
+    write(
+      'gardener:\n  model: opus\n  max_files: 3\n  tools:\n    web: [pnpm lint, pnpm test]\n  forbidden_paths:\n    web: [".github/**"]\n',
+    ),
+  );
+  assert.equal(o.gardener.model, 'opus');
+  assert.equal(o.gardener.max_files, 3);
+  assert.equal(o.gardener.max_changed_lines, 150);
+  assert.deepEqual(o.gardener.tools, { web: ['pnpm lint', 'pnpm test'] });
+  assert.deepEqual(o.gardener.forbidden_paths, { web: ['.github/**'] });
+  const bad = loadConfig(write('gardener:\n  max_files: 0\n  effort: huge\n  tools:\n    web: pnpm lint\n'));
+  assert.equal(bad.gardener.max_files, 5);
+  assert.equal(bad.gardener.effort, null);
+  assert.deepEqual(bad.gardener.tools, {});
+  assert.equal(bad.warnings?.filter((w) => w.includes('gardener.')).length, 3);
+});
+
+test('the example config loads with the gardener defaults and no warning', () => {
+  const cfg = loadConfig(new URL('../../sf/config.example.yml', import.meta.url).pathname);
+  assert.deepEqual(cfg.gardener, DEFAULTS.gardener);
+  assert.deepEqual(cfg.warnings, []);
+});

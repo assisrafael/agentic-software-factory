@@ -86,6 +86,17 @@ export interface Config {
     effort: Nullable<string>;
   };
   auditor: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number; max_parallel_auditors: number };
+  /** The gardener: small upkeep pull requests. `tools` and `forbidden_paths` map a repo folder name to its commands / globs. */
+  gardener: {
+    model: Nullable<string>;
+    effort: Nullable<string>;
+    max_tokens: number;
+    max_files: number;
+    max_changed_lines: number;
+    pr_timeout_days: number;
+    tools: Record<string, string[]>;
+    forbidden_paths: Record<string, string[]>;
+  };
   workers: {
     run_tests: boolean;
     on_ambiguity: string;

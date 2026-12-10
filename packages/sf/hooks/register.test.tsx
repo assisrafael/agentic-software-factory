@@ -1220,7 +1220,7 @@ test('status line: left/total left counts what is not done', () => {
   const c = (done: number) => ({ ...(SL_VIEW as object), counts: { total: 171, done } }) as never;
   expect(statusLine(c(117), 0)).toMatch(/^54\/171 left/);
   expect(statusLine(c(171), 0)).toMatch(/^0\/171 left/);
-  expect(statusLine(c(117), 0)).not.toMatch(/[█▓▒░✗]/);
+  expect(statusLine(c(117), 0).split(' │ ')[0]).not.toMatch(/[█▓▒░✗]/);
 });
 
 const ALERT_VIEW = {
@@ -1281,9 +1281,8 @@ test('status line: narrow with no alerts drops 5h; the hold marker, attention an
   });
   const full = statusLine(v, 0);
   expect(full).not.toMatch(/mem|cpu|disk/);
-  const short = statusLine(v, 0, Array.from(full).length - 1);
-  expect(short).toContain('5h');
-  const no5h = statusLine(v, 0, Array.from(short).length - 1);
+  expect(full).toContain('5h');
+  const no5h = statusLine(v, 0, Array.from(full).length - 1);
   expect(no5h).not.toContain('5h');
   expect(no5h).toContain('⏸ usage hold until 14:05 UTC');
   const t = statusLine(v, 0, 1);

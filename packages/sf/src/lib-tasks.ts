@@ -12,8 +12,9 @@ import {
   appendLogOnce as coreAppendLogOnce,
   updateTask as coreUpdateTask,
   createTaskFile as coreCreateTaskFile,
+  TASK_SOURCES,
 } from '@software-factory/core';
-import type { Project, Scalar, Task } from '@software-factory/core';
+import type { Project, Scalar, Task, TaskReadOptions } from '@software-factory/core';
 import { CONTROL, STATE, event, errMessage } from './lib-config.ts';
 import type { Say } from './lib-config.ts';
 import { AGENT_ROLES, readRecord, recordFile } from './lib-procs.ts';
@@ -31,13 +32,18 @@ export {
   resolveDep,
   readTask,
   parseFrontmatter,
+  TASK_SOURCES,
 } from '@software-factory/core';
 
 // The factory folder is passed to core explicitly; these keep the engine's call signatures.
 const ctx = { control: CONTROL };
 export const listProjects = (): Project[] => coreListProjects(ctx);
-export const listTasks = (): Task[] => coreListTasks(ctx);
-export const findTask = (ref: string | number): Task | null => coreFindTask(ctx, String(ref));
+export const listTasks = (opts?: TaskReadOptions): Task[] => coreListTasks(ctx, opts);
+export const findTask = (ref: string | number, opts?: TaskReadOptions): Task | null =>
+  coreFindTask(ctx, String(ref), opts);
+// Callers that also handle gardener tasks (review, merge, CI retries, accounting, plumbing, look-ups) pass this;
+// every other caller keeps the default of project and ad hoc tasks.
+export const WITH_GARDENER: TaskReadOptions = { sources: TASK_SOURCES };
 
 // Task files of tasks with a journal-bound agent are shadowed in .dispatcher/snapshots/: every write the factory
 // makes refreshes the copy, so the copy is "what the factory last wrote" and a difference is an agent's own edit.
@@ -143,7 +149,8 @@ export const updateTask: typeof coreUpdateTask = (file, change) => {
 export const createTaskFile = coreCreateTaskFile;
 
 // Tasks by name. Callers that handle many tasks build it once instead of parsing every task file per task.
-export const taskMap = (tasks: Task[] = listTasks()): Map<string, Task> => new Map(tasks.map((t) => [t.name, t]));
+export const taskMap = (tasks: Task[] = listTasks(WITH_GARDENER)): Map<string, Task> =>
+  new Map(tasks.map((t) => [t.name, t]));
 
 // The task file is read-only (mode 444) while an agent runs on it. The factory writes by rename into the folder,
 // which a read-only file does not block, and the write module keeps the file's mode. Root ignores the mode bits.
@@ -159,7 +166,7 @@ export function unlockTask(name: string, byName?: Map<string, Task>): void {
 }
 // A killed dispatcher or agent can leave a task locked with no agent record: the next pass makes it writable.
 export function unlockIdleTasks(): void {
-  for (const t of listTasks()) {
+  for (const t of listTasks(WITH_GARDENER)) {
     try {
       if (fs.statSync(t.file).mode & 0o200) continue;
       if (!Object.keys(AGENT_ROLES).some((k) => readRecord(k, t.name))) fs.chmodSync(t.file, 0o644);
@@ -175,7 +182,7 @@ const fmLines = (text: string): string[] => (/^---\n([\s\S]*?)\n---/.exec(text)?
 // and the edit is logged. Runs at the start of every pass, before the journals are applied. A task with a
 // running agent from before the journal existed (its record has no `run`) is left alone: that agent still
 // writes the file the old way and is read once. Remove this compatibility one release after RVW-0015 ships.
-export function restoreAgentEdits(say: Say, tasks: Task[] = listTasks()): void {
+export function restoreAgentEdits(say: Say, tasks: Task[] = listTasks(WITH_GARDENER)): void {
   const byName = taskMap(tasks);
   let names: string[];
   try {

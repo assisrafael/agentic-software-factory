@@ -3,7 +3,18 @@
 // `classifyRed` is pure (already-read evidence in, verdict out); the readers below gather the evidence through `gh`.
 
 import crypto from 'node:crypto';
-import { run, CONTROL, ts, listTasks, setFields, appendLog, appendLogOnce, event, blockedDetail } from './lib.ts';
+import {
+  WITH_GARDENER,
+  run,
+  CONTROL,
+  ts,
+  listTasks,
+  setFields,
+  appendLog,
+  appendLogOnce,
+  event,
+  blockedDetail,
+} from './lib.ts';
 import type { Task } from './lib.ts';
 import type { Config } from '@software-factory/core';
 import { taskAdd } from './task-add.ts';
@@ -529,7 +540,7 @@ function fileFixTask(
     for: t.name,
     mode: propose ? 'propose' : 'auto',
   });
-  return listTasks().find((x) => x.name === name) ?? null;
+  return listTasks(WITH_GARDENER).find((x) => x.name === name) ?? null;
 }
 
 /**
@@ -556,7 +567,7 @@ export function healWithFixTask(
     .split(',')
     .map((x) => x.trim());
   if (retried.includes(key)) return false; // already retried once for this signature: a real failure now
-  const tasks = listTasks();
+  const tasks = listTasks(WITH_GARDENER);
   let fix: Task | null | undefined = openFixFor(tasks, key);
   if (!fix) {
     if (filedToday(tasks) >= h.daily_limit) {
@@ -590,7 +601,7 @@ const RESET = ['rework_round', 'ci_round', 'conflict_round', 'merge_attempts', '
 
 /** Puts the tasks waiting on a finished fix task back to todo, once per task and signature, with the rounds reset. */
 export function releaseWaiting(say: (m: string) => void, act: (f: () => void) => void): void {
-  const tasks = listTasks();
+  const tasks = listTasks(WITH_GARDENER);
   for (const t of tasks) {
     if (t.fm.status !== 'blocked' || t.fm.blocked_reason !== 'dep_ci_fix' || !t.fm.ci_heal_fix) continue;
     const fix = tasks.find((x) => x.name === t.fm.ci_heal_fix);

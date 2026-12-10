@@ -9,6 +9,7 @@ import type { Act, Budget, Say, Task } from './lib.ts';
 import {
   STATE,
   ts,
+  WITH_GARDENER,
   listTasks,
   runnable,
   setFields,
@@ -62,7 +63,7 @@ export function pruneReleases(): void {
   const all = loadReleases();
   const names = Object.keys(all);
   if (!names.length) return;
-  const tasks = new Map(listTasks().map((t) => [t.name, t]));
+  const tasks = new Map(listTasks(WITH_GARDENER).map((t) => [t.name, t]));
   let changed = false;
   for (const n of names) {
     const t = tasks.get(n);
@@ -81,7 +82,7 @@ export function pruneReleases(): void {
 /** `task merge <task>`: queue an approved task whose PR is held for a human so the merge pass lands it. Never calls
  *  `gh pr merge` itself. Refuses a task without a PR, not approved at its tip, not held, or with a live agent. */
 export async function releaseTask(ref: string | undefined, cfg: Config): Promise<string> {
-  const t = listTasks().find((x) => x.name === ref);
+  const t = listTasks(WITH_GARDENER).find((x) => x.name === ref);
   if (!t) throw new Error(`no task "${ref}"`);
   const { branch, pr } = t.fm as Record<string, string | undefined>;
   const repo = repoOf(t);
@@ -109,7 +110,7 @@ export async function releaseTask(ref: string | undefined, cfg: Config): Promise
 // Tell the log who heads each repo's queue and who waits, once per task (appendLogOnce skips a repeat of the last line).
 function announceQueues(q: Queues, say: Say, act: Act): void {
   if (act.dry) return;
-  const tasks = new Map(listTasks().map((t) => [t.name, t]));
+  const tasks = new Map(listTasks(WITH_GARDENER).map((t) => [t.name, t]));
   for (const order of q.byRepo.values()) {
     order.forEach((n, i) => {
       const t = tasks.get(n);
@@ -142,7 +143,7 @@ async function releaseHold(t: Task, cfg: Config, repo: string, say: Say): Promis
 // A task that is no longer an approved, open review (merged by hand, cancelled, sent back to rework) loses its label.
 async function dropStaleHolds(cfg: Config, say: Say, act: Act): Promise<void> {
   if (act.dry) return;
-  for (const t of listTasks()) {
+  for (const t of listTasks(WITH_GARDENER)) {
     if (!t.fm.human_hold && !t.fm.human_merge) continue;
     if (t.fm.status === 'review' && t.fm.review_verdict === 'approved') continue;
     const repo = repoOf(t);
@@ -195,7 +196,7 @@ export async function mergeApproved(cfg: Config, say: Say, act: Act, budget: Bud
   const handled = await prSignals(cfg, say, act, budget, queues);
   if (cfg.dispatcher.paused) return;
   await dropStaleHolds(cfg, say, act);
-  for (const t of listTasks()) {
+  for (const t of listTasks(WITH_GARDENER)) {
     setCmdTask(t.name);
     if (handled.has(t.name)) continue;
     if (queues.isWaiting(t)) continue;

@@ -123,3 +123,55 @@ export const taskAgentAlive = (name: string): boolean =>
     const r = readRecord(k, name);
     return !!r && isAlive(r);
   });
+
+// ---------------------------------------------------------------- frozen box
+
+/** How long an agent has run, in ms, not counting time the box was frozen (`frozen_ms` of its record). */
+export const ranMs = (rec: { started: number; frozen_ms?: unknown }, now = Date.now()): number =>
+  now - rec.started - (typeof rec.frozen_ms === 'number' ? rec.frozen_ms : 0);
+
+/** Extends the time limit of every live agent record (all kinds) by `gapMs`; returns how many were extended. */
+export function extendDeadlines(gapMs: number): number {
+  let n = 0;
+  for (const k of AGENT_KINDS)
+    for (const name of listRecords(k)) {
+      const r = readRecord(k, name);
+      if (!r || !isAlive(r)) continue;
+      r.frozen_ms = (typeof r.frozen_ms === 'number' ? r.frozen_ms : 0) + gapMs;
+      try {
+        fs.writeFileSync(recordFile(k, name), JSON.stringify(r));
+        n++;
+      } catch {
+        /* the record went away: nothing to extend */
+      }
+    }
+  return n;
+}
+
+const lastPassFile = (): string => path.join(STATE, 'last-pass.json');
+
+/**
+ * Notes the time of this pass. When the gap since the previous one (also across a restart: it is kept in
+ * `.dispatcher/last-pass.json`) is longer than `dispatcher.freeze_gap_minutes` (and than twice the poll interval),
+ * the box was frozen: returns the gap and extends every live agent's time limit by it. Otherwise returns 0.
+ */
+export function noteFreeze(cfg: Config, now = Date.now()): number {
+  let prev = 0;
+  try {
+    prev = Number(JSON.parse(fs.readFileSync(lastPassFile(), 'utf8')).at) || 0;
+  } catch {
+    /* first pass */
+  }
+  try {
+    fs.mkdirSync(STATE, { recursive: true });
+    fs.writeFileSync(lastPassFile(), JSON.stringify({ at: now }));
+  } catch {
+    /* best effort */
+  }
+  const d = cfg.dispatcher;
+  const limit = Math.max(d.freeze_gap_minutes, 2 * d.poll_interval_minutes) * 60e3;
+  const gap = prev ? now - prev : 0;
+  if (gap <= limit) return 0;
+  extendDeadlines(gap);
+  return gap;
+}

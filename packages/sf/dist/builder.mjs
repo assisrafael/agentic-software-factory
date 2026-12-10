@@ -20,6 +20,7 @@ var DEFAULTS = {
     poll_interval_minutes: 1,
     max_parallel_workers: 3,
     stale_doing_hours: 2,
+    freeze_gap_minutes: 30,
     paused: false,
     command_timeout_seconds: 120,
     min_free_mb: 256,
@@ -1759,6 +1760,7 @@ var AGENT_ROLES = {
   planners: "planner",
   auditors: "auditor"
 };
+var ranMs = (rec, now = Date.now()) => now - rec.started - (typeof rec.frozen_ms === "number" ? rec.frozen_ms : 0);
 
 // packages/sf/src/lib-tasks.ts
 import fs9 from "node:fs";
@@ -3153,7 +3155,7 @@ async function collectBuilders(tasks, cfg, say, act) {
     const w = readBuilder(t.name);
     if (w) {
       if (isAlive(w)) {
-        if (Date.now() - w.started > cfg.workers.max_task_hours * 36e5) {
+        if (ranMs(w) > cfg.workers.max_task_hours * 36e5) {
           say(`${t.name}: builder exceeded ${cfg.workers.max_task_hours}h, stopping it`);
           act(() => {
             try {

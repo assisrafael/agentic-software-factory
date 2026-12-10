@@ -20,6 +20,7 @@ var DEFAULTS = {
     poll_interval_minutes: 1,
     max_parallel_workers: 3,
     stale_doing_hours: 2,
+    freeze_gap_minutes: 30,
     paused: false,
     command_timeout_seconds: 120,
     min_free_mb: 256,
@@ -2907,6 +2908,41 @@ var taskAgentAlive = (name) => AGENT_KINDS.some((k4) => {
   const r = readRecord(k4, name);
   return !!r && isAlive(r);
 });
+var ranMs = (rec, now = Date.now()) => now - rec.started - (typeof rec.frozen_ms === "number" ? rec.frozen_ms : 0);
+function extendDeadlines(gapMs) {
+  let n = 0;
+  for (const k4 of AGENT_KINDS)
+    for (const name of listRecords(k4)) {
+      const r = readRecord(k4, name);
+      if (!r || !isAlive(r)) continue;
+      r.frozen_ms = (typeof r.frozen_ms === "number" ? r.frozen_ms : 0) + gapMs;
+      try {
+        fs13.writeFileSync(recordFile(k4, name), JSON.stringify(r));
+        n++;
+      } catch {
+      }
+    }
+  return n;
+}
+var lastPassFile = () => path11.join(STATE, "last-pass.json");
+function noteFreeze(cfg, now = Date.now()) {
+  let prev = 0;
+  try {
+    prev = Number(JSON.parse(fs13.readFileSync(lastPassFile(), "utf8")).at) || 0;
+  } catch {
+  }
+  try {
+    fs13.mkdirSync(STATE, { recursive: true });
+    fs13.writeFileSync(lastPassFile(), JSON.stringify({ at: now }));
+  } catch {
+  }
+  const d = cfg.dispatcher;
+  const limit = Math.max(d.freeze_gap_minutes, 2 * d.poll_interval_minutes) * 6e4;
+  const gap = prev ? now - prev : 0;
+  if (gap <= limit) return 0;
+  extendDeadlines(gap);
+  return gap;
+}
 
 // packages/sf/src/lib-tasks.ts
 import fs14 from "node:fs";
@@ -4948,7 +4984,7 @@ async function collectBuilders(tasks, cfg, say, act) {
     const w = readBuilder(t.name);
     if (w) {
       if (isAlive(w)) {
-        if (Date.now() - w.started > cfg.workers.max_task_hours * 36e5) {
+        if (ranMs(w) > cfg.workers.max_task_hours * 36e5) {
           say(`${t.name}: builder exceeded ${cfg.workers.max_task_hours}h, stopping it`);
           act(() => {
             try {
@@ -5224,7 +5260,7 @@ async function collectAuditors(tasks, cfg, say, act) {
     if (!rec) continue;
     let timedOut = false;
     if (isAlive(rec)) {
-      if (Date.now() - rec.started <= cfg.auditor.max_minutes * 6e4) continue;
+      if (ranMs(rec) <= cfg.auditor.max_minutes * 6e4) continue;
       timedOut = true;
       act(() => {
         try {
@@ -5951,7 +5987,7 @@ async function collectReviews(cfg, say, act) {
     }
     let timedOut = false;
     if (isAlive(rec)) {
-      if (Date.now() - rec.started <= cfg.reviewer.max_review_minutes * 6e4) continue;
+      if (ranMs(rec) <= cfg.reviewer.max_review_minutes * 6e4) continue;
       timedOut = true;
       act(() => {
         try {
@@ -6274,7 +6310,7 @@ async function collectResolvers(cfg, say, act) {
     }
     let timedOut = false;
     if (isAlive(rec)) {
-      if (Date.now() - rec.started <= cfg.resolver.max_minutes * 6e4) continue;
+      if (ranMs(rec) <= cfg.resolver.max_minutes * 6e4) continue;
       timedOut = true;
       act(() => {
         try {
@@ -6389,7 +6425,7 @@ function collectScouts(cfg, say, act) {
     }
     let timedOut = false;
     if (isAlive(rec)) {
-      if (Date.now() - rec.started <= cfg.scheduler.scout_minutes * 6e4) continue;
+      if (ranMs(rec) <= cfg.scheduler.scout_minutes * 6e4) continue;
       timedOut = true;
       act(() => {
         try {
@@ -6521,7 +6557,7 @@ function collectPlanners(cfg, say, act) {
     }
     let timedOut = false;
     if (isAlive(rec)) {
-      if (Date.now() - rec.started <= cfg.planner.max_minutes * 6e4) continue;
+      if (ranMs(rec) <= cfg.planner.max_minutes * 6e4) continue;
       timedOut = true;
       act(() => {
         try {
@@ -10087,6 +10123,15 @@ async function passBody(cfg, dry, opts2) {
     say("stop requested: the pass ends here");
     return true;
   };
+  if (!dry) {
+    const gap = noteFreeze(cfg);
+    if (gap) {
+      const min = Math.round(gap / 6e4);
+      say(
+        `box frozen for ${min >= 120 ? `${(min / 60).toFixed(1)} h` : `${min} min`}: the time limit of every running agent is extended by that gap`
+      );
+    }
+  }
   let tasks = listTasks2();
   setSnapshotSay(say);
   act(() => restoreAgentEdits(say));

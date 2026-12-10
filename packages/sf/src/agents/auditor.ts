@@ -42,6 +42,7 @@ import {
   backoffMs,
 } from './run.ts';
 import type { RunClass } from './run.ts';
+import { ranMs } from '../lib-procs.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 
@@ -170,7 +171,7 @@ export async function collectAuditors(tasks: Task[], cfg: Config, say: Say, act:
     if (!rec) continue;
     let timedOut = false;
     if (isAlive(rec)) {
-      if (Date.now() - rec.started <= cfg.auditor.max_minutes * 60e3) continue;
+      if (ranMs(rec) <= cfg.auditor.max_minutes * 60e3) continue;
       timedOut = true;
       act(() => {
         try {

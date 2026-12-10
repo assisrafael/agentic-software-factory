@@ -36,6 +36,7 @@ import {
   beginPass,
   endPass,
   notePassSlots,
+  noteFreeze,
   notePassEligible,
   setCmdTask,
 } from './lib.ts';
@@ -89,6 +90,15 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
     say('stop requested: the pass ends here');
     return true;
   };
+  if (!dry) {
+    const gap = noteFreeze(cfg);
+    if (gap) {
+      const min = Math.round(gap / 60e3);
+      say(
+        `box frozen for ${min >= 120 ? `${(min / 60).toFixed(1)} h` : `${min} min`}: the time limit of every running agent is extended by that gap`,
+      );
+    }
+  }
   let tasks = listTasks();
 
   // 0. agent journals: apply what agents reported (also the final sweep of agents that just ended)

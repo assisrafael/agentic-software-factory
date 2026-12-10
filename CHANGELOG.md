@@ -16,6 +16,15 @@ First release of the `sf` plugin and the monorepo that publishes it.
 - Estimate: `dispatch.mjs eta [--project <id>] [--json]` gives a time and cost range for the pending work from the history of finished tasks, with confidence (`no data yet` below 3 finished tasks), waits on people and limits listed apart, budget stops and assumptions. The sidebar shows it per project in the Projects tab and combined next to the tasks counter in the Overview tab; the view data carries it too.
 - Sidebar and status line: the status line now starts with a task bar (`█` done, `▓` review, `▒` doing, `░` todo, `✗` blocked) and `done/total`, then agent slots, counters, plan usage, memory and CPU, and shrinks the bar first on a narrow terminal. The Overview tab is slimmer (Next, stage counters, status grid, projects table), and the Projects tab is a project explorer with the goal, milestones, cost, estimate, tasks by status and action buttons (Done and Cancel confirm).
 
+### Self-healing recoveries
+
+- A task stuck in `review` on a rejected tip with no agent is sent back to `todo` as a counted rework round.
+- Frozen box: a gap between passes longer than `dispatcher.freeze_gap_minutes` (default 30) extends running agents' time limits by the gap; a timeout that overlapped a gap is retried.
+- Format-only CI failures (formatter diff only) get one free rework round with the diff, not counted in `ci.max_rounds`.
+- `doctor` warns when a repo has a Rust project and `cargo` or `rustfmt` is missing.
+- Warnings about an unreadable event archive are written once per file.
+- Optional weekly usage guard (`budget.weekly_usage_guard_pct`, default off) holds new medium and low priority agents while weekly plan usage is at or above it.
+
 ### Ideas
 
 - Ideas: markdown files `ideas/I00001-<slug>.md` with the sections Summary, Decisions, Leaning, Rejected, Open questions and Analysis, and the statuses `open`, `discussing`, `parked`, `promoted` and `dropped`. The dispatcher ignores them.

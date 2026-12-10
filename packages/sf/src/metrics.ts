@@ -131,9 +131,12 @@ const reviewOf = (file: string | undefined) => {
   }
 };
 
+const warnedArchives = new Set<string>();
 const readEvents = (): FactoryEvent[] => {
   const { lines, skipped } = readEventLines();
-  if (skipped.length) console.error(`metrics: skipped unreadable event archives: ${skipped.join(', ')}`);
+  const fresh = skipped.filter((f) => !warnedArchives.has(f));
+  for (const f of fresh) warnedArchives.add(f);
+  if (fresh.length) console.error(`metrics: skipped unreadable event archives: ${fresh.join(', ')}`);
   return lines.map((l) => JSON.parse(l));
 };
 

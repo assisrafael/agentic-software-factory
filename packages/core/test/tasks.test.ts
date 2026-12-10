@@ -131,3 +131,36 @@ test('dependencies: refs, resolution by full name and by id alone', () => {
   assert.equal(findTask(ctx, 'AAA-0001.md')?.name, 'AAA-0001-one');
   assert.equal(findTask(ctx, 'nope'), null);
 });
+
+test('every task carries a source; no source named gives project and ad hoc only', () => {
+  const ctx = factory();
+  put(path.join(ctx.control, 'projects/p/project.md'), '---\nid: P\nstatus: active\n---\n# P\n');
+  put(path.join(ctx.control, 'projects/p/tasks/P-0001-a.md'), TASK);
+  put(path.join(ctx.control, 'tasks/ADHOC-0001-b.md'), TASK);
+  put(path.join(ctx.control, 'gardener/G00001-c.md'), TASK);
+  const def = listTasks(ctx);
+  assert.deepEqual(
+    def.map((t) => [t.name, t.source]),
+    [
+      ['P-0001-a', 'project'],
+      ['ADHOC-0001-b', 'adhoc'],
+    ],
+  );
+  assert.equal(findTask(ctx, 'G00001'), null);
+});
+
+test('callers opt in to gardener tasks or to any named sources', () => {
+  const ctx = factory();
+  put(path.join(ctx.control, 'projects/p/project.md'), '---\nid: P\nstatus: active\n---\n# P\n');
+  put(path.join(ctx.control, 'projects/p/tasks/P-0001-a.md'), TASK);
+  put(path.join(ctx.control, 'tasks/ADHOC-0001-b.md'), TASK);
+  put(path.join(ctx.control, 'gardener/G00001-c.md'), TASK);
+  const names = (sources: ('project' | 'adhoc' | 'gardener')[]): string[] =>
+    listTasks(ctx, { sources }).map((t) => t.name);
+  assert.deepEqual(names(['gardener']), ['G00001-c']);
+  assert.deepEqual(names(['project']), ['P-0001-a']);
+  assert.deepEqual(names(['adhoc']), ['ADHOC-0001-b']);
+  assert.deepEqual(names(['project', 'adhoc', 'gardener']), ['P-0001-a', 'ADHOC-0001-b', 'G00001-c']);
+  assert.equal(findTask(ctx, 'G00001', { sources: ['gardener'] })?.source, 'gardener');
+  assert.equal(findTask(ctx, 'P-0001', { sources: ['gardener'] }), null);
+});

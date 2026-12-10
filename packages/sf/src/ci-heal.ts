@@ -11,7 +11,7 @@ import { authorCheck } from './feedback.ts';
 import { isCodeScanning } from './ci.ts';
 import type { Failure } from './ci.ts';
 
-export type Verdict = 'infra' | 'flaky' | 'main-red' | 'real';
+export type Verdict = 'infra' | 'flaky' | 'main-red' | 'format' | 'real';
 /** A failure's identity: the check plus the failing test's name (empty when the log shows no test). */
 export type Signature = { check: string; test: string };
 export type FailureEvidence = {
@@ -44,6 +44,8 @@ export type Classified = {
   baseResult: 'success' | 'failure' | 'unknown';
   otherPrs: string[];
   why: string;
+  /** For a `format` verdict: the formatter's diff, verbatim. */
+  diff?: string;
 };
 
 const TEST_NAME = /^\s*(?:not ok \d+ - |✖ |FAIL |● )(.+?)(?:\s+\(\d[\d.]*ms\))?\s*$/;
@@ -90,6 +92,42 @@ export function failureFiles(log: string, check: string): string[] {
   return [...set];
 }
 
+// ---- Format-only failures: the log holds a formatter's diff and nothing else that failed ---------------------------------
+// Two diff shapes: `cargo fmt --check` ("Diff in <file>:<line>:" then context/+/- lines) and a unified diff as printed by
+// `ruff format --diff`, `black --diff` or `gofmt -d` ("--- a", "+++ b", "@@" hunks). Anything unproven is not format-only.
+const FORMAT_MAX_CHARS = 20000;
+const CARGO_HEAD = /^Diff in \S.*:\d+:?\s*$|^Diff in \S.* at line \d+:?\s*$/;
+const UNIFIED_HEAD = /^(?:--- \S.*|\+\+\+ \S.*|@@ .* @@.*)$/;
+const DIFF_BODY = /^[ +-]/;
+const NOISE =
+  /^##\[error\]Process completed with exit code \d+\.?$|^would reformat\b|\bwould (?:be )?reformatted\b|^Oh no!/i;
+const OTHER_FAILURE = /\b(?:errors?|fail(?:ed|ing|s)?|failures?|panicked|not ok|exception|cannot|could not)\b|✖|●/i;
+
+/** The formatter diff of a failed job's log, verbatim, when the log shows only that diff; null otherwise. */
+export function formatDiff(log: string, check: string): string | null {
+  const lines = text(log, check).split('\n');
+  const diff: string[] = [];
+  const rest: string[] = [];
+  let inDiff = false;
+  let hunks = 0;
+  for (const l0 of lines) {
+    const l = l0.replace(/\r$/, '');
+    if (CARGO_HEAD.test(l) || (UNIFIED_HEAD.test(l) && !inDiff) || (inDiff && UNIFIED_HEAD.test(l))) {
+      inDiff = true;
+      if (CARGO_HEAD.test(l) || l.startsWith('@@')) hunks++;
+      diff.push(l);
+    } else if (inDiff && DIFF_BODY.test(l)) diff.push(l);
+    else {
+      inDiff = false;
+      if (l.trim()) rest.push(l);
+    }
+  }
+  if (!hunks) return null;
+  if (rest.some((l) => !NOISE.test(l.trim()) && OTHER_FAILURE.test(l))) return null;
+  const out = diff.join('\n');
+  return out.length > FORMAT_MAX_CHARS ? null : out;
+}
+
 const sameSig = (a: Signature, b: Signature): boolean => a.check === b.check && a.test === b.test;
 const inDiff = (file: string, diff: string[]): boolean => diff.some((d) => file === d || file.endsWith(`/${d}`));
 
@@ -112,6 +150,10 @@ function one(f: FailureEvidence, ev: RedEvidence): Classified {
   const infra = INFRA.test(text(f.log, f.check));
   if (infra && (security || !signatures.length)) return base('infra', 'the log shows a non-code error', { files });
   if (security) return base('real', 'a security check failed', { signatures, files });
+  const formatted = formatDiff(f.log, f.check);
+  if (formatted !== null && !signatures.length) {
+    return base('format', 'the log holds only a formatter diff', { files, diff: formatted });
+  }
   const fileInDiff = ev.diffFiles === null ? null : files.some((x) => inDiff(x, ev.diffFiles as string[]));
   const part = { signatures, files, fileInDiff };
   if (!signatures.length) return base('real', 'no failing test could be read from the log', part);
@@ -148,6 +190,7 @@ export function classifyRed(ev: RedEvidence): Classified {
       signatures: all.flatMap((c) => c.signatures),
       files: [...new Set(all.flatMap((c) => c.files))],
       otherPrs: [...new Set(all.flatMap((c) => c.otherPrs))],
+      ...(first.verdict === 'format' ? { diff: all.map((c) => c.diff ?? '').join('\n') } : {}),
     };
   }
   return {

@@ -17,6 +17,7 @@ test('each CI heal action type has a display line', () => {
     ev('ci_heal_fix_filed', 'AA-0009-fix', { signature: 'ci1', for: 'AA-0003-x', mode: 'propose' }),
     ev('ci_heal_waiting', 'AA-0004-x', { signature: 'ci1', fix: 'AA-0009-fix' }),
     ev('ci_heal_retry', 'AA-0005-x', { signature: 'ci1', fix: 'AA-0009-fix' }),
+    ev('ci_format_round', 'AA-0006-x', { free: 1, round: 0 }),
   ];
   assert.deepEqual(
     evs.map((e) => e.type),
@@ -28,6 +29,7 @@ test('each CI heal action type has a display line', () => {
   assert.match(lines[2] as string, /fix task filed.*propose/);
   assert.match(lines[3] as string, /waits on CI fix task AA-0009-fix/);
   assert.match(lines[4] as string, /retried once/);
+  assert.match(lines[5] as string, /only for formatting.*free round/);
   assert.equal(ciHealLine(ev('status', 'x')), null);
 });
 

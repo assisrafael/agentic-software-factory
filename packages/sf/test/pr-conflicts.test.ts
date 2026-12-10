@@ -596,6 +596,31 @@ test('a real verdict is not healed, and ci_heal.enabled: false keeps the old beh
   assert.equal(reruns(), 1);
 });
 
+const FMT_LINES = ['Diff in /w/src/main.rs:3:', ' fn main() {', '-    let x=1;', '+    let x = 1;', ' }'];
+const FMT_LOG = [...FMT_LINES, '##[error]Process completed with exit code 1.']
+  .map((l) => `test\tFormat\t${l}`)
+  .join('\n');
+
+test('the first format-only failure is a free round with the diff; the second counts', async () => {
+  const w = healWorld(FMT_LOG);
+  const c = ciCfg();
+  await run(c);
+  waited(w);
+  await run(c);
+  const t = task(w.name);
+  assert.equal(t.fm.status, 'todo');
+  assert.equal(t.fm.ci_round ?? 0, 0, 'the free round leaves the counter');
+  assert.equal(t.fm.ci_format_free, 1);
+  assert.ok(fs.readFileSync(w.file, 'utf8').includes(FMT_LINES.join('\n')), 'the diff is handed over unchanged');
+  const w2 = healWorld(FMT_LOG);
+  fs.writeFileSync(w2.file, fs.readFileSync(w2.file, 'utf8').replace(/^status:/m, 'ci_format_free: 1\nstatus:'));
+  await run(c);
+  waited(w2);
+  await run(c);
+  assert.equal(task(w2.name).fm.status, 'todo');
+  assert.equal(task(w2.name).fm.ci_round, 1, 'the second format-only failure counts');
+});
+
 test('the config accepts recovery.ci_heal and rejects a bad mode', async () => {
   const { loadConfig } = await import('@software-factory/core');
   const f = path.join(root, 'cfg.yml');

@@ -427,6 +427,14 @@ export const FIELDS: readonly FieldSpec[] = [
     description: 'Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them.',
   },
   {
+    name: 'ci_format_free',
+    scope: T,
+    type: 'number',
+    owner: 'dispatcher',
+    writtenBy: 'merge',
+    description: 'Format-only CI rework rounds already given for free (the first one does not count as a CI round).',
+  },
+  {
     name: 'ci_signature',
     scope: T,
     type: 'string',
@@ -540,6 +548,8 @@ export const EVENT_SPECS = {
   ci_heal_waiting:
     'A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.',
   ci_heal_retry: 'A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).',
+  ci_format_round:
+    'A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`).',
   builder_started: 'A builder started (`round`, `reason`).',
   scout_started: 'A scout started.',
   review_started: 'A reviewer started (`round`, `sha`).',

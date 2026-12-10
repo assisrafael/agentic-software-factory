@@ -9,7 +9,7 @@ import type { Task } from '../src/lib.ts';
 
 const control = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-agents-'));
 process.env.FACTORY_CONTROL = control;
-const { worktreePlan, builderExitDecision, workerPrompt } = await import('../src/agents/builder.ts');
+const { worktreePlan, builderExitDecision, timeoutDecision, workerPrompt } = await import('../src/agents/builder.ts');
 const { reviewOutcome, reviewPrompt, checksLine } = await import('../src/agents/reviewer.ts');
 const { incoming, resolverPrompt } = await import('../src/agents/resolver.ts');
 
@@ -37,6 +37,19 @@ test('builderExitDecision: retry only transient/crash failures with retries left
   assert.equal(builderExitDecision({ kind: 'error', message: '' }, c, task({})), 'blocked');
   c.recovery.enabled = false;
   assert.equal(builderExitDecision({ kind: 'transient', message: '' }, c, task({})), 'blocked');
+});
+
+test('timeoutDecision: a timeout that overlapped a frozen-box gap is retried, within the retry limit', async () => {
+  const c = cfg();
+  c.recovery.enabled = true;
+  c.recovery.max_retries = 2;
+  assert.equal(timeoutDecision({ frozen_ms: 3600e3 }, c, task({})), 'retry');
+  assert.equal(timeoutDecision({ frozen_ms: 3600e3 }, c, task({ retries: 1 })), 'retry');
+  assert.equal(timeoutDecision({ frozen_ms: 3600e3 }, c, task({ retries: 2 })), 'blocked', 'retries used up');
+  assert.equal(timeoutDecision({}, c, task({})), 'blocked', 'no gap: blocks as before');
+  assert.equal(timeoutDecision({ frozen_ms: 0 }, c, task({})), 'blocked');
+  c.recovery.enabled = false;
+  assert.equal(timeoutDecision({ frozen_ms: 3600e3 }, c, task({})), 'blocked');
 });
 
 test('workerPrompt: repo, rework, resume and no-repo variants', async () => {

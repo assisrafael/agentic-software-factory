@@ -1787,6 +1787,10 @@ var AGENT_ROLES = {
   auditors: "auditor"
 };
 var ranMs = (rec, now = Date.now()) => now - rec.started - (typeof rec.frozen_ms === "number" ? rec.frozen_ms : 0);
+var overlapsGap = (rec) => {
+  const f = rec.frozen_ms;
+  return typeof f === "number" && f > 0;
+};
 
 // packages/sf/src/lib-tasks.ts
 import fs9 from "node:fs";
@@ -3064,6 +3068,9 @@ function worktreePlan(workspace, cfg, name) {
 function builderExitDecision(cls, cfg, t) {
   return retryable(cls) && retriesLeft(cfg, t) ? "retry" : "blocked";
 }
+function timeoutDecision(rec, cfg, t) {
+  return overlapsGap(rec) && retriesLeft(cfg, t) ? "retry" : "blocked";
+}
 async function startBuilder(task, cfg) {
   const name = task.name;
   const resuming = !!task.fm.resume;
@@ -3190,6 +3197,22 @@ async function collectBuilders(tasks, cfg, say, act) {
             try {
               process.kill(-w.pid, "SIGTERM");
             } catch {
+            }
+            if (timeoutDecision(w, cfg, t) === "retry") {
+              const n = (Number(t.fm.retries) || 0) + 1;
+              breakerFailure(cfg, "timeout overlapping a frozen-box gap");
+              setFields2(t.file, {
+                status: "todo",
+                retries: n,
+                retry_after: Date.now() + backoffMs(cfg, n),
+                updated: ts()
+              });
+              appendLog2(
+                t.file,
+                `builder timed out (${cfg.workers.max_task_hours}h) while the box was frozen; back to todo, retry ${n} of ${cfg.recovery.max_retries}`
+              );
+              endRun("builders", t.name, w, { outcome: "transient" });
+              return;
             }
             const why = `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`;
             setFields2(t.file, {
@@ -3362,6 +3385,7 @@ export {
   readBuilder,
   recoverFailures,
   startBuilder,
+  timeoutDecision,
   workerPrompt,
   worktreePlan
 };

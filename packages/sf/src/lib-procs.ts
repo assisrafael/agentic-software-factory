@@ -130,6 +130,12 @@ export const taskAgentAlive = (name: string): boolean =>
 export const ranMs = (rec: { started: number; frozen_ms?: unknown }, now = Date.now()): number =>
   now - rec.started - (typeof rec.frozen_ms === 'number' ? rec.frozen_ms : 0);
 
+/** True when a run overlapped a frozen-box gap (its record carries `frozen_ms`): a timeout of it is transient. */
+export const overlapsGap = (rec: object): boolean => {
+  const f = (rec as { frozen_ms?: unknown }).frozen_ms;
+  return typeof f === 'number' && f > 0;
+};
+
 /** Extends the time limit of every live agent record (all kinds) by `gapMs`; returns how many were extended. */
 export function extendDeadlines(gapMs: number): number {
   let n = 0;

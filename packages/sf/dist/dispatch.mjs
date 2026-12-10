@@ -989,6 +989,14 @@ var FIELDS = [
     description: "Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them."
   },
   {
+    name: "ci_format_free",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Format-only CI rework rounds already given for free (the first one does not count as a CI round)."
+  },
+  {
     name: "ci_signature",
     scope: T,
     type: "string",
@@ -1090,6 +1098,7 @@ var EVENT_SPECS = {
   ci_heal_fix_refused: "A fix task's pull request was refused by the diff scan or the path limits (`refusals`).",
   ci_heal_waiting: "A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.",
   ci_heal_retry: "A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).",
+  ci_format_round: "A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`).",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
   review_started: "A reviewer started (`round`, `sha`).",
@@ -5724,7 +5733,7 @@ async function codeScanningAlerts(repo, pr) {
     await gh(repo, "api", `repos/{owner}/{repo}/code-scanning/alerts?ref=refs/pull/${n}/head&state=open&per_page=30`)
   );
 }
-async function ciEntry(repo, pr, ci, round) {
+async function ciEntry(repo, pr, ci, round, formatDiff2) {
   const lines = [
     `### Round ${round} (${ts()}) - changes_requested`,
     "",
@@ -5763,6 +5772,16 @@ async function ciEntry(repo, pr, ci, round) {
         `  alert: ${a.rule} at ${a.path}${a.line ? `:${a.line}` : ""}${a.message ? ` - ${a.message.split("\n")[0]}` : ""}`
       );
     if (log2) lines.push("  log:", ...log2.split("\n").map((l) => `  > ${l}`));
+  }
+  if (formatDiff2) {
+    lines.push(
+      "",
+      "This is a formatting-only failure. Apply the formatter diff below exactly (it is the formatter output, so changing nothing else makes the check pass), commit, and change nothing else. Do not run a different formatter version.",
+      "",
+      "````diff",
+      formatDiff2,
+      "````"
+    );
   }
   return lines.join("\n");
 }
@@ -7607,6 +7626,35 @@ function failureFiles(log2, check) {
   }
   return [...set];
 }
+var FORMAT_MAX_CHARS = 2e4;
+var CARGO_HEAD = /^Diff in \S.*:\d+:?\s*$|^Diff in \S.* at line \d+:?\s*$/;
+var UNIFIED_HEAD = /^(?:--- \S.*|\+\+\+ \S.*|@@ .* @@.*)$/;
+var DIFF_BODY = /^[ +-]/;
+var NOISE2 = /^##\[error\]Process completed with exit code \d+\.?$|^would reformat\b|\bwould (?:be )?reformatted\b|^Oh no!/i;
+var OTHER_FAILURE = /\b(?:errors?|fail(?:ed|ure|ures|ing)?|panicked|not ok|exception|cannot|could not)\b|✖|●/i;
+function formatDiff(log2, check) {
+  const lines = text(log2, check).split("\n");
+  const diff = [];
+  const rest = [];
+  let inDiff2 = false;
+  let hunks = 0;
+  for (const l0 of lines) {
+    const l = l0.replace(/\r$/, "");
+    if (CARGO_HEAD.test(l) || UNIFIED_HEAD.test(l) && !inDiff2 || inDiff2 && UNIFIED_HEAD.test(l)) {
+      inDiff2 = true;
+      if (CARGO_HEAD.test(l) || l.startsWith("@@")) hunks++;
+      diff.push(l);
+    } else if (inDiff2 && DIFF_BODY.test(l)) diff.push(l);
+    else {
+      inDiff2 = false;
+      if (l.trim()) rest.push(l);
+    }
+  }
+  if (!hunks) return null;
+  if (rest.some((l) => !NOISE2.test(l.trim()) && OTHER_FAILURE.test(l))) return null;
+  const out = diff.join("\n");
+  return out.length > FORMAT_MAX_CHARS ? null : out;
+}
 var sameSig = (a, b) => a.check === b.check && a.test === b.test;
 var inDiff = (file, diff) => diff.some((d) => file === d || file.endsWith(`/${d}`));
 function one(f, ev) {
@@ -7628,6 +7676,10 @@ function one(f, ev) {
   const infra = INFRA.test(text(f.log, f.check));
   if (infra && (security || !signatures.length)) return base("infra", "the log shows a non-code error", { files });
   if (security) return base("real", "a security check failed", { signatures, files });
+  const formatted = formatDiff(f.log, f.check);
+  if (formatted !== null && !signatures.length) {
+    return base("format", "the log holds only a formatter diff", { files, diff: formatted });
+  }
   const fileInDiff = ev.diffFiles === null ? null : files.some((x) => inDiff(x, ev.diffFiles));
   const part2 = { signatures, files, fileInDiff };
   if (!signatures.length) return base("real", "no failing test could be read from the log", part2);
@@ -7659,7 +7711,8 @@ function classifyRed(ev) {
       ...first,
       signatures: all.flatMap((c) => c.signatures),
       files: [...new Set(all.flatMap((c) => c.files))],
-      otherPrs: [...new Set(all.flatMap((c) => c.otherPrs))]
+      otherPrs: [...new Set(all.flatMap((c) => c.otherPrs))],
+      ...first.verdict === "format" ? { diff: all.map((c) => c.diff ?? "").join("\n") } : {}
     };
   }
   return {
@@ -8193,28 +8246,33 @@ async function sendBackRed(t, cfg, ci, tip, say) {
     return;
   }
   const heal = cfg.recovery.ci_heal;
-  if (heal.enabled && (num(t.fm.ci_heal_reruns) < heal.max_reruns || heal.daily_limit > 0)) {
+  let format = null;
+  if (heal.enabled) {
     let ev = null;
     try {
       ev = await readEvidence(repo, pr, await baseBranch(repo, cfg), ci.failed, cfg);
     } catch {
     }
     const c = classifyOrReal(ci, ev);
-    if (healsFree(cfg, t, c) && await rerunFailed(repo, ci.failed)) {
-      recordHeal(t, cfg, ci, c, pr, say);
-      return;
-    }
-    if (healWithFixTask(cfg, t, c, ev, ci.failed, pr, say)) {
-      const lerr = await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-      if (lerr) appendLogOnce2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${lerr}`);
-      return;
+    if (c.verdict === "format") format = c.diff ?? null;
+    if (num(t.fm.ci_heal_reruns) < heal.max_reruns || heal.daily_limit > 0) {
+      if (healsFree(cfg, t, c) && await rerunFailed(repo, ci.failed)) {
+        recordHeal(t, cfg, ci, c, pr, say);
+        return;
+      }
+      if (healWithFixTask(cfg, t, c, ev, ci.failed, pr, say)) {
+        const lerr = await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+        if (lerr) appendLogOnce2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${lerr}`);
+        return;
+      }
     }
   }
+  const freeFormat = format !== null && num(t.fm.ci_format_free) < 1;
   const round = num(t.fm.ci_round);
   const err = await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
   if (err) appendLogOnce2(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
   const names2 = ci.failed.map((f) => f.name).join(", ");
-  if (round >= cfg.ci.max_rounds) {
+  if (round >= cfg.ci.max_rounds && !freeFormat) {
     say(`${t.name}: CI red on PR ${pr} after ${round} CI round(s) -> blocked`);
     const why = `CI is red on PR ${pr} (${names2}), but the limit (ci.max_rounds = ${cfg.ci.max_rounds}) is reached; needs a human`;
     setFields2(t.file, {
@@ -8228,20 +8286,25 @@ async function sendBackRed(t, cfg, ci, tip, say) {
     await logVerdict(t, ci, async () => readEvidence(repo, pr, await baseBranch(repo, cfg), ci.failed, cfg));
     return;
   }
-  appendReview(t.file, await ciEntry(repo, pr, ci, nextReviewRound(t)));
-  say(`${t.name}: CI red on PR ${pr} -> todo (CI round ${round + 1})`);
-  event("sent_back", t.name, { reason: "ci", round: round + 1 });
+  appendReview(t.file, await ciEntry(repo, pr, ci, nextReviewRound(t), format ?? void 0));
+  say(
+    `${t.name}: CI red on PR ${pr} -> todo (CI round ${freeFormat ? round : round + 1}${freeFormat ? ", free format round" : ""})`
+  );
+  const next = freeFormat ? round : round + 1;
+  event("sent_back", t.name, { reason: "ci", round: next });
+  if (format !== null) event("ci_format_round", t.name, { free: freeFormat ? 1 : 0, round: next });
   setFields2(t.file, {
     status: "todo",
     review_verdict: "sent_back",
-    ci_round: round + 1,
+    ci_round: next,
+    ...freeFormat ? { ci_format_free: num(t.fm.ci_format_free) + 1 } : {},
     rework_reason: "ci",
     ci_state: "red",
     updated: ts()
   });
   appendLog2(
     t.file,
-    `CI is red on PR ${pr} (${names2}); sent back for CI round ${round + 1} of ${cfg.ci.max_rounds}, no review`
+    freeFormat ? `CI is red on PR ${pr} (${names2}) only for formatting; sent back with the formatter diff as a free round, CI round stays ${round} of ${cfg.ci.max_rounds}, no review` : `CI is red on PR ${pr} (${names2}); sent back for CI round ${round + 1} of ${cfg.ci.max_rounds}, no review`
   );
 }
 

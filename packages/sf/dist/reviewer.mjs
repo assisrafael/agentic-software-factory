@@ -1069,6 +1069,7 @@ var EVENT_SPECS = {
   ci_heal_waiting: "A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.",
   ci_heal_retry: "A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).",
   ci_format_round: "A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`).",
+  review_recovered: "A stuck rejected review (no agent working on it) was sent back for rework (`round`, `limit`, `sha`).",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
   review_started: "A reviewer started (`round`, `sha`).",
@@ -3080,6 +3081,7 @@ async function recoverRejectedReviews(cfg, say, act, tipOf = (repo, branch) => g
     say(`${t.name}: rejected review at the branch tip, nobody working on it -> todo (rework round ${round + 1})`);
     act(() => {
       event("sent_back", t.name, { reason: "review", round: round + 1 });
+      event("review_recovered", t.name, { round: round + 1, limit, sha: tip.slice(0, 7) });
       setFields2(t.file, {
         status: "todo",
         review_verdict: "sent_back",

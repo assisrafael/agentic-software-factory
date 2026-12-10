@@ -228,9 +228,22 @@ function loadConfig(configFile) {
       cfg.status_line[k] = DEFAULTS.status_line[k];
     }
   }
+  const fg = cfg.dispatcher.freeze_gap_minutes;
+  const poll = Number(cfg.dispatcher.poll_interval_minutes);
+  if (typeof fg !== "number" || !Number.isFinite(fg) || fg <= 0) {
+    cfg.warnings.push(
+      `config: dispatcher.freeze_gap_minutes must be a number of minutes above 0; using ${DEFAULTS.dispatcher.freeze_gap_minutes}`
+    );
+    cfg.dispatcher.freeze_gap_minutes = DEFAULTS.dispatcher.freeze_gap_minutes;
+  } else if (Number.isFinite(poll) && fg < poll) {
+    cfg.warnings.push(
+      `config: dispatcher.freeze_gap_minutes (${fg}) is below dispatcher.poll_interval_minutes (${poll}); using ${DEFAULTS.dispatcher.freeze_gap_minutes}`
+    );
+    cfg.dispatcher.freeze_gap_minutes = DEFAULTS.dispatcher.freeze_gap_minutes;
+  }
   const guard = cfg.budget.weekly_usage_guard_pct;
-  if (guard != null && (typeof guard !== "number" || !Number.isFinite(guard) || guard < 0 || guard > 100)) {
-    cfg.warnings.push("config: budget.weekly_usage_guard_pct must be a number from 0 to 100 or null; the guard is off");
+  if (guard != null && (typeof guard !== "number" || !Number.isFinite(guard) || guard < 1 || guard > 100)) {
+    cfg.warnings.push("config: budget.weekly_usage_guard_pct must be a number from 1 to 100 or null; the guard is off");
     cfg.budget.weekly_usage_guard_pct = null;
   }
   const heal = cfg.recovery.ci_heal;
@@ -319,6 +332,7 @@ import path from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var TASK_SOURCES = ["project", "adhoc", "gardener"];
 var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
@@ -1201,7 +1215,8 @@ var loadConfig2 = () => loadConfig(CONFIG_FILE);
 import path4 from "node:path";
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
-var listTasks2 = () => listTasks(ctx);
+var listTasks2 = (opts2) => listTasks(ctx, opts2);
+var WITH_GARDENER = { sources: TASK_SOURCES };
 var SNAPSHOTS = path4.join(STATE, "snapshots");
 
 // packages/sf/src/lib-run.ts
@@ -1297,7 +1312,7 @@ function spendBySubject(lines = readEventLines().lines) {
   }
   return by;
 }
-function projectSpend(lines, tasks = listTasks2()) {
+function projectSpend(lines, tasks = listTasks2(WITH_GARDENER)) {
   const owner = /* @__PURE__ */ new Map();
   for (const t of tasks) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
@@ -1359,7 +1374,7 @@ var sum = (a) => a.reduce((x, y) => x + (y || 0), 0);
 var avg = (a) => a.length ? sum(a) / a.length : null;
 function compute() {
   const events = readEvents();
-  const all_ = listTasks2();
+  const all_ = listTasks2(WITH_GARDENER);
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
   const humans = new Set(all_.filter(isHuman).map((t) => t.name));
   const taskFile = new Map(all_.map((t) => [t.name, t.file]));

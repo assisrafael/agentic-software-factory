@@ -9,6 +9,7 @@ import type { Budget, Say, Task } from './lib.ts';
 import { runHeavy, setHeavyCap } from './lanes.ts';
 import {
   ts,
+  WITH_GARDENER,
   listTasks,
   setFields,
   appendLog,
@@ -68,7 +69,7 @@ export async function resolveConflict(t: Task, cfg: Config, files: string[], say
 }
 
 export async function resolveNow(ref: string | undefined, cfg: Config): Promise<string> {
-  const tasks = listTasks();
+  const tasks = listTasks(WITH_GARDENER);
   const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
   if (!t) throw new Error(`no task "${ref}"`);
   const { branch, pr } = t.fm as Record<string, string | undefined>;

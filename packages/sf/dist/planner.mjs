@@ -369,6 +369,7 @@ import path2 from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var TASK_SOURCES = ["project", "adhoc", "gardener"];
 var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
@@ -1634,7 +1635,8 @@ import path8 from "node:path";
 import { createHash } from "node:crypto";
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
-var listTasks2 = () => listTasks(ctx);
+var listTasks2 = (opts2) => listTasks(ctx, opts2);
+var WITH_GARDENER = { sources: TASK_SOURCES };
 var SNAPSHOTS = path8.join(STATE, "snapshots");
 var snapshotOf = (file) => path8.join(SNAPSHOTS, path8.basename(file));
 var hashOf = (text) => createHash("sha256").update(text).digest("hex");
@@ -1691,7 +1693,7 @@ var updateTask2 = (file, change) => {
   updateTask(file, change);
   refreshSnapshot(file);
 };
-var taskMap = (tasks = listTasks2()) => new Map(tasks.map((t) => [t.name, t]));
+var taskMap = (tasks = listTasks2(WITH_GARDENER)) => new Map(tasks.map((t) => [t.name, t]));
 var taskFile = (name, byName) => (byName ?? taskMap()).get(name)?.file;
 function lockTask(name, byName) {
   const f = taskFile(name, byName);

@@ -8,6 +8,7 @@ import type { Config } from '@software-factory/core';
 import type { Act, Say, Task } from './lib.ts';
 import {
   ts,
+  WITH_GARDENER,
   listTasks,
   runnable,
   setFields,
@@ -269,7 +270,7 @@ export function resultNotes(text: string): { path: string; line: string; fixed: 
 // After the reworked tip is approved: answer each thread with what changed and resolve the ones the builder fixed.
 // A thread the builder did not report on, or did not fix, gets a reply and stays open.
 async function closeThreads(say: Say, act: Act): Promise<void> {
-  for (const t of listTasks()) {
+  for (const t of listTasks(WITH_GARDENER)) {
     const ids = threadsOf(t);
     const repo = repoOf(t);
     const pr = t.fm.pr as string | undefined;
@@ -468,7 +469,7 @@ export async function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): Pro
 // Returns the names of the tasks it sent back or blocked.
 export async function collectFeedback(cfg: Config, say: Say, act: Act): Promise<Set<string>> {
   const handled = new Set<string>();
-  for (const t of listTasks()) {
+  for (const t of listTasks(WITH_GARDENER)) {
     if (t.fm.status !== 'review' || !t.fm.pr || live(t)) continue;
     if (await feedbackFor(cfg, t, say, act)) handled.add(t.name);
   }

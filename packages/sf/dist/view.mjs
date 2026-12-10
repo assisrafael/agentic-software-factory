@@ -228,9 +228,22 @@ function loadConfig(configFile) {
       cfg.status_line[k3] = DEFAULTS.status_line[k3];
     }
   }
+  const fg = cfg.dispatcher.freeze_gap_minutes;
+  const poll = Number(cfg.dispatcher.poll_interval_minutes);
+  if (typeof fg !== "number" || !Number.isFinite(fg) || fg <= 0) {
+    cfg.warnings.push(
+      `config: dispatcher.freeze_gap_minutes must be a number of minutes above 0; using ${DEFAULTS.dispatcher.freeze_gap_minutes}`
+    );
+    cfg.dispatcher.freeze_gap_minutes = DEFAULTS.dispatcher.freeze_gap_minutes;
+  } else if (Number.isFinite(poll) && fg < poll) {
+    cfg.warnings.push(
+      `config: dispatcher.freeze_gap_minutes (${fg}) is below dispatcher.poll_interval_minutes (${poll}); using ${DEFAULTS.dispatcher.freeze_gap_minutes}`
+    );
+    cfg.dispatcher.freeze_gap_minutes = DEFAULTS.dispatcher.freeze_gap_minutes;
+  }
   const guard = cfg.budget.weekly_usage_guard_pct;
-  if (guard != null && (typeof guard !== "number" || !Number.isFinite(guard) || guard < 0 || guard > 100)) {
-    cfg.warnings.push("config: budget.weekly_usage_guard_pct must be a number from 0 to 100 or null; the guard is off");
+  if (guard != null && (typeof guard !== "number" || !Number.isFinite(guard) || guard < 1 || guard > 100)) {
+    cfg.warnings.push("config: budget.weekly_usage_guard_pct must be a number from 1 to 100 or null; the guard is off");
     cfg.budget.weekly_usage_guard_pct = null;
   }
   const heal = cfg.recovery.ci_heal;
@@ -526,6 +539,7 @@ import path2 from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var TASK_SOURCES = ["project", "adhoc", "gardener"];
 var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
@@ -2717,9 +2731,10 @@ import path11 from "node:path";
 import { createHash } from "node:crypto";
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
-var listTasks2 = () => listTasks(ctx);
-var listTasksWithText = () => listTasks(ctx, { withText: true });
-var findTask2 = (ref) => findTask(ctx, String(ref));
+var listTasks2 = (opts2) => listTasks(ctx, opts2);
+var listTasksWithText = (opts2) => listTasks(ctx, { ...opts2, withText: true });
+var findTask2 = (ref, opts2) => findTask(ctx, String(ref), opts2);
+var WITH_GARDENER = { sources: TASK_SOURCES };
 var SNAPSHOTS = path11.join(STATE, "snapshots");
 var snapshotOf = (file) => path11.join(SNAPSHOTS, path11.basename(file));
 var hashOf = (text) => createHash("sha256").update(text).digest("hex");
@@ -2780,7 +2795,7 @@ var updateTask2 = (file, change) => {
   updateTask(file, change);
   refreshSnapshot(file);
 };
-var taskMap = (tasks = listTasks2()) => new Map(tasks.map((t) => [t.name, t]));
+var taskMap = (tasks = listTasks2(WITH_GARDENER)) => new Map(tasks.map((t) => [t.name, t]));
 var taskFile = (name, byName) => (byName ?? taskMap()).get(name)?.file;
 function lockTask(name, byName) {
   const f = taskFile(name, byName);
@@ -3852,7 +3867,7 @@ function spendBySubject(lines = readEventLines().lines) {
   }
   return by;
 }
-function projectSpend(lines, tasks = listTasks2()) {
+function projectSpend(lines, tasks = listTasks2(WITH_GARDENER)) {
   const owner = /* @__PURE__ */ new Map();
   for (const t of tasks) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
@@ -3866,7 +3881,7 @@ function projectSpend(lines, tasks = listTasks2()) {
   }
   return used;
 }
-function spendByDay(lines = readEventLines().lines, tasks = listTasks2()) {
+function spendByDay(lines = readEventLines().lines, tasks = listTasks2(WITH_GARDENER)) {
   const owner = /* @__PURE__ */ new Map();
   for (const t of tasks) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
@@ -4605,7 +4620,7 @@ async function abortMerge(worktree) {
 
 // packages/sf/src/merge-conflicts.ts
 async function resolveNow(ref, cfg) {
-  const tasks = listTasks2();
+  const tasks = listTasks2(WITH_GARDENER);
   const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
   if (!t) throw new Error(`no task "${ref}"`);
   const { branch, pr } = t.fm;
@@ -4858,7 +4873,7 @@ function saveReleases(all) {
 }
 var isReleased = (task) => task in loadReleases();
 async function releaseTask(ref, cfg) {
-  const t = listTasks2().find((x) => x.name === ref);
+  const t = listTasks2(WITH_GARDENER).find((x) => x.name === ref);
   if (!t) throw new Error(`no task "${ref}"`);
   const { branch, pr } = t.fm;
   const repo = repoOf(t);
@@ -5694,7 +5709,7 @@ var redactRuns = (runs) => runs.map((r) => ({
   findings: r.findings.map((f) => ({ ...f, evidence: redact(f.evidence), fix: redact(f.fix) }))
 }));
 function showTask(ref) {
-  const t = findTask2(String(ref));
+  const t = findTask2(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   const cfg = loadConfig2();
   const fm = t.fm;
@@ -5723,7 +5738,7 @@ function showTask(ref) {
   return {
     task: t.name,
     status,
-    phase: phaseLabel(phaseOf(t, { tasks: listTasks2(), cfg, prStates })),
+    phase: phaseLabel(phaseOf(t, { tasks: listTasks2(WITH_GARDENER), cfg, prStates })),
     blocked_reason: status === "blocked" && fm.blocked_reason ? redact(String(fm.blocked_reason)) : null,
     blocked_log: status === "blocked" ? redact(fm.blocked_detail ? String(fm.blocked_detail) : blockedLogLine(text) ?? "") || null : null,
     rounds: {
@@ -5800,7 +5815,7 @@ function formatLogs(entries, failedCopies) {
   return o.join("\n");
 }
 function taskLogs(ref, opts2) {
-  const t = findTask2(String(ref));
+  const t = findTask2(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   const everything = logsOf(t.name, { kind: opts2.kind, all: true });
   const failed = everything.filter((e) => e.failed);
@@ -6031,7 +6046,7 @@ function formatTrace(r) {
   return out.join("\n");
 }
 function traceOf(ref, deps = realDeps()) {
-  const t = findTask2(String(ref));
+  const t = findTask2(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   return traceTask(t, deps, repoOf(t));
 }
@@ -6256,7 +6271,7 @@ ${m[1]}
 var plainName = (q) => typeof q === "string" && q.length > 0 && q.length <= 200 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(q) && !q.includes("..");
 function taskDetail(query) {
   if (!plainName(query)) return { error: `not a task name: "${clean2(query)}"` };
-  const tasks = listTasks2();
+  const tasks = listTasks2(WITH_GARDENER);
   const q = query.toLowerCase();
   let hits = tasks.filter((t2) => t2.name.toLowerCase() === q);
   if (!hits.length) hits = tasks.filter((t2) => t2.name.toLowerCase().startsWith(q));

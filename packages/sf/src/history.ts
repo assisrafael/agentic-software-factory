@@ -2,7 +2,7 @@
 // models and tokens, conflicts, CI rounds, sent-back reasons) merged with the lines of the task's `## Log`, oldest first.
 
 import fs from 'node:fs';
-import { EVENTS, findTask } from './lib.ts';
+import { WITH_GARDENER, EVENTS, findTask } from './lib.ts';
 
 export interface HistoryItem {
   /** Epoch milliseconds. */
@@ -171,7 +171,7 @@ export function historyOf(name: string, taskText: string, eventsFile = EVENTS): 
 }
 
 export function history(ref: string | undefined): string {
-  const t = findTask(String(ref));
+  const t = findTask(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   const items = historyOf(t.name, fs.readFileSync(t.file, 'utf8'));
   const done = t.fm.done_via ? ` (done via ${t.fm.done_via})` : '';

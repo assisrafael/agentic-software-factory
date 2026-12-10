@@ -1,7 +1,7 @@
 // Token and dollar budget of a project: what its agent runs used (events.jsonl) and its limits.
 // Kept apart from metrics.ts, whose CLI entry must not end up in every bundle that imports this.
 
-import { listProjects, listTasks } from './lib.ts';
+import { WITH_GARDENER, listProjects, listTasks } from './lib.ts';
 import type { Task } from './lib.ts';
 import { readEventLines } from './prune.ts';
 
@@ -61,7 +61,7 @@ export function spendBySubject(lines: string[] = readEventLines().lines): Map<st
 }
 
 // Spend per project (by project id): its tasks' runs plus its planner's.
-export function projectSpend(lines?: string[], tasks: Task[] = listTasks()): Map<string, Spend> {
+export function projectSpend(lines?: string[], tasks: Task[] = listTasks(WITH_GARDENER)): Map<string, Spend> {
   const owner = new Map<string, string>();
   for (const t of tasks) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects()) owner.set(p.name, p.id);
@@ -79,7 +79,7 @@ export function projectSpend(lines?: string[], tasks: Task[] = listTasks()): Map
 // Dollars per project (by project id, '' = ad hoc and unowned subjects) and per UTC day (YYYY-MM-DD), from events.jsonl.
 export function spendByDay(
   lines: string[] = readEventLines().lines,
-  tasks: Task[] = listTasks(),
+  tasks: Task[] = listTasks(WITH_GARDENER),
 ): Map<string, Map<string, number>> {
   const owner = new Map<string, string>();
   for (const t of tasks) if (t.project) owner.set(t.name, t.project.id);

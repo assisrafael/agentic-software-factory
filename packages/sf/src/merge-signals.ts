@@ -10,6 +10,7 @@ import type { Queues } from './queue.ts';
 import type { Act, Budget, Say, Task } from './lib.ts';
 import {
   STATE,
+  WITH_GARDENER,
   listTasks,
   runnable,
   setFields,
@@ -113,7 +114,7 @@ export function noteNoRun(t: Task, cfg: Config, tip: string, ci: Ci, say: Say, n
 }
 
 async function guardIdle(cfg: Config, say: Say, act: Act): Promise<void> {
-  const idle = listTasks().filter((t) => {
+  const idle = listTasks(WITH_GARDENER).filter((t) => {
     const { branch, pr } = t.fm as Record<string, string | undefined>;
     return (t.fm.status === 'todo' || t.fm.status === 'blocked') && repoOf(t) && branch && pr;
   });
@@ -155,7 +156,7 @@ export async function prSignals(
   queues?: Queues,
 ): Promise<Set<string>> {
   const handled = new Set<string>();
-  const candidates = listTasks().filter((t) => {
+  const candidates = listTasks(WITH_GARDENER).filter((t) => {
     const { branch, pr } = t.fm as Record<string, string | undefined>;
     return t.fm.status === 'review' && runnable(t) && repoOf(t) && branch && pr;
   });

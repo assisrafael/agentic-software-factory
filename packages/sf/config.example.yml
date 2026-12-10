@@ -60,6 +60,11 @@ budget:
   default_max_tokens: null      # a project whose agent runs used this many input+output tokens (cache reads and writes excluded) is paused by the dispatcher; a `max_tokens:` in its project.md wins; null = unlimited. Raise the limit, then `project resume`
   default_max_usd: null         # same for dollars: the summed `total_cost_usd` of the project's agent runs (cache included); a `max_usd:` in its project.md wins; null = unlimited
 
+status_line:
+  disk_warn_mb: 51200           # the sidebar status line shows `disk <free>` only when free disk is below this many MB (yellow)
+  disk_alert_mb: 20480          # below this many MB the disk gauge turns red
+  usage_7d_pct: 70              # the 7-day plan usage shows only above this percentage (the 5-hour usage always shows); mem shows below dispatcher.min_free_mb free, cpu when the load is above the CPUs
+
 retention:
   logs_days: 30                 # `dispatch prune` (run by the dispatcher once a day) removes .dispatcher/logs files of done or cancelled tasks older than this many days; live tasks' logs stay
   events_max_mb: 20             # events.jsonl above this size is archived to events-<date>.jsonl.gz (metrics and the token budget read the archives too); `dispatch gc` rotates dispatcher.log and sidebar.log past the same size to <name>-<date>.log.gz

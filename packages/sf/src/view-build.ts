@@ -477,6 +477,11 @@ export function buildView(now = Date.now()) {
     usageLimits: readUsage(now),
     usageHold: usageHold ? hhmm(usageHold.until) : '',
     box: readBox(cfg.dispatcher.min_free_mb ?? 0),
+    statusLine: {
+      diskWarnMb: cfg.status_line.disk_warn_mb,
+      diskAlertMb: cfg.status_line.disk_alert_mb,
+      usage7dPct: cfg.status_line.usage_7d_pct,
+    },
     running,
     paused,
     heartbeatAge,

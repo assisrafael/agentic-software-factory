@@ -18,7 +18,7 @@ import { findingsSummary } from './findings-view.ts';
 import { nestHeadings } from './pr-summary.ts';
 import type { AuditFinding, FindingSeverity, TaskOp } from '@software-factory/core';
 
-export const ROLES = ['builder', 'reviewer', 'resolver', 'planner', 'auditor'] as const;
+export const ROLES = ['builder', 'reviewer', 'resolver', 'planner', 'auditor', 'gardener'] as const;
 export type Role = (typeof ROLES)[number];
 export const isRole = (s: unknown): s is Role => (ROLES as readonly string[]).includes(String(s));
 
@@ -84,6 +84,7 @@ export const ROLE_VERBS: Record<Role, string[]> = {
   resolver: ['log', 'blocked'],
   planner: ['log', 'assumption', 'decision'],
   auditor: ['log', 'finding', 'assumption', 'decision', 'result', 'blocked'],
+  gardener: ['log', 'assumption', 'decision', 'result', 'blocked'],
 };
 
 /** Verbs whose entry type differs from the verb (the auditor's `finding` is not the reviewer's). */
@@ -107,6 +108,7 @@ export const ROLE_REGISTRY: Record<Role, { journal: string[]; direct: string[] }
   resolver: { journal: ROLE_VERBS.resolver, direct: [] },
   planner: { journal: ROLE_VERBS.planner, direct: ['task add'] },
   auditor: { journal: ROLE_VERBS.auditor, direct: [] },
+  gardener: { journal: ROLE_VERBS.gardener, direct: [] },
 };
 
 export interface Entry {

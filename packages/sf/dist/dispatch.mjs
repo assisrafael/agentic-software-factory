@@ -2510,7 +2510,7 @@ function parseSummary(text2) {
 var nestHeadings = (text2) => text2.replace(/^## /gm, "### ");
 
 // packages/sf/src/journal.ts
-var ROLES = ["builder", "reviewer", "resolver", "planner", "auditor"];
+var ROLES = ["builder", "reviewer", "resolver", "planner", "auditor", "gardener"];
 var isRole = (s) => ROLES.includes(String(s));
 var MAX_LINE_BYTES = 4096;
 var MAX_TEXT = 2e3;
@@ -2557,7 +2557,8 @@ var ROLE_VERBS = {
   reviewer: ["log", "finding", "validate", "verdict"],
   resolver: ["log", "blocked"],
   planner: ["log", "assumption", "decision"],
-  auditor: ["log", "finding", "assumption", "decision", "result", "blocked"]
+  auditor: ["log", "finding", "assumption", "decision", "result", "blocked"],
+  gardener: ["log", "assumption", "decision", "result", "blocked"]
 };
 var VERB_TYPE = {
   auditor: { finding: "audit_finding" },
@@ -2570,7 +2571,8 @@ var ROLE_REGISTRY = {
   reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
   resolver: { journal: ROLE_VERBS.resolver, direct: [] },
   planner: { journal: ROLE_VERBS.planner, direct: ["task add"] },
-  auditor: { journal: ROLE_VERBS.auditor, direct: [] }
+  auditor: { journal: ROLE_VERBS.auditor, direct: [] },
+  gardener: { journal: ROLE_VERBS.gardener, direct: [] }
 };
 function validateEntry(e) {
   if (!e || typeof e !== "object" || Array.isArray(e)) return "not an object";

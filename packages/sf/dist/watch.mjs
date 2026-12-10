@@ -2832,7 +2832,7 @@ var init_journal = __esm({
     init_src();
     init_findings_view();
     init_pr_summary();
-    ROLES = ["builder", "reviewer", "resolver", "planner", "auditor"];
+    ROLES = ["builder", "reviewer", "resolver", "planner", "auditor", "gardener"];
     isRole = (s) => ROLES.includes(String(s));
     MAX_LINE_BYTES = 4096;
     MAX_TEXT = 2e3;
@@ -2875,7 +2875,8 @@ var init_journal = __esm({
       reviewer: ["log", "finding", "validate", "verdict"],
       resolver: ["log", "blocked"],
       planner: ["log", "assumption", "decision"],
-      auditor: ["log", "finding", "assumption", "decision", "result", "blocked"]
+      auditor: ["log", "finding", "assumption", "decision", "result", "blocked"],
+      gardener: ["log", "assumption", "decision", "result", "blocked"]
     };
     VERB_TYPE = {
       auditor: { finding: "audit_finding" },
@@ -2888,7 +2889,8 @@ var init_journal = __esm({
       reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
       resolver: { journal: ROLE_VERBS.resolver, direct: [] },
       planner: { journal: ROLE_VERBS.planner, direct: ["task add"] },
-      auditor: { journal: ROLE_VERBS.auditor, direct: [] }
+      auditor: { journal: ROLE_VERBS.auditor, direct: [] },
+      gardener: { journal: ROLE_VERBS.gardener, direct: [] }
     };
     oneLine3 = (s) => s.replace(/\s+/g, " ").trim();
     hasPendingFindings = (text) => parseFindings(text).some((r) => r.findings.some((f) => f.validation.state === "pending"));

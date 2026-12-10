@@ -17,9 +17,12 @@ import {
   usageLine,
   STATUS_DEFAULTS,
   boxLine,
-  statusLine,
+  statusParts,
+  partsText,
+  colourParts,
+  TONE_COLOR,
 } from './shared.ts';
-import type { TabCtx } from './shared.ts';
+import type { Part, TabCtx } from './shared.ts';
 import type { DetailView, DispatcherView, TaskViewState, ViewProject, ViewRow } from '../types';
 
 // A right sidebar that mirrors dist/watch.mjs. All data and actions come from
@@ -175,21 +178,28 @@ const noneText = () =>
 // The factory line in the host status line (any sidebar tab), cleared with no reading. The reading is also stored for
 // watch.mjs (`view usage`), which has no session of its own.
 let lastUsage = '';
+// The parts the coloured StatusLine render draws; the plain `$.ui.status` text stays the fallback.
+let lastParts: Part[] = [];
 // The terminal width, when the mod's runtime exposes one; no limit otherwise.
 const width = () => (typeof process !== 'undefined' && process.stdout?.columns) || Infinity;
 async function showUsage($: EngineInterface, v: DispatcherView) {
   const now = Date.now();
   // With a factory reading: the whole line (task bar first), shortened to the terminal width. Without one: only
   // plan usage, the hold marker and the machine load, so the line clears when there is nothing to show.
-  const text =
-    v.state === 'ok'
-      ? statusLine(v, now, width())
-      : [
-          usageLine(v.limits, v.usageHold ?? '', now, { ...STATUS_DEFAULTS, ...v.statusLine }.usage7dPct),
-          boxLine(v.box, { ...STATUS_DEFAULTS, ...v.statusLine }),
-        ]
-          .filter(Boolean)
-          .join(' · ');
+  let parts: Part[];
+  if (v.state === 'ok') parts = statusParts(v, now, width());
+  else {
+    const th = { ...STATUS_DEFAULTS, ...v.statusLine };
+    const sub = [
+      usageLine(v.limits, v.usageHold ?? '', now, th.usage7dPct),
+      boxLine(v.box, th).replace(/\u001b\[[0-9;]*m/g, ''),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    parts = sub ? [{ text: sub, tone: 'plain' }] : [];
+  }
+  lastParts = parts;
+  const text = partsText(parts);
   $.ui.status(text || undefined);
   const stored = JSON.stringify(v.limits);
   if (stored === lastUsage) return;
@@ -586,6 +596,22 @@ export const register: Register = (on) => {
     if (e.id === PANE) paneOpen = false;
     if (e.id === OVERLAY) await update($, taskView, () => noItem);
     return next(e);
+  });
+
+  // The status line in colour (terminal only). Same data as the plain text; a colourless viewport, or no reading,
+  // keeps the host's own drawing of the plain string.
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    if (!colourParts(e.viewport, lastParts)) return next(e);
+    const { Box, Text } = $.ui.resolve(e);
+    return (
+      <Box>
+        {lastParts.map((p, i) => (
+          <Text key={i} color={TONE_COLOR[p.tone]} dimColor={p.tone === 'dim'} wrap="truncate-end">
+            {(i === 0 ? '' : (p.sep ?? ' · ')) + p.text}
+          </Text>
+        ))}
+      </Box>
+    );
   });
 
   on('ui.render', { component: 'Pane', requestId: OVERLAY }, async ($, e) => {

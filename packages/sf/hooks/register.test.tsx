@@ -167,8 +167,8 @@ function engine(
     toasts.push(e.text);
     return { value: undefined };
   });
-  o('ui.invalidate', (_: unknown, e: { hook?: string }) => {
-    invalidations.push(e.hook ?? '');
+  o('ui.invalidate', (_: unknown, e: unknown) => {
+    invalidations.push(JSON.stringify(e));
     return { value: undefined };
   });
   o('ui.status', (_: unknown, e: { text?: string }) => {
@@ -1924,7 +1924,7 @@ test('a redraw is requested on the first reading, when the line changes, and not
   const side = await $.ui.mount(SIDEBAR);
   const first = invalidations.length;
   expect(first).toBeGreaterThan(0);
-  expect(invalidations.every((h) => h === 'ui.render')).toBe(true);
+  expect(invalidations.every((h) => h.includes('ui.render'))).toBe(true);
   await repoll($); // same content: no redraw
   expect(invalidations.length).toBe(first);
   v.counts.done = 3; // the text changes

@@ -116,3 +116,17 @@ test('gardener records', () => {
   assert.ok(at('G00002-bad').some((x) => /non-empty dir_hash/.test(x.message)));
   assert.ok(at('G2-short').some((x) => /G<5 digits>/.test(x.message)));
 });
+
+test('lint flags unknown and invalid gardener keys, and stays quiet without the section', () => {
+  const c = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-lint-g-'));
+  const run = () => lint({ control: c }).filter((f) => f.where === 'config.yml');
+  assert.deepEqual(run(), []);
+  fs.writeFileSync(path.join(c, 'config.yml'), 'workers:\n  model: sonnet\n');
+  assert.deepEqual(run(), []);
+  fs.writeFileSync(path.join(c, 'config.yml'), 'gardener:\n  max_files: 0\n  bogus: 1\n');
+  const f = run();
+  assert.equal(f.length, 2);
+  assert.ok(f.every((x) => x.level === 'warning'));
+  assert.match(f.map((x) => x.message).join('\n'), /max_files must be a whole number above zero/);
+  assert.match(f.map((x) => x.message).join('\n'), /unknown key gardener.bogus/);
+});

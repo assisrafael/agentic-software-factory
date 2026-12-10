@@ -333,7 +333,8 @@ export const taskBar = (counts: Partial<Record<keyof typeof BAR_SYMBOL, number>>
 
 // The whole factory status line, plain text: `▒▒░░ 3/9 · agents 1/3 · 5h … · mem … · cpu …`.
 // Order: task bar, done/total, agent slots, attention items, dispatcher state, plan usage (5h always, 7d above its threshold, the hold marker), then the memory, CPU and disk gauges that are in alert. Too wide for
-// `width`: the bar shrinks first (full, a few cells, none), everything else stays.
+// `width`, parts drop in this order: the bar (20 cells, 5, none), 5h, the gauges in alert (mem, cpu, disk, 7d).
+// Never dropped: done/total, agents, attention, dispatcher state, stale markers, the usage hold marker.
 export const HEARTBEAT_FRESH_S = 90; // mirrors HEARTBEAT_FRESH_S of core (a hooks module cannot import it): the threshold that sets `running`
 export const READING_STALE_S = 30; // a reading older than this is marked `⚠ stale`
 const clock = (s: number) => {
@@ -359,10 +360,17 @@ export const statusLine = (
   const strip = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
   const th = { ...STATUS_DEFAULTS, ...v.statusLine };
   const q = (x: unknown) => (typeof x === 'number' ? (Number.isFinite(x) ? String(x) : '?') : x ? String(x) : '?');
-  const tail = [
-    usageLine(v.limits ?? [], v.usageHold ?? '', now, th.usage7dPct),
-    strip(boxLine(v.box ?? {}, th)),
-  ].filter(Boolean);
+  // The plan usage and gauge parts, kept apart so a narrow terminal can drop them in order: 5h, then the gauges in
+  // alert (7d, mem, cpu, disk). The usage hold marker is never dropped.
+  const usage = usageLine(v.limits ?? [], v.usageHold ?? '', now, th.usage7dPct)
+    .split(' · ')
+    .filter(Boolean);
+  const five = usage.filter((p) => p.startsWith('5h'));
+  const seven = usage.filter((p) => p.startsWith('7d'));
+  const hold = usage.filter((p) => p.startsWith('⏸'));
+  const gauges = strip(boxLine(v.box ?? {}, th))
+    .split(' · ')
+    .filter(Boolean);
   // What waits on the person: blocked tasks, approved PRs held for a merge (a queued one is already handed to the
   // dispatcher), human steps (the 'do' attention items; a blocked task is 'unblock', so nothing counts twice).
   const toMerge = (v.heldPrs ?? []).filter((h) => !h.queued).length;
@@ -394,16 +402,37 @@ export const statusLine = (
   // The reading: the last poll failed (an old view is shown) or the view is older than READING_STALE_S.
   const old = typeof v.at === 'number' && Number.isFinite(v.at) && (now - v.at) / 1000 > READING_STALE_S;
   const stale = v.stale || old ? '⚠ stale' : '';
-  const build = (cells: number) => {
+  const build = (cells: number, with5h: boolean, withGauges: boolean) => {
     const bar = taskBar(c, cells);
     const head = `${bar ? `${bar} ` : ''}${q(c?.done)}/${q(c?.total)}`;
-    return [stale, head, `agents ${q(v.agents?.total)}/${q(v.maxAgents)}`, ...mid, ...tail].filter(Boolean).join(' · ');
+    return [
+      stale,
+      head,
+      `agents ${q(v.agents?.total)}/${q(v.maxAgents)}`,
+      ...mid,
+      ...(with5h ? five : []),
+      ...(withGauges ? seven : []),
+      ...hold,
+      ...(withGauges ? gauges : []),
+    ]
+      .filter(Boolean)
+      .join(' · ');
   };
-  for (const cells of [BAR_FULL, BAR_SHORT]) {
-    const s = build(cells);
-    if (s.length <= width) return s;
+  // Drop order: the bar (full, short, none), then 5h, then the alert gauges. `Array.from(s).length` counts characters
+  // (code points), not UTF-16 units. What is never dropped is printed in full even when it does not fit.
+  const steps: [number, boolean, boolean][] = [
+    [BAR_FULL, true, true],
+    [BAR_SHORT, true, true],
+    [0, true, true],
+    [0, false, true],
+    [0, false, false],
+  ];
+  let s = '';
+  for (const [cells, with5h, withGauges] of steps) {
+    s = build(cells, with5h, withGauges);
+    if (Array.from(s).length <= width) return s;
   }
-  return build(0);
+  return s;
 };
 
 export const MIN_LOG_LINES = 4;

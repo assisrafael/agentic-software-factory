@@ -158,3 +158,25 @@ test('status_line: defaults, a configured value, and an invalid one falling back
   fs.writeFileSync(f, 'dispatcher:\n  paused: true\n');
   assert.equal(loadConfig(f).status_line.usage_7d_pct, 70);
 });
+
+test('loadConfig: freeze_gap_minutes and weekly_usage_guard_pct are validated', () => {
+  const ok = loadConfig(write('dispatcher:\n  freeze_gap_minutes: 20\nbudget:\n  weekly_usage_guard_pct: 80\n'));
+  assert.equal(ok.dispatcher.freeze_gap_minutes, 20);
+  assert.equal(ok.budget.weekly_usage_guard_pct, 80);
+  assert.deepEqual(ok.warnings, []);
+  const missing = loadConfig(write('dispatcher:\n  poll_interval_minutes: 1\n'));
+  assert.equal(missing.dispatcher.freeze_gap_minutes, 30);
+  assert.equal(missing.budget.weekly_usage_guard_pct, null);
+  assert.deepEqual(missing.warnings, []);
+  for (const v of ['0', '101', 'lots']) {
+    const c = loadConfig(write(`budget:\n  weekly_usage_guard_pct: ${v}\n`));
+    assert.equal(c.budget.weekly_usage_guard_pct, null);
+    assert.ok(c.warnings?.some((w) => w.includes('weekly_usage_guard_pct')));
+  }
+  const low = loadConfig(write('dispatcher:\n  poll_interval_minutes: 5\n  freeze_gap_minutes: 2\n'));
+  assert.equal(low.dispatcher.freeze_gap_minutes, 30);
+  assert.ok(low.warnings?.some((w) => w.includes('freeze_gap_minutes')));
+  const bad = loadConfig(write('dispatcher:\n  freeze_gap_minutes: soon\n'));
+  assert.equal(bad.dispatcher.freeze_gap_minutes, 30);
+  assert.ok(bad.warnings?.some((w) => w.includes('freeze_gap_minutes')));
+});

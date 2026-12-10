@@ -300,6 +300,16 @@ test('withMissingKeys adds the auditor keys to an older config, once', async () 
   assert.equal(two.text, one.text);
 });
 
+test('withMissingKeys adds the freeze gap and usage guard keys to an older config, once', async () => {
+  const { withMissingKeys } = await import('../src/add-missing-keys.ts');
+  const one = withMissingKeys('dispatcher:\n  max_parallel_workers: 3\n');
+  assert.ok(one.added.includes('dispatcher.freeze_gap_minutes'));
+  assert.ok(one.added.includes('budget.weekly_usage_guard_pct'));
+  assert.match(one.text, /freeze_gap_minutes: 30/);
+  assert.match(one.text, /weekly_usage_guard_pct: null/);
+  assert.deepEqual(withMissingKeys(one.text).added, []);
+});
+
 test('auditor settings and lens rules files', async () => {
   const { checkAuditor, checkLensFiles } = await import('../src/doctor.ts');
   const good = { model: 'opus', effort: 'high', max_minutes: 30, max_parallel_auditors: 1 };

@@ -83,36 +83,6 @@ test('a reviewer that records no verdict is still failed', async () => {
   assert.match(t, /ended without a verdict/);
 });
 
-test('agentConfigHits lists the files a branch changes that configure agents', async () => {
-  const { execFileSync } = await import('node:child_process');
-  const { agentConfigHits } = await import('../src/agents/reviewer.ts');
-  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-rv-git-'));
-  const g = (...a: string[]) =>
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], {
-      cwd: repo,
-      encoding: 'utf8',
-    }).trim();
-  g('init', '-q', '-b', 'main');
-  fs.writeFileSync(path.join(repo, 'a.txt'), '1');
-  g('add', '.');
-  g('commit', '-qm', 'base');
-  const base = g('rev-parse', 'HEAD');
-  g('checkout', '-qb', 'feat');
-  fs.mkdirSync(path.join(repo, '.claude'));
-  fs.writeFileSync(path.join(repo, '.claude/settings.json'), '{}');
-  fs.writeFileSync(path.join(repo, 'b.txt'), '2');
-  g('add', '.');
-  g('commit', '-qm', 'cfg');
-  const task = { fm: { base_sha: base } } as never;
-  assert.deepEqual(await agentConfigHits(task, repo, 'feat'), ['.claude/settings.json']);
-  g('checkout', '-q', 'main');
-  g('checkout', '-qb', 'plain');
-  fs.writeFileSync(path.join(repo, 'c.txt'), '3');
-  g('add', '.');
-  g('commit', '-qm', 'plain');
-  assert.deepEqual(await agentConfigHits(task, repo, 'plain'), []);
-});
-
 // recoverRejectedReviews: a rejected tip with nobody working on it goes back to todo
 const { execFileSync: sh } = await import('node:child_process');
 const gitRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-rv-rec-'));

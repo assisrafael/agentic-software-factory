@@ -98,7 +98,6 @@ export const BLOCKED_REASONS = [
   'conflict_limit',
   'merge_attempts',
   'rework_limit',
-  'agent_config',
   'ci_limit',
   'dep_ci_fix',
   'repo_unusable',

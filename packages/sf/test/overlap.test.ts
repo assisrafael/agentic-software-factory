@@ -12,7 +12,14 @@ import {
 } from '../src/overlap.ts';
 
 const cfg = () => structuredClone(DEFAULTS);
-const task = (name: string, fm: Task['fm']): Task => ({ name, file: `/x/${name}.md`, fm, title: name, project: null });
+const task = (name: string, fm: Task['fm']): Task => ({
+  name,
+  file: `/x/${name}.md`,
+  fm,
+  title: name,
+  project: null,
+  source: 'adhoc',
+});
 
 test('entriesOverlap: files and directories', async () => {
   assert.equal(entriesOverlap('src/a.ts', 'src/a.ts'), true);

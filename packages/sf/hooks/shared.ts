@@ -334,11 +334,22 @@ export const taskBar = (counts: Partial<Record<keyof typeof BAR_SYMBOL, number>>
 // The whole factory status line, plain text: `▒▒░░ 3/9 · agents 1/3 · 5h … · mem … · cpu …`.
 // Order: task bar, done/total, agent slots, attention items, dispatcher state, plan usage (5h always, 7d above its threshold, the hold marker), then the memory, CPU and disk gauges that are in alert. Too wide for
 // `width`: the bar shrinks first (full, a few cells, none), everything else stays.
+export const HEARTBEAT_FRESH_S = 90; // mirrors HEARTBEAT_FRESH_S of core (a hooks module cannot import it): the threshold that sets `running`
+export const READING_STALE_S = 30; // a reading older than this is marked `⚠ stale`
+const clock = (s: number) => {
+  const t = Math.max(0, Math.floor(s));
+  return t < 60 ? `${t}s` : t < 3600 ? `${Math.floor(t / 60)}m${String(t % 60).padStart(2, '0')}s` : age(t);
+};
 export const BAR_FULL = 20;
 export const BAR_SHORT = 5;
 export const statusLine = (
   v: Pick<DispatcherView, 'counts' | 'agents' | 'maxAgents' | 'limits' | 'box'> &
-    Partial<Pick<DispatcherView, 'running' | 'paused' | 'heldPrs' | 'attentionItems' | 'statusLine'>> & {
+    Partial<
+      Pick<
+        DispatcherView,
+        'running' | 'paused' | 'heldPrs' | 'attentionItems' | 'statusLine' | 'heartbeatAge' | 'stale' | 'at'
+      >
+    > & {
       usageHold?: string;
     },
   now: number,
@@ -362,12 +373,31 @@ export const statusLine = (
     human > 0 ? `${human} human step${human === 1 ? '' : 's'}` : '',
   ].filter(Boolean);
   // Dispatcher state: nothing when it runs normally. Unknown (field absent) shows nothing.
-  const state = v.running === false ? '⏹ stopped' : v.paused ? '⏸ paused' : '';
+  // No heartbeat = stopped; a heartbeat older than the `running` threshold = stale (hung or dead); paused only counts
+  // with a live dispatcher. Without heartbeatAge (older view) the `running` flag decides.
+  const hb = v.heartbeatAge;
+  const state =
+    typeof hb === 'number'
+      ? hb < 0
+        ? '⏹ stopped'
+        : hb > HEARTBEAT_FRESH_S
+          ? `⚠ dispatcher stale ${clock(hb)}`
+          : v.paused
+            ? '⏸ paused'
+            : ''
+      : v.running === false
+        ? '⏹ stopped'
+        : v.paused
+          ? '⏸ paused'
+          : '';
   const mid = [attn.join(' · '), state].filter(Boolean);
+  // The reading: the last poll failed (an old view is shown) or the view is older than READING_STALE_S.
+  const old = typeof v.at === 'number' && Number.isFinite(v.at) && (now - v.at) / 1000 > READING_STALE_S;
+  const stale = v.stale || old ? '⚠ stale' : '';
   const build = (cells: number) => {
     const bar = taskBar(c, cells);
     const head = `${bar ? `${bar} ` : ''}${q(c?.done)}/${q(c?.total)}`;
-    return [head, `agents ${q(v.agents?.total)}/${q(v.maxAgents)}`, ...mid, ...tail].join(' · ');
+    return [stale, head, `agents ${q(v.agents?.total)}/${q(v.maxAgents)}`, ...mid, ...tail].filter(Boolean).join(' · ');
   };
   for (const cells of [BAR_FULL, BAR_SHORT]) {
     const s = build(cells);

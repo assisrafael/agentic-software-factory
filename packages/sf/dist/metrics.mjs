@@ -332,6 +332,7 @@ import path from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var TASK_SOURCES = ["project", "adhoc", "gardener"];
 var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
@@ -1213,7 +1214,8 @@ var loadConfig2 = () => loadConfig(CONFIG_FILE);
 import path4 from "node:path";
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
-var listTasks2 = () => listTasks(ctx);
+var listTasks2 = (opts2) => listTasks(ctx, opts2);
+var WITH_GARDENER = { sources: TASK_SOURCES };
 var SNAPSHOTS = path4.join(STATE, "snapshots");
 
 // packages/sf/src/lib-run.ts
@@ -1292,7 +1294,7 @@ function spendBySubject() {
 }
 function projectSpend() {
   const owner = /* @__PURE__ */ new Map();
-  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const t of listTasks2(WITH_GARDENER)) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
   const used = /* @__PURE__ */ new Map();
   for (const [subject, s] of spendBySubject()) {
@@ -1352,7 +1354,7 @@ var sum = (a) => a.reduce((x, y) => x + (y || 0), 0);
 var avg = (a) => a.length ? sum(a) / a.length : null;
 function compute() {
   const events = readEvents();
-  const all_ = listTasks2();
+  const all_ = listTasks2(WITH_GARDENER);
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
   const humans = new Set(all_.filter(isHuman).map((t) => t.name));
   const taskFile = new Map(all_.map((t) => [t.name, t.file]));

@@ -3015,8 +3015,9 @@ import path12 from "node:path";
 import { createHash } from "node:crypto";
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
-var listTasks2 = () => listTasks(ctx);
-var findTask2 = (ref) => findTask(ctx, String(ref));
+var listTasks2 = (opts2) => listTasks(ctx, opts2);
+var findTask2 = (ref, opts2) => findTask(ctx, String(ref), opts2);
+var WITH_GARDENER = { sources: TASK_SOURCES };
 var SNAPSHOTS = path12.join(STATE, "snapshots");
 var snapshotOf = (file) => path12.join(SNAPSHOTS, path12.basename(file));
 var hashOf = (text2) => createHash("sha256").update(text2).digest("hex");
@@ -3085,7 +3086,7 @@ var updateTask2 = (file, change) => {
   refreshSnapshot(file);
 };
 var createTaskFile2 = createTaskFile;
-var taskMap = (tasks = listTasks2()) => new Map(tasks.map((t) => [t.name, t]));
+var taskMap = (tasks = listTasks2(WITH_GARDENER)) => new Map(tasks.map((t) => [t.name, t]));
 var taskFile = (name, byName) => (byName ?? taskMap()).get(name)?.file;
 function lockTask(name, byName) {
   const f = taskFile(name, byName);
@@ -3096,7 +3097,7 @@ function unlockTask(name, byName) {
   if (f && !(fs14.statSync(f).mode & 128)) fs14.chmodSync(f, 420);
 }
 function unlockIdleTasks() {
-  for (const t of listTasks2()) {
+  for (const t of listTasks2(WITH_GARDENER)) {
     try {
       if (fs14.statSync(t.file).mode & 128) continue;
       if (!Object.keys(AGENT_ROLES).some((k4) => readRecord(k4, t.name))) fs14.chmodSync(t.file, 420);
@@ -3105,7 +3106,7 @@ function unlockIdleTasks() {
   }
 }
 var fmLines = (text2) => (/^---\n([\s\S]*?)\n---/.exec(text2)?.[1] ?? "").split("\n");
-function restoreAgentEdits(say, tasks = listTasks2()) {
+function restoreAgentEdits(say, tasks = listTasks2(WITH_GARDENER)) {
   const byName = taskMap(tasks);
   let names2;
   try {
@@ -3379,7 +3380,7 @@ var removeRecord = (kind, name) => {
   }
 };
 var journalFile = (task) => path13.join(JOURNAL, `${task}.jsonl`);
-function consolidateJournals(say, tasks = listTasks2()) {
+function consolidateJournals(say, tasks = listTasks2(WITH_GARDENER)) {
   let names2;
   try {
     names2 = fs16.readdirSync(JOURNAL).filter((f) => f.endsWith(".jsonl"));
@@ -5786,7 +5787,7 @@ async function startReviewer(task, cfg) {
   });
 }
 async function recoverRejectedReviews(cfg, say, act, tipOf = (repo, branch) => git(repo, "rev-parse", branch)) {
-  for (const t of listTasks2()) {
+  for (const t of listTasks2(WITH_GARDENER)) {
     if (t.fm.status !== "review" || t.fm.review_verdict !== "changes_requested" || !t.fm.reviewed_sha) continue;
     if (!t.fm.repo || !t.fm.branch || !runnable(t)) continue;
     if (readRecord(KIND2, t.name) || readRecord("builders", t.name) || readRecord("resolvers", t.name)) continue;
@@ -5836,7 +5837,7 @@ async function recoverRejectedReviews(cfg, say, act, tipOf = (repo, branch) => g
   }
 }
 async function collectReviews(cfg, say, act) {
-  const byName = new Map(listTasks2().map((t) => [t.name, t]));
+  const byName = new Map(listTasks2(WITH_GARDENER).map((t) => [t.name, t]));
   for (const name of listRecords(KIND2)) {
     const rec = readRecord(KIND2, name);
     let t = byName.get(name);
@@ -5856,7 +5857,7 @@ async function collectReviews(cfg, say, act) {
       });
     }
     act(() => consolidateTaskJournal(name, say));
-    t = listTasks2().find((x) => x.name === name) ?? t;
+    t = listTasks2(WITH_GARDENER).find((x) => x.name === name) ?? t;
     const cur = t;
     act(
       () => endRun(KIND2, name, rec, {
@@ -5993,7 +5994,7 @@ async function startReviews(cfg, say, act, dry, budget) {
     return r && isAlive(r);
   }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live4);
-  for (const t of listTasks2()) {
+  for (const t of listTasks2(WITH_GARDENER)) {
     setCmdTask(t.name);
     if (t.fm.status === "review" && isAuditTask(t)) {
       if (!runnable(t) || readRecord(KIND2, t.name) || taskAgentAlive(t.name) || readRecord("auditors", t.name))
@@ -6181,7 +6182,7 @@ async function publishResolved(t, cfg) {
   await setApprovedLabel(repo, String(t.fm.pr), cfg.merge.pr_label, false);
 }
 async function collectResolvers(cfg, say, act) {
-  const byName = new Map(listTasks2().map((t) => [t.name, t]));
+  const byName = new Map(listTasks2(WITH_GARDENER).map((t) => [t.name, t]));
   for (const name of listRecords(KIND3)) {
     const rec = readRecord(KIND3, name);
     const t = byName.get(name);
@@ -6994,7 +6995,7 @@ async function resolveConflict(t, cfg, files, say, budget) {
   }
 }
 async function resolveNow(ref, cfg) {
-  const tasks = listTasks2();
+  const tasks = listTasks2(WITH_GARDENER);
   const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
   if (!t) throw new Error(`no task "${ref}"`);
   const { branch, pr } = t.fm;
@@ -7120,7 +7121,7 @@ async function computeQueues(cfg, persist) {
   const now = Date.now();
   const groups = /* @__PURE__ */ new Map();
   const seen = /* @__PURE__ */ new Set();
-  for (const t of listTasks2()) {
+  for (const t of listTasks2(WITH_GARDENER)) {
     const { branch, pr } = t.fm;
     const repo = repoOf(t);
     if (t.fm.status !== "review" || !runnable(t) || !repo || !branch || !pr) continue;
@@ -7609,7 +7610,7 @@ function resultNotes(text2) {
   return out;
 }
 async function closeThreads(say, act) {
-  for (const t of listTasks2()) {
+  for (const t of listTasks2(WITH_GARDENER)) {
     const ids = threadsOf(t);
     const repo = repoOf(t);
     const pr = t.fm.pr;
@@ -8160,7 +8161,7 @@ function fileFixTask(cfg, t, c, ev, failed, pr, key) {
     for: t.name,
     mode: propose ? "propose" : "auto"
   });
-  return listTasks2().find((x) => x.name === name) ?? null;
+  return listTasks2(WITH_GARDENER).find((x) => x.name === name) ?? null;
 }
 function healWithFixTask(cfg, t, c, ev, failed, pr, say) {
   const h = cfg.recovery.ci_heal;
@@ -8171,7 +8172,7 @@ function healWithFixTask(cfg, t, c, ev, failed, pr, say) {
   if (!key) return false;
   const retried = String(t.fm.ci_heal_retried ?? "").split(",").map((x) => x.trim());
   if (retried.includes(key)) return false;
-  const tasks = listTasks2();
+  const tasks = listTasks2(WITH_GARDENER);
   let fix = openFixFor(tasks, key);
   if (!fix) {
     if (filedToday(tasks) >= h.daily_limit) {
@@ -8202,7 +8203,7 @@ function healWithFixTask(cfg, t, c, ev, failed, pr, say) {
 }
 var RESET = ["rework_round", "ci_round", "conflict_round", "merge_attempts", "retries"];
 function releaseWaiting(say, act) {
-  const tasks = listTasks2();
+  const tasks = listTasks2(WITH_GARDENER);
   for (const t of tasks) {
     if (t.fm.status !== "blocked" || t.fm.blocked_reason !== "dep_ci_fix" || !t.fm.ci_heal_fix) continue;
     const fix = tasks.find((x) => x.name === t.fm.ci_heal_fix);
@@ -8574,7 +8575,7 @@ function noteNoRun(t, cfg, tip, ci, say, now = Date.now()) {
   say(`${t.name}: ${msg}`);
 }
 async function guardIdle(cfg, say, act) {
-  const idle = listTasks2().filter((t) => {
+  const idle = listTasks2(WITH_GARDENER).filter((t) => {
     const { branch, pr } = t.fm;
     return (t.fm.status === "todo" || t.fm.status === "blocked") && repoOf(t) && branch && pr;
   });
@@ -8608,7 +8609,7 @@ async function guardIdle(cfg, say, act) {
 }
 async function prSignals(cfg, say, act, budget, queues) {
   const handled = /* @__PURE__ */ new Set();
-  const candidates = listTasks2().filter((t) => {
+  const candidates = listTasks2(WITH_GARDENER).filter((t) => {
     const { branch, pr } = t.fm;
     return t.fm.status === "review" && runnable(t) && repoOf(t) && branch && pr;
   });
@@ -8722,7 +8723,7 @@ function pruneReleases() {
   const all = loadReleases();
   const names2 = Object.keys(all);
   if (!names2.length) return;
-  const tasks = new Map(listTasks2().map((t) => [t.name, t]));
+  const tasks = new Map(listTasks2(WITH_GARDENER).map((t) => [t.name, t]));
   let changed = false;
   for (const n of names2) {
     const t = tasks.get(n);
@@ -8737,7 +8738,7 @@ function pruneReleases() {
   }
 }
 async function releaseTask(ref, cfg) {
-  const t = listTasks2().find((x) => x.name === ref);
+  const t = listTasks2(WITH_GARDENER).find((x) => x.name === ref);
   if (!t) throw new Error(`no task "${ref}"`);
   const { branch, pr } = t.fm;
   const repo = repoOf(t);
@@ -8763,7 +8764,7 @@ async function releaseTask(ref, cfg) {
 }
 function announceQueues(q, say, act) {
   if (act.dry) return;
-  const tasks = new Map(listTasks2().map((t) => [t.name, t]));
+  const tasks = new Map(listTasks2(WITH_GARDENER).map((t) => [t.name, t]));
   for (const order of q.byRepo.values()) {
     order.forEach((n, i) => {
       const t = tasks.get(n);
@@ -8789,7 +8790,7 @@ async function releaseHold(t, cfg, repo, say) {
 }
 async function dropStaleHolds(cfg, say, act) {
   if (act.dry) return;
-  for (const t of listTasks2()) {
+  for (const t of listTasks2(WITH_GARDENER)) {
     if (!t.fm.human_hold && !t.fm.human_merge) continue;
     if (t.fm.status === "review" && t.fm.review_verdict === "approved") continue;
     const repo = repoOf(t);
@@ -8830,7 +8831,7 @@ async function mergeApproved(cfg, say, act, budget) {
   const handled = await prSignals(cfg, say, act, budget, queues);
   if (cfg.dispatcher.paused) return;
   await dropStaleHolds(cfg, say, act);
-  for (const t of listTasks2()) {
+  for (const t of listTasks2(WITH_GARDENER)) {
     setCmdTask(t.name);
     if (handled.has(t.name)) continue;
     if (queues.isWaiting(t)) continue;
@@ -8967,7 +8968,7 @@ function prune(cfg, { dryRun = false, now = Date.now() } = {}) {
   const out = [];
   const days = Number(cfg.retention.logs_days);
   const maxMb = Number(cfg.retention.events_max_mb);
-  const finished = listTasks2().filter((t) => t.fm.status === "done" || t.fm.status === "cancelled").map((t) => t.name);
+  const finished = listTasks2(WITH_GARDENER).filter((t) => t.fm.status === "done" || t.fm.status === "cancelled").map((t) => t.name);
   let files = [];
   try {
     files = fs40.readdirSync(LOGS);
@@ -9067,7 +9068,7 @@ var rotateLog = (file, maxMb, dryRun, now, out) => {
 function gc(cfg, { dryRun = false, now = Date.now() } = {}) {
   const out = [];
   const say = (verb, what) => out.push(`${dryRun ? `would ${verb}` : PAST[verb] ?? verb} ${what}`);
-  const tasks = listTasks2();
+  const tasks = listTasks2(WITH_GARDENER);
   const isFinished = (s) => s === "done" || s === "cancelled";
   const finished = tasks.filter((t) => isFinished(t.fm.status));
   const live4 = new Set(tasks.filter((t) => !isFinished(t.fm.status)).map((t) => t.name));
@@ -9198,7 +9199,7 @@ function spendBySubject() {
 }
 function projectSpend() {
   const owner = /* @__PURE__ */ new Map();
-  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const t of listTasks2(WITH_GARDENER)) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
   const used = /* @__PURE__ */ new Map();
   for (const [subject, s] of spendBySubject()) {
@@ -9258,7 +9259,7 @@ var sum2 = (a) => a.reduce((x, y) => x + (y || 0), 0);
 var avg = (a) => a.length ? sum2(a) / a.length : null;
 function compute() {
   const events = readEvents();
-  const all_ = listTasks2();
+  const all_ = listTasks2(WITH_GARDENER);
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
   const humans = new Set(all_.filter(isHuman).map((t) => t.name));
   const taskFile2 = new Map(all_.map((t) => [t.name, t.file]));
@@ -10446,7 +10447,7 @@ function historyOf(name, taskText, eventsFile = EVENTS) {
   ).map((x) => x.it);
 }
 function history2(ref) {
-  const t = findTask2(String(ref));
+  const t = findTask2(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   const items = historyOf(t.name, fs47.readFileSync(t.file, "utf8"));
   const done = t.fm.done_via ? ` (done via ${t.fm.done_via})` : "";
@@ -11221,7 +11222,7 @@ function formatTrace(r) {
   return out.join("\n");
 }
 function traceOf(ref, deps = realDeps2()) {
-  const t = findTask2(String(ref));
+  const t = findTask2(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   return traceTask(t, deps, repoOf(t));
 }
@@ -11246,7 +11247,7 @@ function costReport(args) {
     const id = args[pi + 1];
     const p = listProjects2().find((x) => x.id === id || x.name === id);
     if (!id || !p) throw new Error(`usage: dispatch.mjs cost --project <id> (no project ${id ?? ""})`);
-    for (const t of listTasks2().filter((t2) => t2.project?.id === p.id)) {
+    for (const t of listTasks2(WITH_GARDENER).filter((t2) => t2.project?.id === p.id)) {
       const s = by.get(t.name);
       if (!s) continue;
       out.push(line2(t.name, s));
@@ -11270,7 +11271,7 @@ function costReport(args) {
     addTo(s);
   }
   const owned = new Set(
-    listTasks2().filter((t) => t.project).map((t) => t.name)
+    listTasks2(WITH_GARDENER).filter((t) => t.project).map((t) => t.name)
   );
   const projectNames = new Set(listProjects2().map((p) => p.name));
   for (const [subject, s] of by)
@@ -11485,7 +11486,7 @@ var redactRuns = (runs) => runs.map((r) => ({
   findings: r.findings.map((f) => ({ ...f, evidence: redact(f.evidence), fix: redact(f.fix) }))
 }));
 function showTask(ref) {
-  const t = findTask2(String(ref));
+  const t = findTask2(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   const cfg = loadConfig2();
   const fm = t.fm;
@@ -11514,7 +11515,7 @@ function showTask(ref) {
   return {
     task: t.name,
     status,
-    phase: phaseLabel(phaseOf(t, { tasks: listTasks2(), cfg, prStates })),
+    phase: phaseLabel(phaseOf(t, { tasks: listTasks2(WITH_GARDENER), cfg, prStates })),
     blocked_reason: status === "blocked" && fm.blocked_reason ? redact(String(fm.blocked_reason)) : null,
     blocked_log: status === "blocked" ? redact(fm.blocked_detail ? String(fm.blocked_detail) : blockedLogLine(text2) ?? "") || null : null,
     rounds: {
@@ -11627,7 +11628,7 @@ function formatLogs(entries, failedCopies) {
   return o.join("\n");
 }
 function taskLogs(ref, opts2) {
-  const t = findTask2(String(ref));
+  const t = findTask2(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   const everything = logsOf(t.name, { kind: opts2.kind, all: true });
   const failed = everything.filter((e) => e.failed);

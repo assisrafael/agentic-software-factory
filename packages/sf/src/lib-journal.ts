@@ -8,7 +8,15 @@ import type { RunInfo } from './journal.ts';
 import { STATE, JOURNAL, event, errMessage } from './lib-config.ts';
 import type { Say } from './lib-config.ts';
 import { AGENT_ROLES, readRecord, recordFile } from './lib-procs.ts';
-import { SNAPSHOTS, listTasks, taskMap, refreshSnapshot, writeSnapshot, unlockTask } from './lib-tasks.ts';
+import {
+  SNAPSHOTS,
+  WITH_GARDENER,
+  listTasks,
+  taskMap,
+  refreshSnapshot,
+  writeSnapshot,
+  unlockTask,
+} from './lib-tasks.ts';
 
 // Removes an agent's record. The task's journal is swept first, while the record still names the run, so the
 // entries of an agent that exited since the pass began are not lost (README, "Agent journal").
@@ -26,7 +34,7 @@ export const journalFile = (task: string): string => path.join(JOURNAL, `${task}
 // Applies the new lines of every task's journal to its task file (README, "Agent journal"). Runs at the start
 // of every pass, before finished agents are collected, so it is also the final sweep of an agent that exited
 // (or was killed) and a catch-up after the dispatcher was stopped.
-export function consolidateJournals(say: Say, tasks: Task[] = listTasks()): void {
+export function consolidateJournals(say: Say, tasks: Task[] = listTasks(WITH_GARDENER)): void {
   let names: string[];
   try {
     names = fs.readdirSync(JOURNAL).filter((f) => f.endsWith('.jsonl'));

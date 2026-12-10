@@ -593,12 +593,13 @@ var init_write = __esm({
 });
 
 // packages/core/src/tasks/types.ts
-var PRIORITIES, PROJECT_STATUSES, DEFAULT_TASK_SOURCES;
+var PRIORITIES, PROJECT_STATUSES, TASK_SOURCES, DEFAULT_TASK_SOURCES;
 var init_types = __esm({
   "packages/core/src/tasks/types.ts"() {
     "use strict";
     PRIORITIES = ["low", "medium", "high", "critical"];
     PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+    TASK_SOURCES = ["project", "adhoc", "gardener"];
     DEFAULT_TASK_SOURCES = ["project", "adhoc"];
   }
 });
@@ -3030,7 +3031,7 @@ function unlockTask(name, byName) {
   const f = taskFile(name, byName);
   if (f && !(fs14.statSync(f).mode & 128)) fs14.chmodSync(f, 420);
 }
-var ctx, listProjects2, listTasks2, findTask2, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, updateTask2, taskMap, taskFile;
+var ctx, listProjects2, listTasks2, findTask2, WITH_GARDENER, SNAPSHOTS, snapshotOf, hashOf, writeSnapshot, snapshotSay, refreshSnapshot, updateTask2, taskMap, taskFile;
 var init_lib_tasks = __esm({
   "packages/sf/src/lib-tasks.ts"() {
     "use strict";
@@ -3040,8 +3041,9 @@ var init_lib_tasks = __esm({
     init_src();
     ctx = { control: CONTROL };
     listProjects2 = () => listProjects(ctx);
-    listTasks2 = () => listTasks(ctx);
-    findTask2 = (ref) => findTask(ctx, String(ref));
+    listTasks2 = (opts2) => listTasks(ctx, opts2);
+    findTask2 = (ref, opts2) => findTask(ctx, String(ref), opts2);
+    WITH_GARDENER = { sources: TASK_SOURCES };
     SNAPSHOTS = path12.join(STATE, "snapshots");
     snapshotOf = (file) => path12.join(SNAPSHOTS, path12.basename(file));
     hashOf = (text) => createHash("sha256").update(text).digest("hex");
@@ -3081,7 +3083,7 @@ var init_lib_tasks = __esm({
       updateTask(file, change);
       refreshSnapshot(file);
     };
-    taskMap = (tasks = listTasks2()) => new Map(tasks.map((t) => [t.name, t]));
+    taskMap = (tasks = listTasks2(WITH_GARDENER)) => new Map(tasks.map((t) => [t.name, t]));
     taskFile = (name, byName) => (byName ?? taskMap()).get(name)?.file;
   }
 });
@@ -4206,7 +4208,7 @@ function prune(cfg, { dryRun = false, now = Date.now() } = {}) {
   const out = [];
   const days = Number(cfg.retention.logs_days);
   const maxMb = Number(cfg.retention.events_max_mb);
-  const finished = listTasks2().filter((t) => t.fm.status === "done" || t.fm.status === "cancelled").map((t) => t.name);
+  const finished = listTasks2(WITH_GARDENER).filter((t) => t.fm.status === "done" || t.fm.status === "cancelled").map((t) => t.name);
   let files = [];
   try {
     files = fs24.readdirSync(LOGS);
@@ -4282,7 +4284,7 @@ function pruneIfDue(cfg, now = Date.now()) {
 function gc(cfg, { dryRun = false, now = Date.now() } = {}) {
   const out = [];
   const say = (verb, what) => out.push(`${dryRun ? `would ${verb}` : PAST[verb] ?? verb} ${what}`);
-  const tasks = listTasks2();
+  const tasks = listTasks2(WITH_GARDENER);
   const isFinished = (s) => s === "done" || s === "cancelled";
   const finished = tasks.filter((t) => isFinished(t.fm.status));
   const live3 = new Set(tasks.filter((t) => !isFinished(t.fm.status)).map((t) => t.name));
@@ -4458,7 +4460,7 @@ function spendBySubject() {
 }
 function projectSpend() {
   const owner = /* @__PURE__ */ new Map();
-  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const t of listTasks2(WITH_GARDENER)) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
   const used = /* @__PURE__ */ new Map();
   for (const [subject, s] of spendBySubject()) {
@@ -4472,7 +4474,7 @@ function projectSpend() {
 }
 function spendByDay() {
   const owner = /* @__PURE__ */ new Map();
-  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const t of listTasks2(WITH_GARDENER)) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
   const out = /* @__PURE__ */ new Map();
   for (const l of readEventLines().lines) {
@@ -5346,7 +5348,7 @@ var init_resolver = __esm({
 // packages/sf/src/merge-conflicts.ts
 import fs29 from "node:fs";
 async function resolveNow(ref, cfg) {
-  const tasks = listTasks2();
+  const tasks = listTasks2(WITH_GARDENER);
   const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
   if (!t) throw new Error(`no task "${ref}"`);
   const { branch, pr } = t.fm;
@@ -5700,7 +5702,7 @@ function saveReleases(all) {
   fs31.renameSync(`${RELEASE_FILE}.tmp`, RELEASE_FILE);
 }
 async function releaseTask(ref, cfg) {
-  const t = listTasks2().find((x) => x.name === ref);
+  const t = listTasks2(WITH_GARDENER).find((x) => x.name === ref);
   if (!t) throw new Error(`no task "${ref}"`);
   const { branch, pr } = t.fm;
   const repo = repoOf(t);
@@ -6621,7 +6623,7 @@ function blockedLogLine(text) {
   return lines.length ? lines[lines.length - 1].slice(2) : null;
 }
 function showTask(ref) {
-  const t = findTask2(String(ref));
+  const t = findTask2(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   const cfg = loadConfig2();
   const fm = t.fm;
@@ -6650,7 +6652,7 @@ function showTask(ref) {
   return {
     task: t.name,
     status,
-    phase: phaseLabel(phaseOf(t, { tasks: listTasks2(), cfg, prStates })),
+    phase: phaseLabel(phaseOf(t, { tasks: listTasks2(WITH_GARDENER), cfg, prStates })),
     blocked_reason: status === "blocked" && fm.blocked_reason ? redact(String(fm.blocked_reason)) : null,
     blocked_log: status === "blocked" ? redact(fm.blocked_detail ? String(fm.blocked_detail) : blockedLogLine(text) ?? "") || null : null,
     rounds: {
@@ -6726,7 +6728,7 @@ function formatLogs(entries, failedCopies) {
   return o.join("\n");
 }
 function taskLogs(ref, opts2) {
-  const t = findTask2(String(ref));
+  const t = findTask2(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   const everything = logsOf(t.name, { kind: opts2.kind, all: true });
   const failed = everything.filter((e) => e.failed);
@@ -6951,7 +6953,7 @@ function formatTrace(r) {
   return out.join("\n");
 }
 function traceOf(ref, deps = realDeps()) {
-  const t = findTask2(String(ref));
+  const t = findTask2(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   return traceTask(t, deps, repoOf(t));
 }
@@ -7212,7 +7214,7 @@ ${m[1]}
 }
 function taskDetail(query) {
   if (!plainName(query)) return { error: `not a task name: "${clean2(query)}"` };
-  const tasks = listTasks2();
+  const tasks = listTasks2(WITH_GARDENER);
   const q = query.toLowerCase();
   let hits = tasks.filter((t2) => t2.name.toLowerCase() === q);
   if (!hits.length) hits = tasks.filter((t2) => t2.name.toLowerCase().startsWith(q));

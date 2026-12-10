@@ -545,6 +545,7 @@ import path2 from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var TASK_SOURCES = ["project", "adhoc", "gardener"];
 var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
@@ -2636,8 +2637,9 @@ import path10 from "node:path";
 import { createHash } from "node:crypto";
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
-var listTasks2 = () => listTasks(ctx);
-var findTask2 = (ref) => findTask(ctx, String(ref));
+var listTasks2 = (opts2) => listTasks(ctx, opts2);
+var findTask2 = (ref, opts2) => findTask(ctx, String(ref), opts2);
+var WITH_GARDENER = { sources: TASK_SOURCES };
 var SNAPSHOTS = path10.join(STATE, "snapshots");
 var snapshotOf = (file) => path10.join(SNAPSHOTS, path10.basename(file));
 var hashOf = (text) => createHash("sha256").update(text).digest("hex");
@@ -2699,7 +2701,7 @@ var updateTask2 = (file, change) => {
   refreshSnapshot(file);
 };
 var createTaskFile2 = createTaskFile;
-var taskMap = (tasks = listTasks2()) => new Map(tasks.map((t) => [t.name, t]));
+var taskMap = (tasks = listTasks2(WITH_GARDENER)) => new Map(tasks.map((t) => [t.name, t]));
 var taskFile = (name, byName) => (byName ?? taskMap()).get(name)?.file;
 function lockTask(name, byName) {
   const f = taskFile(name, byName);
@@ -3468,7 +3470,7 @@ function spendBySubject() {
 }
 function projectSpend() {
   const owner = /* @__PURE__ */ new Map();
-  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const t of listTasks2(WITH_GARDENER)) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
   const used = /* @__PURE__ */ new Map();
   for (const [subject, s] of spendBySubject()) {
@@ -3482,7 +3484,7 @@ function projectSpend() {
 }
 function spendByDay() {
   const owner = /* @__PURE__ */ new Map();
-  for (const t of listTasks2()) if (t.project) owner.set(t.name, t.project.id);
+  for (const t of listTasks2(WITH_GARDENER)) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
   const out = /* @__PURE__ */ new Map();
   for (const l of readEventLines().lines) {
@@ -4219,7 +4221,7 @@ async function abortMerge(worktree) {
 
 // packages/sf/src/merge-conflicts.ts
 async function resolveNow(ref, cfg) {
-  const tasks = listTasks2();
+  const tasks = listTasks2(WITH_GARDENER);
   const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
   if (!t) throw new Error(`no task "${ref}"`);
   const { branch, pr } = t.fm;
@@ -4472,7 +4474,7 @@ function saveReleases(all) {
 }
 var isReleased = (task) => task in loadReleases();
 async function releaseTask(ref, cfg) {
-  const t = listTasks2().find((x) => x.name === ref);
+  const t = listTasks2(WITH_GARDENER).find((x) => x.name === ref);
   if (!t) throw new Error(`no task "${ref}"`);
   const { branch, pr } = t.fm;
   const repo = repoOf(t);
@@ -5350,7 +5352,7 @@ function formatLogs(entries, failedCopies) {
   return o.join("\n");
 }
 function taskLogs(ref, opts2) {
-  const t = findTask2(String(ref));
+  const t = findTask2(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   const everything = logsOf(t.name, { kind: opts2.kind, all: true });
   const failed = everything.filter((e) => e.failed);

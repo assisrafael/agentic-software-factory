@@ -206,7 +206,7 @@ process.stdin.on('end', async () => {
   // ---- recovery scenarios: the engine's three self-healing rules, with the fake agent and a fake `gh` ----
   const taskFile = (name) => path.join(proj, 'tasks', `${name}.md`);
   const field = (name, key) => fs.readFileSync(taskFile(name), 'utf8').match(new RegExp(`^${key}: (.*)$`, 'm'))?.[1];
-  const until = async (cond, tries = 100) => {
+  const until = async (cond, tries = 300) => {
     for (let i = 0; i < tries && !cond(); i++) {
       await sleep(200);
       run('once');

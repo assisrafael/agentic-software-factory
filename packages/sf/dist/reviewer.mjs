@@ -522,6 +522,7 @@ import path2 from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var TASK_SOURCES = ["project", "adhoc", "gardener"];
 var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
@@ -1949,7 +1950,8 @@ import fs9 from "node:fs";
 import path8 from "node:path";
 import { createHash } from "node:crypto";
 var ctx = { control: CONTROL };
-var listTasks2 = () => listTasks(ctx);
+var listTasks2 = (opts2) => listTasks(ctx, opts2);
+var WITH_GARDENER = { sources: TASK_SOURCES };
 var SNAPSHOTS = path8.join(STATE, "snapshots");
 var snapshotOf = (file) => path8.join(SNAPSHOTS, path8.basename(file));
 var hashOf = (text) => createHash("sha256").update(text).digest("hex");
@@ -2006,7 +2008,7 @@ function appendLog2(file, msg) {
   appendLog(file, msg);
   refreshSnapshot(file);
 }
-var taskMap = (tasks = listTasks2()) => new Map(tasks.map((t) => [t.name, t]));
+var taskMap = (tasks = listTasks2(WITH_GARDENER)) => new Map(tasks.map((t) => [t.name, t]));
 var taskFile = (name, byName) => (byName ?? taskMap()).get(name)?.file;
 function lockTask(name, byName) {
   const f = taskFile(name, byName);
@@ -3036,7 +3038,7 @@ async function startReviewer(task, cfg) {
   });
 }
 async function recoverRejectedReviews(cfg, say, act, tipOf = (repo, branch) => git(repo, "rev-parse", branch)) {
-  for (const t of listTasks2()) {
+  for (const t of listTasks2(WITH_GARDENER)) {
     if (t.fm.status !== "review" || t.fm.review_verdict !== "changes_requested" || !t.fm.reviewed_sha) continue;
     if (!t.fm.repo || !t.fm.branch || !runnable(t)) continue;
     if (readRecord(KIND, t.name) || readRecord("builders", t.name) || readRecord("resolvers", t.name)) continue;
@@ -3086,7 +3088,7 @@ async function recoverRejectedReviews(cfg, say, act, tipOf = (repo, branch) => g
   }
 }
 async function collectReviews(cfg, say, act) {
-  const byName = new Map(listTasks2().map((t) => [t.name, t]));
+  const byName = new Map(listTasks2(WITH_GARDENER).map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
     let t = byName.get(name);
@@ -3106,7 +3108,7 @@ async function collectReviews(cfg, say, act) {
       });
     }
     act(() => consolidateTaskJournal(name, say));
-    t = listTasks2().find((x) => x.name === name) ?? t;
+    t = listTasks2(WITH_GARDENER).find((x) => x.name === name) ?? t;
     const cur = t;
     act(
       () => endRun(KIND, name, rec, {
@@ -3243,7 +3245,7 @@ async function startReviews(cfg, say, act, dry, budget) {
     return r && isAlive(r);
   }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
-  for (const t of listTasks2()) {
+  for (const t of listTasks2(WITH_GARDENER)) {
     setCmdTask(t.name);
     if (t.fm.status === "review" && isAuditTask(t)) {
       if (!runnable(t) || readRecord(KIND, t.name) || taskAgentAlive(t.name) || readRecord("auditors", t.name))

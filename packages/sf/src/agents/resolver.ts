@@ -9,6 +9,7 @@ import path from 'node:path';
 import {
   ROOT,
   CONTROL,
+  WITH_GARDENER,
   listTasks,
   appendLog,
   git,
@@ -195,7 +196,7 @@ export const resolving = (name: string): boolean => !!readRecord(KIND, name);
 
 // Resolvers that finished (or ran too long): check the outcome and clean up.
 export async function collectResolvers(cfg: Config, say: Say, act: Act): Promise<void> {
-  const byName = new Map(listTasks().map((t) => [t.name, t]));
+  const byName = new Map(listTasks(WITH_GARDENER).map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
     const t = byName.get(name);

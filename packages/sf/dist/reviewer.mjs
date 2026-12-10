@@ -1904,6 +1904,10 @@ var taskAgentAlive = (name) => AGENT_KINDS.some((k) => {
   return !!r && isAlive(r);
 });
 var ranMs = (rec, now = Date.now()) => now - rec.started - (typeof rec.frozen_ms === "number" ? rec.frozen_ms : 0);
+var overlapsGap = (rec) => {
+  const f = rec.frozen_ms;
+  return typeof f === "number" && f > 0;
+};
 
 // packages/sf/src/lib-tasks.ts
 import fs9 from "node:fs";
@@ -3159,7 +3163,7 @@ async function collectReviews(cfg, say, act) {
       });
       continue;
     }
-    const cls = !timedOut && noVerdict && rec.out ? classifyRun(rec.out) : null;
+    const cls = timedOut && noVerdict && overlapsGap(rec) ? { kind: "transient", message: "timed out while the box was frozen" } : !timedOut && noVerdict && rec.out ? classifyRun(rec.out) : null;
     if (cls && retryable(cls) && retriesLeft(cfg, t, "review_retries")) {
       const r = (Number(t.fm.review_retries) || 0) + 1;
       say(

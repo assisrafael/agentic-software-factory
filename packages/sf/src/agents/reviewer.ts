@@ -39,7 +39,7 @@ import { hasPendingFindings } from '../journal.ts';
 import { findingLocation } from '../findings-view.ts';
 import { classifyChecks, nextReviewRound, readView } from '../ci.ts';
 import { rulesLines } from './rules.ts';
-import { ranMs } from '../lib-procs.ts';
+import { overlapsGap, ranMs } from '../lib-procs.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import {
@@ -53,6 +53,7 @@ import {
   retriesLeft,
   breakerFailure,
 } from './run.ts';
+import type { RunClass } from './run.ts';
 
 const KIND = 'reviewers';
 const num = (v: unknown): number => Number(v) || 0;
@@ -370,7 +371,12 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
       });
       continue;
     }
-    const cls = !timedOut && noVerdict && rec.out ? classifyRun(rec.out) : null;
+    const cls: RunClass | null =
+      timedOut && noVerdict && overlapsGap(rec)
+        ? { kind: 'transient', message: 'timed out while the box was frozen' }
+        : !timedOut && noVerdict && rec.out
+          ? classifyRun(rec.out)
+          : null;
     if (cls && retryable(cls) && retriesLeft(cfg, t, 'review_retries')) {
       const r = (Number(t.fm.review_retries) || 0) + 1;
       say(

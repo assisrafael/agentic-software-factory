@@ -105,6 +105,8 @@ let ANSWER = ''; // when set, project-action answers with it instead of the refu
 let usageLimits: { kind: string; percentUsed: number; resetsAt: string }[] = [];
 
 // The engine's side of the mod: env lookups, view.mjs answers, panes.
+// A test's look at every process the mod runs; it may delay the answer.
+let runSpy: ((argv: string[]) => Promise<void> | void) | null = null;
 const filled: string[] = [];
 function engine(
   on: (name: string, fn: (...a: never[]) => unknown) => void,
@@ -115,8 +117,9 @@ function engine(
 ) {
   const o = on as (name: string, fn: (...a: any[]) => unknown) => void;
   usageLimits = [];
-  o('process.run', (_: unknown, e: { argv: string[] }) => {
+  o('process.run', async (_: unknown, e: { argv: string[] }) => {
     const a = e.argv;
+    await runSpy?.(a);
     if (a[0] === 'printenv')
       return { value: { exitCode: 0, stdout: a[1] === 'FACTORY_CONTROL' ? '/f' : '/p', stderr: '' } };
     if (a[0] === 'tail') return { value: { exitCode: 0, stdout: eventsText, stderr: '' } };
@@ -1892,4 +1895,36 @@ test('a colourless viewport, or no parts, gets no coloured drawing (the plain st
   expect(colourParts({}, parts)).toBe(parts);
   expect(colourParts(undefined, parts)).toBe(parts);
   expect(colourParts({}, [])).toBeNull();
+});
+
+test('a headless session (claude -p) opens no sidebar and never runs view.mjs', async ($, on) => {
+  const opened: string[] = [];
+  const ran: string[][] = [];
+  engine(on, () => DETAIL, opened);
+  runSpy = (a) => void ran.push(a);
+  await $.session.start({ cwd: '/f', surface: 'terminal', isInteractive: false });
+  runSpy = null;
+  expect(opened).toEqual([]);
+  expect(ran).toEqual([]);
+});
+
+test('polls never overlap: a poll asked for during a running one waits and runs once more', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  let active = 0;
+  let peak = 0;
+  let runs = 0;
+  runSpy = async (a) => {
+    if (!a.includes('json')) return;
+    runs++;
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise((r) => setTimeout(r, 50));
+    active--;
+  };
+  await start($);
+  await repoll($); // the start's poll may still be running: this one is coalesced behind it
+  await new Promise((r) => setTimeout(r, 250)); // the toggle's poll is not awaited
+  runSpy = null;
+  expect(peak).toBe(1);
+  expect(runs).toBeGreaterThan(1);
 });

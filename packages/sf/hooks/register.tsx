@@ -213,7 +213,29 @@ async function showUsage($: EngineInterface, v: DispatcherView) {
 
 // A poll can outlive its module (a reload, a test's end): reading state then is refused. Nobody awaits a
 // refresh for its result, so that refusal ends the poll quietly instead of becoming an unhandled rejection.
-const poll = ($: EngineInterface) => pollOnce($).catch(() => undefined);
+// One poll at a time: while a `view.mjs json` run is going, a tick or a click does not start another (a slow run,
+// 350-550 MB on a big factory, otherwise piles up behind the 5 s interval). A request that arrives meanwhile is
+// coalesced into one more run after the current one, so a click's poll still reads state from after the click.
+let inFlight: Promise<void> | null = null;
+let again = false;
+const poll = ($: EngineInterface): Promise<void> => {
+  if (inFlight) {
+    again = true;
+    return inFlight;
+  }
+  const run: Promise<void> = (async () => {
+    try {
+      do {
+        again = false;
+        await pollOnce($).catch(() => undefined);
+      } while (again);
+    } finally {
+      inFlight = null;
+    }
+  })();
+  inFlight = run;
+  return run;
+};
 async function pollOnce($: EngineInterface) {
   const keep = await read($, view);
   let next: DispatcherView = {
@@ -555,6 +577,9 @@ let paneOpen = false;
 
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
+    // A headless session (`claude -p`, as the dispatcher starts its agents) has no sidebar or status line to
+    // draw: it would only run `view.mjs json` every few seconds for nobody. Skip the whole mod there.
+    if (e.isInteractive === false) return next(e);
     await $.command.register({
       name: 'sf-dispatcher-sidebar',
       description: 'Open the software factory sidebar, or close it when it is open',

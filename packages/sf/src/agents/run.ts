@@ -112,6 +112,10 @@ export function roleBin(): string {
 // configure the agent that runs in it (a hook could otherwise report a verdict as the reviewer).
 export const AGENT_SETTING_SOURCES = 'user';
 
+// The user-level `sf` plugin (sidebar, status line, skills) is for the person's own session. An agent does not use
+// it (its role CLI comes through PATH), and loading it only starts a `view.mjs json` poller per agent.
+export const AGENT_SETTINGS = JSON.stringify({ enabledPlugins: { 'sf@software-factory': false } });
+
 /** The `claude -p` arguments of one agent run (the prompt goes on stdin). */
 export function claudeArgs({
   kind,
@@ -130,6 +134,8 @@ export function claudeArgs({
     cfg.workers.permission_mode,
     '--setting-sources',
     AGENT_SETTING_SOURCES,
+    '--settings',
+    AGENT_SETTINGS,
     '--strict-mcp-config', // no MCP servers from the branch's `.mcp.json`
   ];
   if (resumeSession) args.push('--resume', resumeSession);

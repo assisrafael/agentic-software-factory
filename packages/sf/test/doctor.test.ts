@@ -332,3 +332,46 @@ test('checkProtectedPaths warns when the agent configuration paths are not prote
   assert.equal(w.level, 'warn');
   assert.match(w.message, /\.claude\/\*\*/);
 });
+
+test('checkRustToolchain warns per missing tool, and only for a Rust repo', async () => {
+  const { checkRustToolchain, hasRustProject } = await import('../src/doctor.ts');
+  const none = () => false;
+  const warns = checkRustToolchain('r', true, none);
+  assert.deepEqual(
+    warns.map((c) => c.level),
+    ['warn', 'warn'],
+  );
+  assert.match(warns[0]!.message, /cargo.*Rust toolchain/);
+  assert.match(warns[1]!.message, /rustfmt/);
+  assert.equal(checkRustToolchain('r', true, (t) => t === 'cargo').length, 1);
+  assert.deepEqual(
+    checkRustToolchain('r', true, () => true),
+    [],
+  );
+  assert.deepEqual(checkRustToolchain('r', false, none), []);
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-rust-'));
+  assert.equal(hasRustProject(d), false);
+  fs.mkdirSync(path.join(d, 'sub'));
+  fs.writeFileSync(path.join(d, 'sub', 'Cargo.toml'), '');
+  assert.equal(hasRustProject(d), true);
+});
+
+test('doctor prints the Rust warning from a repo with Cargo.toml and a fake lookup', async () => {
+  const { doctor } = await import('../src/doctor.ts');
+  const ws2 = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-rust-ws-'));
+  fs.mkdirSync(path.join(ws2, '.repos', 'rr'), { recursive: true });
+  fs.writeFileSync(path.join(ws2, '.repos', 'rr', 'Cargo.toml'), '');
+  const input = {
+    nodeVersion: '22.18.0',
+    engines: null,
+    claudeCommand: 'claude',
+    configWarnings: [],
+    configError: 'x',
+    control,
+    workspace: ws2,
+    dispatcher: { running: false, lockFile: false, passError: null, restartFailure: null, restartFile: false },
+  };
+  const rust = (c: { name: string }) => c.name.includes('toolchain');
+  assert.equal(doctor({ ...input, hasTool: () => false }).filter(rust).length, 2);
+  assert.equal(doctor({ ...input, hasTool: () => true }).filter(rust).length, 0);
+});

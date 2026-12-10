@@ -96,7 +96,7 @@ test('boxLine disk segment: units, colour boundaries, unreadable and missing mem
     cpus: 3,
     minFreeMb: 256,
   };
-  assert.equal(boxLine(b), '');
+  assert.equal(boxLine({ ...b, diskFreeMb: null }), '\u001b[33mdisk ?\u001b[0m');
   assert.equal(boxLine({ ...b, diskFreeMb: null }), '');
   assert.equal(boxLine({ ...b, diskFreeMb: 54 * 1024 }), '');
   assert.equal(boxLine({ ...b, diskFreeMb: 50 * 1024 }), '');

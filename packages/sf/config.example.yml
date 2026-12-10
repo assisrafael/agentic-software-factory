@@ -60,6 +60,7 @@ scheduler:
 budget:
   default_max_tokens: null      # a project whose agent runs used this many input+output tokens (cache reads and writes excluded) is paused by the dispatcher; a `max_tokens:` in its project.md wins; null = unlimited. Raise the limit, then `project resume`
   default_max_usd: null         # same for dollars: the summed `total_cost_usd` of the project's agent runs (cache included); a `max_usd:` in its project.md wins; null = unlimited
+  weekly_usage_guard_pct: null  # optional guard, off when null: while the weekly (7-day) plan usage is at or above this percentage (0-100), no new agent starts for tasks of priority below high (medium, low); high and critical continue, running agents are never stopped. Held tasks start again once usage drops below it. Needs the usage reading the status line hook stores; with no fresh reading the guard does not hold
 
 status_line:
   disk_warn_mb: 51200           # the sidebar status line shows `disk <free>` only when free disk is below this many MB (yellow)

@@ -53,7 +53,12 @@ export interface Config {
   /** Per repo: shell commands run in the worktree after the builder's result and before the push. */
   fixups: Record<string, string[]>;
   /** Token budget per project: input+output tokens of its agent runs (cache reads and writes excluded) and `default_max_usd` caps their dollar cost; null = unlimited. */
-  budget: { default_max_tokens: Nullable<number>; default_max_usd: Nullable<number> };
+  budget: {
+    default_max_tokens: Nullable<number>;
+    default_max_usd: Nullable<number>;
+    /** While weekly (7-day) plan usage is at or above this percentage, no new agent starts for tasks below high priority; null = off. */
+    weekly_usage_guard_pct: Nullable<number>;
+  };
   /** Housekeeping of `.dispatcher/`: logs of finished tasks older than `logs_days` are removed; `events.jsonl` over `events_max_mb` is archived. */
   /** The sidebar status line: gauges show only in alert. Free disk below `disk_warn_mb` (red below `disk_alert_mb`), 7-day plan usage above `usage_7d_pct`. */
   status_line: { disk_warn_mb: number; disk_alert_mb: number; usage_7d_pct: number };

@@ -54,6 +54,8 @@ import { inflightFootprints, writeFootprints, footprint, blockedBy, overlapMode 
 import { writeMetricsFile } from './metrics.ts';
 import { writeGraphFile } from './graph.ts';
 import { enforceTokenBudgets } from './projects.ts';
+import { readUsage } from './view-format.ts';
+import { weeklyGuardUsage, heldByGuard, guardChange } from './usage-guard.ts';
 import { activeHold, breakerFailure, hhmm, memoryHold } from './agents/run.ts';
 
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -244,6 +246,11 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
     cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
   }
 
+  // Optional weekly usage guard: tasks below high priority wait while weekly usage is at or above the limit.
+  const guardUsage = weeklyGuardUsage(cfg, cfg.budget.weekly_usage_guard_pct == null ? [] : readUsage());
+  const guardLine = guardChange(cfg, guardUsage);
+  if (guardLine) say(guardLine);
+
   // Agent slots left under dispatcher.max_parallel_workers, shared by every kind of agent.
   // Spent in priority order: resolvers, reviewers, scouts, builders.
   const budget = agentBudget(cfg);
@@ -289,6 +296,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   tasks = listTasks();
   const waiting: string[] = [];
   const heldNames: string[] = [];
+  const guardHeld: string[] = [];
   const inflight = await inflightFootprints(tasks, cfg);
   if (!dry) writeFootprints(inflight);
   // a started auditor already counts through its record; only a dry run has to count its own would-starts
@@ -383,6 +391,10 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       continue;
     }
     act(() => markEligible(t.name));
+    if (guardUsage != null && heldByGuard(priorityOf(t))) {
+      guardHeld.push(t.name);
+      continue;
+    }
     if (cfg.dispatcher.paused) {
       heldNames.push(t.name);
       continue;

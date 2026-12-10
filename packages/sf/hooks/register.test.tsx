@@ -550,10 +550,9 @@ test('the status line stays plain text, with the figures, when memory is low or 
   expect(last).not.toContain('\u001b');
 });
 
-test('an unreadable box leaves the figures out of the status line', async ($, on) => {
+test('an unreadable box shows ? for each gauge in the status line', async ($, on) => {
   const last = await boxStatus($, on, null);
-  expect(last).not.toContain('mem');
-  expect(last).not.toContain('cpu');
+  expect(last).toContain('mem ? · cpu ? · disk ?');
 });
 
 test('log lines show [time-or-date task-id] with short PR links and a task button', async ($, on) => {
@@ -1638,7 +1637,7 @@ test('status line: each gauge shows only on the alert side of its threshold', ()
   // disk: below 50G by default
   expect(t({ diskFreeMb: 50 * 1024 })).not.toContain('disk');
   expect(t({ diskFreeMb: 50 * 1024 - 1 })).toContain('disk 49G');
-  expect(t({ diskFreeMb: null })).not.toContain('disk');
+  expect(t({ diskFreeMb: null })).toContain('disk ?');
   expect(statusLine(slv({ box: okBox }), 0)).not.toMatch(/mem|cpu|disk/);
 });
 
@@ -1688,4 +1687,57 @@ test('status line: with no factory reading the same alert rules apply with the d
   expect(last).not.toContain('7d');
   expect(last).toContain('disk 10G');
   expect(last).not.toContain('mem');
+});
+
+test('status line: an unreadable value prints ?, a real 0 prints 0', () => {
+  const zero = { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 };
+  const box = { memUsedMb: 800, memTotalMb: 2900, load: 1, cpus: 3, minFreeMb: 256, diskFreeMb: 90 * 1024 };
+  // 0 stays 0
+  const z = statusLine(
+    slv({
+      counts: zero,
+      agents: { total: 0 },
+      maxAgents: 0,
+      limits: [{ kind: 'five_hour', percentUsed: 0, resetsAt: '' }],
+      box,
+    }),
+    0,
+  );
+  expect(z).toContain('0/0 · agents 0/0 · 5h ░░░░░ 0%');
+  expect(z).not.toContain('?');
+  // counts, agents and slots
+  const c = statusLine(
+    slv({ counts: { ...zero, done: null, total: Number.NaN }, agents: { total: undefined }, maxAgents: null }),
+    0,
+  );
+  expect(c).toContain('?/? · agents ?/?');
+  // usage windows: null, NaN and a missing five-hour window
+  expect(statusLine(slv({ limits: [{ kind: 'five_hour', percentUsed: null, resetsAt: '' }] }), 0)).toContain('5h ?');
+  expect(statusLine(slv({ limits: [{ kind: 'five_hour', percentUsed: Number.NaN, resetsAt: '' }] }), 0)).toContain(
+    '5h ?',
+  );
+  expect(statusLine(slv({ limits: [{ kind: 'seven_day', percentUsed: 10, resetsAt: '' }] }), 0)).toContain('5h ?');
+  const sd = statusLine(
+    slv({
+      limits: [
+        { kind: 'five_hour', percentUsed: 5, resetsAt: '' },
+        { kind: 'seven_day', percentUsed: null, resetsAt: '' },
+      ],
+    }),
+    0,
+  );
+  expect(sd).toContain('7d ?');
+  // gauges
+  expect(statusLine(slv({ box: { ...box, memUsedMb: null } }), 0)).toContain('mem ?');
+  expect(statusLine(slv({ box: { ...box, memTotalMb: 0 } }), 0)).toContain('mem ?');
+  expect(statusLine(slv({ box: { ...box, load: Number.NaN } }), 0)).toContain('cpu ?');
+  expect(statusLine(slv({ box: { ...box, cpus: null } }), 0)).toContain('cpu ?');
+  expect(statusLine(slv({ box: { ...box, diskFreeMb: null } }), 0)).toContain('disk ?');
+  expect(statusLine(slv({ box: { ...box, diskFreeMb: undefined } }), 0)).toContain('disk ?');
+  expect(statusLine(slv({ box: { ...box, diskFreeMb: Number.NaN } }), 0)).toContain('disk ?');
+  expect(statusLine(slv({ box: null }), 0)).toContain('mem ? · cpu ? · disk ?');
+  // a real 0 free disk is an alert, not a ?
+  expect(statusLine(slv({ box: { ...box, diskFreeMb: 0 } }), 0)).toContain('disk 0MB');
+  expect(boxLine({ ...box, diskFreeMb: null })).toContain('disk ?');
+  expect(statusLine(slv({ box }), 0)).not.toContain('?');
 });

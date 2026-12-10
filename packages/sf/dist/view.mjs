@@ -2183,7 +2183,12 @@ function auditNote(file, lens) {
   const pending = f.counts.byState.pending ?? 0;
   return `audit ${l}: ${f.counts.total} finding${f.counts.total === 1 ? "" : "s"}${pending ? ` (${pending} pending)` : ""}`;
 }
-var where = (f) => f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+function findingLocation(f) {
+  if (f.file === ".") return "whole repo";
+  if (f.file.endsWith("/")) return `${f.file} (folder)`;
+  return f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+}
+var where = findingLocation;
 function formatFinding(f, indent = "  ") {
   const v = f.validation;
   return [
@@ -5993,7 +5998,7 @@ function auditOf2(file) {
     counts: formatCounts(f.counts),
     findings: f.runs.flatMap((r) => r.findings).slice(0, 50).map((x) => ({
       severity: x.severity,
-      where: clean2(x.line !== void 0 ? `${x.file}:${x.line}` : x.file),
+      where: clean2(findingLocation(x)),
       evidence: clean2(x.evidence).slice(0, 300),
       fix: clean2(x.fix).slice(0, 300),
       validation: clean2(

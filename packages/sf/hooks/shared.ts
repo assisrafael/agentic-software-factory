@@ -57,18 +57,25 @@ export const usageLine = (
   /** when set, the 7-day window shows only above this percentage (the 5-hour one always shows) */
   sevenDayAbovePct?: number,
 ) => {
-  const parts = limits
+  const ok = (l: { percentUsed: number }) => typeof l.percentUsed === 'number' && Number.isFinite(l.percentUsed);
+  const list = limits ?? [];
+  // An unreadable window prints `?` (it cannot be proven below its threshold); a 5-hour window missing from a
+  // non-empty reading is `5h ?` too. No reading at all (no list) shows nothing.
+  const missing5h = list.length > 0 && !list.some((l) => l.kind === 'five_hour');
+  const parts = list
     .filter(
       (l) =>
         l.kind === 'five_hour' ||
-        (l.kind === 'seven_day' && (sevenDayAbovePct === undefined || l.percentUsed > sevenDayAbovePct)),
+        (l.kind === 'seven_day' && (!ok(l) || sevenDayAbovePct === undefined || l.percentUsed > sevenDayAbovePct)),
     )
     .map((l) => {
+      if (!ok(l)) return `${LIMIT_LABEL[l.kind]} ?`;
       const pct = Math.max(0, Math.min(100, l.percentUsed));
       const filled = Math.round(pct / 20);
       const reset = l.resetsAt ? until(l.resetsAt, now) : '';
       return `${LIMIT_LABEL[l.kind]} ${'█'.repeat(filled)}${'░'.repeat(5 - filled)} ${Math.round(pct)}%${reset ? ` ↻${reset}` : ''}`;
     });
+  if (missing5h) parts.unshift('5h ?');
   if (hold) parts.push(`⏸ usage hold until ${hold}`);
   return parts.join(' · ');
 };
@@ -273,19 +280,24 @@ export const boxLine = (
     | undefined,
   th: Partial<StatusThresholds> | null | undefined = STATUS_DEFAULTS,
 ) => {
-  if (!b || !(b.memTotalMb > 0)) return '';
+  if (!b) return '';
   const warn = th?.diskWarnMb ?? DISK_YELLOW_MB;
   const alert = th?.diskAlertMb ?? DISK_RED_MB;
   const free = b.memTotalMb - b.memUsedMb;
   const gb = (mb: number) => (mb / 1024).toFixed(1);
   const parts: string[] = [];
-  if (b.minFreeMb > 0 && free < b.minFreeMb) {
+  const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+  // A value that cannot be read prints `?`: it cannot be proven healthy.
+  if (!num(b.memTotalMb) || !(b.memTotalMb > 0) || !num(b.memUsedMb)) parts.push(paint(33, 'mem ?'));
+  else if (b.minFreeMb > 0 && free < b.minFreeMb) {
     const mem = `mem ${gb(b.memUsedMb)}/${gb(b.memTotalMb)} GB`;
     parts.push(paint(free < b.minFreeMb / 2 ? 31 : 33, mem));
   }
-  if (b.load > b.cpus) parts.push(paint(33, `cpu ${b.load}/${b.cpus}`));
+  if (!num(b.load) || !num(b.cpus)) parts.push(paint(33, 'cpu ?'));
+  else if (b.load > b.cpus) parts.push(paint(33, `cpu ${b.load}/${b.cpus}`));
   const d = b.diskFreeMb;
-  if (typeof d === 'number' && Number.isFinite(d) && d >= 0 && d < warn) {
+  if (!num(d) || d < 0) parts.push(paint(33, 'disk ?'));
+  else if (d < warn) {
     const disk = `disk ${d < 1024 ? `${Math.floor(d)}MB` : `${Math.floor(d / 1024)}G`}`;
     parts.push(paint(d < alert ? 31 : 33, disk));
   }
@@ -332,12 +344,14 @@ export const statusLine = (
   now: number,
   width = Infinity,
 ) => {
-  const c = v.counts;
+  const c = v.counts ?? ({} as typeof v.counts);
   const strip = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
   const th = { ...STATUS_DEFAULTS, ...v.statusLine };
-  const tail = [usageLine(v.limits ?? [], v.usageHold ?? '', now, th.usage7dPct), strip(boxLine(v.box, th))].filter(
-    Boolean,
-  );
+  const q = (x: unknown) => (typeof x === 'number' ? (Number.isFinite(x) ? String(x) : '?') : x ? String(x) : '?');
+  const tail = [
+    usageLine(v.limits ?? [], v.usageHold ?? '', now, th.usage7dPct),
+    strip(boxLine(v.box ?? {}, th)),
+  ].filter(Boolean);
   // What waits on the person: blocked tasks, approved PRs held for a merge (a queued one is already handed to the
   // dispatcher), human steps (the 'do' attention items; a blocked task is 'unblock', so nothing counts twice).
   const toMerge = (v.heldPrs ?? []).filter((h) => !h.queued).length;
@@ -352,8 +366,8 @@ export const statusLine = (
   const mid = [attn.join(' · '), state].filter(Boolean);
   const build = (cells: number) => {
     const bar = taskBar(c, cells);
-    const head = `${bar ? `${bar} ` : ''}${c.done}/${c.total}`;
-    return [head, `agents ${v.agents.total}/${v.maxAgents}`, ...mid, ...tail].join(' · ');
+    const head = `${bar ? `${bar} ` : ''}${q(c?.done)}/${q(c?.total)}`;
+    return [head, `agents ${q(v.agents?.total)}/${q(v.maxAgents)}`, ...mid, ...tail].join(' · ');
   };
   for (const cells of [BAR_FULL, BAR_SHORT]) {
     const s = build(cells);

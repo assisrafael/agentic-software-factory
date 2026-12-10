@@ -96,8 +96,8 @@ test('boxLine disk segment: units, colour boundaries, unreadable and missing mem
     cpus: 3,
     minFreeMb: 256,
   };
-  assert.equal(boxLine(b), '');
-  assert.equal(boxLine({ ...b, diskFreeMb: null }), '');
+  assert.equal(boxLine(b), '\u001b[33mdisk ?\u001b[0m');
+  assert.equal(boxLine({ ...b, diskFreeMb: null }), '\u001b[33mdisk ?\u001b[0m');
   assert.equal(boxLine({ ...b, diskFreeMb: 54 * 1024 }), '');
   assert.equal(boxLine({ ...b, diskFreeMb: 50 * 1024 }), '');
   assert.equal(boxLine({ ...b, diskFreeMb: 50 * 1024 - 1 }), '\u001b[33mdisk 49G\u001b[0m');
@@ -108,7 +108,10 @@ test('boxLine disk segment: units, colour boundaries, unreadable and missing mem
     boxLine({ ...b, diskFreeMb: 700, load: 4, memUsedMb: 2900 }),
     '\u001b[31mmem 2.8/2.9 GB\u001b[0m · \u001b[33mcpu 4/3\u001b[0m · \u001b[31mdisk 700MB\u001b[0m',
   );
-  assert.equal(boxLine({ ...b, memTotalMb: 0, diskFreeMb: 10 }), '');
+  assert.equal(
+    boxLine({ ...b, memTotalMb: 0, diskFreeMb: 10 }),
+    '\u001b[33mmem ?\u001b[0m · \u001b[31mdisk 10MB\u001b[0m',
+  );
   assert.equal(boxLine(null), '');
 });
 

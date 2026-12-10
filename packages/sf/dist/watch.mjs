@@ -2415,6 +2415,11 @@ function auditNote(file, lens) {
   const pending = f.counts.byState.pending ?? 0;
   return `audit ${l}: ${f.counts.total} finding${f.counts.total === 1 ? "" : "s"}${pending ? ` (${pending} pending)` : ""}`;
 }
+function findingLocation(f) {
+  if (f.file === ".") return "whole repo";
+  if (f.file.endsWith("/")) return `${f.file} (folder)`;
+  return f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+}
 function formatFinding(f, indent = "  ") {
   const v = f.validation;
   return [
@@ -2441,7 +2446,7 @@ var init_findings_view = __esm({
     SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"];
     STATE_ORDER = ["pending", "confirmed", "unverified"];
     part = (o, order) => order.filter((k3) => o[k3]).map((k3) => `${o[k3]} ${k3}`).join(", ");
-    where = (f) => f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+    where = findingLocation;
   }
 });
 
@@ -6960,7 +6965,7 @@ function auditOf2(file) {
     counts: formatCounts(f.counts),
     findings: f.runs.flatMap((r) => r.findings).slice(0, 50).map((x) => ({
       severity: x.severity,
-      where: clean2(x.line !== void 0 ? `${x.file}:${x.line}` : x.file),
+      where: clean2(findingLocation(x)),
       evidence: clean2(x.evidence).slice(0, 300),
       fix: clean2(x.fix).slice(0, 300),
       validation: clean2(

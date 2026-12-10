@@ -298,10 +298,12 @@ import path from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
 var projectsDir = (ctx) => path.join(ctx.control, "projects");
 var tasksDir = (ctx) => path.join(ctx.control, "tasks");
+var gardenerDir = (ctx) => path.join(ctx.control, "gardener");
 var mdFiles = (dir) => fs2.existsSync(dir) ? fs2.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
 function listProjects(ctx) {
   const root = projectsDir(ctx);
@@ -327,7 +329,7 @@ function listProjects(ctx) {
   }
   return out;
 }
-function readTask(full, project = null) {
+function readTask(full, project = null, source = "adhoc") {
   const text = fs2.readFileSync(full, "utf8");
   const file = path.basename(full);
   return {
@@ -335,17 +337,26 @@ function readTask(full, project = null) {
     file: full,
     fm: parseFrontmatter(text),
     title: (text.match(/^# (.+)$/m) || [])[1] || file,
-    project
+    project,
+    source: project ? "project" : source
   };
 }
-function listTasks(ctx) {
+function listTasks(ctx, opts = {}) {
+  const want = new Set(opts.sources ?? DEFAULT_TASK_SOURCES);
   const tasks = [];
-  for (const p of listProjects(ctx)) {
-    const dir = path.join(p.dir, "tasks");
-    for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), p));
+  if (want.has("project"))
+    for (const p of listProjects(ctx)) {
+      const dir = path.join(p.dir, "tasks");
+      for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), p));
+    }
+  if (want.has("adhoc")) {
+    const adhoc = tasksDir(ctx);
+    for (const f of mdFiles(adhoc)) tasks.push(readTask(path.join(adhoc, f), null, "adhoc"));
   }
-  const adhoc = tasksDir(ctx);
-  for (const f of mdFiles(adhoc)) tasks.push(readTask(path.join(adhoc, f), null));
+  if (want.has("gardener")) {
+    const dir = gardenerDir(ctx);
+    for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), null, "gardener"));
+  }
   return tasks;
 }
 

@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseFrontmatter } from './frontmatter.ts';
-import { PRIORITIES } from './types.ts';
-import type { FactoryContext, Priority, Project, Task } from './types.ts';
+import { DEFAULT_TASK_SOURCES, PRIORITIES } from './types.ts';
+import type { FactoryContext, Priority, Project, Task, TaskReadOptions, TaskSource } from './types.ts';
 
 export const projectsDir = (ctx: FactoryContext): string => path.join(ctx.control, 'projects');
 /** Ad hoc tasks, too small for a project. */
 export const tasksDir = (ctx: FactoryContext): string => path.join(ctx.control, 'tasks');
+
+/** The gardener's own task records (not part of any project). */
+export const gardenerDir = (ctx: FactoryContext): string => path.join(ctx.control, 'gardener');
 
 const mdFiles = (dir: string): string[] =>
   fs.existsSync(dir)
@@ -42,7 +45,8 @@ export function listProjects(ctx: FactoryContext): Project[] {
   return out;
 }
 
-export function readTask(full: string, project: Project | null = null): Task {
+/** Reads one task file. The source is `project` with a project, else `source` (default `adhoc`). */
+export function readTask(full: string, project: Project | null = null, source: TaskSource = 'adhoc'): Task {
   const text = fs.readFileSync(full, 'utf8');
   const file = path.basename(full);
   return {
@@ -51,18 +55,30 @@ export function readTask(full: string, project: Project | null = null): Task {
     fm: parseFrontmatter(text),
     title: (text.match(/^# (.+)$/m) || [])[1] || file,
     project,
+    source: project ? 'project' : source,
   };
 }
 
-/** Every task: those of each project (in project order), then the ad hoc ones. */
-export function listTasks(ctx: FactoryContext): Task[] {
+/**
+ * The tasks of the wanted sources (default project and ad hoc): those of each project (in project
+ * order), then the ad hoc ones, then the gardener's.
+ */
+export function listTasks(ctx: FactoryContext, opts: TaskReadOptions = {}): Task[] {
+  const want = new Set<TaskSource>(opts.sources ?? DEFAULT_TASK_SOURCES);
   const tasks: Task[] = [];
-  for (const p of listProjects(ctx)) {
-    const dir = path.join(p.dir, 'tasks');
-    for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), p));
+  if (want.has('project'))
+    for (const p of listProjects(ctx)) {
+      const dir = path.join(p.dir, 'tasks');
+      for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), p));
+    }
+  if (want.has('adhoc')) {
+    const adhoc = tasksDir(ctx);
+    for (const f of mdFiles(adhoc)) tasks.push(readTask(path.join(adhoc, f), null, 'adhoc'));
   }
-  const adhoc = tasksDir(ctx);
-  for (const f of mdFiles(adhoc)) tasks.push(readTask(path.join(adhoc, f), null));
+  if (want.has('gardener')) {
+    const dir = gardenerDir(ctx);
+    for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), null, 'gardener'));
+  }
   return tasks;
 }
 
@@ -87,5 +103,5 @@ export const depRefs = (t: Pick<Task, 'fm'>): string[] => {
 export const resolveDep = (tasks: Task[], ref: string): Task | null =>
   tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`)) ?? null;
 
-export const findTask = (ctx: FactoryContext, ref: string): Task | null =>
-  resolveDep(listTasks(ctx), String(ref).replace(/\.md$/, ''));
+export const findTask = (ctx: FactoryContext, ref: string, opts: TaskReadOptions = {}): Task | null =>
+  resolveDep(listTasks(ctx, opts), String(ref).replace(/\.md$/, ''));

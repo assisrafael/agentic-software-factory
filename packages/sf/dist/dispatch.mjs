@@ -2362,7 +2362,12 @@ function findingsOfFile(file) {
 function statusNote(lens, counts) {
   return `[audit${lens ? ` ${lens}` : ""}: ${formatCounts(counts)}]`;
 }
-var where = (f) => f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+function findingLocation(f) {
+  if (f.file === ".") return "whole repo";
+  if (f.file.endsWith("/")) return `${f.file} (folder)`;
+  return f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+}
+var where = findingLocation;
 function formatFinding(f, indent = "  ") {
   const v = f.validation;
   return [
@@ -5837,7 +5842,7 @@ function pendingFindings(text2) {
     for (const f of r.findings) {
       n++;
       if (f.validation.state !== "pending") continue;
-      const loc = f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+      const loc = findingLocation(f);
       out.push({ n, line: `${n}. ${f.severity} \`${loc}\`
    evidence: ${f.evidence}
    suggested fix: ${f.fix}` });

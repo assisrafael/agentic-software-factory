@@ -1418,7 +1418,12 @@ function formatCounts(c) {
   const states = STATE_ORDER.filter((k) => c.byState[k]).map((k) => `${c.byState[k]} ${k === "pending" ? "pending validation" : k}`).join(", ");
   return `${c.total} finding${c.total === 1 ? "" : "s"}: ${part(c.bySeverity, SEVERITY_ORDER)}; ${states}`;
 }
-var where = (f) => f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+function findingLocation(f) {
+  if (f.file === ".") return "whole repo";
+  if (f.file.endsWith("/")) return `${f.file} (folder)`;
+  return f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+}
+var where = findingLocation;
 function findingsSummary(run2, lens) {
   const l = run2?.lens ?? lens;
   const head = `Audit${l ? ` (${l})` : ""}: ${formatCounts(countFindings(run2?.findings ?? []))}.`;
@@ -2910,7 +2915,7 @@ function pendingFindings(text) {
     for (const f of r.findings) {
       n++;
       if (f.validation.state !== "pending") continue;
-      const loc = f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+      const loc = findingLocation(f);
       out.push({ n, line: `${n}. ${f.severity} \`${loc}\`
    evidence: ${f.evidence}
    suggested fix: ${f.fix}` });

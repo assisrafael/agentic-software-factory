@@ -101,7 +101,7 @@ const UNIFIED_HEAD = /^(?:--- \S.*|\+\+\+ \S.*|@@ .* @@.*)$/;
 const DIFF_BODY = /^[ +-]/;
 const NOISE =
   /^##\[error\]Process completed with exit code \d+\.?$|^would reformat\b|\bwould (?:be )?reformatted\b|^Oh no!/i;
-const OTHER_FAILURE = /\b(?:errors?|fail(?:ed|ure|ures|ing)?|panicked|not ok|exception|cannot|could not)\b|✖|●/i;
+const OTHER_FAILURE = /\b(?:errors?|fail(?:ed|ing|s)?|failures?|panicked|not ok|exception|cannot|could not)\b|✖|●/i;
 
 /** The formatter diff of a failed job's log, verbatim, when the log shows only that diff; null otherwise. */
 export function formatDiff(log: string, check: string): string | null {

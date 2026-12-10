@@ -7644,7 +7644,7 @@ var CARGO_HEAD = /^Diff in \S.*:\d+:?\s*$|^Diff in \S.* at line \d+:?\s*$/;
 var UNIFIED_HEAD = /^(?:--- \S.*|\+\+\+ \S.*|@@ .* @@.*)$/;
 var DIFF_BODY = /^[ +-]/;
 var NOISE2 = /^##\[error\]Process completed with exit code \d+\.?$|^would reformat\b|\bwould (?:be )?reformatted\b|^Oh no!/i;
-var OTHER_FAILURE = /\b(?:errors?|fail(?:ed|ure|ures|ing)?|panicked|not ok|exception|cannot|could not)\b|✖|●/i;
+var OTHER_FAILURE = /\b(?:errors?|fail(?:ed|ing|s)?|failures?|panicked|not ok|exception|cannot|could not)\b|✖|●/i;
 function formatDiff(log2, check) {
   const lines = text(log2, check).split("\n");
   const diff = [];

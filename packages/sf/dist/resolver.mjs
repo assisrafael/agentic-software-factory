@@ -20,6 +20,7 @@ var DEFAULTS = {
     poll_interval_minutes: 1,
     max_parallel_workers: 3,
     stale_doing_hours: 2,
+    freeze_gap_minutes: 30,
     paused: false,
     command_timeout_seconds: 120,
     min_free_mb: 256,
@@ -1771,6 +1772,7 @@ var taskAgentAlive = (name) => AGENT_KINDS.some((k) => {
   const r = readRecord(k, name);
   return !!r && isAlive(r);
 });
+var ranMs = (rec, now = Date.now()) => now - rec.started - (typeof rec.frozen_ms === "number" ? rec.frozen_ms : 0);
 
 // packages/sf/src/lib-tasks.ts
 import fs9 from "node:fs";
@@ -2468,6 +2470,7 @@ exec "${process.execPath}" "${path13.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
   return dir;
 }
 var AGENT_SETTING_SOURCES = "user";
+var AGENT_SETTINGS = JSON.stringify({ enabledPlugins: { "sf@software-factory": false } });
 function claudeArgs({
   kind,
   cfg,
@@ -2485,6 +2488,8 @@ function claudeArgs({
     cfg.workers.permission_mode,
     "--setting-sources",
     AGENT_SETTING_SOURCES,
+    "--settings",
+    AGENT_SETTINGS,
     "--strict-mcp-config"
     // no MCP servers from the branch's `.mcp.json`
   ];
@@ -2898,7 +2903,7 @@ async function collectResolvers(cfg, say, act) {
     }
     let timedOut = false;
     if (isAlive(rec)) {
-      if (Date.now() - rec.started <= cfg.resolver.max_minutes * 6e4) continue;
+      if (ranMs(rec) <= cfg.resolver.max_minutes * 6e4) continue;
       timedOut = true;
       act(() => {
         try {

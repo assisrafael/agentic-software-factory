@@ -29,6 +29,7 @@ import {
 import { rulesLines, provenanceLine, provenanceTrailers } from './rules.ts';
 import { installTrailerHook } from './trailerhook.ts';
 import { checkProvenance } from './builder.ts';
+import { ranMs } from '../lib-procs.ts';
 import type { Task, Act } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
@@ -204,7 +205,7 @@ export async function collectResolvers(cfg: Config, say: Say, act: Act): Promise
     }
     let timedOut = false;
     if (isAlive(rec)) {
-      if (Date.now() - rec.started <= cfg.resolver.max_minutes * 60e3) continue;
+      if (ranMs(rec) <= cfg.resolver.max_minutes * 60e3) continue;
       timedOut = true;
       act(() => {
         try {

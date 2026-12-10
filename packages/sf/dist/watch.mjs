@@ -32,6 +32,7 @@ var init_defaults = __esm({
         poll_interval_minutes: 1,
         max_parallel_workers: 3,
         stale_doing_hours: 2,
+        freeze_gap_minutes: 30,
         paused: false,
         command_timeout_seconds: 120,
         min_free_mb: 256,
@@ -4902,6 +4903,8 @@ function claudeArgs({
     cfg.workers.permission_mode,
     "--setting-sources",
     AGENT_SETTING_SOURCES,
+    "--settings",
+    AGENT_SETTINGS,
     "--strict-mcp-config"
     // no MCP servers from the branch's `.mcp.json`
   ];
@@ -5133,7 +5136,7 @@ function activeHold(cfg) {
   const b = breakerHold(cfg);
   return b ? { ...b, why: "circuit breaker open after repeated failures" } : null;
 }
-var ROLE_CLIS, AGENT_SETTING_SOURCES, RUN_ID, LIMIT_FILE, TRANSIENT_RE, LIMIT_RE, hhmm, BREAKER_FILE, readBreaker, writeBreaker;
+var ROLE_CLIS, AGENT_SETTING_SOURCES, AGENT_SETTINGS, RUN_ID, LIMIT_FILE, TRANSIENT_RE, LIMIT_RE, hhmm, BREAKER_FILE, readBreaker, writeBreaker;
 var init_run = __esm({
   "packages/sf/src/agents/run.ts"() {
     "use strict";
@@ -5144,6 +5147,7 @@ var init_run = __esm({
     init_src();
     ROLE_CLIS = ["builder", "reviewer", "resolver", "planner", "auditor"];
     AGENT_SETTING_SOURCES = "user";
+    AGENT_SETTINGS = JSON.stringify({ enabledPlugins: { "sf@software-factory": false } });
     RUN_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     LIMIT_FILE = path24.join(STATE, "limit");
     TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
@@ -5177,6 +5181,7 @@ var init_builder = __esm({
     init_publish();
     init_repocmds();
     init_trailerhook();
+    init_lib_procs();
     init_run();
   }
 });
@@ -5283,6 +5288,7 @@ var init_resolver = __esm({
     init_rules();
     init_trailerhook();
     init_builder();
+    init_lib_procs();
     init_run();
     KIND2 = "resolvers";
   }

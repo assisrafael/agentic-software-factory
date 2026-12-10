@@ -20,6 +20,7 @@ import {
   repoOf,
   portablePath,
 } from '../lib.ts';
+import { ranMs } from '../lib-procs.ts';
 import type { AgentRecord, Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import { overlapMode } from '../overlap.ts';
@@ -132,7 +133,7 @@ export function collectScouts(cfg: Config, say: (msg: string) => void, act: (fn:
     }
     let timedOut = false;
     if (isAlive(rec)) {
-      if (Date.now() - rec.started <= cfg.scheduler.scout_minutes * 60e3) continue;
+      if (ranMs(rec) <= cfg.scheduler.scout_minutes * 60e3) continue;
       timedOut = true;
       act(() => {
         try {

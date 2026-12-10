@@ -15,6 +15,7 @@ var DEFAULTS = {
     poll_interval_minutes: 1,
     max_parallel_workers: 3,
     stale_doing_hours: 2,
+    freeze_gap_minutes: 30,
     paused: false,
     command_timeout_seconds: 120,
     min_free_mb: 256,
@@ -4175,6 +4176,7 @@ exec "${process.execPath}" "${path23.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
   return dir;
 }
 var AGENT_SETTING_SOURCES = "user";
+var AGENT_SETTINGS = JSON.stringify({ enabledPlugins: { "sf@software-factory": false } });
 function claudeArgs({
   kind,
   cfg,
@@ -4192,6 +4194,8 @@ function claudeArgs({
     cfg.workers.permission_mode,
     "--setting-sources",
     AGENT_SETTING_SOURCES,
+    "--settings",
+    AGENT_SETTINGS,
     "--strict-mcp-config"
     // no MCP servers from the branch's `.mcp.json`
   ];

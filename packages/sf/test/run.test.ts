@@ -322,5 +322,8 @@ test('every agent starts with only user setting sources and no project MCP serve
     assert.ok(i >= 0, kind);
     assert.equal(args[i + 1], 'user', kind);
     assert.ok(args.includes('--strict-mcp-config'), kind);
+    const j = args.indexOf('--settings');
+    assert.ok(j >= 0, kind);
+    assert.equal(JSON.parse(args[j + 1] as string).enabledPlugins['sf@software-factory'], false, kind);
   }
 });

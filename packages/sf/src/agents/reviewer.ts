@@ -39,6 +39,7 @@ import { hasPendingFindings } from '../journal.ts';
 import { findingLocation } from '../findings-view.ts';
 import { classifyChecks, nextReviewRound, readView } from '../ci.ts';
 import { rulesLines } from './rules.ts';
+import { ranMs } from '../lib-procs.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import {
@@ -317,7 +318,7 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
     }
     let timedOut = false;
     if (isAlive(rec)) {
-      if (Date.now() - rec.started <= cfg.reviewer.max_review_minutes * 60e3) continue;
+      if (ranMs(rec) <= cfg.reviewer.max_review_minutes * 60e3) continue;
       timedOut = true;
       act(() => {
         try {

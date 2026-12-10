@@ -30,6 +30,7 @@ import { fixBranchProvenance } from './provenance.ts';
 import { publishTask } from './publish.ts';
 import { runSetup } from './repocmds.ts';
 import { installTrailerHook } from './trailerhook.ts';
+import { ranMs } from '../lib-procs.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import {
@@ -254,7 +255,7 @@ export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act:
     const w = readBuilder(t.name);
     if (w) {
       if (isAlive(w)) {
-        if (Date.now() - w.started > cfg.workers.max_task_hours * 3600e3) {
+        if (ranMs(w) > cfg.workers.max_task_hours * 3600e3) {
           say(`${t.name}: builder exceeded ${cfg.workers.max_task_hours}h, stopping it`);
           act(() => {
             try {

@@ -1181,15 +1181,14 @@ function readEventLines() {
   const skipped = [];
   for (const f of archives()) {
     try {
-      lines.push(
-        ...zlib.gunzipSync(fs4.readFileSync(path5.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
-      );
+      const text = zlib.gunzipSync(fs4.readFileSync(path5.join(STATE, f))).toString("utf8");
+      for (const l of text.split("\n")) if (l) lines.push(l);
     } catch {
       skipped.push(f);
     }
   }
   try {
-    lines.push(...fs4.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean));
+    for (const l of fs4.readFileSync(EVENTS, "utf8").split("\n")) if (l) lines.push(l);
   } catch {
   }
   return { lines, skipped };
@@ -1276,9 +1275,12 @@ var reviewOf = (file) => {
     return reviewCounts([]);
   }
 };
+var warnedArchives = /* @__PURE__ */ new Set();
 var readEvents = () => {
   const { lines, skipped } = readEventLines();
-  if (skipped.length) console.error(`metrics: skipped unreadable event archives: ${skipped.join(", ")}`);
+  const fresh = skipped.filter((f) => !warnedArchives.has(f));
+  for (const f of fresh) warnedArchives.add(f);
+  if (fresh.length) console.error(`metrics: skipped unreadable event archives: ${fresh.join(", ")}`);
   return lines.map((l) => JSON.parse(l));
 };
 var dur = (ms) => {

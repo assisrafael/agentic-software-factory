@@ -41,7 +41,7 @@ import {
 } from './lib.ts';
 import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
 import { collectAuditors, isAuditTask, startAuditor, auditorSlots } from './agents/auditor.ts';
-import { collectReviews, startReviews } from './agents/reviewer.ts';
+import { collectReviews, recoverRejectedReviews, startReviews } from './agents/reviewer.ts';
 import { collectResolvers } from './agents/resolver.ts';
 import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.ts';
 import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
@@ -199,6 +199,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   // 2b. reviewers that finished: approve, or send the task back for rework
   if (stopped()) return report;
   await collectReviews(cfg, say, act);
+  await recoverRejectedReviews(cfg, say, act);
 
   // 2c. resolvers that finished: check the merge they were asked to complete
   if (stopped()) return report;

@@ -220,7 +220,10 @@ async function startReviewer(task: Task, cfg: Config): Promise<void> {
   }
   setFields(task.file, { review_verdict: 'pending', updated: ts() });
   appendLog(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
-  event('review_started', task.name, { round: nextReviewRound(task), sha: tip });
+  event('review_started', task.name, {
+    round: nextReviewRound(task),
+    sha: tip,
+  });
   const ciPassed = cfg.reviewer.run_checks === 'when_no_ci' ? await passedChecks(task, tip) : null;
   spawnClaude({
     kind: KIND,
@@ -234,10 +237,72 @@ async function startReviewer(task: Task, cfg: Config): Promise<void> {
     logName: `${task.name}.review.log`,
     meta: { sha: tip, round: nextReviewRound(task) },
     onError: (e: Error) => {
-      setFields(task.file, { review_verdict: 'failed', reviewed_sha: tip, updated: ts() });
+      setFields(task.file, {
+        review_verdict: 'failed',
+        reviewed_sha: tip,
+        updated: ts(),
+      });
       appendLog(task.file, `reviewer failed to start: ${e.message}`);
     },
   });
+}
+
+// A task in review whose tip is the commit its last review rejected, with no agent at work, would wait for a
+// person forever: no reviewer starts (nothing new) and no builder starts (it is not `todo`). Send it back the way a
+// normal rejection does (same fields, same rework round, same limit); the reason is already in `## Review`.
+export async function recoverRejectedReviews(
+  cfg: Config,
+  say: Say,
+  act: Act,
+  tipOf: (repo: string, branch: string) => Promise<string> = (repo, branch) => git(repo, 'rev-parse', branch),
+): Promise<void> {
+  for (const t of listTasks()) {
+    if (t.fm.status !== 'review' || t.fm.review_verdict !== 'changes_requested' || !t.fm.reviewed_sha) continue;
+    if (!t.fm.repo || !t.fm.branch || !runnable(t)) continue;
+    if (readRecord(KIND, t.name) || readRecord('builders', t.name) || readRecord('resolvers', t.name)) continue;
+    if (taskAgentAlive(t.name)) continue;
+    const repo = repoOf(t) as string;
+    const branch = String(t.fm.branch);
+    let tip: string;
+    try {
+      if (!(await gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) continue;
+      tip = await tipOf(repo, branch);
+    } catch {
+      continue;
+    }
+    if (tip !== t.fm.reviewed_sha) continue;
+    const round = num(t.fm.rework_round);
+    const limit = cfg.reviewer.max_rework_rounds;
+    if (reviewOutcome('changes_requested', false, round, limit) === 'blocked') {
+      say(`${t.name}: rejected review never sent back, rework limit reached -> blocked`);
+      act(() => {
+        const why = `review still requests changes after ${round} rework round(s); see ## Review, needs a human`;
+        setFields(t.file, {
+          status: 'blocked',
+          blocked_reason: 'rework_limit',
+          blocked_detail: blockedDetail(why),
+          updated: ts(),
+        });
+        appendLog(t.file, why);
+      });
+      continue;
+    }
+    say(`${t.name}: rejected review at the branch tip, nobody working on it -> todo (rework round ${round + 1})`);
+    act(() => {
+      event('sent_back', t.name, { reason: 'review', round: round + 1 });
+      setFields(t.file, {
+        status: 'todo',
+        review_verdict: 'sent_back',
+        rework_round: round + 1,
+        rework_reason: 'review',
+        updated: ts(),
+      });
+      appendLog(
+        t.file,
+        `recovered: the last review requested changes on ${tip.slice(0, 7)} and no agent was working on it; sent back for rework round ${round + 1} of ${limit}`,
+      );
+    });
+  }
 }
 
 export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<void> {
@@ -266,7 +331,12 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
     act(() => consolidateTaskJournal(name, say));
     t = listTasks().find((x) => x.name === name) ?? t;
     const cur = t;
-    act(() => endRun(KIND, name, rec, { verdict: String(cur.fm.review_verdict ?? ''), timed_out: timedOut }));
+    act(() =>
+      endRun(KIND, name, rec, {
+        verdict: String(cur.fm.review_verdict ?? ''),
+        timed_out: timedOut,
+      }),
+    );
     if (t.fm.status !== 'review') continue; // merged or changed meanwhile: nothing to do
     const findingsMode = rec.mode === 'findings';
     if (findingsMode) {
@@ -275,7 +345,12 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
       if (!hasPendingFindings(text)) {
         say(`${name}: every finding validated -> done`);
         act(() => {
-          setFields(t.file, { status: 'done', done_via: 'delivered', review_verdict: 'approved', updated: ts() });
+          setFields(t.file, {
+            status: 'done',
+            done_via: 'delivered',
+            review_verdict: 'approved',
+            updated: ts(),
+          });
           appendLog(t.file, 'every finding validated');
         });
         continue;
@@ -302,7 +377,11 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
       );
       act(() => {
         breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
-        setFields(t.file, { review_retries: r, review_verdict: '', updated: ts() });
+        setFields(t.file, {
+          review_retries: r,
+          review_verdict: '',
+          updated: ts(),
+        });
         appendLog(
           t.file,
           `reviewer ended on a ${cls.kind} failure (${cls.message}); reviewed again, retry ${r} of ${cfg.recovery.max_retries}`,
@@ -371,7 +450,11 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
     } else {
       say(`${name}: reviewer ${timedOut ? 'timed out' : 'ended without a verdict'}; leaving in review`);
       act(() => {
-        setFields(t.file, { review_verdict: 'failed', reviewed_sha: rec.sha, updated: ts() });
+        setFields(t.file, {
+          review_verdict: 'failed',
+          reviewed_sha: rec.sha,
+          updated: ts(),
+        });
         appendLog(
           t.file,
           `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : findingsMode ? 'left findings pending' : 'ended without a verdict'} (log: ${portablePath(rec.log)}); not retrying, you decide`,
@@ -457,7 +540,11 @@ export async function startReviews(
       try {
         await startReviewer(t, cfg);
       } catch (e: any) {
-        setFields(t.file, { review_verdict: 'failed', reviewed_sha: tip, updated: ts() });
+        setFields(t.file, {
+          review_verdict: 'failed',
+          reviewed_sha: tip,
+          updated: ts(),
+        });
         appendLog(t.file, `dispatcher could not start the reviewer: ${e.message}`);
         say(`${t.name}: could not start reviewer (${e.message})`);
       }

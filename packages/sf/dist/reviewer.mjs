@@ -2903,9 +2903,13 @@ function pendingFindings(text) {
       n++;
       if (f.validation.state !== "pending") continue;
       const loc = f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
-      out.push({ n, line: `${n}. ${f.severity} \`${loc}\`
+      const kind = f.file === "." ? " (whole repo)" : f.file.endsWith("/") ? " (folder)" : "";
+      out.push({
+        n,
+        line: `${n}. ${f.severity} \`${loc}\`${kind}
    evidence: ${f.evidence}
-   suggested fix: ${f.fix}` });
+   suggested fix: ${f.fix}`
+      });
     }
   return out;
 }
@@ -2917,9 +2921,9 @@ function findingsReviewPrompt(task, cfg, wt, text) {
     `Read ${CONFIG_FILE} (the settings) first.`,
     `The task file is ${task.file}; its \`## Findings\` section holds the findings of the audit. A read-only checkout of the repository is at ${wt}, which is your working directory.`,
     "",
-    "For each finding below, open the file at the named place and read the code around it. Decide whether the finding is real:",
-    "- confirmed: the code at that place does what the evidence says and the problem holds.",
-    "- unverified: the place does not exist, the code does not do what the evidence says, the problem is already handled, or you cannot tell. Say which in the reason.",
+    "For each finding below, open the file at the named place and read the code around it. A location that ends in a slash is a folder and `.` is the whole repo: for those, check the named folder (or the repo) for what the evidence says is present or missing, instead of opening one file. Decide whether the finding is real:",
+    "- confirmed: the code at that place does what the evidence says and the problem holds (for a folder or the whole repo: what the evidence says is present is there, or what it says is missing is missing).",
+    "- unverified: the place does not exist, the code does not do what the evidence says, the claim does not hold, the problem is already handled, or you cannot tell. Say which in the reason.",
     "",
     "Findings to validate:",
     ...pending.map((p) => p.line),

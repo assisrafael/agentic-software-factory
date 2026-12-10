@@ -86,7 +86,7 @@ var DEFAULTS = {
   quality: { gating_workflows: ["CI"] },
   setup: {},
   fixups: {},
-  budget: { default_max_tokens: null, default_max_usd: null },
+  budget: { default_max_tokens: null, default_max_usd: null, weekly_usage_guard_pct: null },
   status_line: { disk_warn_mb: 51200, disk_alert_mb: 20480, usage_7d_pct: 70 },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
@@ -228,6 +228,11 @@ function loadConfig(configFile) {
       cfg.warnings.push(`config: status_line.${k} must be a number of 0 or more; using ${DEFAULTS.status_line[k]}`);
       cfg.status_line[k] = DEFAULTS.status_line[k];
     }
+  }
+  const guard = cfg.budget.weekly_usage_guard_pct;
+  if (guard != null && (typeof guard !== "number" || !Number.isFinite(guard) || guard < 0 || guard > 100)) {
+    cfg.warnings.push("config: budget.weekly_usage_guard_pct must be a number from 0 to 100 or null; the guard is off");
+    cfg.budget.weekly_usage_guard_pct = null;
   }
   const heal = cfg.recovery.ci_heal;
   if (!["propose", "auto"].includes(String(heal.mode))) {

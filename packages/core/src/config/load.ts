@@ -77,6 +77,11 @@ export function loadConfig(configFile: string): Config {
       cfg.status_line[k] = DEFAULTS.status_line[k];
     }
   }
+  const guard = cfg.budget.weekly_usage_guard_pct as unknown;
+  if (guard != null && (typeof guard !== 'number' || !Number.isFinite(guard) || guard < 0 || guard > 100)) {
+    cfg.warnings.push('config: budget.weekly_usage_guard_pct must be a number from 0 to 100 or null; the guard is off');
+    cfg.budget.weekly_usage_guard_pct = null;
+  }
   const heal = cfg.recovery.ci_heal;
   if (!['propose', 'auto'].includes(String(heal.mode))) {
     cfg.warnings.push(`config: recovery.ci_heal.mode is "${heal.mode}", expected propose or auto; using propose`);

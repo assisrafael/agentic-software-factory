@@ -33,6 +33,8 @@ const DETAIL = {
 const VIEW: Record<string, unknown> = {
   state: 'ok',
   running: true,
+  heartbeatAge: 5,
+  at: Date.now() + 3_600_000, // never older than the stale-reading threshold
   paused: false,
   counts: { total: 1, doing: 0, review: 1, blocked: 0, todo: 0, done: 0, cancelled: 0 },
   agents: { total: 0, builders: 0, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },

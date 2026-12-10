@@ -38,7 +38,14 @@ export const movedOn = (status: string | undefined): boolean =>
   status === 'done' || status === 'cancelled' || status === 'merged';
 
 /** The automatic CI heal events (`ci_verdict`, `ci_heal_rerun`, `ci_heal_fix_filed`, `ci_heal_waiting`, `ci_heal_retry`). */
-export const CI_HEAL_EVENTS = ['ci_verdict', 'ci_heal_rerun', 'ci_heal_fix_filed', 'ci_heal_waiting', 'ci_heal_retry'];
+export const CI_HEAL_EVENTS = [
+  'ci_verdict',
+  'ci_heal_rerun',
+  'ci_heal_fix_filed',
+  'ci_heal_waiting',
+  'ci_heal_retry',
+  'ci_format_round',
+];
 
 /** One display line for a CI heal event, or null for any other event. */
 export function ciHealLine(e: Record<string, unknown>): string | null {
@@ -55,6 +62,8 @@ export function ciHealLine(e: Record<string, unknown>): string | null {
       return `${task} waits on CI fix task ${clean(String(e.fix))}${sig}`;
     case 'ci_heal_retry':
       return `${task} retried once after CI fix task ${clean(String(e.fix))} was done${sig}`;
+    case 'ci_format_round':
+      return `CI is red on ${task} only for formatting: sent back with the formatter diff, ${Number(e.free) ? 'free round' : 'counted round'} ${Number(e.round) || 1}`;
     default:
       return null;
   }

@@ -52,6 +52,7 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `ci_rerun_sha` | task | string |  | dispatcher | merge | The tip whose failed CI jobs were already rerun once. |
 | `ci_rerun_at` | task | number |  | dispatcher | merge | Epoch milliseconds of that rerun. |
 | `ci_heal_reruns` | task | number |  | dispatcher | merge | Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them. |
+| `ci_format_free` | task | number |  | dispatcher | merge | Format-only CI rework rounds already given for free (the first one does not count as a CI round). |
 | `ci_signature` | task | string |  | dispatcher | ci-heal | On a fix task filed for red CI: the failure signature key it fixes (one open fix task per signature). |
 | `ci_heal_manual` | task | boolean |  | dispatcher | merge | On a fix task whose pull request changes engine or core source: merge mode is manual. |
 | `ci_heal_scan_sha` | task | string |  | dispatcher | merge | On a fix task: the branch tip whose diff was last scanned (scan and path limits). |
@@ -80,6 +81,7 @@ One JSON line per event in `.dispatcher/events.jsonl`: `{ t, at, type, task, ...
 | `ci_heal_fix_refused` | A fix task's pull request was refused by the diff scan or the path limits (`refusals`). |
 | `ci_heal_waiting` | A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round. |
 | `ci_heal_retry` | A task waiting on a finished fix task was put back to todo once (`signature`, `fix`). |
+| `ci_format_round` | A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`). |
 | `builder_started` | A builder started (`round`, `reason`). |
 | `scout_started` | A scout started. |
 | `review_started` | A reviewer started (`round`, `sha`). |

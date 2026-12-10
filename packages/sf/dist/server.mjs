@@ -988,6 +988,14 @@ var FIELDS = [
     description: "Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them."
   },
   {
+    name: "ci_format_free",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Format-only CI rework rounds already given for free (the first one does not count as a CI round)."
+  },
+  {
     name: "ci_signature",
     scope: T,
     type: "string",
@@ -1089,6 +1097,7 @@ var EVENT_SPECS = {
   ci_heal_fix_refused: "A fix task's pull request was refused by the diff scan or the path limits (`refusals`).",
   ci_heal_waiting: "A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.",
   ci_heal_retry: "A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).",
+  ci_format_round: "A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`).",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
   review_started: "A reviewer started (`round`, `sha`).",
@@ -4454,7 +4463,14 @@ var passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 
 var shortId = (name) => /^[A-Za-z][A-Za-z0-9]*-\d+/.exec(name)?.[0] ?? name;
 var ALERT_TTL_MS = 36e5;
 var movedOn = (status) => status === "done" || status === "cancelled" || status === "merged";
-var CI_HEAL_EVENTS = ["ci_verdict", "ci_heal_rerun", "ci_heal_fix_filed", "ci_heal_waiting", "ci_heal_retry"];
+var CI_HEAL_EVENTS = [
+  "ci_verdict",
+  "ci_heal_rerun",
+  "ci_heal_fix_filed",
+  "ci_heal_waiting",
+  "ci_heal_retry",
+  "ci_format_round"
+];
 function ciHealLine(e) {
   const task = shortId(String(e.task));
   const sig2 = e.signature ? ` (${clean2(String(e.signature))})` : "";
@@ -4469,6 +4485,8 @@ function ciHealLine(e) {
       return `${task} waits on CI fix task ${clean2(String(e.fix))}${sig2}`;
     case "ci_heal_retry":
       return `${task} retried once after CI fix task ${clean2(String(e.fix))} was done${sig2}`;
+    case "ci_format_round":
+      return `CI is red on ${task} only for formatting: sent back with the formatter diff, ${Number(e.free) ? "free round" : "counted round"} ${Number(e.round) || 1}`;
     default:
       return null;
   }

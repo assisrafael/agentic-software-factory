@@ -195,7 +195,7 @@ async function codeScanningAlerts(repo: string, pr: string): Promise<Alert[]> {
   );
 }
 
-export async function ciEntry(repo: string, pr: string, ci: Ci, round: number): Promise<string> {
+export async function ciEntry(repo: string, pr: string, ci: Ci, round: number, formatDiff?: string): Promise<string> {
   const lines = [
     `### Round ${round} (${ts()}) - changes_requested`,
     '',
@@ -238,6 +238,16 @@ export async function ciEntry(repo: string, pr: string, ci: Ci, round: number): 
         `  alert: ${a.rule} at ${a.path}${a.line ? `:${a.line}` : ''}${a.message ? ` - ${a.message.split('\n')[0]}` : ''}`,
       );
     if (log) lines.push('  log:', ...log.split('\n').map((l) => `  > ${l}`));
+  }
+  if (formatDiff) {
+    lines.push(
+      '',
+      'This is a formatting-only failure. Apply the formatter diff below exactly (it is the formatter output, so changing nothing else makes the check pass), commit, and change nothing else. Do not run a different formatter version.',
+      '',
+      '````diff',
+      formatDiff,
+      '````',
+    );
   }
   return lines.join('\n');
 }

@@ -1,5 +1,14 @@
 import { expect, test } from 'claude-code/testing';
-import { boxLine, overviewRooms, sectionParts, statusLine, taskBar } from './shared.ts';
+import {
+  boxLine,
+  colourParts,
+  overviewRooms,
+  partsText,
+  sectionParts,
+  statusLine,
+  statusParts,
+  taskBar,
+} from './shared.ts';
 
 const OVERLAY = {
   plugin: 'sf',
@@ -1819,4 +1828,68 @@ test('status line: an unreadable value prints ?, a real 0 prints 0', () => {
   expect(statusLine(slv({ box: { ...box, diskFreeMb: 0 } }), 0)).toContain('disk 0MB');
   expect(boxLine({ ...box, diskFreeMb: null })).toContain('disk ?');
   expect(statusLine(slv({ box }), 0)).not.toContain('?');
+});
+
+// --- the coloured status line ---
+const STATUS_LINE = {
+  plugin: 'sf',
+  component: 'StatusLine',
+  surface: 'terminal',
+  props: { text: 'x', columns: 200 },
+} as const;
+const toneView = {
+  ...VIEW,
+  counts: { total: 6, doing: 1, review: 1, blocked: 1, todo: 1, done: 2, cancelled: 0 },
+  agents: { total: 2, builders: 2, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
+  maxAgents: 3,
+  paused: true,
+  limits: [{ kind: 'five_hour', percentUsed: 95, resetsAt: '' }],
+  box: { memUsedMb: 2500, memTotalMb: 2900, load: 1, cpus: 3, minFreeMb: 1536, diskFreeMb: 30_000 },
+};
+const colourOf = async (ui: any, text: RegExp) => (await ui.find({ type: 'Text', text }))?.props.color;
+
+test('statusParts: joined text equals the plain string, bar cells carry the stage tone', () => {
+  const v = toneView as never;
+  const parts = statusParts(v, 0, 200);
+  expect(partsText(parts)).toBe(statusLine(v, 0, 200));
+  const tone = (t: string) => parts.find((p) => p.text.includes(t))?.tone;
+  expect(tone('▓')).toBe('working');
+  expect(tone('▒')).toBe('working');
+  expect(tone('✗')).toBe('attention');
+  expect(tone('░')).toBe('dim');
+  expect(tone('agents')).toBe('working');
+  expect(tone('◆ 1 blocked')).toBe('attention');
+  expect(tone('paused')).toBe('attention');
+  expect(tone('5h')).toBe('alert');
+  expect(tone('mem')).toBe('alert');
+});
+
+test('statusParts: usage 70-89% is yellow, healthy usage blue, an idle agent count plain', () => {
+  const lim = (p: number) =>
+    ({ ...(SL_VIEW as object), limits: [{ kind: 'five_hour', percentUsed: p, resetsAt: '' }] }) as never;
+  expect(statusParts(lim(75), 0).find((p) => p.text.startsWith('5h'))?.tone).toBe('warn');
+  expect(statusParts(lim(20), 0).find((p) => p.text.startsWith('5h'))?.tone).toBe('working');
+  const idle = { ...(SL_VIEW as object), agents: { total: 0 } } as never;
+  expect(statusParts(idle, 0).find((p) => p.text.startsWith('agents'))?.tone).toBe('plain');
+});
+
+test('the StatusLine render draws each part in its tone; a colourless viewport keeps the plain text', async ($, on) => {
+  engine(on, () => DETAIL, [], [], toneView);
+  usageLimits = toneView.limits;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const ui = await $.ui.mount(STATUS_LINE);
+  expect(await colourOf(ui, /agents 2\/3/)).toBe('blue');
+  expect(await colourOf(ui, /blocked/)).toBe('magenta');
+  expect(await colourOf(ui, /5h/)).toBe('red');
+  await ui.unmount();
+  await side.unmount();
+});
+
+test('a colourless viewport, or no parts, gets no coloured drawing (the plain string stays)', () => {
+  const parts = statusParts(toneView as never, 0, 200);
+  expect(colourParts({ isColorless: true }, parts)).toBeNull();
+  expect(colourParts({}, parts)).toBe(parts);
+  expect(colourParts(undefined, parts)).toBe(parts);
+  expect(colourParts({}, [])).toBeNull();
 });

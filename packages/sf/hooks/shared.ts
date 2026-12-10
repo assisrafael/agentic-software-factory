@@ -331,6 +331,26 @@ export const taskBar = (counts: Partial<Record<keyof typeof BAR_SYMBOL, number>>
   return BAR_ORDER.map((k) => BAR_SYMBOL[k].repeat(alloc[k] ?? 0)).join('');
 };
 
+// The parts to draw in colour, or null when the plain string must stay: a colourless viewport (NO_COLOR, a dumb
+// terminal) or nothing to show.
+export const colourParts = <P>(viewport: { isColorless?: boolean } | null | undefined, parts: P[]) =>
+  viewport?.isColorless || parts.length === 0 ? null : parts;
+
+// One piece of the status line and what it means: the colour follows the tone. `sep` is what goes before it
+// (default ` · `; the cells of the task bar join with '').
+export type Tone = 'plain' | 'dim' | 'working' | 'attention' | 'warn' | 'alert';
+export type Part = { text: string; tone: Tone; sep?: string };
+export const partsText = (parts: Part[]) => parts.map((p, i) => (i === 0 ? '' : (p.sep ?? ' · ')) + p.text).join('');
+// Tone to terminal colour: blue = the machine is working, pink = needs the person, yellow/red = resource pressure.
+export const TONE_COLOR: Record<Tone, string | undefined> = {
+  plain: undefined,
+  dim: undefined,
+  working: 'blue',
+  attention: 'magenta',
+  warn: 'yellow',
+  alert: 'red',
+};
+
 // The whole factory status line, plain text: `▒▒░░ 3/9 · agents 1/3 · 5h … · mem … · cpu …`.
 // Order: task bar, done/total, agent slots, attention items, dispatcher state, plan usage (5h always, 7d above its threshold, the hold marker), then the memory, CPU and disk gauges that are in alert. Too wide for
 // `width`, parts drop in this order: the bar (20 cells, 5, none), 5h, the gauges in alert (mem, cpu, disk, 7d).
@@ -343,7 +363,7 @@ const clock = (s: number) => {
 };
 export const BAR_FULL = 20;
 export const BAR_SHORT = 5;
-export const statusLine = (
+export const statusParts = (
   v: Pick<DispatcherView, 'counts' | 'agents' | 'maxAgents' | 'limits' | 'box'> &
     Partial<
       Pick<
@@ -368,9 +388,17 @@ export const statusLine = (
   const five = usage.filter((p) => p.startsWith('5h'));
   const seven = usage.filter((p) => p.startsWith('7d'));
   const hold = usage.filter((p) => p.startsWith('⏸'));
-  const gauges = strip(boxLine(v.box ?? {}, th))
+  const gauges: Part[] = boxLine(v.box ?? {}, th)
     .split(' · ')
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((g) => ({ text: strip(g), tone: g.startsWith('\u001b[31m') ? 'alert' : 'warn' }));
+  const usageTone = (t: string): Tone => {
+    const m = /(\d+)%/.exec(t);
+    if (!m) return t.startsWith('⏸') || t.includes('?') ? 'warn' : 'plain';
+    const p = Number(m[1]);
+    return p >= 90 ? 'alert' : p >= 70 ? 'warn' : 'working';
+  };
+  const usagePart = (t: string): Part => ({ text: t, tone: usageTone(t) });
   // What waits on the person: blocked tasks, approved PRs held for a merge (a queued one is already handed to the
   // dispatcher), human steps (the 'do' attention items; a blocked task is 'unblock', so nothing counts twice).
   const toMerge = (v.heldPrs ?? []).filter((h) => !h.queued).length;
@@ -380,6 +408,7 @@ export const statusLine = (
     toMerge > 0 ? `${toMerge} to merge` : '',
     human > 0 ? `${human} human step${human === 1 ? '' : 's'}` : '',
   ].filter(Boolean);
+  const running = (v.agents?.total ?? 0) > 0;
   // Dispatcher state: nothing when it runs normally. Unknown (field absent) shows nothing.
   // No heartbeat = stopped; a heartbeat older than the `running` threshold = stale (hung or dead); paused only counts
   // with a live dispatcher. Without heartbeatAge (older view) the `running` flag decides.
@@ -398,25 +427,37 @@ export const statusLine = (
         : v.paused
           ? '⏸ paused'
           : '';
-  const mid = [attn.join(' · '), state].filter(Boolean);
+  const mid: Part[] = [
+    ...attn.map((text) => ({ text, tone: 'attention' as Tone })),
+    { text: state, tone: 'attention' },
+  ];
   // The reading: the last poll failed (an old view is shown) or the view is older than READING_STALE_S.
   const old = typeof v.at === 'number' && Number.isFinite(v.at) && (now - v.at) / 1000 > READING_STALE_S;
   const stale = v.stale || old ? '⚠ stale' : '';
-  const build = (cells: number, with5h: boolean, withGauges: boolean) => {
+  const BAR_TONE = { done: 'plain', review: 'working', doing: 'working', blocked: 'attention', todo: 'dim' } as const;
+  const build = (cells: number, with5h: boolean, withGauges: boolean): Part[] => {
     const bar = taskBar(c, cells);
-    const head = `${bar ? `${bar} ` : ''}${q(c?.done)}/${q(c?.total)}`;
+    // the bar is drawn one run per stage, each run in its own tone; the runs join with no separator
+    const runs: Part[] = [];
+    for (const ch of bar) {
+      const stage =
+        (Object.keys(BAR_SYMBOL) as (keyof typeof BAR_SYMBOL)[]).find((k) => BAR_SYMBOL[k] === ch) ?? 'todo';
+      const last = runs[runs.length - 1];
+      if (last && last.text.endsWith(ch)) last.text += ch;
+      else runs.push({ text: ch, tone: BAR_TONE[stage], sep: runs.length ? '' : undefined });
+    }
+    const total: Part = { text: `${q(c?.done)}/${q(c?.total)}`, tone: 'plain', sep: bar ? ' ' : undefined };
     return [
-      stale,
-      head,
-      `agents ${q(v.agents?.total)}/${q(v.maxAgents)}`,
+      { text: stale, tone: 'warn' as Tone },
+      ...runs,
+      total,
+      { text: `agents ${q(v.agents?.total)}/${q(v.maxAgents)}`, tone: running ? 'working' : 'plain' },
       ...mid,
-      ...(with5h ? five : []),
-      ...(withGauges ? seven : []),
-      ...hold,
+      ...(with5h ? five.map(usagePart) : []),
+      ...(withGauges ? seven.map(usagePart) : []),
+      ...hold.map(usagePart),
       ...(withGauges ? gauges : []),
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    ].filter((p) => p.text);
   };
   // Drop order: the bar (full, short, none), then 5h, then the alert gauges. `Array.from(s).length` counts characters
   // (code points), not UTF-16 units. What is never dropped is printed in full even when it does not fit.
@@ -427,13 +468,16 @@ export const statusLine = (
     [0, false, true],
     [0, false, false],
   ];
-  let s = '';
+  let s: Part[] = [];
   for (const [cells, with5h, withGauges] of steps) {
     s = build(cells, with5h, withGauges);
-    if (Array.from(s).length <= width) return s;
+    if (Array.from(partsText(s)).length <= width) return s;
   }
   return s;
 };
+
+/** The plain status line string: what `$.ui.status` shows and what a colourless terminal gets. */
+export const statusLine = (...a: Parameters<typeof statusParts>) => partsText(statusParts(...a));
 
 export const MIN_LOG_LINES = 4;
 export const MAX_LOG_LINES = 20;

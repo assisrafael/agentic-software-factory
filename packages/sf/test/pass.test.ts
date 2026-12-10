@@ -590,3 +590,55 @@ test('5. start_failed: startBuilder throwing blocks the task (pass path)', async
     }
   }
 });
+
+// ---- weekly usage guard (budget.weekly_usage_guard_pct) ----
+const setUsage = (pct: number | null) => {
+  const f = path.join(STATE, 'usage.json');
+  if (pct == null) return fs.rmSync(f, { force: true });
+  fs.writeFileSync(
+    f,
+    JSON.stringify({ at: Date.now(), limits: [{ kind: 'seven_day', percentUsed: pct, resetsAt: '' }] }),
+  );
+};
+const guarded = (pct: number | null) =>
+  cfg((c) => {
+    c.budget.weekly_usage_guard_pct = pct;
+    c.dispatcher.max_parallel_workers = 10;
+  });
+
+test('guard: off by default, high usage changes nothing', async () => {
+  write('p', 'P-0001-a', todo);
+  setUsage(99);
+  const out = await dry(guarded(null));
+  assert.ok(has(out, /P-0001-a: would start builder/), out.join('\n'));
+  assert.ok(!has(out, /weekly usage guard/));
+  setUsage(null);
+});
+
+test('guard: usage at or above the limit holds medium and low tasks, high and critical start', async () => {
+  const { resetGuardState } = await import('../src/usage-guard.ts');
+  resetGuardState();
+  project('hi', 'high');
+  project('crit', 'critical');
+  project('lo', 'low');
+  write('p', 'P-0001-a', todo);
+  write('hi', 'H-0001-a', todo);
+  write('crit', 'C-0001-a', todo);
+  write('lo', 'L-0001-a', todo);
+  setUsage(80);
+  const out = await dry(guarded(80));
+  assert.ok(has(out, /weekly usage guard: weekly usage 80% is at or above 80%/), out.join('\n'));
+  assert.ok(has(out, /H-0001-a: would start builder/));
+  assert.ok(has(out, /C-0001-a: would start builder/));
+  assert.ok(!has(out, /P-0001-a: would start/));
+  assert.ok(!has(out, /L-0001-a: would start/));
+  // the log line is said once per change, not every pass
+  assert.ok(!has(await dry(guarded(80)), /weekly usage guard/));
+  // usage drops below the limit: one line, held tasks start again
+  setUsage(79);
+  const back = await dry(guarded(80));
+  assert.ok(has(back, /weekly usage guard: usage is below the limit again/), back.join('\n'));
+  assert.ok(has(back, /P-0001-a: would start builder/), back.join('\n'));
+  assert.ok(has(back, /L-0001-a: would start builder/), back.join('\n'));
+  setUsage(null);
+});

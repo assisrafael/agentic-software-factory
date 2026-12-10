@@ -195,6 +195,9 @@ const repoll = async ($: any) => {
   await $.command.run({ command: 'sf-dispatcher-sidebar', args: '' });
 };
 
+// The command's own poll is not awaited by the command: wait for it (and any run behind it) to end.
+const settle = () => new Promise((r) => setTimeout(r, 150));
+
 const start = ($: any) => $.session.start({ cwd: '/f', surface: 'terminal', isInteractive: true });
 
 test('a click on a task row opens the overlay with the fetched content, the X closes it', async ($, on) => {
@@ -1925,15 +1928,19 @@ test('a redraw is requested on the first reading, when the line changes, and not
   const first = invalidations.length;
   expect(first).toBeGreaterThan(0);
   expect(invalidations.every((h) => h.includes('ui.render'))).toBe(true);
-  await repoll($); // same content: no redraw
-  expect(invalidations.length).toBe(first);
-  v.counts.done = 3; // the text changes
   await repoll($);
+  await settle(); // same content: no redraw
+  expect(invalidations.length).toBe(first);
+  v.counts.blocked = 2; // the text changes ("◆ 2 blocked")
+  await repoll($);
+  await settle();
   expect(invalidations.length).toBe(first + 1);
   await repoll($);
+  await settle();
   expect(invalidations.length).toBe(first + 1);
   v.paused = false; // only a tone changes (the paused marker goes: the line changes too)
   await repoll($);
+  await settle();
   expect(invalidations.length).toBe(first + 2);
   await side.unmount();
 });

@@ -1238,15 +1238,69 @@ test('status line: no tasks leaves no bar and keeps the rest', () => {
   expect(t).not.toContain('cpu');
 });
 
-test('status line: a narrow width shrinks the bar to a few cells, then to numbers, keeping usage and machine', () => {
-  const full = statusLine(ALERT_VIEW, 0);
-  const short = statusLine(ALERT_VIEW, 0, full.length - 1);
+test('status line: a narrow width drops the bar, then 5h, then the alert gauges', () => {
+  const v = slv({
+    ...(ALERT_VIEW as object),
+    limits: [
+      { kind: 'five_hour', percentUsed: 62, resetsAt: '' },
+      { kind: 'seven_day', percentUsed: 81, resetsAt: '' },
+    ],
+  });
+  const len = (t: string) => Array.from(t).length;
+  const full = statusLine(v, 0);
+  expect(full).toContain('7d');
+  expect(full.split(' · ')[0].match(/[█▓▒░✗]/g)?.length).toBe(20);
+  // bar 5 cells: everything else stays
+  const short = statusLine(v, 0, len(full) - 1);
   expect(short.split(' · ')[0].match(/[█▓▒░✗]/g)?.length).toBe(5);
-  const none = statusLine(ALERT_VIEW, 0, 20);
-  expect(none.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
-  expect(none.startsWith('3/10 · agents 2/3')).toBe(true);
-  for (const t of [short, none]) expect(t).toContain('5h');
-  for (const t of [short, none]) expect(t).toContain('cpu 4/3');
+  for (const k of ['5h', '7d', 'mem', 'cpu 4/3', 'disk 19G']) expect(short).toContain(k);
+  // bar gone, the rest stays
+  const noBar = statusLine(v, 0, len(short) - 1);
+  expect(noBar.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
+  for (const k of ['5h', '7d', 'mem', 'cpu 4/3', 'disk 19G']) expect(noBar).toContain(k);
+  // 5h gone, gauges stay
+  const no5h = statusLine(v, 0, len(noBar) - 1);
+  expect(no5h).not.toContain('5h');
+  for (const k of ['7d', 'mem', 'cpu 4/3', 'disk 19G']) expect(no5h).toContain(k);
+  // gauges gone
+  const bare = statusLine(v, 0, len(no5h) - 1);
+  expect(bare).toBe('3/10 · agents 2/3 · ◆ 1 blocked');
+  // narrower than the never-dropped parts: printed in full anyway
+  expect(statusLine(v, 0, 3)).toBe(bare);
+});
+
+test('status line: narrow with no alerts drops the bar then 5h; the hold marker, attention and state stay', () => {
+  const v = slv({
+    usageHold: '14:05 UTC',
+    paused: true,
+    running: true,
+    heldPrs: [held(false)],
+    box: { memUsedMb: 800, memTotalMb: 2900, load: 1.2, cpus: 3, minFreeMb: 256, diskFreeMb: 90000 },
+  });
+  const full = statusLine(v, 0);
+  expect(full).not.toMatch(/mem|cpu|disk/);
+  const short = statusLine(v, 0, Array.from(full).length - 1);
+  expect(short.split(' · ')[0].match(/[█▓▒░✗]/g)?.length).toBe(5);
+  const noBar = statusLine(v, 0, Array.from(short).length - 1);
+  expect(noBar.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
+  expect(noBar).toContain('5h');
+  const no5h = statusLine(v, 0, Array.from(noBar).length - 1);
+  expect(no5h).not.toContain('5h');
+  expect(no5h).toContain('⏸ usage hold until 14:05 UTC');
+  const t = statusLine(v, 0, 1);
+  expect(t).toBe('3/10 · agents 2/3 · ◆ 1 blocked · 1 to merge · ⏸ paused · ⏸ usage hold until 14:05 UTC');
+});
+
+test('status line: width counts characters, so ◆ is one', () => {
+  const v = slv({
+    heldPrs: [],
+    box: { memUsedMb: 800, memTotalMb: 2900, load: 1, cpus: 3, minFreeMb: 256, diskFreeMb: 90000 },
+  });
+  const bare = '3/10 · agents 2/3 · ◆ 1 blocked';
+  expect(bare.length).toBe(Array.from(bare).length); // ◆ is a single UTF-16 unit; a byte count would differ
+  expect(statusLine(v, 0, Array.from(bare).length + 100)).toContain('5h');
+  const t = statusLine(v, 0, Array.from(bare).length + Array.from(' · 5h ███░░ 62%').length);
+  expect(t).toBe('3/10 · agents 2/3 · ◆ 1 blocked · 5h ███░░ 62%');
 });
 
 test('status line: the usage hold marker still shows', () => {

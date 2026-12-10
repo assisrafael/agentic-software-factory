@@ -1,14 +1,5 @@
 import { expect, test } from 'claude-code/testing';
-import {
-  boxLine,
-  colourParts,
-  overviewRooms,
-  partsText,
-  sectionParts,
-  statusLine,
-  statusParts,
-  taskBar,
-} from './shared.ts';
+import { boxLine, colourParts, overviewRooms, partsText, sectionParts, statusLine, statusParts } from './shared.ts';
 
 const OVERLAY = {
   plugin: 'sf',
@@ -530,14 +521,14 @@ test('the status line is cleared with no factory reading and carries no hold mar
   await side.unmount();
 });
 
-test('the status line leads with the task bar, done/total, and agents, then usage', async ($, on) => {
+test('the status line leads with left/total left and agents, then usage', async ($, on) => {
   engine(on, () => DETAIL, [], [], { ...VIEW, maxAgents: '3' });
   usageLimits = [{ kind: 'five_hour', percentUsed: 62, resetsAt: '' }];
   statuses.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   const last = statuses[statuses.length - 1] ?? '';
-  expect(last).toMatch(/^\S+ 0\/1 · agents 0\/3 │ /);
+  expect(last).toMatch(/^1\/1 left · agents 0\/3 │ /);
   expect(last).not.toMatch(/working|review|need you/);
   expect(last).toContain('5h');
   await side.unmount();
@@ -1224,10 +1215,12 @@ const SL_VIEW = {
   box: { memUsedMb: 800, memTotalMb: 2900, load: 1.2, cpus: 3, minFreeMb: 256 },
 } as never;
 
-test('status line: the bar has one symbol per stage and marks blocked', () => {
-  const bar = taskBar({ done: 3, review: 1, doing: 2, blocked: 1, todo: 3 }, 20);
-  expect(bar).toHaveLength(20);
-  for (const s of ['█', '▓', '▒', '░', '✗']) expect(bar).toContain(s);
+test('status line: left/total left counts what is not done', () => {
+  expect(statusLine(SL_VIEW, 0)).toMatch(/^7\/10 left · agents/);
+  const c = (done: number) => ({ ...(SL_VIEW as object), counts: { total: 171, done } }) as never;
+  expect(statusLine(c(117), 0)).toMatch(/^54\/171 left/);
+  expect(statusLine(c(171), 0)).toMatch(/^0\/171 left/);
+  expect(statusLine(c(117), 0).split(' │ ')[0]).not.toMatch(/[█▓▒░✗]/);
 });
 
 const ALERT_VIEW = {
@@ -1235,17 +1228,16 @@ const ALERT_VIEW = {
   box: { memUsedMb: 2700, memTotalMb: 2900, load: 4, cpus: 3, minFreeMb: 256, diskFreeMb: 19 * 1024 },
 } as never;
 
-test('status line: bar, done/total, agents, usage, then memory/CPU, in that order', () => {
+test('status line: left/total left, agents, usage, then memory/CPU, in that order', () => {
   const t = statusLine(ALERT_VIEW, 0);
-  const at = ['3/10', 'agents 2/3', '5h', 'mem 2.6/2.8 GB', 'cpu 4/3', 'disk 19G'].map((s) => t.indexOf(s));
+  const at = ['7/10 left', 'agents 2/3', '5h', 'mem 2.6/2.8 GB', 'cpu 4/3', 'disk 19G'].map((s) => t.indexOf(s));
   expect(at.every((i) => i >= 0)).toBe(true);
   expect([...at].sort((a, b) => a - b)).toEqual(at);
-  expect(t.indexOf('█')).toBeLessThan(at[0]);
   expect(t).not.toMatch(/\u001b/);
   expect(t).not.toMatch(/working|review|need you/);
 });
 
-test('status line: no tasks leaves no bar and keeps the rest', () => {
+test('status line: no tasks keeps the bare count and the rest', () => {
   const t = statusLine(
     {
       ...(SL_VIEW as object),
@@ -1254,11 +1246,10 @@ test('status line: no tasks leaves no bar and keeps the rest', () => {
     0,
   );
   expect(t).toMatch(/^0\/0 · agents 2\/3/);
-  expect(t.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
   expect(t).not.toContain('cpu');
 });
 
-test('status line: a narrow width drops the bar, then 5h, then the alert gauges', () => {
+test('status line: a narrow width drops 5h, then the alert gauges', () => {
   const v = slv({
     ...(ALERT_VIEW as object),
     limits: [
@@ -1269,27 +1260,18 @@ test('status line: a narrow width drops the bar, then 5h, then the alert gauges'
   const len = (t: string) => Array.from(t).length;
   const full = statusLine(v, 0);
   expect(full).toContain('7d');
-  expect(full.split(' · ')[0].match(/[█▓▒░✗]/g)?.length).toBe(20);
-  // bar 5 cells: everything else stays
-  const short = statusLine(v, 0, len(full) - 1);
-  expect(short.split(' · ')[0].match(/[█▓▒░✗]/g)?.length).toBe(5);
-  for (const k of ['5h', '7d', 'mem', 'cpu 4/3', 'disk 19G']) expect(short).toContain(k);
-  // bar gone, the rest stays
-  const noBar = statusLine(v, 0, len(short) - 1);
-  expect(noBar.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
-  for (const k of ['5h', '7d', 'mem', 'cpu 4/3', 'disk 19G']) expect(noBar).toContain(k);
   // 5h gone, gauges stay
-  const no5h = statusLine(v, 0, len(noBar) - 1);
+  const no5h = statusLine(v, 0, len(full) - 1);
   expect(no5h).not.toContain('5h');
   for (const k of ['7d', 'mem', 'cpu 4/3', 'disk 19G']) expect(no5h).toContain(k);
   // gauges gone
   const bare = statusLine(v, 0, len(no5h) - 1);
-  expect(bare).toBe('3/10 · agents 2/3 │ ◆ 1 blocked');
+  expect(bare).toBe('7/10 left · agents 2/3 │ ◆ 1 blocked');
   // narrower than the never-dropped parts: printed in full anyway
   expect(statusLine(v, 0, 3)).toBe(bare);
 });
 
-test('status line: narrow with no alerts drops the bar then 5h; the hold marker, attention and state stay', () => {
+test('status line: narrow with no alerts drops 5h; the hold marker, attention and state stay', () => {
   const v = slv({
     usageHold: '14:05 UTC',
     paused: true,
@@ -1299,16 +1281,12 @@ test('status line: narrow with no alerts drops the bar then 5h; the hold marker,
   });
   const full = statusLine(v, 0);
   expect(full).not.toMatch(/mem|cpu|disk/);
-  const short = statusLine(v, 0, Array.from(full).length - 1);
-  expect(short.split(' · ')[0].match(/[█▓▒░✗]/g)?.length).toBe(5);
-  const noBar = statusLine(v, 0, Array.from(short).length - 1);
-  expect(noBar.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
-  expect(noBar).toContain('5h');
-  const no5h = statusLine(v, 0, Array.from(noBar).length - 1);
+  expect(full).toContain('5h');
+  const no5h = statusLine(v, 0, Array.from(full).length - 1);
   expect(no5h).not.toContain('5h');
   expect(no5h).toContain('⏸ usage hold until 14:05 UTC');
   const t = statusLine(v, 0, 1);
-  expect(t).toBe('3/10 · agents 2/3 │ ◆ 1 blocked · 1 to merge · ⏸ paused │ ⏸ usage hold until 14:05 UTC');
+  expect(t).toBe('7/10 left · agents 2/3 │ ◆ 1 blocked · 1 to merge · ⏸ paused │ ⏸ usage hold until 14:05 UTC');
 });
 
 test('status line: width counts characters, so ◆ is one', () => {
@@ -1316,11 +1294,11 @@ test('status line: width counts characters, so ◆ is one', () => {
     heldPrs: [],
     box: { memUsedMb: 800, memTotalMb: 2900, load: 1, cpus: 3, minFreeMb: 256, diskFreeMb: 90000 },
   });
-  const bare = '3/10 · agents 2/3 │ ◆ 1 blocked';
+  const bare = '7/10 left · agents 2/3 │ ◆ 1 blocked';
   expect(bare.length).toBe(Array.from(bare).length); // ◆ is a single UTF-16 unit; a byte count would differ
   expect(statusLine(v, 0, Array.from(bare).length + 100)).toContain('5h');
   const t = statusLine(v, 0, Array.from(bare).length + Array.from(' │ 5h ███░░ 62%').length);
-  expect(t).toBe('3/10 · agents 2/3 │ ◆ 1 blocked │ 5h ███░░ 62%');
+  expect(t).toBe('7/10 left · agents 2/3 │ ◆ 1 blocked │ 5h ███░░ 62%');
 });
 
 test('status line: the usage hold marker still shows', () => {
@@ -1401,7 +1379,6 @@ test('status line: the attention segment and state marker survive a narrow width
   const v = slv({ running: false, heldPrs: [held(false)], attentionItems: [doItem] });
   const t = statusLine(v, 0, 20);
   expect(t).toContain('◆ 1 blocked · 1 to merge · 1 human step · ⏹ stopped');
-  expect(t.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
 });
 
 const row = (name: string, status: string, over: Record<string, unknown> = {}) => ({
@@ -1860,15 +1837,12 @@ const toneView = {
 // The innermost Text that matches: the line is one outer Text (it truncates as a whole) holding one Text per part.
 const colourOf = async (ui: any, text: RegExp) => (await ui.findAll({ type: 'Text', text })).at(-1)?.props.color;
 
-test('statusParts: joined text equals the plain string, bar cells carry the stage tone', () => {
+test('statusParts: joined text equals the plain string, parts carry their tone', () => {
   const v = toneView as never;
   const parts = statusParts(v, 0, 200);
   expect(partsText(parts)).toBe(statusLine(v, 0, 200));
   const tone = (t: string) => parts.find((p) => p.text.includes(t))?.tone;
-  expect(tone('▓')).toBe('working');
-  expect(tone('▒')).toBe('working');
-  expect(tone('✗')).toBe('attention');
-  expect(tone('░')).toBe('dim');
+  expect(tone('left')).toBe('plain');
   expect(tone('agents')).toBe('working');
   expect(tone('◆ 1 blocked')).toBe('attention');
   expect(tone('paused')).toBe('attention');

@@ -5973,7 +5973,10 @@ async function startReviewer(task, cfg) {
   }
   setFields2(task.file, { review_verdict: "pending", updated: ts() });
   appendLog2(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
-  event("review_started", task.name, { round: nextReviewRound(task), sha: tip });
+  event("review_started", task.name, {
+    round: nextReviewRound(task),
+    sha: tip
+  });
   const ciPassed = cfg.reviewer.run_checks === "when_no_ci" ? await passedChecks(task, tip) : null;
   spawnClaude({
     kind: KIND2,
@@ -5987,10 +5990,63 @@ async function startReviewer(task, cfg) {
     logName: `${task.name}.review.log`,
     meta: { sha: tip, round: nextReviewRound(task) },
     onError: (e) => {
-      setFields2(task.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts() });
+      setFields2(task.file, {
+        review_verdict: "failed",
+        reviewed_sha: tip,
+        updated: ts()
+      });
       appendLog2(task.file, `reviewer failed to start: ${e.message}`);
     }
   });
+}
+async function recoverRejectedReviews(cfg, say, act, tipOf = (repo, branch) => git(repo, "rev-parse", branch)) {
+  for (const t of listTasks2()) {
+    if (t.fm.status !== "review" || t.fm.review_verdict !== "changes_requested" || !t.fm.reviewed_sha) continue;
+    if (!t.fm.repo || !t.fm.branch || !runnable(t)) continue;
+    if (readRecord(KIND2, t.name) || readRecord("builders", t.name) || readRecord("resolvers", t.name)) continue;
+    if (taskAgentAlive(t.name)) continue;
+    const repo = repoOf(t);
+    const branch = String(t.fm.branch);
+    let tip;
+    try {
+      if (!await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+      tip = await tipOf(repo, branch);
+    } catch {
+      continue;
+    }
+    if (tip !== t.fm.reviewed_sha) continue;
+    const round = num2(t.fm.rework_round);
+    const limit = cfg.reviewer.max_rework_rounds;
+    if (reviewOutcome("changes_requested", false, round, limit) === "blocked") {
+      say(`${t.name}: rejected review never sent back, rework limit reached -> blocked`);
+      act(() => {
+        const why = `review still requests changes after ${round} rework round(s); see ## Review, needs a human`;
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "rework_limit",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+        appendLog2(t.file, why);
+      });
+      continue;
+    }
+    say(`${t.name}: rejected review at the branch tip, nobody working on it -> todo (rework round ${round + 1})`);
+    act(() => {
+      event("sent_back", t.name, { reason: "review", round: round + 1 });
+      setFields2(t.file, {
+        status: "todo",
+        review_verdict: "sent_back",
+        rework_round: round + 1,
+        rework_reason: "review",
+        updated: ts()
+      });
+      appendLog2(
+        t.file,
+        `recovered: the last review requested changes on ${tip.slice(0, 7)} and no agent was working on it; sent back for rework round ${round + 1} of ${limit}`
+      );
+    });
+  }
 }
 async function collectReviews(cfg, say, act) {
   const byName = new Map(listTasks2().map((t) => [t.name, t]));
@@ -6015,7 +6071,12 @@ async function collectReviews(cfg, say, act) {
     act(() => consolidateTaskJournal(name, say));
     t = listTasks2().find((x) => x.name === name) ?? t;
     const cur = t;
-    act(() => endRun(KIND2, name, rec, { verdict: String(cur.fm.review_verdict ?? ""), timed_out: timedOut }));
+    act(
+      () => endRun(KIND2, name, rec, {
+        verdict: String(cur.fm.review_verdict ?? ""),
+        timed_out: timedOut
+      })
+    );
     if (t.fm.status !== "review") continue;
     const findingsMode = rec.mode === "findings";
     if (findingsMode) {
@@ -6024,7 +6085,12 @@ async function collectReviews(cfg, say, act) {
       if (!hasPendingFindings(text2)) {
         say(`${name}: every finding validated -> done`);
         act(() => {
-          setFields2(t.file, { status: "done", done_via: "delivered", review_verdict: "approved", updated: ts() });
+          setFields2(t.file, {
+            status: "done",
+            done_via: "delivered",
+            review_verdict: "approved",
+            updated: ts()
+          });
           appendLog2(t.file, "every finding validated");
         });
         continue;
@@ -6050,7 +6116,11 @@ async function collectReviews(cfg, say, act) {
       );
       act(() => {
         breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
-        setFields2(t.file, { review_retries: r, review_verdict: "", updated: ts() });
+        setFields2(t.file, {
+          review_retries: r,
+          review_verdict: "",
+          updated: ts()
+        });
         appendLog2(
           t.file,
           `reviewer ended on a ${cls.kind} failure (${cls.message}); reviewed again, retry ${r} of ${cfg.recovery.max_retries}`
@@ -6116,7 +6186,11 @@ async function collectReviews(cfg, say, act) {
     } else {
       say(`${name}: reviewer ${timedOut ? "timed out" : "ended without a verdict"}; leaving in review`);
       act(() => {
-        setFields2(t.file, { review_verdict: "failed", reviewed_sha: rec.sha, updated: ts() });
+        setFields2(t.file, {
+          review_verdict: "failed",
+          reviewed_sha: rec.sha,
+          updated: ts()
+        });
         appendLog2(
           t.file,
           `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : findingsMode ? "left findings pending" : "ended without a verdict"} (log: ${portablePath(rec.log)}); not retrying, you decide`
@@ -6191,7 +6265,11 @@ async function startReviews(cfg, say, act, dry, budget) {
       try {
         await startReviewer(t, cfg);
       } catch (e) {
-        setFields2(t.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts() });
+        setFields2(t.file, {
+          review_verdict: "failed",
+          reviewed_sha: tip,
+          updated: ts()
+        });
         appendLog2(t.file, `dispatcher could not start the reviewer: ${e.message}`);
         say(`${t.name}: could not start reviewer (${e.message})`);
       }
@@ -10249,6 +10327,7 @@ async function passBody(cfg, dry, opts2) {
   setCmdTask(null);
   if (stopped()) return report;
   await collectReviews(cfg, say, act);
+  await recoverRejectedReviews(cfg, say, act);
   if (stopped()) return report;
   await collectResolvers(cfg, say, act);
   if (stopped()) return report;

@@ -31,6 +31,8 @@
     // MD041: command and template files start with front matter or a non-heading line.
     "MD041": false,
     // MD024: changelog and task templates repeat headings such as "Added" or "Log" under different parents.
-    "MD024": { "siblings_only": true }
+    "MD024": { "siblings_only": true },
+    // MD060: table column style: the repo tables do not use the compact pipe style.
+    "MD060": false
   }
 }

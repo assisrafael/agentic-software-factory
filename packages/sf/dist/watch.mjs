@@ -647,6 +647,12 @@ function listTasks(ctx2, opts2 = {}) {
   }
   return tasks;
 }
+function priorityOf(t) {
+  const i = PRIORITIES.indexOf(
+    t.project ? t.project.priority : String(t.fm.priority ?? "medium")
+  );
+  return i === -1 ? PRIORITIES.indexOf("medium") : i;
+}
 var projectsDir, tasksDir, gardenerDir, mdFiles, depRefs, resolveDep, findTask;
 var init_files = __esm({
   "packages/core/src/tasks/files.ts"() {
@@ -3553,6 +3559,7 @@ function* inflightIo(tasks, cfg) {
       name: t.name,
       repo: repoOf(t),
       files,
+      status: String(t.fm.status),
       ...added.size ? { added: [...added] } : {}
     });
   }
@@ -3567,14 +3574,19 @@ function overlapWith(mine, o) {
     }
   return null;
 }
-function* blockedByIo(t, inflight, cfg) {
+function* blockedByIo(t, inflight, cfg, alongside) {
   if (overlapMode(t, cfg) === "off" || !t.fm.repo || !gated(t)) return null;
   const mine = yield* footprintIo(t, cfg);
   if (!mine.length) return null;
   for (const o of inflight) {
     if (o.repo !== repoOf(t) || o.name === t.name) continue;
     const on = overlapWith(mine, o);
-    if (on) return { by: o.name, on };
+    if (!on) continue;
+    if (o.status === "review" && isCritical(t)) {
+      alongside?.push({ by: o.name, on });
+      continue;
+    }
+    return { by: o.name, on };
   }
   return null;
 }
@@ -3586,12 +3598,14 @@ function readFootprints() {
     return [];
   }
 }
-var overlapMode, asList, stem2, isGlob2, gitOp, okOp, baseOp, ask, gated, inflightFootprintsSync, blockedBySync, FOOTPRINTS_FILE;
+var overlapMode, asList, stem2, isGlob2, gitOp, okOp, baseOp, ask, gated, inflightFootprintsSync, isCritical, blockedBySync, FOOTPRINTS_FILE;
 var init_overlap = __esm({
   "packages/sf/src/overlap.ts"() {
     "use strict";
     init_lib();
     init_cli_sync();
+    init_lib();
+    init_src();
     overlapMode = (t, cfg) => String(t.fm.overlap ?? t.project?.fm.overlap ?? cfg.scheduler.overlap) === "off" ? "off" : "serialize";
     asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((s) => String(s).trim().replace(/^\.\//, "")).filter(Boolean);
     stem2 = (p) => p.split("*")[0] ?? "";
@@ -3608,6 +3622,7 @@ var init_overlap = __esm({
     };
     gated = (t) => !t.fm.branch;
     inflightFootprintsSync = (tasks, cfg) => driveSync(inflightIo(tasks, cfg));
+    isCritical = (t) => priorityOf(t) === PRIORITIES.indexOf("critical");
     blockedBySync = (t, inflight, cfg) => driveSync(blockedByIo(t, inflight, cfg));
     FOOTPRINTS_FILE = path14.join(STATE, "footprints.json");
   }

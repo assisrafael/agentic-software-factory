@@ -451,7 +451,8 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       }
       continue;
     }
-    const held = await blockedBy(t, inflight, cfg);
+    const alongside: { by: string; on: string }[] = [];
+    const held = await blockedBy(t, inflight, cfg, alongside);
     if (held) {
       say(`${t.name}: held, overlaps ${held.by} (${logNames([held.on])})`);
       continue;
@@ -461,12 +462,15 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       say(`${t.name}: eligible, no free agent slot`);
       continue;
     }
+    for (const a of alongside)
+      say(`${t.name}: critical, starting alongside ${a.by} in review (overlaps ${logNames([a.on])})`);
     budget.left--;
     if (t.fm.repo && overlapMode(t, cfg) !== 'off')
       inflight.push({
         name: t.name,
         repo: repoOf(t) as string,
         files: await footprint(t, cfg),
+        status: 'doing',
       });
     say(`${t.name}: ${dry ? 'would start' : 'starting'} builder`);
     act(() =>

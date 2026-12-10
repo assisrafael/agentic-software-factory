@@ -8,7 +8,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git, gitOk, baseBranch, repoOf, worktreeOf, STATE } from './lib.ts';
 import { gitSync, gitOkSync, baseBranchSync } from './cli-sync.ts';
+import { priorityOf } from './lib.ts';
 import type { Task } from './lib.ts';
+import { PRIORITIES } from '@software-factory/core';
 import type { Config, Scalar } from '@software-factory/core';
 
 // The overlap mode that applies to a task: its own `overlap:`, else its project's, else
@@ -21,6 +23,8 @@ export interface Inflight {
   name: string;
   repo: string;
   files: string[];
+  /** `doing` or `review`; a missing status counts as `doing`. */
+  status?: string;
   /** Files the branch added (not in the base): a directory `touches` entry of another task does not collide with these. */
   added?: string[];
 }
@@ -227,6 +231,7 @@ function* inflightIo(tasks: Task[], cfg: Config): Io<Inflight[]> {
       name: t.name,
       repo: repoOf(t) as string,
       files,
+      status: String(t.fm.status),
       ...(added.size ? { added: [...added] } : {}),
     });
   }
@@ -249,19 +254,26 @@ function overlapWith(mine: string[], o: Inflight): string | null {
 
 // → { by, on } when `t` overlaps an in-flight task in the same repo, else null.
 type Hold = { by: string; on: string } | null;
-function* blockedByIo(t: Task, inflight: Inflight[], cfg: Config): Io<Hold> {
+// A critical task is not held by a task in review (it stopped writing code); `alongside`, when given, collects those.
+const isCritical = (t: Task): boolean => priorityOf(t) === PRIORITIES.indexOf('critical');
+function* blockedByIo(t: Task, inflight: Inflight[], cfg: Config, alongside?: NonNullable<Hold>[]): Io<Hold> {
   if (overlapMode(t, cfg) === 'off' || !t.fm.repo || !gated(t)) return null;
   const mine = yield* footprintIo(t, cfg);
   if (!mine.length) return null;
   for (const o of inflight) {
     if (o.repo !== repoOf(t) || o.name === t.name) continue;
     const on = overlapWith(mine, o);
-    if (on) return { by: o.name, on };
+    if (!on) continue;
+    if (o.status === 'review' && isCritical(t)) {
+      alongside?.push({ by: o.name, on });
+      continue;
+    }
+    return { by: o.name, on };
   }
   return null;
 }
-export const blockedBy = (t: Task, inflight: Inflight[], cfg: Config): Promise<Hold> =>
-  drive(blockedByIo(t, inflight, cfg));
+export const blockedBy = (t: Task, inflight: Inflight[], cfg: Config, alongside?: NonNullable<Hold>[]): Promise<Hold> =>
+  drive(blockedByIo(t, inflight, cfg, alongside));
 export const blockedBySync = (t: Task, inflight: Inflight[], cfg: Config): Hold =>
   driveSync(blockedByIo(t, inflight, cfg));
 

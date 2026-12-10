@@ -3655,7 +3655,7 @@ function logOnce(lines, previous) {
 }
 
 // packages/sf/src/pass.ts
-import fs49 from "node:fs";
+import fs51 from "node:fs";
 
 // packages/sf/src/lanes.ts
 var LaneScheduler = class {
@@ -9629,8 +9629,8 @@ function graphSummary(g) {
 }
 
 // packages/sf/src/projects.ts
-import fs46 from "node:fs";
-import path35 from "node:path";
+import fs48 from "node:fs";
+import path37 from "node:path";
 
 // packages/sf/src/ideas.ts
 import fs44 from "node:fs";
@@ -9771,8 +9771,426 @@ function ideaCountsLine(c) {
 }
 
 // packages/sf/src/lint.ts
+import fs47 from "node:fs";
+import path36 from "node:path";
+
+// packages/sf/src/doctor.ts
+import fs46 from "node:fs";
+import path35 from "node:path";
+import { spawnSync } from "node:child_process";
+
+// packages/sf/src/add-missing-keys.ts
 import fs45 from "node:fs";
 import path34 from "node:path";
+var uncomment = (text2) => text2.split("\n").map((l) => {
+  const m = l.match(/^(\s*)#(\s{0,3})([A-Za-z0-9_]+:.*)$/);
+  if (!m) return l;
+  const indent = m[1].length ? m[1] : m[2].length > 1 ? "  " : "";
+  return indent + m[3];
+}).join("\n");
+function missingConfigKeys(text2) {
+  return addMissingConfigKeys(uncomment(text2)).added;
+}
+function withMissingKeys(text2) {
+  const added = missingConfigKeys(text2);
+  if (!added.length) return { text: text2, added };
+  const want = new Set(added);
+  const block = [];
+  let section4 = "";
+  let header = "";
+  for (const l of addMissingConfigKeys("").text.split("\n")) {
+    const h = l.match(/^# ([A-Za-z0-9_]+):$/);
+    if (h) {
+      section4 = h[1];
+      header = l;
+      continue;
+    }
+    const k4 = l.match(/^#\s+([A-Za-z0-9_]+):/);
+    if (!k4 || !want.has(`${section4}.${k4[1]}`)) continue;
+    if (header) block.push("", header);
+    header = "";
+    block.push(l);
+  }
+  return { text: `${text2.replace(/\n*$/, "\n")}${block.join("\n")}
+`, added };
+}
+function addMissingKeys(control, dryRun) {
+  const file = path34.join(control, "config.yml");
+  const before = fs45.readFileSync(file, "utf8");
+  const r = withMissingKeys(before);
+  if (!r.added.length) return ["config.yml has every key already"];
+  if (!dryRun) fs45.writeFileSync(file, r.text);
+  return [`${dryRun ? "would add" : "added"} commented defaults to config.yml: ${r.added.join(", ")}`];
+}
+
+// packages/sf/src/doctor.ts
+var MODEL_ALIAS = /^(sonnet|opus|fable|haiku|best|default|opusplan)(\[\d+[km]\])?$/;
+var MODEL_FULL = /^[a-z][a-z0-9.:/_-]*$/;
+var EFFORTS2 = ["low", "medium", "high", "xhigh", "max"];
+var GARDENER_KEYS = [
+  "model",
+  "effort",
+  "max_tokens",
+  "max_files",
+  "max_changed_lines",
+  "pr_timeout_days",
+  "tools",
+  "forbidden_paths"
+];
+var GARDENER_CAPS = ["max_tokens", "max_files", "max_changed_lines", "pr_timeout_days"];
+function readGardenerSection(text2) {
+  const keys = /* @__PURE__ */ new Map();
+  const maps = {};
+  let inSection = false;
+  let found = false;
+  let sub = null;
+  for (const raw of text2.split("\n")) {
+    const line3 = stripComment(raw).replace(/\s+$/, "");
+    if (!line3.trim()) continue;
+    const m = line3.match(/^(\s*)([A-Za-z0-9_.-]+|"[^"]+"|'[^']+'):\s*(.*)$/);
+    if (!m) continue;
+    const indent = m[1].length;
+    const key = m[2].replace(/^(["'])(.*)\1$/, "$2");
+    const value = m[3];
+    if (indent === 0) {
+      inSection = key === "gardener";
+      if (inSection) found = true;
+      sub = null;
+      continue;
+    }
+    if (!inSection) continue;
+    if (indent <= 2 || sub === null) {
+      sub = null;
+      keys.set(key, parseScalar(value));
+      if (value === "" && (key === "tools" || key === "forbidden_paths")) {
+        sub = key;
+        maps[key] ??= /* @__PURE__ */ new Map();
+      }
+    } else maps[sub].set(key, parseScalar(value));
+  }
+  return found ? { keys, maps } : null;
+}
+function gardenerSettingProblems(text2) {
+  const g = readGardenerSection(text2);
+  if (!g) return [];
+  const bad = [];
+  for (const k4 of g.keys.keys())
+    if (!GARDENER_KEYS.includes(k4)) {
+      const hint = didYouMean(k4, GARDENER_KEYS);
+      bad.push(`unknown key gardener.${k4}${hint ? ` (did you mean gardener.${hint}?)` : ""}`);
+    }
+  for (const k4 of GARDENER_CAPS) {
+    if (!g.keys.has(k4)) continue;
+    const n = g.keys.get(k4);
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1)
+      bad.push(`gardener.${k4} must be a whole number above zero (got ${n === null ? "nothing" : String(n)})`);
+  }
+  const model = g.keys.get("model");
+  if (typeof model === "string" && !(MODEL_ALIAS.test(model) || model.includes("-") && MODEL_FULL.test(model)))
+    bad.push(`gardener.model "${model}" is neither an alias (sonnet, opus, fable, haiku) nor a full model name`);
+  const effort = g.keys.get("effort");
+  if (typeof effort === "string" && !EFFORTS2.includes(effort))
+    bad.push(`gardener.effort "${effort}" is not one of ${EFFORTS2.join(", ")}`);
+  return bad;
+}
+function checkGardenerTools(text2, reposDir, hasTool, exists = fs46.existsSync) {
+  const g = readGardenerSection(text2);
+  const out = [];
+  if (!g?.maps.tools) return out;
+  for (const [repo, list4] of g.maps.tools) {
+    if (!Array.isArray(list4)) continue;
+    const name = `gardener tools (${repo})`;
+    const dir = path35.join(reposDir, repo);
+    if (!exists(dir)) {
+      out.push({ name, level: "warn", message: `repo folder .repos/${repo} does not exist; its tools cannot be run` });
+      continue;
+    }
+    for (const cmd of list4) {
+      const first = String(cmd).trim().split(/\s+/)[0] ?? "";
+      if (!first) continue;
+      const local = first.includes("/");
+      const ok = local ? exists(path35.resolve(dir, first)) : hasTool(first);
+      if (!ok)
+        out.push({
+          name,
+          level: "warn",
+          message: `"${cmd}" cannot be run: ${local ? `${first} does not exist in the repo` : `\`${first}\` is not on PATH`}`
+        });
+    }
+  }
+  return out;
+}
+function checkAuditor(a) {
+  const name = "auditor settings";
+  const bad = [];
+  if (a.model !== null && !(MODEL_ALIAS.test(a.model) || a.model.includes("-") && MODEL_FULL.test(a.model)))
+    bad.push(`auditor.model "${a.model}" is neither an alias (sonnet, opus, fable, haiku) nor a full model name`);
+  if (a.effort !== null && !EFFORTS2.includes(a.effort))
+    bad.push(`auditor.effort "${a.effort}" is not one of ${EFFORTS2.join(", ")}`);
+  for (const k4 of ["max_minutes", "max_parallel_auditors"])
+    if (!Number.isInteger(a[k4]) || a[k4] <= 0) bad.push(`auditor.${k4} must be a positive whole number (got ${a[k4]})`);
+  if (bad.length) return { name, level: "warn", message: bad.join("; ") };
+  return {
+    name,
+    level: "ok",
+    message: `model ${a.model ?? "default"}, ${a.max_parallel_auditors} parallel, ${a.max_minutes} min`
+  };
+}
+function checkProtectedPaths(paths) {
+  const name = "protected paths";
+  const missing = AGENT_CONFIG_PATHS.filter((g) => !paths.includes(g));
+  if (missing.length)
+    return {
+      name,
+      level: "warn",
+      message: `merge.protected_paths lacks ${missing.join(", ")}: a PR that changes agent settings, hooks, MCP servers or instructions could be auto-merged; add them`
+    };
+  return { name, level: "ok", message: "agent configuration paths are protected (reviewers also block on them)" };
+}
+function checkRequiredChecks(names2) {
+  const name = "required CI checks";
+  if (!names2.length)
+    return {
+      name,
+      level: "warn",
+      message: "ci.required_checks is empty: a PR counts as green when any check is present, even if the expected workflows never started; list the checks the project expects (for example [checks])"
+    };
+  return { name, level: "ok", message: `PRs wait for ${names2.join(", ")}` };
+}
+function checkLensFiles(lenses, pluginRoot) {
+  return lenses.filter((l) => !fs46.existsSync(path35.join(pluginRoot, "rules", "lenses", `${l}.md`))).map((l) => ({
+    name: `audit lens ${l}`,
+    level: "warn",
+    message: `no rules file rules/lenses/${l}.md; an audit with this lens cannot run`
+  }));
+}
+function sh(cmd, args, cwd) {
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 2e4 });
+  const missing = r.error?.code === "ENOENT";
+  return {
+    status: r.status,
+    out: `${r.stdout ?? ""}
+${r.stderr ?? ""}`.trim(),
+    missing
+  };
+}
+function onPath(cmd) {
+  const dirs = cmd.includes("/") ? [""] : (process.env.PATH ?? "").split(path35.delimiter);
+  return dirs.some((d) => {
+    try {
+      const f = d ? path35.join(d, cmd) : cmd;
+      return fs46.statSync(f).isFile() && (fs46.accessSync(f, fs46.constants.X_OK), true);
+    } catch {
+      return false;
+    }
+  });
+}
+function hasRustProject(dir) {
+  if (fs46.existsSync(path35.join(dir, "Cargo.toml"))) return true;
+  try {
+    return fs46.readdirSync(dir, { withFileTypes: true }).some(
+      (e) => e.isDirectory() && ![".git", "node_modules", "target"].includes(e.name) && fs46.existsSync(path35.join(dir, e.name, "Cargo.toml"))
+    );
+  } catch {
+    return false;
+  }
+}
+function checkRustToolchain(repo, hasRust, hasTool) {
+  if (!hasRust) return [];
+  return ["cargo", "rustfmt"].filter((t) => !hasTool(t)).map((t) => ({
+    name: `repo ${repo} toolchain`,
+    level: "warn",
+    message: `contains a Rust project but \`${t}\` is not on PATH; update the box image to one with the Rust toolchain`
+  }));
+}
+function satisfies(version, range) {
+  const m = range.trim().match(/^>=\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?$/);
+  if (!m) return null;
+  const want = [m[1], m[2] ?? "0", m[3] ?? "0"].map(Number);
+  const have = version.split(".").map((x) => Number(x) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((have[i] ?? 0) !== want[i]) return (have[i] ?? 0) > want[i];
+  }
+  return true;
+}
+function tokenKind(token) {
+  if (!token) return "other";
+  if (token.startsWith("github_pat_")) return "fine-grained";
+  if (token.startsWith("ghp_")) return "classic";
+  if (token.startsWith("gho_") || token.startsWith("ghu_")) return "oauth";
+  return "other";
+}
+var RECOMMEND = "use a fine-grained token limited to the factory repos with contents and pull requests only";
+function envGhAuth(env = process.env) {
+  return env.GH_TOKEN ? "GH_TOKEN" : env.GITHUB_TOKEN ? "GITHUB_TOKEN" : null;
+}
+function checkBox(workers, memMb, cpus) {
+  const name = "box size";
+  const problems = [];
+  if (memMb != null && memMb < 2048 * Math.max(1, Math.min(workers, 4)))
+    problems.push(`${Math.round(memMb / 1024 * 10) / 10} GB memory`);
+  if (cpus != null && cpus < Math.max(1, Math.min(workers, 4))) problems.push(`${cpus} CPU(s)`);
+  const what = `${memMb != null ? `${Math.round(memMb / 1024 * 10) / 10} GB` : "? GB"}, ${cpus ?? "?"} CPUs for max_parallel_workers ${workers}`;
+  if (problems.length)
+    return {
+      name,
+      level: "warn",
+      message: `${what}: low (${problems.join(", ")}); every agent is a Claude Code process, 8 GB and 4 CPUs are recommended`
+    };
+  return { name, level: "ok", message: what };
+}
+function checkGhAuth(out) {
+  const name = "gh auth";
+  if (out.missing) return { name, level: "fail", message: "gh is not installed" };
+  if (out.status !== 0)
+    return {
+      name,
+      level: "fail",
+      message: "not logged in (gh auth status failed); run `gh auth login`"
+    };
+  const account = out.out.match(/account\s+(\S+)/)?.[1] ?? "unknown account";
+  const token = out.out.match(/Token:\s*(\S+)/)?.[1] ?? null;
+  const scopes = (out.out.match(/Token scopes:\s*(.*)/)?.[1] ?? "").match(/[\w:.-]+/g) ?? [];
+  const kind = tokenKind(token);
+  const who = `${account}, ${kind} token`;
+  const risky = scopes.filter((s) => s.startsWith("admin:") || s === "delete_repo");
+  if (risky.length)
+    return {
+      name,
+      level: "warn",
+      message: `${who} with scopes ${risky.join(", ")}; ${RECOMMEND}`
+    };
+  if (kind === "classic") return { name, level: "warn", message: `${who}; ${RECOMMEND}` };
+  return { name, level: "ok", message: who };
+}
+function checkGhEnv(envVar) {
+  if (!envVar) return null;
+  return {
+    name: "gh auth env",
+    level: "warn",
+    message: `gh auth comes from ${envVar}, which a human task's \`check:\` does not see (minimal environment): a \`check:\` using gh never passes; use file-based auth (\`gh auth login\`) or no gh in checks`
+  };
+}
+function doctor(i) {
+  const checks = [];
+  const add = (name2, level, message) => checks.push({ name: name2, level, message });
+  const sat = i.engines ? satisfies(i.nodeVersion, i.engines) : null;
+  if (sat === false) add("node", "fail", `v${i.nodeVersion} does not satisfy engines ${i.engines}`);
+  else add("node", "ok", `v${i.nodeVersion}${i.engines ? ` (engines ${i.engines})` : ""}`);
+  const tool = (label, cmd, args) => {
+    const r = sh(cmd, args);
+    if (r.missing) add(label, "fail", "not found on PATH");
+    else if (r.status !== 0) add(label, "fail", `\`${cmd} ${args.join(" ")}\` exited ${r.status}`);
+    else add(label, "ok", r.out.split("\n")[0] || "present");
+    return r;
+  };
+  tool("git", "git", ["--version"]);
+  tool("pnpm", "pnpm", ["--version"]);
+  const claudeLabel = `claude_command (${i.claudeCommand})`;
+  if (onPath(i.claudeCommand)) add(claudeLabel, "ok", "found");
+  else add(claudeLabel, "fail", "not found on PATH");
+  const gh3 = tool("gh", "gh", ["--version"]);
+  if (!gh3.missing && gh3.status === 0) {
+    checks.push(checkGhAuth(sh("gh", ["auth", "status"])));
+    const e2 = checkGhEnv(envGhAuth());
+    if (e2) checks.push(e2);
+  }
+  const name = sh("git", ["config", "user.name"]);
+  const email = sh("git", ["config", "user.email"]);
+  const n = name.status === 0 ? name.out.trim() : "";
+  const e = email.status === 0 ? email.out.trim() : "";
+  if (!n || !e)
+    add("git identity", "fail", `${[!n && "user.name", !e && "user.email"].filter(Boolean).join(" and ")} not set`);
+  else add("git identity", "ok", `${n} <${e}>`);
+  try {
+    const found = readFormatVersion(i.control);
+    if (found > FORMAT_VERSION)
+      throw new Error(
+        `version ${found} is newer than this plugin supports (version ${FORMAT_VERSION}): update the plugin`
+      );
+    const plan = planMigration(i.control);
+    if (plan.changes.length || plan.from !== plan.to)
+      add(
+        "factory format",
+        "warn",
+        `version ${plan.from}, current ${plan.to}; run /sf:factory:migrate (${plan.changes.length} file(s) change)`
+      );
+    else add("factory format", "ok", `version ${plan.from} is current`);
+  } catch (err) {
+    add("factory format", "fail", err instanceof Error ? err.message : String(err));
+  }
+  if (i.configError) add("config.yml", "fail", i.configError);
+  else if (i.configWarnings.length) add("config.yml", "warn", i.configWarnings.join("; "));
+  else add("config.yml", "ok", "parses with no warnings");
+  if (!i.configError) {
+    try {
+      const added = missingConfigKeys(fs46.readFileSync(path35.join(i.control, "config.yml"), "utf8"));
+      if (added.length)
+        add(
+          "config keys",
+          "warn",
+          `config.yml lacks ${added.length} key(s) of config.example.yml (defaults apply): ${added.join(", ")}; run \`migrate --add-missing-keys\``
+        );
+    } catch {
+    }
+  }
+  let gardenerText = "";
+  if (!i.configError)
+    try {
+      gardenerText = fs46.readFileSync(path35.join(i.control, "config.yml"), "utf8");
+    } catch {
+    }
+  const gardenerBad = gardenerSettingProblems(gardenerText);
+  if (gardenerBad.length) add("gardener settings", "warn", gardenerBad.join("; "));
+  checks.push(...checkGardenerTools(gardenerText, path35.join(i.workspace, ".repos"), i.hasTool ?? onPath));
+  if (i.maxParallelWorkers != null) checks.push(checkBox(i.maxParallelWorkers, i.memTotalMb ?? null, i.cpus ?? null));
+  if (i.protectedPaths) checks.push(checkProtectedPaths(i.protectedPaths));
+  if (i.requiredChecks) checks.push(checkRequiredChecks(i.requiredChecks));
+  if (i.auditor) checks.push(checkAuditor(i.auditor));
+  if (i.auditLenses && i.pluginRoot) checks.push(...checkLensFiles(i.auditLenses, i.pluginRoot));
+  const d = i.dispatcher;
+  add("dispatcher", "ok", d.running ? `running (pid ${d.pid})` : "not running");
+  if (!d.running && d.lockFile)
+    add("dispatcher lock", "warn", "stale lock file of a dead dispatcher; /sf:dispatcher:start clears it");
+  if (d.passError) add("dispatcher error", "fail", d.passError);
+  if (d.restartFailure) add("dispatcher restart", "fail", d.restartFailure[0] ?? "self-update restart failed");
+  else if (d.restartFile)
+    add("dispatcher restart", "warn", "a restart marker is present (restart in progress or unconfirmed)");
+  const reposDir = path35.join(i.workspace, ".repos");
+  let repos = [];
+  try {
+    repos = fs46.readdirSync(reposDir).sort();
+  } catch {
+  }
+  for (const r of repos) {
+    const dir = path35.join(reposDir, r);
+    checks.push(...checkRustToolchain(r, hasRustProject(dir), i.hasTool ?? onPath));
+    if (!fs46.existsSync(path35.join(dir, ".githooks"))) continue;
+    const hp = sh("git", ["-C", dir, "config", "--get", "core.hooksPath"]);
+    const val = hp.status === 0 ? hp.out.trim() : "";
+    if (val === ".githooks") add(`repo ${r}`, "ok", "core.hooksPath is .githooks");
+    else
+      add(
+        `repo ${r}`,
+        "warn",
+        `has .githooks but core.hooksPath is ${val || "unset"}; run \`git -C ${dir} config core.hooksPath .githooks\``
+      );
+  }
+  return checks;
+}
+function formatChecks(checks) {
+  return checks.map((c) => `${c.level.padEnd(4)}  ${c.name}: ${c.message}`).join("\n");
+}
+var exitCode = (checks) => checks.some((c) => c.level === "fail") ? 1 : 0;
+function engineRange(pluginRoot) {
+  try {
+    return JSON.parse(fs46.readFileSync(path35.join(pluginRoot, "package.json"), "utf8")).engines?.node ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// packages/sf/src/lint.ts
 var PROJECT_ID = /^[A-Z]{2,6}$/;
 var PROJECT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 var TASK_NAME = /^([A-Z]{2,6})-(\d{4})-[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -9803,7 +10221,7 @@ function didYouMean(key, names2) {
   return best !== null && bestD <= Math.min(2, Math.floor(best.length / 3)) ? best : null;
 }
 function rawKeys(file) {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(fs45.readFileSync(file, "utf8"));
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(fs47.readFileSync(file, "utf8"));
   if (!m) return [];
   return [...m[1].matchAll(/^([^\s#:][^:]*?)\s*:/gm)].map((x) => x[1]);
 }
@@ -9879,7 +10297,7 @@ function lint(ctx2, root = ROOT) {
       const lens = String(t.fm.audit);
       if (!t.fm.repo) add("error", where2, "an audit task needs a repo");
       if (t.fm.assignee === "human") add("error", where2, "an audit task cannot be a human task");
-      if (!fs45.existsSync(path34.join(root, "rules", "lenses", `${lens}.md`)))
+      if (!fs47.existsSync(path36.join(root, "rules", "lenses", `${lens}.md`)))
         add("error", where2, `audit lens "${lens}" has no rules file (rules/lenses/${lens}.md)`);
     }
     const raw = t.fm.depends_on;
@@ -9897,7 +10315,7 @@ function lint(ctx2, root = ROOT) {
       repo = repoOf(t);
     } catch {
     }
-    if (!repo || !fs45.existsSync(repo)) return null;
+    if (!repo || !fs47.existsSync(repo)) return null;
     if (!lsCache.has(repo))
       try {
         lsCache.set(repo, gitSync(repo, "ls-tree", "-r", "--name-only", baseBranchSync(repo, cfg)).split("\n"));
@@ -9945,6 +10363,11 @@ function lint(ctx2, root = ROOT) {
     state.set(t.name, "done");
   };
   for (const t of tasks) if (!state.has(t.name)) visit(t, []);
+  try {
+    for (const msg of gardenerSettingProblems(fs47.readFileSync(path36.join(ctx2.control, "config.yml"), "utf8")))
+      add("warning", "config.yml", msg);
+  } catch {
+  }
   lintIdeas(ctx2.control, projects, add);
   return out;
 }
@@ -9956,16 +10379,16 @@ function ideaAgeDays(dir, file) {
     if (t > 0) ms2 = t * 1e3;
   } catch {
   }
-  if (ms2 === null) ms2 = fs45.statSync(path34.join(dir, file)).mtimeMs;
+  if (ms2 === null) ms2 = fs47.statSync(path36.join(dir, file)).mtimeMs;
   return (Date.now() - ms2) / 864e5;
 }
 function lintIdeas(root, projects, add) {
   const dir = ideasDir(root);
-  if (!fs45.existsSync(dir)) return;
+  if (!fs47.existsSync(dir)) return;
   const ids = new Set(projects.map((p) => p.id));
   for (const idea of listIdeas(root)) {
     const where2 = idea.file;
-    const text2 = fs45.readFileSync(path34.join(dir, idea.file), "utf8");
+    const text2 = fs47.readFileSync(path36.join(dir, idea.file), "utf8");
     const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text2);
     const st = fm ? /^status:\s*(.*)$/m.exec(fm[1]) : null;
     const status = st ? st[1].replace(/\s+#.*$/, "").trim() : "";
@@ -10028,7 +10451,7 @@ function stopAgents(t, outcome) {
     }
     endRun(kind, t.name, rec, { outcome });
     const wt = t.fm.repo ? worktreeOf(t) : void 0;
-    if (kind === "resolvers" && wt && fs46.existsSync(wt)) {
+    if (kind === "resolvers" && wt && fs48.existsSync(wt)) {
       try {
         gitSync(wt, "merge", "--abort");
       } catch {
@@ -10061,7 +10484,7 @@ function cancelTask(ref) {
       notes.push(`could not close the PR (${String(errStderr3(e) || errMessage4(e)).split("\n")[0]})`);
     }
   }
-  if (repo && worktree && fs46.existsSync(worktree)) {
+  if (repo && worktree && fs48.existsSync(worktree)) {
     try {
       gitSync(repo, "worktree", "remove", "--force", worktree);
       notes.push("removed the worktree");
@@ -10189,7 +10612,7 @@ function pushTask(ref, opts2 = {}) {
   if (opts2.lease && !branch.startsWith("task/"))
     throw new Error(`--lease only applies to task/* branches; ${branch} is never force-pushed`);
   const wt = worktreeOf(t);
-  const dir = fs46.existsSync(wt) ? wt : repo;
+  const dir = fs48.existsSync(wt) ? wt : repo;
   if (!gitOkSync(dir, "rev-parse", "--verify", `refs/heads/${branch}`))
     throw new Error(`no local branch ${branch} in ${dir}`);
   const local = gitSync(dir, "rev-parse", branch);
@@ -10305,7 +10728,7 @@ function cloneProjectRepos(p) {
 }
 function approveProject(ref) {
   const p = findProject(ref);
-  const body = fs46.readFileSync(p.file, "utf8");
+  const body = fs48.readFileSync(p.file, "utf8");
   if (/^## Open questions[\s\S]*?^- \[ \]/m.test(body))
     throw new Error(`${p.name} still has unchecked open questions; settle them (or tick them off) in project.md first`);
   if (p.status === "draft") {
@@ -10335,10 +10758,10 @@ function newProject(name, id, priority = "medium", draft = false, goal) {
     throw new Error(`priority is one of ${PRIORITIES.join(", ")}`);
   if (listProjects2().some((p) => p.id === id || p.name === name))
     throw new Error("a project with that name or id exists already");
-  const dir = path35.join(PROJECTS_DIR, name);
-  fs46.mkdirSync(path35.join(dir, "tasks"), { recursive: true });
+  const dir = path37.join(PROJECTS_DIR, name);
+  fs48.mkdirSync(path37.join(dir, "tasks"), { recursive: true });
   createTaskFile2(
-    path35.join(dir, "project.md"),
+    path37.join(dir, "project.md"),
     `---
 id: ${id}
 status: ${draft ? "draft" : "active"}
@@ -10351,7 +10774,7 @@ priority: ${priority}
 ${goal?.trim() || "What should be true when this project is done."}
 `
   );
-  return `${draft ? "draft " : ""}project ${name} (${id}) created in ${dir}; its tasks go in ${path35.join(dir, "tasks")} as ${id}-0001-<slug>.md`;
+  return `${draft ? "draft " : ""}project ${name} (${id}) created in ${dir}; its tasks go in ${path37.join(dir, "tasks")} as ${id}-0001-<slug>.md`;
 }
 function projectProblems() {
   return lint({ control: CONTROL }).filter((f) => f.level === "error").map((f) => `${f.where}: ${f.message}`);
@@ -10376,11 +10799,11 @@ function listProjectsText() {
 }
 
 // packages/sf/src/view-format.ts
-import fs48 from "node:fs";
-import path36 from "node:path";
+import fs50 from "node:fs";
+import path38 from "node:path";
 
 // packages/sf/src/history.ts
-import fs47 from "node:fs";
+import fs49 from "node:fs";
 var k = (n) => n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 var clock = (ms2) => {
   const d = new Date(ms2);
@@ -10444,7 +10867,7 @@ function describe(e) {
 function eventsOf(name, file = EVENTS) {
   let lines = [];
   try {
-    lines = fs47.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs49.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return [];
   }
@@ -10503,7 +10926,7 @@ function historyOf(name, taskText, eventsFile = EVENTS) {
 function history2(ref) {
   const t = findTask2(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
-  const items = historyOf(t.name, fs47.readFileSync(t.file, "utf8"));
+  const items = historyOf(t.name, fs49.readFileSync(t.file, "utf8"));
   const done = t.fm.done_via ? ` (done via ${t.fm.done_via})` : "";
   return [
     `${t.name}: ${t.fm.status}${done}`,
@@ -10512,12 +10935,12 @@ function history2(ref) {
 }
 
 // packages/sf/src/view-format.ts
-var USAGE = path36.join(STATE, "usage.json");
+var USAGE = path38.join(STATE, "usage.json");
 var USAGE_FRESH_MS = 2 * 3600 * 1e3;
-var LOG = path36.join(STATE, "dispatcher.log");
+var LOG = path38.join(STATE, "dispatcher.log");
 function readUsage2(now = Date.now()) {
   try {
-    const u = JSON.parse(fs48.readFileSync(USAGE, "utf8"));
+    const u = JSON.parse(fs50.readFileSync(USAGE, "utf8"));
     if (typeof u.at !== "number" || now - u.at > USAGE_FRESH_MS || !Array.isArray(u.limits)) return [];
     return u.limits.filter((l) => l && typeof l.percentUsed === "number");
   } catch {
@@ -10601,7 +11024,7 @@ async function passBody(cfg, dry, opts2) {
       if (!t.fm.pr) return null;
       const prRepo = repoOf(t);
       try {
-        if (prRepo && fs49.existsSync(prRepo)) return (await readView(prRepo, t.fm.pr)).state ?? null;
+        if (prRepo && fs51.existsSync(prRepo)) return (await readView(prRepo, t.fm.pr)).state ?? null;
         return (await run("gh", ["pr", "view", String(t.fm.pr), "--json", "state", "-q", ".state"], {
           stderr: "ignore"
         })).trim();
@@ -10640,7 +11063,7 @@ async function passBody(cfg, dry, opts2) {
     }
     const repo = repoOf(t);
     const branch = t.fm.branch;
-    if (!repo || !branch || !fs49.existsSync(repo)) continue;
+    if (!repo || !branch || !fs51.existsSync(repo)) continue;
     const base = await baseBranch(repo, cfg);
     if (!await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
       say(`${t.name}: branch ${branch} is gone -> blocked`);
@@ -10924,12 +11347,12 @@ async function passBody(cfg, dry, opts2) {
 }
 
 // packages/sf/src/passerror.ts
-import fs50 from "node:fs";
-import path37 from "node:path";
-var ERROR_FILE = path37.join(STATE, "error.json");
+import fs52 from "node:fs";
+import path39 from "node:path";
+var ERROR_FILE = path39.join(STATE, "error.json");
 function readPassError(file = ERROR_FILE) {
   try {
-    const e = JSON.parse(fs50.readFileSync(file, "utf8"));
+    const e = JSON.parse(fs52.readFileSync(file, "utf8"));
     return typeof e?.count === "number" ? e : null;
   } catch {
     return null;
@@ -10939,15 +11362,15 @@ var passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 
 async function guardedPass(run2, failures, max, log2, now = () => (/* @__PURE__ */ new Date()).toISOString(), file = ERROR_FILE) {
   try {
     const lines = await run2();
-    if (failures > 0 || fs50.existsSync(file)) fs50.rmSync(file, { force: true });
+    if (failures > 0 || fs52.existsSync(file)) fs52.rmSync(file, { force: true });
     return { lines, failures: 0, stop: false };
   } catch (e) {
     const count = failures + 1;
     const message = e instanceof Error ? e.message : String(e);
     log2(`pass failed (${count} in a row): ${e instanceof Error && e.stack || message}`);
     try {
-      fs50.mkdirSync(path37.dirname(file), { recursive: true });
-      fs50.writeFileSync(file, JSON.stringify({ at: now(), count, message }));
+      fs52.mkdirSync(path39.dirname(file), { recursive: true });
+      fs52.writeFileSync(file, JSON.stringify({ at: now(), count, message }));
     } catch {
     }
     const stop = count >= Math.max(1, max);
@@ -10958,8 +11381,8 @@ async function guardedPass(run2, failures, max, log2, now = () => (/* @__PURE__ 
 }
 
 // packages/sf/src/idea-cli.ts
-import fs51 from "node:fs";
-import path38 from "node:path";
+import fs53 from "node:fs";
+import path40 from "node:path";
 var IDEA_USAGE = "usage: dispatch.mjs idea add <title> | list [--status <s>] | show <id> | set <id> <status> | park <id> <reason> | drop <id> <reason> | reopen <id> | link <id> <project>";
 var REASON_RE = /^Status reason: .*(?:\r?\n|$)/m;
 var needIdea = (root, id) => {
@@ -10974,8 +11397,8 @@ var needStatus = (s) => {
   return s;
 };
 function writeReason(root, idea, reason) {
-  const p = path38.join(ideasDir(root), idea.file);
-  let text2 = fs51.readFileSync(p, "utf8");
+  const p = path40.join(ideasDir(root), idea.file);
+  let text2 = fs53.readFileSync(p, "utf8");
   text2 = text2.replace(REASON_RE, "");
   if (reason !== null) {
     const m = /^## Summary[ \t]*\r?\n/m.exec(text2);
@@ -10984,17 +11407,17 @@ function writeReason(root, idea, reason) {
     const eol = m[0].endsWith("\r\n") ? "\r\n" : "\n";
     text2 = `${text2.slice(0, at)}Status reason: ${reason}${eol}${text2.slice(at)}`;
   }
-  fs51.writeFileSync(p, text2);
+  fs53.writeFileSync(p, text2);
 }
 function backlink(planPath, idea) {
-  const text2 = fs51.readFileSync(planPath, "utf8");
+  const text2 = fs53.readFileSync(planPath, "utf8");
   const target = `ideas/${idea.file}`;
   if (new RegExp(`^Idea: ${target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*$`, "m").test(text2)) return;
   const m = /^# .*\r?\n/m.exec(text2);
   if (!m) throw new Error(`the plan of the project has no title`);
   const at = m.index + m[0].length;
   const eol = m[0].endsWith("\r\n") ? "\r\n" : "\n";
-  fs51.writeFileSync(
+  fs53.writeFileSync(
     planPath,
     `${text2.slice(0, at)}${eol === "\n" ? "\n" : "\r\n"}Idea: ${target}${eol}${text2.slice(at)}`
   );
@@ -11005,7 +11428,7 @@ function runIdea(root, args) {
   switch (sub) {
     case "add": {
       const i = createIdea(root, [a, ...rest].filter((x) => x !== void 0).join(" "));
-      return `created ${i.id} (${path38.join("ideas", i.file)})`;
+      return `created ${i.id} (${path40.join("ideas", i.file)})`;
     }
     case "list": {
       let filter;
@@ -11016,7 +11439,7 @@ function runIdea(root, args) {
     }
     case "show": {
       const i = needIdea(root, a);
-      return fs51.readFileSync(path38.join(ideasDir(root), i.file), "utf8").trimEnd();
+      return fs53.readFileSync(path40.join(ideasDir(root), i.file), "utf8").trimEnd();
     }
     case "set": {
       const i = needIdea(root, a);
@@ -11042,8 +11465,8 @@ function runIdea(root, args) {
       const i = needIdea(root, a);
       const pid = rest[0];
       if (!pid || !/^[\w.-]+$/.test(pid)) throw new Error(IDEA_USAGE);
-      const plan = path38.join(root, "projects", pid, "project.md");
-      if (!fs51.existsSync(plan)) throw new Error(`no project ${pid}`);
+      const plan = path40.join(root, "projects", pid, "project.md");
+      if (!fs53.existsSync(plan)) throw new Error(`no project ${pid}`);
       backlink(plan, i);
       const promoted = i.promoted_to.includes(pid) ? i.promoted_to : [...i.promoted_to, pid];
       return line(updateIdea(root, i.id, { status: "promoted", promoted_to: promoted }));
@@ -11054,7 +11477,7 @@ function runIdea(root, args) {
 }
 
 // packages/sf/src/trace.ts
-import fs52 from "node:fs";
+import fs54 from "node:fs";
 var section3 = (text2, heading) => {
   const m = new RegExp(`^## ${heading}[ \\t]*$`, "mi").exec(text2);
   if (!m) return "";
@@ -11066,7 +11489,7 @@ var bullets = (s) => s.split("\n").map((l) => /^\s*(?:[-*]|\d+\.)\s+(?:\[[ xX]\]
 function eventsOf2(name, file) {
   let lines;
   try {
-    lines = fs52.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs54.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return [];
   }
@@ -11104,13 +11527,13 @@ function commitsOf(deps, repo, base, branch) {
   return null;
 }
 function traceTask(t, deps, repoPath = void 0) {
-  const text2 = fs52.readFileSync(t.file, "utf8");
+  const text2 = fs54.readFileSync(t.file, "utf8");
   const fm = t.fm;
   const str2 = (k4) => fm[k4] === void 0 || fm[k4] === "" ? null : String(fm[k4]);
   const missing = [];
   let project = null;
   if (t.project) {
-    const goal = section3(fs52.readFileSync(t.project.file, "utf8"), "Goal");
+    const goal = section3(fs54.readFileSync(t.project.file, "utf8"), "Goal");
     project = { id: t.project.id, title: t.project.title, goal };
     if (!goal) missing.push("project goal");
   } else missing.push("project (ad hoc task)");
@@ -11176,7 +11599,7 @@ function traceTask(t, deps, repoPath = void 0) {
     { in: 0, out: 0, usd: 0 }
   );
   if (t.project) {
-    const ptext = fs52.readFileSync(t.project.file, "utf8");
+    const ptext = fs54.readFileSync(t.project.file, "utf8");
     const line3 = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
     if (line3) people.push(`project approved by a person (project approve): ${line3.slice(2).trim()}`);
   }
@@ -11494,13 +11917,13 @@ function etaReport(args) {
 }
 
 // packages/sf/src/taskshow.ts
-import fs53 from "node:fs";
-import path39 from "node:path";
+import fs55 from "node:fs";
+import path41 from "node:path";
 function eventsOf3(name, file) {
   const out = [];
   let lines = [];
   try {
-    lines = fs53.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs55.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return out;
   }
@@ -11544,7 +11967,7 @@ function showTask(ref) {
   const cfg = loadConfig2();
   const fm = t.fm;
   const n = (k4) => Number(fm[k4]) || 0;
-  const text2 = fs53.readFileSync(t.file, "utf8");
+  const text2 = fs55.readFileSync(t.file, "utf8");
   const prUrl = fm.pr ? String(fm.pr) : null;
   const prStates = readPrStates();
   const ps = prStates[t.name];
@@ -11555,7 +11978,7 @@ function showTask(ref) {
     if (r && isAlive(r)) live4.push({ kind: k4.replace(/s$/, ""), pid: r.pid ?? null });
   }
   const wt = worktreeOf(t, cfg);
-  const exists = fs53.existsSync(wt);
+  const exists = fs55.existsSync(wt);
   let dirty = null;
   if (exists) {
     try {
@@ -11626,7 +12049,7 @@ var KINDS = { builder: "", review: ".review", resolve: ".resolve" };
 function finalMessage(file) {
   try {
     ensureOut(file);
-    const d = JSON.parse(fs53.readFileSync(file, "utf8"));
+    const d = JSON.parse(fs55.readFileSync(file, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return {
       result: o?.result == null ? null : redact(String(o.result)),
@@ -11640,7 +12063,7 @@ function logsOf(name, opts2 = {}, dir = LOGS) {
   if (opts2.kind && !(opts2.kind in KINDS)) throw new Error("--kind must be builder, review or resolve");
   let files = [];
   try {
-    files = fs53.readdirSync(dir);
+    files = fs55.readdirSync(dir);
   } catch {
   }
   const out = [];
@@ -11651,13 +12074,13 @@ function logsOf(name, opts2 = {}, dir = LOGS) {
     if (files.includes(cur))
       out.push({
         kind,
-        file: path39.join(dir, cur),
+        file: path41.join(dir, cur),
         failed: false,
-        transcripts: transcriptsOf(path39.join(dir, cur)).map((f) => path39.basename(f)),
-        ...finalMessage(path39.join(dir, cur))
+        transcripts: transcriptsOf(path41.join(dir, cur)).map((f) => path41.basename(f)),
+        ...finalMessage(path41.join(dir, cur))
       });
     for (const f of files.filter((x) => failedRe.test(x)).sort())
-      out.push({ kind, file: path39.join(dir, f), failed: true, ...finalMessage(path39.join(dir, f)) });
+      out.push({ kind, file: path41.join(dir, f), failed: true, ...finalMessage(path41.join(dir, f)) });
   }
   return opts2.all ? out : out.filter((e) => !e.failed);
 }
@@ -11665,7 +12088,7 @@ function formatLogs(entries, failedCopies) {
   const o = [];
   for (const e of entries) {
     o.push(
-      `== ${e.kind}: ${path39.basename(e.file)}${e.failed ? " (failed copy)" : ""}${e.is_error ? " (is_error)" : ""}`
+      `== ${e.kind}: ${path41.basename(e.file)}${e.failed ? " (failed copy)" : ""}${e.is_error ? " (is_error)" : ""}`
     );
     o.push(e.result ?? "(no readable result)");
     if (e.transcripts?.length) o.push(`transcript (redacted JSONL): ${e.transcripts[e.transcripts.length - 1]}`);
@@ -11675,7 +12098,7 @@ function formatLogs(entries, failedCopies) {
     o.push("", "failed copies:");
     for (const f of failedCopies)
       o.push(
-        `  ${f.kind}: ${path39.basename(f.file)}${f.result ? ` - ${f.result.replace(/\s+/g, " ").slice(0, 120)}` : ""}`
+        `  ${f.kind}: ${path41.basename(f.file)}${f.result ? ` - ${f.result.replace(/\s+/g, " ").slice(0, 120)}` : ""}`
       );
   }
   return o.join("\n");
@@ -11690,7 +12113,7 @@ function taskLogs(ref, opts2) {
 }
 
 // packages/sf/src/status.ts
-import fs54 from "node:fs";
+import fs56 from "node:fs";
 var firstLine3 = (s) => redact(s.split("\n")[0] ?? "").trim();
 function statusRows(opts2 = {}) {
   const cfg = loadConfig2();
@@ -11724,7 +12147,7 @@ function statusRows(opts2 = {}) {
     let detail = null;
     if (status === "blocked") {
       reason = t.fm.blocked_reason ? firstLine3(String(t.fm.blocked_reason)) : null;
-      const line3 = blockedLogLine(fs54.readFileSync(t.file, "utf8"));
+      const line3 = blockedLogLine(fs56.readFileSync(t.file, "utf8"));
       detail = t.fm.blocked_detail ? firstLine3(String(t.fm.blocked_detail)) || null : line3 ? firstLine3(line3.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*/, "")) || null : null;
       if (t.fm.blocked_reason === "dep_ci_fix" && t.fm.ci_heal_fix)
         detail = `waiting on CI fix task ${firstLine3(String(t.fm.ci_heal_fix))}${t.fm.ci_heal_key ? ` (signature ${firstLine3(String(t.fm.ci_heal_key))})` : ""}`;
@@ -11815,20 +12238,20 @@ var usageLine = () => `usage: dispatch.mjs [${COMMANDS.map((c) => c.name).join("
 
 // packages/sf/src/pairing.ts
 import crypto3 from "node:crypto";
-import fs55 from "node:fs";
-import path40 from "node:path";
+import fs57 from "node:fs";
+import path42 from "node:path";
 var API_VERSION = "v2";
 var DEFAULT_PORT = 8787;
 var PAIR_HOST = "127.0.0.1";
 var DEFAULT_TTL_MINUTES = 10;
-var connectionFile = () => path40.join(STATE, "connection.json");
+var connectionFile = () => path42.join(STATE, "connection.json");
 function ttlMinutes(env = process.env) {
   const n = Number(env.FACTORY_PAIRING_TTL_MINUTES);
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_TTL_MINUTES;
 }
 function readFile() {
   try {
-    const v = JSON.parse(fs55.readFileSync(connectionFile(), "utf8"));
+    const v = JSON.parse(fs57.readFileSync(connectionFile(), "utf8"));
     if (v && typeof v.code === "string" && typeof v.expires_at === "string") return v;
   } catch {
   }
@@ -11836,7 +12259,7 @@ function readFile() {
 }
 function removeFile() {
   try {
-    fs55.unlinkSync(connectionFile());
+    fs57.unlinkSync(connectionFile());
   } catch {
   }
 }
@@ -11850,15 +12273,15 @@ function writePairing(opts2) {
     code: crypto3.randomBytes(24).toString("base64url"),
     expires_at: new Date(now + (opts2.ttlMs ?? ttlMinutes() * 6e4)).toISOString()
   };
-  fs55.mkdirSync(STATE, { recursive: true });
-  const tmp = path40.join(STATE, `.connection.${process.pid}.${crypto3.randomBytes(4).toString("hex")}.tmp`);
+  fs57.mkdirSync(STATE, { recursive: true });
+  const tmp = path42.join(STATE, `.connection.${process.pid}.${crypto3.randomBytes(4).toString("hex")}.tmp`);
   try {
-    fs55.writeFileSync(tmp, JSON.stringify(rec, null, 2) + "\n", { mode: 384 });
-    fs55.chmodSync(tmp, 384);
-    fs55.renameSync(tmp, connectionFile());
+    fs57.writeFileSync(tmp, JSON.stringify(rec, null, 2) + "\n", { mode: 384 });
+    fs57.chmodSync(tmp, 384);
+    fs57.renameSync(tmp, connectionFile());
   } catch (e) {
     try {
-      fs55.unlinkSync(tmp);
+      fs57.unlinkSync(tmp);
     } catch {
     }
     throw e;
@@ -11871,376 +12294,64 @@ function removeExpired(now = Date.now) {
 }
 
 // packages/sf/src/init.ts
-import fs56 from "node:fs";
-import path41 from "node:path";
+import fs58 from "node:fs";
+import path43 from "node:path";
 var GITIGNORE_LINES = [".repos/", ".worktrees/", ".dispatcher/"];
 function workspaceFor(folder, env) {
-  if (env.FACTORY_WORKSPACE) return path41.resolve(env.FACTORY_WORKSPACE);
-  for (let d = folder; ; d = path41.dirname(d)) {
-    if (fs56.existsSync(path41.join(d, ".repos"))) return d;
-    if (path41.dirname(d) === d) return folder;
+  if (env.FACTORY_WORKSPACE) return path43.resolve(env.FACTORY_WORKSPACE);
+  for (let d = folder; ; d = path43.dirname(d)) {
+    if (fs58.existsSync(path43.join(d, ".repos"))) return d;
+    if (path43.dirname(d) === d) return folder;
   }
 }
 function initFactory(folder, pluginRoot, env = process.env, repos = []) {
-  folder = path41.resolve(folder);
+  folder = path43.resolve(folder);
   const workspace = workspaceFor(folder, env);
-  const rel = (p) => path41.relative(process.cwd(), p) || ".";
+  const rel = (p) => path43.relative(process.cwd(), p) || ".";
   const done = [];
   const dir = (p) => {
-    if (fs56.existsSync(p)) return;
-    fs56.mkdirSync(p, { recursive: true });
+    if (fs58.existsSync(p)) return;
+    fs58.mkdirSync(p, { recursive: true });
     done.push(`created ${rel(p)}/`);
   };
   const file = (p, content) => {
-    if (fs56.existsSync(p)) return;
-    fs56.mkdirSync(path41.dirname(p), { recursive: true });
-    fs56.writeFileSync(p, content(), { mode: 420 });
+    if (fs58.existsSync(p)) return;
+    fs58.mkdirSync(path43.dirname(p), { recursive: true });
+    fs58.writeFileSync(p, content(), { mode: 420 });
     done.push(`created ${rel(p)}`);
   };
-  const template = (name) => () => fs56.readFileSync(path41.join(pluginRoot, name), "utf8");
+  const template = (name) => () => fs58.readFileSync(path43.join(pluginRoot, name), "utf8");
   dir(folder);
-  file(path41.join(folder, "config.yml"), template("config.example.yml"));
-  dir(path41.join(folder, "projects"));
-  dir(path41.join(folder, "tasks"));
-  file(path41.join(folder, "RULES.md"), template("templates/RULES.md"));
-  file(path41.join(folder, ".factory-version"), () => `${FORMAT_VERSION}
+  file(path43.join(folder, "config.yml"), template("config.example.yml"));
+  dir(path43.join(folder, "projects"));
+  dir(path43.join(folder, "tasks"));
+  file(path43.join(folder, "RULES.md"), template("templates/RULES.md"));
+  file(path43.join(folder, ".factory-version"), () => `${FORMAT_VERSION}
 `);
-  dir(path41.join(workspace, ".repos"));
+  dir(path43.join(workspace, ".repos"));
   for (const url of repos) {
     const r = cloneRepo(url, workspace);
     if (r.cloned) done.push(`cloned ${url} into ${rel(r.path)}`);
   }
-  const gi = path41.join(workspace, ".gitignore");
-  const have = fs56.existsSync(gi) ? fs56.readFileSync(gi, "utf8") : "";
+  const gi = path43.join(workspace, ".gitignore");
+  const have = fs58.existsSync(gi) ? fs58.readFileSync(gi, "utf8") : "";
   const present = new Set(have.split(/\r?\n/).map((l) => l.trim().replace(/^\//, "")));
   const missing = GITIGNORE_LINES.filter((l) => !present.has(l) && !present.has(l.replace(/\/$/, "")));
   if (missing.length) {
     const sep = have && !have.endsWith("\n") ? "\n" : "";
-    fs56.writeFileSync(gi, `${have}${sep}${missing.join("\n")}
+    fs58.writeFileSync(gi, `${have}${sep}${missing.join("\n")}
 `);
     done.push(`${have ? "updated" : "created"} ${rel(gi)} (${missing.join(", ")})`);
   }
   return done;
 }
 
-// packages/sf/src/add-missing-keys.ts
-import fs57 from "node:fs";
-import path42 from "node:path";
-var uncomment = (text2) => text2.split("\n").map((l) => {
-  const m = l.match(/^(\s*)#(\s{0,3})([A-Za-z0-9_]+:.*)$/);
-  if (!m) return l;
-  const indent = m[1].length ? m[1] : m[2].length > 1 ? "  " : "";
-  return indent + m[3];
-}).join("\n");
-function missingConfigKeys(text2) {
-  return addMissingConfigKeys(uncomment(text2)).added;
-}
-function withMissingKeys(text2) {
-  const added = missingConfigKeys(text2);
-  if (!added.length) return { text: text2, added };
-  const want = new Set(added);
-  const block = [];
-  let section4 = "";
-  let header = "";
-  for (const l of addMissingConfigKeys("").text.split("\n")) {
-    const h = l.match(/^# ([A-Za-z0-9_]+):$/);
-    if (h) {
-      section4 = h[1];
-      header = l;
-      continue;
-    }
-    const k4 = l.match(/^#\s+([A-Za-z0-9_]+):/);
-    if (!k4 || !want.has(`${section4}.${k4[1]}`)) continue;
-    if (header) block.push("", header);
-    header = "";
-    block.push(l);
-  }
-  return { text: `${text2.replace(/\n*$/, "\n")}${block.join("\n")}
-`, added };
-}
-function addMissingKeys(control, dryRun) {
-  const file = path42.join(control, "config.yml");
-  const before = fs57.readFileSync(file, "utf8");
-  const r = withMissingKeys(before);
-  if (!r.added.length) return ["config.yml has every key already"];
-  if (!dryRun) fs57.writeFileSync(file, r.text);
-  return [`${dryRun ? "would add" : "added"} commented defaults to config.yml: ${r.added.join(", ")}`];
-}
-
 // packages/sf/src/mem.ts
-import fs58 from "node:fs";
+import fs59 from "node:fs";
 function memTotalMb() {
   try {
-    const m = fs58.readFileSync("/proc/meminfo", "utf8").match(/^MemTotal:\s+(\d+)\s+kB/m);
+    const m = fs59.readFileSync("/proc/meminfo", "utf8").match(/^MemTotal:\s+(\d+)\s+kB/m);
     return m ? Math.round(Number(m[1]) / 1024) : null;
-  } catch {
-    return null;
-  }
-}
-
-// packages/sf/src/doctor.ts
-import fs59 from "node:fs";
-import path43 from "node:path";
-import { spawnSync } from "node:child_process";
-var MODEL_ALIAS = /^(sonnet|opus|fable|haiku|best|default|opusplan)(\[\d+[km]\])?$/;
-var MODEL_FULL = /^[a-z][a-z0-9.:/_-]*$/;
-var EFFORTS2 = ["low", "medium", "high", "xhigh", "max"];
-function checkAuditor(a) {
-  const name = "auditor settings";
-  const bad = [];
-  if (a.model !== null && !(MODEL_ALIAS.test(a.model) || a.model.includes("-") && MODEL_FULL.test(a.model)))
-    bad.push(`auditor.model "${a.model}" is neither an alias (sonnet, opus, fable, haiku) nor a full model name`);
-  if (a.effort !== null && !EFFORTS2.includes(a.effort))
-    bad.push(`auditor.effort "${a.effort}" is not one of ${EFFORTS2.join(", ")}`);
-  for (const k4 of ["max_minutes", "max_parallel_auditors"])
-    if (!Number.isInteger(a[k4]) || a[k4] <= 0) bad.push(`auditor.${k4} must be a positive whole number (got ${a[k4]})`);
-  if (bad.length) return { name, level: "warn", message: bad.join("; ") };
-  return {
-    name,
-    level: "ok",
-    message: `model ${a.model ?? "default"}, ${a.max_parallel_auditors} parallel, ${a.max_minutes} min`
-  };
-}
-function checkProtectedPaths(paths) {
-  const name = "protected paths";
-  const missing = AGENT_CONFIG_PATHS.filter((g) => !paths.includes(g));
-  if (missing.length)
-    return {
-      name,
-      level: "warn",
-      message: `merge.protected_paths lacks ${missing.join(", ")}: a PR that changes agent settings, hooks, MCP servers or instructions could be auto-merged; add them`
-    };
-  return { name, level: "ok", message: "agent configuration paths are protected (reviewers also block on them)" };
-}
-function checkRequiredChecks(names2) {
-  const name = "required CI checks";
-  if (!names2.length)
-    return {
-      name,
-      level: "warn",
-      message: "ci.required_checks is empty: a PR counts as green when any check is present, even if the expected workflows never started; list the checks the project expects (for example [checks])"
-    };
-  return { name, level: "ok", message: `PRs wait for ${names2.join(", ")}` };
-}
-function checkLensFiles(lenses, pluginRoot) {
-  return lenses.filter((l) => !fs59.existsSync(path43.join(pluginRoot, "rules", "lenses", `${l}.md`))).map((l) => ({
-    name: `audit lens ${l}`,
-    level: "warn",
-    message: `no rules file rules/lenses/${l}.md; an audit with this lens cannot run`
-  }));
-}
-function sh(cmd, args, cwd) {
-  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 2e4 });
-  const missing = r.error?.code === "ENOENT";
-  return {
-    status: r.status,
-    out: `${r.stdout ?? ""}
-${r.stderr ?? ""}`.trim(),
-    missing
-  };
-}
-function onPath(cmd) {
-  const dirs = cmd.includes("/") ? [""] : (process.env.PATH ?? "").split(path43.delimiter);
-  return dirs.some((d) => {
-    try {
-      const f = d ? path43.join(d, cmd) : cmd;
-      return fs59.statSync(f).isFile() && (fs59.accessSync(f, fs59.constants.X_OK), true);
-    } catch {
-      return false;
-    }
-  });
-}
-function hasRustProject(dir) {
-  if (fs59.existsSync(path43.join(dir, "Cargo.toml"))) return true;
-  try {
-    return fs59.readdirSync(dir, { withFileTypes: true }).some(
-      (e) => e.isDirectory() && ![".git", "node_modules", "target"].includes(e.name) && fs59.existsSync(path43.join(dir, e.name, "Cargo.toml"))
-    );
-  } catch {
-    return false;
-  }
-}
-function checkRustToolchain(repo, hasRust, hasTool) {
-  if (!hasRust) return [];
-  return ["cargo", "rustfmt"].filter((t) => !hasTool(t)).map((t) => ({
-    name: `repo ${repo} toolchain`,
-    level: "warn",
-    message: `contains a Rust project but \`${t}\` is not on PATH; update the box image to one with the Rust toolchain`
-  }));
-}
-function satisfies(version, range) {
-  const m = range.trim().match(/^>=\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?$/);
-  if (!m) return null;
-  const want = [m[1], m[2] ?? "0", m[3] ?? "0"].map(Number);
-  const have = version.split(".").map((x) => Number(x) || 0);
-  for (let i = 0; i < 3; i++) {
-    if ((have[i] ?? 0) !== want[i]) return (have[i] ?? 0) > want[i];
-  }
-  return true;
-}
-function tokenKind(token) {
-  if (!token) return "other";
-  if (token.startsWith("github_pat_")) return "fine-grained";
-  if (token.startsWith("ghp_")) return "classic";
-  if (token.startsWith("gho_") || token.startsWith("ghu_")) return "oauth";
-  return "other";
-}
-var RECOMMEND = "use a fine-grained token limited to the factory repos with contents and pull requests only";
-function envGhAuth(env = process.env) {
-  return env.GH_TOKEN ? "GH_TOKEN" : env.GITHUB_TOKEN ? "GITHUB_TOKEN" : null;
-}
-function checkBox(workers, memMb, cpus) {
-  const name = "box size";
-  const problems = [];
-  if (memMb != null && memMb < 2048 * Math.max(1, Math.min(workers, 4)))
-    problems.push(`${Math.round(memMb / 1024 * 10) / 10} GB memory`);
-  if (cpus != null && cpus < Math.max(1, Math.min(workers, 4))) problems.push(`${cpus} CPU(s)`);
-  const what = `${memMb != null ? `${Math.round(memMb / 1024 * 10) / 10} GB` : "? GB"}, ${cpus ?? "?"} CPUs for max_parallel_workers ${workers}`;
-  if (problems.length)
-    return {
-      name,
-      level: "warn",
-      message: `${what}: low (${problems.join(", ")}); every agent is a Claude Code process, 8 GB and 4 CPUs are recommended`
-    };
-  return { name, level: "ok", message: what };
-}
-function checkGhAuth(out) {
-  const name = "gh auth";
-  if (out.missing) return { name, level: "fail", message: "gh is not installed" };
-  if (out.status !== 0)
-    return {
-      name,
-      level: "fail",
-      message: "not logged in (gh auth status failed); run `gh auth login`"
-    };
-  const account = out.out.match(/account\s+(\S+)/)?.[1] ?? "unknown account";
-  const token = out.out.match(/Token:\s*(\S+)/)?.[1] ?? null;
-  const scopes = (out.out.match(/Token scopes:\s*(.*)/)?.[1] ?? "").match(/[\w:.-]+/g) ?? [];
-  const kind = tokenKind(token);
-  const who = `${account}, ${kind} token`;
-  const risky = scopes.filter((s) => s.startsWith("admin:") || s === "delete_repo");
-  if (risky.length)
-    return {
-      name,
-      level: "warn",
-      message: `${who} with scopes ${risky.join(", ")}; ${RECOMMEND}`
-    };
-  if (kind === "classic") return { name, level: "warn", message: `${who}; ${RECOMMEND}` };
-  return { name, level: "ok", message: who };
-}
-function checkGhEnv(envVar) {
-  if (!envVar) return null;
-  return {
-    name: "gh auth env",
-    level: "warn",
-    message: `gh auth comes from ${envVar}, which a human task's \`check:\` does not see (minimal environment): a \`check:\` using gh never passes; use file-based auth (\`gh auth login\`) or no gh in checks`
-  };
-}
-function doctor(i) {
-  const checks = [];
-  const add = (name2, level, message) => checks.push({ name: name2, level, message });
-  const sat = i.engines ? satisfies(i.nodeVersion, i.engines) : null;
-  if (sat === false) add("node", "fail", `v${i.nodeVersion} does not satisfy engines ${i.engines}`);
-  else add("node", "ok", `v${i.nodeVersion}${i.engines ? ` (engines ${i.engines})` : ""}`);
-  const tool = (label, cmd, args) => {
-    const r = sh(cmd, args);
-    if (r.missing) add(label, "fail", "not found on PATH");
-    else if (r.status !== 0) add(label, "fail", `\`${cmd} ${args.join(" ")}\` exited ${r.status}`);
-    else add(label, "ok", r.out.split("\n")[0] || "present");
-    return r;
-  };
-  tool("git", "git", ["--version"]);
-  tool("pnpm", "pnpm", ["--version"]);
-  const claudeLabel = `claude_command (${i.claudeCommand})`;
-  if (onPath(i.claudeCommand)) add(claudeLabel, "ok", "found");
-  else add(claudeLabel, "fail", "not found on PATH");
-  const gh3 = tool("gh", "gh", ["--version"]);
-  if (!gh3.missing && gh3.status === 0) {
-    checks.push(checkGhAuth(sh("gh", ["auth", "status"])));
-    const e2 = checkGhEnv(envGhAuth());
-    if (e2) checks.push(e2);
-  }
-  const name = sh("git", ["config", "user.name"]);
-  const email = sh("git", ["config", "user.email"]);
-  const n = name.status === 0 ? name.out.trim() : "";
-  const e = email.status === 0 ? email.out.trim() : "";
-  if (!n || !e)
-    add("git identity", "fail", `${[!n && "user.name", !e && "user.email"].filter(Boolean).join(" and ")} not set`);
-  else add("git identity", "ok", `${n} <${e}>`);
-  try {
-    const found = readFormatVersion(i.control);
-    if (found > FORMAT_VERSION)
-      throw new Error(
-        `version ${found} is newer than this plugin supports (version ${FORMAT_VERSION}): update the plugin`
-      );
-    const plan = planMigration(i.control);
-    if (plan.changes.length || plan.from !== plan.to)
-      add(
-        "factory format",
-        "warn",
-        `version ${plan.from}, current ${plan.to}; run /sf:factory:migrate (${plan.changes.length} file(s) change)`
-      );
-    else add("factory format", "ok", `version ${plan.from} is current`);
-  } catch (err) {
-    add("factory format", "fail", err instanceof Error ? err.message : String(err));
-  }
-  if (i.configError) add("config.yml", "fail", i.configError);
-  else if (i.configWarnings.length) add("config.yml", "warn", i.configWarnings.join("; "));
-  else add("config.yml", "ok", "parses with no warnings");
-  if (!i.configError) {
-    try {
-      const added = missingConfigKeys(fs59.readFileSync(path43.join(i.control, "config.yml"), "utf8"));
-      if (added.length)
-        add(
-          "config keys",
-          "warn",
-          `config.yml lacks ${added.length} key(s) of config.example.yml (defaults apply): ${added.join(", ")}; run \`migrate --add-missing-keys\``
-        );
-    } catch {
-    }
-  }
-  if (i.maxParallelWorkers != null) checks.push(checkBox(i.maxParallelWorkers, i.memTotalMb ?? null, i.cpus ?? null));
-  if (i.protectedPaths) checks.push(checkProtectedPaths(i.protectedPaths));
-  if (i.requiredChecks) checks.push(checkRequiredChecks(i.requiredChecks));
-  if (i.auditor) checks.push(checkAuditor(i.auditor));
-  if (i.auditLenses && i.pluginRoot) checks.push(...checkLensFiles(i.auditLenses, i.pluginRoot));
-  const d = i.dispatcher;
-  add("dispatcher", "ok", d.running ? `running (pid ${d.pid})` : "not running");
-  if (!d.running && d.lockFile)
-    add("dispatcher lock", "warn", "stale lock file of a dead dispatcher; /sf:dispatcher:start clears it");
-  if (d.passError) add("dispatcher error", "fail", d.passError);
-  if (d.restartFailure) add("dispatcher restart", "fail", d.restartFailure[0] ?? "self-update restart failed");
-  else if (d.restartFile)
-    add("dispatcher restart", "warn", "a restart marker is present (restart in progress or unconfirmed)");
-  const reposDir = path43.join(i.workspace, ".repos");
-  let repos = [];
-  try {
-    repos = fs59.readdirSync(reposDir).sort();
-  } catch {
-  }
-  for (const r of repos) {
-    const dir = path43.join(reposDir, r);
-    checks.push(...checkRustToolchain(r, hasRustProject(dir), i.hasTool ?? onPath));
-    if (!fs59.existsSync(path43.join(dir, ".githooks"))) continue;
-    const hp = sh("git", ["-C", dir, "config", "--get", "core.hooksPath"]);
-    const val = hp.status === 0 ? hp.out.trim() : "";
-    if (val === ".githooks") add(`repo ${r}`, "ok", "core.hooksPath is .githooks");
-    else
-      add(
-        `repo ${r}`,
-        "warn",
-        `has .githooks but core.hooksPath is ${val || "unset"}; run \`git -C ${dir} config core.hooksPath .githooks\``
-      );
-  }
-  return checks;
-}
-function formatChecks(checks) {
-  return checks.map((c) => `${c.level.padEnd(4)}  ${c.name}: ${c.message}`).join("\n");
-}
-var exitCode = (checks) => checks.some((c) => c.level === "fail") ? 1 : 0;
-function engineRange(pluginRoot) {
-  try {
-    return JSON.parse(fs59.readFileSync(path43.join(pluginRoot, "package.json"), "utf8")).engines?.node ?? null;
   } catch {
     return null;
   }

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { IDEA_SECTIONS, IDEA_STATUSES, ideasDir, listIdeas } from './ideas.ts';
 import { loadConfig, repoOf, ROOT } from './lib.ts';
+import { gardenerSettingProblems } from './doctor.ts';
 import { baseBranchSync, gitSync } from './cli-sync.ts';
 import {
   FIELDS,
@@ -219,6 +220,13 @@ export function lint(ctx: FactoryContext, root: string = ROOT): Finding[] {
     state.set(t.name, 'done');
   };
   for (const t of tasks) if (!state.has(t.name)) visit(t, []);
+
+  try {
+    for (const msg of gardenerSettingProblems(fs.readFileSync(path.join(ctx.control, 'config.yml'), 'utf8')))
+      add('warning', 'config.yml', msg);
+  } catch {
+    /* no config.yml */
+  }
 
   lintIdeas(ctx.control, projects, add);
 

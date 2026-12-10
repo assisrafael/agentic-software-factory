@@ -385,3 +385,45 @@ test('doctor prints the Rust warning from a repo with Cargo.toml and a fake look
   assert.equal(doctor({ ...input, hasTool: () => false }).filter(rust).length, 2);
   assert.equal(doctor({ ...input, hasTool: () => true }).filter(rust).length, 0);
 });
+
+test('gardener settings: unknown key, zero cap, bad model and effort are flagged; no section means no output', async () => {
+  const { gardenerSettingProblems, checkGardenerTools } = await import('../src/doctor.ts');
+  assert.deepEqual(gardenerSettingProblems('workers:\n  model: sonnet\n'), []);
+  assert.deepEqual(gardenerSettingProblems('gardener:\n  model: sonnet\n  max_files: 5\n  tools:\n'), []);
+  const bad = gardenerSettingProblems(
+    'gardener:\n  max_files: 0\n  max_tokns: 5\n  effort: huge\n  model: Not A Model\n  pr_timeout_days: -2\n',
+  );
+  const all = bad.join('\n');
+  assert.match(all, /gardener.max_files must be a whole number above zero \(got 0\)/);
+  assert.match(all, /unknown key gardener.max_tokns \(did you mean gardener.max_tokens\?\)/);
+  assert.match(all, /gardener.effort "huge"/);
+  assert.match(all, /gardener.model "Not A Model"/);
+  assert.match(all, /pr_timeout_days/);
+  assert.equal(checkGardenerTools('workers:\n  model: sonnet\n', '/x', () => false).length, 0);
+});
+
+test('gardener tools: a tool that cannot be run is a warning', async () => {
+  const { checkGardenerTools } = await import('../src/doctor.ts');
+  const text =
+    'gardener:\n  tools:\n    app: [pnpm lint, ./check.sh, nosuchtool x]\n    gone: [pnpm test]\n  max_files: 5\n';
+  const w = checkGardenerTools(
+    text,
+    '/repos',
+    (c) => c === 'pnpm',
+    (p) => p === '/repos/app',
+  );
+  assert.equal(w.length, 3);
+  assert.ok(w.every((c) => c.level === 'warn'));
+  assert.match(w.map((c) => c.message).join('\n'), /\.\/check\.sh does not exist/);
+  assert.match(w.map((c) => c.message).join('\n'), /`nosuchtool` is not on PATH/);
+  assert.match(w.map((c) => c.message).join('\n'), /\.repos\/gone does not exist/);
+  assert.deepEqual(
+    checkGardenerTools(
+      text,
+      '/repos',
+      () => true,
+      () => true,
+    ),
+    [],
+  );
+});

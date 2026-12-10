@@ -7351,12 +7351,31 @@ var init_view_detail = __esm({
   }
 });
 
+// packages/sf/src/add-missing-keys.ts
+var init_add_missing_keys = __esm({
+  "packages/sf/src/add-missing-keys.ts"() {
+    "use strict";
+    init_src();
+  }
+});
+
+// packages/sf/src/doctor.ts
+var init_doctor = __esm({
+  "packages/sf/src/doctor.ts"() {
+    "use strict";
+    init_src();
+    init_add_missing_keys();
+    init_lint();
+  }
+});
+
 // packages/sf/src/lint.ts
 var init_lint = __esm({
   "packages/sf/src/lint.ts"() {
     "use strict";
     init_ideas();
     init_lib();
+    init_doctor();
     init_cli_sync();
     init_src();
   }

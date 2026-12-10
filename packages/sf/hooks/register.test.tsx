@@ -98,6 +98,7 @@ let refuseMerge = false;
 let queued = false;
 const toasts: string[] = [];
 const statuses: (string | undefined)[] = [];
+const invalidations: string[] = [];
 let eventsText = '';
 let REFUSAL = 'Open has a live agent';
 let ANSWER = ''; // when set, project-action answers with it instead of the refusal
@@ -166,6 +167,10 @@ function engine(
     toasts.push(e.text);
     return { value: undefined };
   });
+  o('ui.invalidate', (_: unknown, e: unknown) => {
+    invalidations.push(JSON.stringify(e));
+    return { value: undefined };
+  });
   o('ui.status', (_: unknown, e: { text?: string }) => {
     statuses.push(e.text);
     return { value: undefined };
@@ -189,6 +194,9 @@ const repoll = async ($: any) => {
   await $.command.run({ command: 'sf-dispatcher-sidebar', args: '' });
   await $.command.run({ command: 'sf-dispatcher-sidebar', args: '' });
 };
+
+// The command's own poll is not awaited by the command: wait for it (and any run behind it) to end.
+const settle = () => new Promise((r) => setTimeout(r, 150));
 
 const start = ($: any) => $.session.start({ cwd: '/f', surface: 'terminal', isInteractive: true });
 
@@ -1907,6 +1915,33 @@ test('the StatusLine render starts with the sf label and the plain pinned line i
   expect(await ui.find({ type: 'Text', text: /^sf: $/ })).toBeTruthy();
   expect(statuses[statuses.length - 1]).toBeUndefined();
   await ui.unmount();
+  await side.unmount();
+});
+
+test('a redraw is requested on the first reading, when the line changes, and not when it is unchanged', async ($, on) => {
+  const v = structuredClone(toneView) as typeof toneView;
+  engine(on, () => DETAIL, [], [], v);
+  usageLimits = v.limits;
+  invalidations.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const first = invalidations.length;
+  expect(first).toBeGreaterThan(0);
+  expect(invalidations.every((h) => h.includes('ui.render'))).toBe(true);
+  await repoll($);
+  await settle(); // same content: no redraw
+  expect(invalidations.length).toBe(first);
+  v.counts.blocked = 2; // the text changes ("◆ 2 blocked")
+  await repoll($);
+  await settle();
+  expect(invalidations.length).toBe(first + 1);
+  await repoll($);
+  await settle();
+  expect(invalidations.length).toBe(first + 1);
+  v.paused = false; // only a tone changes (the paused marker goes: the line changes too)
+  await repoll($);
+  await settle();
+  expect(invalidations.length).toBe(first + 2);
   await side.unmount();
 });
 

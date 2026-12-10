@@ -5630,6 +5630,7 @@ function* inflightIo(tasks, cfg) {
       name: t.name,
       repo: repoOf(t),
       files,
+      status: String(t.fm.status),
       ...added.size ? { added: [...added] } : {}
     });
   }
@@ -5646,18 +5647,24 @@ function overlapWith(mine, o) {
     }
   return null;
 }
-function* blockedByIo(t, inflight, cfg) {
+var isCritical = (t) => priorityOf(t) === PRIORITIES.indexOf("critical");
+function* blockedByIo(t, inflight, cfg, alongside) {
   if (overlapMode(t, cfg) === "off" || !t.fm.repo || !gated(t)) return null;
   const mine = yield* footprintIo(t, cfg);
   if (!mine.length) return null;
   for (const o of inflight) {
     if (o.repo !== repoOf(t) || o.name === t.name) continue;
     const on = overlapWith(mine, o);
-    if (on) return { by: o.name, on };
+    if (!on) continue;
+    if (o.status === "review" && isCritical(t)) {
+      alongside?.push({ by: o.name, on });
+      continue;
+    }
+    return { by: o.name, on };
   }
   return null;
 }
-var blockedBy = (t, inflight, cfg) => drive(blockedByIo(t, inflight, cfg));
+var blockedBy = (t, inflight, cfg, alongside) => drive(blockedByIo(t, inflight, cfg, alongside));
 var blockedBySync = (t, inflight, cfg) => driveSync(blockedByIo(t, inflight, cfg));
 var FOOTPRINTS_FILE = path23.join(STATE, "footprints.json");
 function writeFootprints(inflight) {
@@ -10810,7 +10817,8 @@ async function passBody(cfg, dry, opts2) {
       }
       continue;
     }
-    const held = await blockedBy(t, inflight, cfg);
+    const alongside = [];
+    const held = await blockedBy(t, inflight, cfg, alongside);
     if (held) {
       say(`${t.name}: held, overlaps ${held.by} (${logNames([held.on])})`);
       continue;
@@ -10820,12 +10828,15 @@ async function passBody(cfg, dry, opts2) {
       say(`${t.name}: eligible, no free agent slot`);
       continue;
     }
+    for (const a of alongside)
+      say(`${t.name}: critical, starting alongside ${a.by} in review (overlaps ${logNames([a.on])})`);
     budget.left--;
     if (t.fm.repo && overlapMode(t, cfg) !== "off")
       inflight.push({
         name: t.name,
         repo: repoOf(t),
-        files: await footprint(t, cfg)
+        files: await footprint(t, cfg),
+        status: "doing"
       });
     say(`${t.name}: ${dry ? "would start" : "starting"} builder`);
     act(

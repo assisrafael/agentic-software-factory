@@ -587,6 +587,12 @@ function listTasks(ctx2, opts2 = {}) {
   }
   return tasks;
 }
+function priorityOf(t) {
+  const i = PRIORITIES.indexOf(
+    t.project ? t.project.priority : String(t.fm.priority ?? "medium")
+  );
+  return i === -1 ? PRIORITIES.indexOf("medium") : i;
+}
 var depRefs = (t) => {
   const d = t.fm.depends_on;
   return (Array.isArray(d) ? d : d ? [d] : []).map(String);
@@ -3232,6 +3238,7 @@ function* inflightIo(tasks, cfg) {
       name: t.name,
       repo: repoOf(t),
       files,
+      status: String(t.fm.status),
       ...added.size ? { added: [...added] } : {}
     });
   }
@@ -3247,14 +3254,20 @@ function overlapWith(mine, o) {
     }
   return null;
 }
-function* blockedByIo(t, inflight, cfg) {
+var isCritical = (t) => priorityOf(t) === PRIORITIES.indexOf("critical");
+function* blockedByIo(t, inflight, cfg, alongside) {
   if (overlapMode(t, cfg) === "off" || !t.fm.repo || !gated(t)) return null;
   const mine = yield* footprintIo(t, cfg);
   if (!mine.length) return null;
   for (const o of inflight) {
     if (o.repo !== repoOf(t) || o.name === t.name) continue;
     const on = overlapWith(mine, o);
-    if (on) return { by: o.name, on };
+    if (!on) continue;
+    if (o.status === "review" && isCritical(t)) {
+      alongside?.push({ by: o.name, on });
+      continue;
+    }
+    return { by: o.name, on };
   }
   return null;
 }

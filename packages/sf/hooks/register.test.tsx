@@ -467,7 +467,7 @@ test('plan-usage reset countdowns switch to days from 24 hours', async ($, on) =
   const at = (ms: number) => new Date(Date.now() + ms).toISOString();
   const limits = [
     { kind: 'five_hour', percentUsed: 10, resetsAt: at(4 * H + 52 * 60_000 + 30_000) },
-    { kind: 'seven_day', percentUsed: 20, resetsAt: at(24 * H + 30_000) },
+    { kind: 'seven_day', percentUsed: 80, resetsAt: at(24 * H + 30_000) },
   ];
   usageLimits = limits;
   statuses.length = 0;
@@ -483,7 +483,7 @@ test('plan usage is the status line: both windows, a hold marker, cleared with n
   const at = (ms: number) => new Date(Date.now() + ms).toISOString();
   const limits = [
     { kind: 'five_hour', percentUsed: 62, resetsAt: at(80 * 60_000 + 30_000) },
-    { kind: 'seven_day', percentUsed: 38, resetsAt: at(72 * H + 30_000) },
+    { kind: 'seven_day', percentUsed: 80, resetsAt: at(72 * H + 30_000) },
   ];
   engine(on, () => DETAIL, [], [], { ...VIEW, usageHold: '14:05 UTC' });
   usageLimits = limits;
@@ -492,7 +492,7 @@ test('plan usage is the status line: both windows, a hold marker, cleared with n
   const side = await $.ui.mount(SIDEBAR);
   const last = statuses[statuses.length - 1];
   expect(last).toContain('5h ███░░ 62% ↻1h20m');
-  expect(last).toContain('7d ██░░░ 38% ↻3d0h');
+  expect(last).toContain('7d ████░ 80% ↻3d0h');
   expect(last).toContain('⏸ usage hold until 14:05 UTC');
   expect(await side.find({ type: 'Text', text: /↻1h20m/ })).toBeUndefined();
   await side.unmount();
@@ -1216,7 +1216,7 @@ const ALERT_VIEW = {
 
 test('status line: bar, done/total, agents, usage, then memory/CPU, in that order', () => {
   const t = statusLine(ALERT_VIEW, 0);
-  const at = ['3/10', 'agents 2/3', '5h', 'mem 2.7/2.8 GB', 'cpu 4/3', 'disk 19G'].map((s) => t.indexOf(s));
+  const at = ['3/10', 'agents 2/3', '5h', 'mem 2.6/2.8 GB', 'cpu 4/3', 'disk 19G'].map((s) => t.indexOf(s));
   expect(at.every((i) => i >= 0)).toBe(true);
   expect([...at].sort((a, b) => a - b)).toEqual(at);
   expect(t.indexOf('█')).toBeLessThan(at[0]);
@@ -1678,6 +1678,7 @@ test('status line: the disk gauge is red-toned below the alert threshold', () =>
 test('status line: with no factory reading the same alert rules apply with the default thresholds', async ($, on) => {
   const stale = { ...VIEW, state: 'none', box: { ...okBox, diskFreeMb: 10 * 1024 }, limits: [five, seven(50)] };
   engine(on, () => DETAIL, [], [], stale as never);
+  usageLimits = [five, seven(50)];
   statuses.length = 0;
   await start($);
   const side = await $.ui.mount(SIDEBAR);

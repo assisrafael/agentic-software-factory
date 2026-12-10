@@ -52,6 +52,9 @@ test('real run upgrades, backs up, keeps values; second run is up to date', () =
   assert.match(cfg, /^#   disk_alert_mb: 20480$/m);
   assert.match(cfg, /^#   usage_7d_pct: 70$/m);
   assert.match(cfg, /^#   claude_command: claude$/m);
+  assert.match(cfg, /^# gardener:$/m);
+  assert.match(cfg, /^#   max_changed_lines: 150$/m);
+  assert.match(cfg, /^#   pr_timeout_days: 7$/m);
   // existing values and comments are untouched, added keys are only comments
   const loaded = loadConfig(path.join(d, 'config.yml'));
   assert.equal(loaded.dispatcher.poll_interval_minutes, 5);

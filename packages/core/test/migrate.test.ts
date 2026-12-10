@@ -47,6 +47,10 @@ test('real run upgrades, backs up, keeps values; second run is up to date', () =
   const cfg = fs.readFileSync(path.join(d, 'config.yml'), 'utf8');
   assert.match(cfg, /^  # max_parallel_workers: 3$/m);
   assert.match(cfg, /^# workers:$/m);
+  assert.match(cfg, /^# status_line:$/m);
+  assert.match(cfg, /^#   disk_warn_mb: 51200$/m);
+  assert.match(cfg, /^#   disk_alert_mb: 20480$/m);
+  assert.match(cfg, /^#   usage_7d_pct: 70$/m);
   assert.match(cfg, /^#   claude_command: claude$/m);
   // existing values and comments are untouched, added keys are only comments
   const loaded = loadConfig(path.join(d, 'config.yml'));

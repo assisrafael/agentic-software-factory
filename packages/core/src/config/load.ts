@@ -70,6 +70,13 @@ export function loadConfig(configFile: string): Config {
       cfg.dispatcher[k] = DEFAULTS.dispatcher[k];
     }
   }
+  for (const k of ['disk_warn_mb', 'disk_alert_mb', 'usage_7d_pct'] as const) {
+    const n = cfg.status_line[k] as unknown;
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) {
+      cfg.warnings.push(`config: status_line.${k} must be a number of 0 or more; using ${DEFAULTS.status_line[k]}`);
+      cfg.status_line[k] = DEFAULTS.status_line[k];
+    }
+  }
   const heal = cfg.recovery.ci_heal;
   if (!['propose', 'auto'].includes(String(heal.mode))) {
     cfg.warnings.push(`config: recovery.ci_heal.mode is "${heal.mode}", expected propose or auto; using propose`);

@@ -87,7 +87,7 @@ const files = [];
 const rows = files.map(({ path, name }) => {
   const fm = /^---\n([\s\S]*?)\n---/.exec(read(path))?.[1] ?? '';
   const desc = /^description:\s*(.*)$/m.exec(fm)?.[1].replace(/^["']|["']$/g, '') ?? '';
-  return `| \`/${name}\` | ${desc.replace(/\|/g, '\\|')} |`;
+  return `| \`/${name}\` | ${desc.replace(/\\/g, '\\\\').replace(/\|/g, '\\|')} |`;
 });
 write('commands.md', safe(`# Commands\n\nGenerated from \`packages/sf/commands/\`.\n\n| Command | What it does |\n|---|---|\n${rows.join('\n')}\n`));
 

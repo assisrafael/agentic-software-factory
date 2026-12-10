@@ -37,7 +37,7 @@ export const ALERT_TTL_MS = 3600000;
 export const movedOn = (status: string | undefined): boolean =>
   status === 'done' || status === 'cancelled' || status === 'merged';
 
-/** The automatic CI heal events (`ci_verdict`, `ci_heal_rerun`, `ci_heal_fix_filed`, `ci_heal_waiting`, `ci_heal_retry`). */
+/** The automatic CI heal events (`ci_verdict`, `ci_heal_rerun`, `ci_heal_fix_filed`, `ci_heal_waiting`, `ci_heal_retry`) and the stuck-review recovery (`review_recovered`). */
 export const CI_HEAL_EVENTS = [
   'ci_verdict',
   'ci_heal_rerun',
@@ -45,6 +45,7 @@ export const CI_HEAL_EVENTS = [
   'ci_heal_waiting',
   'ci_heal_retry',
   'ci_format_round',
+  'review_recovered',
 ];
 
 /** One display line for a CI heal event, or null for any other event. */
@@ -64,6 +65,8 @@ export function ciHealLine(e: Record<string, unknown>): string | null {
       return `${task} retried once after CI fix task ${clean(String(e.fix))} was done${sig}`;
     case 'ci_format_round':
       return `CI is red on ${task} only for formatting: sent back with the formatter diff, ${Number(e.free) ? 'free round' : 'counted round'} ${Number(e.round) || 1}`;
+    case 'review_recovered':
+      return `${task} sent back for rework round ${Number(e.round) || 1}${Number(e.limit) ? ` of ${Number(e.limit)}` : ''}: its last review requested changes${e.sha ? ` on ${clean(String(e.sha))}` : ''} and no agent was working on it`;
     default:
       return null;
   }

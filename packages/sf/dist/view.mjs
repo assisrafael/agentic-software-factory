@@ -1093,6 +1093,7 @@ var EVENT_SPECS = {
   ci_heal_waiting: "A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.",
   ci_heal_retry: "A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).",
   ci_format_round: "A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`).",
+  review_recovered: "A stuck rejected review (no agent working on it) was sent back for rework (`round`, `limit`, `sha`).",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
   review_started: "A reviewer started (`round`, `sha`).",
@@ -4853,7 +4854,8 @@ var CI_HEAL_EVENTS = [
   "ci_heal_fix_filed",
   "ci_heal_waiting",
   "ci_heal_retry",
-  "ci_format_round"
+  "ci_format_round",
+  "review_recovered"
 ];
 function ciHealLine(e) {
   const task = shortId(String(e.task));
@@ -4871,6 +4873,8 @@ function ciHealLine(e) {
       return `${task} retried once after CI fix task ${clean2(String(e.fix))} was done${sig2}`;
     case "ci_format_round":
       return `CI is red on ${task} only for formatting: sent back with the formatter diff, ${Number(e.free) ? "free round" : "counted round"} ${Number(e.round) || 1}`;
+    case "review_recovered":
+      return `${task} sent back for rework round ${Number(e.round) || 1}${Number(e.limit) ? ` of ${Number(e.limit)}` : ""}: its last review requested changes${e.sha ? ` on ${clean2(String(e.sha))}` : ""} and no agent was working on it`;
     default:
       return null;
   }

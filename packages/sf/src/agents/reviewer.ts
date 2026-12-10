@@ -291,6 +291,7 @@ export async function recoverRejectedReviews(
     say(`${t.name}: rejected review at the branch tip, nobody working on it -> todo (rework round ${round + 1})`);
     act(() => {
       event('sent_back', t.name, { reason: 'review', round: round + 1 });
+      event('review_recovered', t.name, { round: round + 1, limit, sha: tip.slice(0, 7) });
       setFields(t.file, {
         status: 'todo',
         review_verdict: 'sent_back',

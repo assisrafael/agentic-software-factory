@@ -100,3 +100,19 @@ test('audit tasks', () => {
   assert.ok(msgs('AUD-0003-human').includes('an audit task cannot be a human task'));
   assert.ok(msgs('AUD-0004-lens').some((m) => /lens "perf" has no rules file/.test(m)));
 });
+
+test('gardener records', () => {
+  const dir = path.join(control, '.dispatcher', 'gardener');
+  fs.mkdirSync(dir, { recursive: true });
+  const rec = (name: string, fm: string) => fs.writeFileSync(path.join(dir, `${name}.md`), `---\n${fm}\n---\n\n# g\n`);
+  rec('G00001-ok', 'status: todo\ncategory: docs\ndir_hash: abc123');
+  rec('G00002-bad', 'status: nope\ndir_hash: ');
+  rec('G2-short', 'status: todo\ncategory: docs\ndir_hash: x');
+  const f = lint({ control });
+  const at = (w: string) => f.filter((x) => x.where === w);
+  assert.deepEqual(at('G00001-ok'), []);
+  assert.ok(at('G00002-bad').some((x) => /status "nope"/.test(x.message)));
+  assert.ok(at('G00002-bad').some((x) => /non-empty category/.test(x.message)));
+  assert.ok(at('G00002-bad').some((x) => /non-empty dir_hash/.test(x.message)));
+  assert.ok(at('G2-short').some((x) => /G<5 digits>/.test(x.message)));
+});

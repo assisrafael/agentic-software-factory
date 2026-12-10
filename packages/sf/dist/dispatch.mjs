@@ -540,6 +540,7 @@ import path2 from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var TASK_SOURCES = ["project", "adhoc", "gardener"];
 var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
@@ -9712,6 +9713,7 @@ import path34 from "node:path";
 var PROJECT_ID = /^[A-Z]{2,6}$/;
 var PROJECT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 var TASK_NAME = /^([A-Z]{2,6})-(\d{4})-[a-z0-9]+(-[a-z0-9]+)*$/;
+var GARDENER_NAME = /^G\d{5}-[a-z0-9]+(-[a-z0-9]+)*$/;
 var AD_HOC_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 var PR_URL = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/;
 function distance(a, b) {
@@ -9747,7 +9749,7 @@ function lint(ctx2, root = ROOT) {
   const out = [];
   const add = (level, where2, message) => out.push({ level, where: where2, message });
   const projects = listProjects(ctx2);
-  const tasks = listTasks(ctx2);
+  const tasks = listTasks(ctx2, { sources: TASK_SOURCES });
   const checkFields = (where2, file, fm, scope) => {
     const names3 = FIELDS.filter((f) => f.scope.includes(scope)).map((f) => f.name);
     for (const key of rawKeys(file)) {
@@ -9779,7 +9781,15 @@ function lint(ctx2, root = ROOT) {
   for (const t of tasks) {
     const where2 = t.name;
     const m = TASK_NAME.exec(t.name);
-    if (t.project) {
+    if (t.source === "gardener") {
+      if (!GARDENER_NAME.test(t.name))
+        add("error", where2, "gardener record name must be G<5 digits>-<slug> (lowercase kebab-case slug)");
+      for (const key of ["category", "dir_hash"])
+        if (typeof t.fm[key] !== "string" || !t.fm[key].trim())
+          add("error", where2, `gardener record needs a non-empty ${key}`);
+      if (typeof t.fm.status !== "string" || !t.fm.status)
+        add("error", where2, `status is missing (one of ${TASK_STATUSES.join(", ")})`);
+    } else if (t.project) {
       if (!m)
         add("error", where2, `task name must be ${t.project.id || "<ID>"}-NNNN-<slug> (lowercase kebab-case slug)`);
       else if (t.project.id && m[1] !== t.project.id)

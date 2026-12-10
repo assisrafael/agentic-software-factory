@@ -9,6 +9,7 @@ import { baseBranchSync, gitSync } from './cli-sync.ts';
 import {
   FIELDS,
   PROJECT_STATUSES,
+  TASK_SOURCES,
   TASK_STATUSES,
   depRefs,
   fieldSpec,
@@ -29,6 +30,7 @@ export interface Finding {
 const PROJECT_ID = /^[A-Z]{2,6}$/;
 const PROJECT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const TASK_NAME = /^([A-Z]{2,6})-(\d{4})-[a-z0-9]+(-[a-z0-9]+)*$/;
+const GARDENER_NAME = /^G\d{5}-[a-z0-9]+(-[a-z0-9]+)*$/;
 const AD_HOC_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const PR_URL = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/;
 
@@ -72,7 +74,7 @@ export function lint(ctx: FactoryContext, root: string = ROOT): Finding[] {
   const out: Finding[] = [];
   const add = (level: LintLevel, where: string, message: string) => out.push({ level, where, message });
   const projects = listProjects(ctx);
-  const tasks = listTasks(ctx);
+  const tasks = listTasks(ctx, { sources: TASK_SOURCES });
 
   const checkFields = (where: string, file: string, fm: Record<string, unknown>, scope: 'task' | 'project') => {
     const names = FIELDS.filter((f) => f.scope.includes(scope)).map((f) => f.name);
@@ -110,7 +112,15 @@ export function lint(ctx: FactoryContext, root: string = ROOT): Finding[] {
   for (const t of tasks) {
     const where = t.name;
     const m = TASK_NAME.exec(t.name);
-    if (t.project) {
+    if (t.source === 'gardener') {
+      if (!GARDENER_NAME.test(t.name))
+        add('error', where, 'gardener record name must be G<5 digits>-<slug> (lowercase kebab-case slug)');
+      for (const key of ['category', 'dir_hash'])
+        if (typeof t.fm[key] !== 'string' || !t.fm[key].trim())
+          add('error', where, `gardener record needs a non-empty ${key}`);
+      if (typeof t.fm.status !== 'string' || !t.fm.status)
+        add('error', where, `status is missing (one of ${TASK_STATUSES.join(', ')})`);
+    } else if (t.project) {
       if (!m)
         add('error', where, `task name must be ${t.project.id || '<ID>'}-NNNN-<slug> (lowercase kebab-case slug)`);
       else if (t.project.id && m[1] !== t.project.id)

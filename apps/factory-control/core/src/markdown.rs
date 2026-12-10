@@ -63,8 +63,15 @@ pub enum Block {
 
 /// Parses markdown into blocks. Never panics, whatever the input.
 pub fn parse(markdown: &str) -> Vec<Block> {
+    parse_with(markdown, false)
+}
+
+/// `keep_lines` keeps a line break inside a paragraph as `\n` instead of a
+/// space, so the caller can tell a run of short lines from one wrapped line.
+fn parse_with(markdown: &str, keep_lines: bool) -> Vec<Block> {
     let options = Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
     let mut b = Builder::new();
+    b.keep_lines = keep_lines;
     for event in Parser::new_ext(markdown, options) {
         b.event(event);
     }
@@ -75,6 +82,151 @@ pub fn parse(markdown: &str) -> Vec<Block> {
 /// dropped, the rest is parsed like [`parse`].
 pub fn parse_document(text: &str) -> Vec<Block> {
     parse(strip_front_matter(text))
+}
+
+/// One titled section of a task or project file (a `##` heading and what follows).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    pub title: String,
+    pub blocks: Vec<Block>,
+}
+
+/// A task or project file split for the page: the text before the first
+/// section, then one entry per `##` section.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Document {
+    pub intro: Vec<Block>,
+    pub sections: Vec<Section>,
+}
+
+/// The plain text of a run of spans.
+pub fn spans_text(spans: &[Span]) -> String {
+    spans.iter().map(|s| s.text.as_str()).collect()
+}
+
+/// How many lines a section shows: one per list item, one per other block.
+pub fn line_count(blocks: &[Block]) -> usize {
+    blocks
+        .iter()
+        .map(|b| match b {
+            Block::List { items, .. } => items.len(),
+            _ => 1,
+        })
+        .sum()
+}
+
+/// Splits a paragraph at its line breaks into one span run per non-empty line.
+fn split_lines(spans: &[Span]) -> Vec<Vec<Span>> {
+    let mut lines: Vec<Vec<Span>> = vec![Vec::new()];
+    for s in spans {
+        if s.code || !s.text.contains('\n') {
+            if let Some(last) = lines.last_mut() {
+                last.push(s.clone());
+            }
+            continue;
+        }
+        for (i, part) in s.text.split('\n').enumerate() {
+            if i > 0 {
+                lines.push(Vec::new());
+            }
+            if !part.is_empty() {
+                if let Some(last) = lines.last_mut() {
+                    last.push(Span {
+                        text: part.to_string(),
+                        ..s.clone()
+                    });
+                }
+            }
+        }
+    }
+    lines.retain(|l| !l.is_empty());
+    lines
+}
+
+/// Turns a multi-line paragraph into a list, one item per line.
+fn lines_to_list(blocks: Vec<Block>) -> Vec<Block> {
+    blocks
+        .into_iter()
+        .map(|b| match b {
+            Block::Paragraph(spans) if spans.iter().any(|s| !s.code && s.text.contains('\n')) => {
+                let items: Vec<ListItem> = split_lines(&spans)
+                    .into_iter()
+                    .map(|l| ListItem {
+                        checked: None,
+                        blocks: vec![Block::Paragraph(l)],
+                    })
+                    .collect();
+                Block::List {
+                    ordered: false,
+                    start: 1,
+                    items,
+                }
+            }
+            other => other,
+        })
+        .collect()
+}
+
+/// Replaces line breaks inside paragraphs by spaces (the usual markdown reading).
+fn lines_to_spaces(blocks: Vec<Block>) -> Vec<Block> {
+    blocks
+        .into_iter()
+        .map(|b| match b {
+            Block::Paragraph(mut spans) => {
+                for s in spans.iter_mut().filter(|s| !s.code) {
+                    s.text = s.text.replace('\n', " ");
+                }
+                Block::Paragraph(spans)
+            }
+            other => other,
+        })
+        .collect()
+}
+
+/// Parses a task or project file for the page. A first `#` heading equal to
+/// `title` is dropped (the page shows the title once); the rest is split at
+/// `##` headings. In a section whose title mentions "criteria", a paragraph
+/// of one item per line becomes a list.
+pub fn parse_sections(text: &str, title: &str) -> Document {
+    let mut blocks = parse_with(strip_front_matter(text), true)
+        .into_iter()
+        .peekable();
+    let wanted = title.trim().to_lowercase();
+    if let Some(Block::Heading { level: 1, spans }) = blocks.peek() {
+        if spans_text(spans).trim().to_lowercase() == wanted {
+            blocks.next();
+        }
+    }
+    let mut doc = Document::default();
+    let mut current: Option<Section> = None;
+    for block in blocks {
+        match block {
+            Block::Heading { level: 2, spans } => {
+                if let Some(done) = current.take() {
+                    doc.sections.push(done);
+                }
+                current = Some(Section {
+                    title: spans_text(&spans).trim().to_string(),
+                    blocks: Vec::new(),
+                });
+            }
+            other => match current.as_mut() {
+                Some(sec) => sec.blocks.push(other),
+                None => doc.intro.push(other),
+            },
+        }
+    }
+    doc.sections.extend(current);
+    doc.intro = lines_to_spaces(doc.intro);
+    for sec in &mut doc.sections {
+        let blocks = std::mem::take(&mut sec.blocks);
+        sec.blocks = if sec.title.to_lowercase().contains("criteria") {
+            lines_to_list(blocks)
+        } else {
+            lines_to_spaces(blocks)
+        };
+    }
+    doc
 }
 
 fn strip_front_matter(text: &str) -> &str {
@@ -137,6 +289,7 @@ struct Builder {
     code: Option<(String, String)>,
     table: Option<TableState>,
     heading: Option<u8>,
+    keep_lines: bool,
 }
 
 impl Builder {
@@ -152,6 +305,7 @@ impl Builder {
             code: None,
             table: None,
             heading: None,
+            keep_lines: false,
         }
     }
 
@@ -207,7 +361,10 @@ impl Builder {
                 Some((_, text)) => text.push_str(&t),
                 None => self.push_span(&t, false),
             },
-            Event::SoftBreak => self.push_span(" ", false),
+            Event::SoftBreak => {
+                let sep = if self.keep_lines { "\n" } else { " " };
+                self.push_span(sep, false)
+            }
             Event::HardBreak => self.push_span("\n", false),
             Event::Rule => {
                 self.flush();
@@ -570,7 +727,8 @@ mod tests {
 
     #[test]
     fn task_file_sections_parse() {
-        let file = "---\nstatus: todo\n---\n\n# T\n\n## Goal\nDo it.\n\n## Acceptance criteria\n- [ ] one\n- [x] two\n";
+        let file =
+            "---\nstatus: todo\n---\n\n# T\n\n## Goal\nDo it.\n\n## Acceptance criteria\n- [ ] one\n- [x] two\n";
         let blocks = parse_document(file);
         assert_eq!(blocks.len(), 5);
         assert_eq!(
@@ -582,6 +740,36 @@ mod tests {
         );
         // Without a closing line the text is not front matter.
         assert!(!parse_document("---\nno end\n").is_empty());
+    }
+
+    #[test]
+    fn sections_split_at_second_level_headings_and_drop_the_title() {
+        let file =
+            "---\nstatus: todo\n---\n\n# My title\n\nIntro\n\n## Goal\nDo\nit.\n\n## Log\n- a\n";
+        let doc = parse_sections(file, "my title");
+        assert_eq!(doc.intro, vec![para("Intro")]);
+        assert_eq!(doc.sections.len(), 2);
+        assert_eq!(doc.sections[0].title, "Goal");
+        assert_eq!(doc.sections[0].blocks, vec![para("Do it.")]);
+        assert_eq!(doc.sections[1].title, "Log");
+        // A different first heading stays.
+        let doc = parse_sections("# Other\n\n## Goal\nx", "Title");
+        assert!(matches!(doc.intro[0], Block::Heading { level: 1, .. }));
+    }
+
+    #[test]
+    fn criteria_lines_become_a_list() {
+        let doc = parse_sections("## Acceptance criteria\nOne `x`\nTwo\nThree\n", "T");
+        let Block::List { items, .. } = &doc.sections[0].blocks[0] else {
+            panic!("{:?}", doc.sections[0])
+        };
+        assert_eq!(items.len(), 3);
+        let Block::Paragraph(first) = &items[0].blocks[0] else {
+            panic!()
+        };
+        assert_eq!(spans_text(first), "One x");
+        assert!(first[1].code);
+        assert_eq!(items[2].blocks, vec![para("Three")]);
     }
 
     #[test]
@@ -610,6 +798,7 @@ mod tests {
             "    \n\t- a\n\t\t- b",
         ];
         for input in inputs {
+            let _ = parse_sections(input, "x");
             let _ = parse(input);
             let _ = parse_document(input);
         }

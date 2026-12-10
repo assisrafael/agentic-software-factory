@@ -108,7 +108,10 @@ test('boxLine disk segment: units, colour boundaries, unreadable and missing mem
     boxLine({ ...b, diskFreeMb: 700, load: 4, memUsedMb: 2900 }),
     '\u001b[31mmem 2.8/2.9 GB\u001b[0m · \u001b[33mcpu 4/3\u001b[0m · \u001b[31mdisk 700MB\u001b[0m',
   );
-  assert.equal(boxLine({ ...b, memTotalMb: 0, diskFreeMb: 10 }), '\u001b[33mmem ?\u001b[0m · \u001b[31mdisk 10MB\u001b[0m');
+  assert.equal(
+    boxLine({ ...b, memTotalMb: 0, diskFreeMb: 10 }),
+    '\u001b[33mmem ?\u001b[0m · \u001b[31mdisk 10MB\u001b[0m',
+  );
   assert.equal(boxLine(null), '');
 });
 

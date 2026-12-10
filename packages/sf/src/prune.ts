@@ -29,19 +29,16 @@ export function readEventLines(): { lines: string[]; skipped: string[] } {
   const skipped: string[] = [];
   for (const f of archives()) {
     try {
-      lines.push(
-        ...zlib
-          .gunzipSync(fs.readFileSync(path.join(STATE, f)))
-          .toString('utf8')
-          .split('\n')
-          .filter(Boolean),
-      );
+      const text = zlib.gunzipSync(fs.readFileSync(path.join(STATE, f))).toString('utf8');
+      // a loop, not push(...array): spreading a big archive (about 125k lines or more) overflows the call stack,
+      // which the catch below used to report as an unreadable archive
+      for (const l of text.split('\n')) if (l) lines.push(l);
     } catch {
       skipped.push(f);
     }
   }
   try {
-    lines.push(...fs.readFileSync(EVENTS, 'utf8').split('\n').filter(Boolean));
+    for (const l of fs.readFileSync(EVENTS, 'utf8').split('\n')) if (l) lines.push(l);
   } catch {
     /* none yet */
   }
@@ -117,7 +114,10 @@ export function prune(cfg: Config, { dryRun = false, now = Date.now() } = {}): s
         // move the live file aside first: an event appended meanwhile starts a fresh events.jsonl
         const tmp = `${EVENTS}.rotating`;
         fs.renameSync(EVENTS, tmp);
-        fs.writeFileSync(path.join(STATE, name), zlib.gzipSync(fs.readFileSync(tmp)));
+        // write under a temporary name and rename, so a reader never sees a half-written archive
+        const part = path.join(STATE, `${name}.part`);
+        fs.writeFileSync(part, zlib.gzipSync(fs.readFileSync(tmp)));
+        fs.renameSync(part, path.join(STATE, name));
         fs.rmSync(tmp, { force: true });
       }
     }

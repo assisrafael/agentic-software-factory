@@ -5,6 +5,7 @@ export interface Config {
     poll_interval_minutes: number;
     max_parallel_workers: number;
     stale_doing_hours: number;
+    freeze_gap_minutes: number;
     paused: boolean;
     command_timeout_seconds: number;
     min_free_mb: number;

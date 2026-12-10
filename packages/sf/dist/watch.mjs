@@ -32,6 +32,7 @@ var init_defaults = __esm({
         poll_interval_minutes: 1,
         max_parallel_workers: 3,
         stale_doing_hours: 2,
+        freeze_gap_minutes: 30,
         paused: false,
         command_timeout_seconds: 120,
         min_free_mb: 256,
@@ -5179,6 +5180,7 @@ var init_builder = __esm({
     init_publish();
     init_repocmds();
     init_trailerhook();
+    init_lib_procs();
     init_run();
   }
 });
@@ -5285,6 +5287,7 @@ var init_resolver = __esm({
     init_rules();
     init_trailerhook();
     init_builder();
+    init_lib_procs();
     init_run();
     KIND2 = "resolvers";
   }

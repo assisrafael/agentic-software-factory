@@ -304,40 +304,13 @@ export const boxLine = (
   return parts.join(' · ');
 };
 
-// The task bar of the status line: one symbol per stage, blocked marked apart. Cells are shared out by count (largest
-// remainder), every stage present keeps at least one cell while there is room. '' with no tasks or no cells.
-export const BAR_SYMBOL = { done: '█', review: '▓', doing: '▒', todo: '░', blocked: '✗' } as const;
-const BAR_ORDER = ['done', 'review', 'doing', 'blocked', 'todo'] as const;
-export const taskBar = (counts: Partial<Record<keyof typeof BAR_SYMBOL, number>>, cells: number) => {
-  const n = (k: (typeof BAR_ORDER)[number]) => Math.max(0, counts[k] ?? 0);
-  const total = BAR_ORDER.reduce((s, k) => s + n(k), 0);
-  if (total === 0 || cells <= 0) return '';
-  const present = BAR_ORDER.filter((k) => n(k) > 0);
-  const alloc: Record<string, number> = {};
-  let left = cells;
-  for (const k of present) {
-    alloc[k] = cells >= present.length ? 1 : 0;
-    left -= alloc[k];
-  }
-  // the rest by largest remainder of the exact share
-  const rest = Math.max(0, left);
-  const exact = present.map((k) => ({ k, x: (n(k) / total) * rest }));
-  for (const e of exact) {
-    alloc[e.k] += Math.floor(e.x);
-    left -= Math.floor(e.x);
-  }
-  exact.sort((a, b) => b.x - Math.floor(b.x) - (a.x - Math.floor(a.x)));
-  for (let i = 0; left > 0 && i < exact.length; i++, left--) alloc[exact[i].k]++;
-  return BAR_ORDER.map((k) => BAR_SYMBOL[k].repeat(alloc[k] ?? 0)).join('');
-};
-
 // The parts to draw in colour, or null when the plain string must stay: a colourless viewport (NO_COLOR, a dumb
 // terminal) or nothing to show.
 export const colourParts = <P>(viewport: { isColorless?: boolean } | null | undefined, parts: P[]) =>
   viewport?.isColorless || parts.length === 0 ? null : parts;
 
 // One piece of the status line and what it means: the colour follows the tone. `sep` is what goes before it
-// (default ` · `; the cells of the task bar join with '').
+// (default ` · `).
 export type Tone = 'plain' | 'dim' | 'working' | 'attention' | 'warn' | 'alert';
 export type Part = { text: string; tone: Tone; sep?: string };
 export const partsText = (parts: Part[]) => parts.map((p, i) => (i === 0 ? '' : (p.sep ?? ' · ')) + p.text).join('');
@@ -351,18 +324,16 @@ export const TONE_COLOR: Record<Tone, string | undefined> = {
   alert: 'red',
 };
 
-// The whole factory status line, plain text: `▒▒░░ 3/9 · agents 1/3 · 5h … · mem … · cpu …`.
-// Three groups joined by ' │ ': the work (task bar, done/total, agent slots), what waits on the person (attention items, dispatcher state), the resources (plan usage: 5h always, 7d above its threshold, the hold marker; then the memory, CPU and disk gauges that are in alert). Too wide for
-// `width`, parts drop in this order: the bar (20 cells, 5, none), 5h, the gauges in alert (mem, cpu, disk, 7d).
-// Never dropped: done/total, agents, attention, dispatcher state, stale markers, the usage hold marker.
+// The whole factory status line, plain text: `6/9 left · agents 1/3 · 5h … · mem … · cpu …`.
+// Three groups joined by ' │ ': the work (tasks left, agent slots), what waits on the person (attention items, dispatcher state), the resources (plan usage: 5h always, 7d above its threshold, the hold marker; then the memory, CPU and disk gauges that are in alert). Too wide for
+// `width`, parts drop in this order: 5h, the gauges in alert (mem, cpu, disk, 7d).
+// Never dropped: left/total, agents, attention, dispatcher state, stale markers, the usage hold marker.
 export const HEARTBEAT_FRESH_S = 90; // mirrors HEARTBEAT_FRESH_S of core (a hooks module cannot import it): the threshold that sets `running`
 export const READING_STALE_S = 30; // a reading older than this is marked `⚠ stale`
 const clock = (s: number) => {
   const t = Math.max(0, Math.floor(s));
   return t < 60 ? `${t}s` : t < 3600 ? `${Math.floor(t / 60)}m${String(t % 60).padStart(2, '0')}s` : age(t);
 };
-export const BAR_FULL = 20;
-export const BAR_SHORT = 5;
 export const statusParts = (
   v: Pick<DispatcherView, 'counts' | 'agents' | 'maxAgents' | 'limits' | 'box'> &
     Partial<
@@ -434,23 +405,16 @@ export const statusParts = (
   // The reading: the last poll failed (an old view is shown) or the view is older than READING_STALE_S.
   const old = typeof v.at === 'number' && Number.isFinite(v.at) && (now - v.at) / 1000 > READING_STALE_S;
   const stale = v.stale || old ? '⚠ stale' : '';
-  const BAR_TONE = { done: 'plain', review: 'working', doing: 'working', blocked: 'attention', todo: 'dim' } as const;
-  const build = (cells: number, with5h: boolean, withGauges: boolean): Part[] => {
-    const bar = taskBar(c, cells);
-    // the bar is drawn one run per stage, each run in its own tone; the runs join with no separator
-    const runs: Part[] = [];
-    for (const ch of bar) {
-      const stage =
-        (Object.keys(BAR_SYMBOL) as (keyof typeof BAR_SYMBOL)[]).find((k) => BAR_SYMBOL[k] === ch) ?? 'todo';
-      const last = runs[runs.length - 1];
-      if (last && last.text.endsWith(ch)) last.text += ch;
-      else runs.push({ text: ch, tone: BAR_TONE[stage], sep: runs.length ? '' : undefined });
-    }
-    const total: Part = { text: `${q(c?.done)}/${q(c?.total)}`, tone: 'plain', sep: bar ? ' ' : undefined };
-    // three groups: the work (bar, done/total, agents), what waits on the person, the resources (usage, gauges)
+  const build = (with5h: boolean, withGauges: boolean): Part[] => {
+    // `left/total left`; with no tasks, or no reading, the bare count as before
+    const left = typeof c?.total === 'number' && typeof c?.done === 'number' ? c.total - c.done : undefined;
+    const total: Part = {
+      text: left !== undefined && c.total > 0 ? `${q(left)}/${q(c.total)} left` : `${q(c?.done)}/${q(c?.total)}`,
+      tone: 'plain',
+    };
+    // three groups: the work (left/total, agents), what waits on the person, the resources (usage, gauges)
     const work: Part[] = [
       { text: stale, tone: 'warn' as Tone },
-      ...runs,
       total,
       { text: `agents ${q(v.agents?.total)}/${q(v.maxAgents)}`, tone: running ? 'working' : 'plain' },
     ];
@@ -465,18 +429,16 @@ export const statusParts = (
       .filter((g) => g.length > 0)
       .flatMap((g, gi) => g.map((p, i) => (gi > 0 && i === 0 ? { ...p, sep: ' │ ' } : p)));
   };
-  // Drop order: the bar (full, short, none), then 5h, then the alert gauges. `Array.from(s).length` counts characters
+  // Drop order: 5h, then the alert gauges. `Array.from(s).length` counts characters
   // (code points), not UTF-16 units. What is never dropped is printed in full even when it does not fit.
-  const steps: [number, boolean, boolean][] = [
-    [BAR_FULL, true, true],
-    [BAR_SHORT, true, true],
-    [0, true, true],
-    [0, false, true],
-    [0, false, false],
+  const steps: [boolean, boolean][] = [
+    [true, true],
+    [false, true],
+    [false, false],
   ];
   let s: Part[] = [];
-  for (const [cells, with5h, withGauges] of steps) {
-    s = build(cells, with5h, withGauges);
+  for (const [with5h, withGauges] of steps) {
+    s = build(with5h, withGauges);
     if (Array.from(partsText(s)).length <= width) return s;
   }
   return s;

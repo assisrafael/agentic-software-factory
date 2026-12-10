@@ -192,7 +192,7 @@ let colourDrawn = false;
 const width = () => (typeof process !== 'undefined' && process.stdout?.columns) || Infinity;
 async function showUsage($: EngineInterface, v: DispatcherView) {
   const now = Date.now();
-  // With a factory reading: the whole line (task bar first), shortened to the terminal width. Without one: only
+  // With a factory reading: the whole line (tasks left first), shortened to the terminal width. Without one: only
   // plan usage, the hold marker and the machine load, so the line clears when there is nothing to show.
   let parts: Part[];
   if (v.state === 'ok') {

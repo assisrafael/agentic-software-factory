@@ -180,6 +180,9 @@ const noneText = () =>
 let lastUsage = '';
 // The parts the coloured StatusLine render draws; the plain `$.ui.status` text stays the fallback.
 let lastParts: Part[] = [];
+// The serialised parts last drawn: the host caches the StatusLine answer and cannot see `lastParts` change, so a
+// redraw is requested only when this differs.
+let lastPartsKey = '';
 // Builds the parts for a given width, so the coloured line fits the viewport it is drawn in.
 let lastBuild: ((w: number) => Part[]) | null = null;
 const LABEL = 'sf: ';
@@ -207,6 +210,11 @@ async function showUsage($: EngineInterface, v: DispatcherView) {
     lastBuild = null;
   }
   lastParts = parts;
+  const partsKey = JSON.stringify(parts);
+  if (partsKey !== lastPartsKey) {
+    lastPartsKey = partsKey;
+    $.ui.invalidate('ui.render');
+  }
   const text = partsText(parts);
   $.ui.status(colourDrawn ? undefined : text || undefined);
   const stored = JSON.stringify(v.limits);

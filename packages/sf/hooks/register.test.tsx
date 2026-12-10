@@ -98,6 +98,7 @@ let refuseMerge = false;
 let queued = false;
 const toasts: string[] = [];
 const statuses: (string | undefined)[] = [];
+const invalidations: string[] = [];
 let eventsText = '';
 let REFUSAL = 'Open has a live agent';
 let ANSWER = ''; // when set, project-action answers with it instead of the refusal
@@ -164,6 +165,10 @@ function engine(
   });
   o('ui.toast', (_: unknown, e: { text: string }) => {
     toasts.push(e.text);
+    return { value: undefined };
+  });
+  o('ui.invalidate', (_: unknown, e: { hook?: string }) => {
+    invalidations.push(e.hook ?? '');
     return { value: undefined };
   });
   o('ui.status', (_: unknown, e: { text?: string }) => {
@@ -1907,6 +1912,29 @@ test('the StatusLine render starts with the sf label and the plain pinned line i
   expect(await ui.find({ type: 'Text', text: /^sf: $/ })).toBeTruthy();
   expect(statuses[statuses.length - 1]).toBeUndefined();
   await ui.unmount();
+  await side.unmount();
+});
+
+test('a redraw is requested on the first reading, when the line changes, and not when it is unchanged', async ($, on) => {
+  const v = structuredClone(toneView) as typeof toneView;
+  engine(on, () => DETAIL, [], [], v);
+  usageLimits = v.limits;
+  invalidations.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const first = invalidations.length;
+  expect(first).toBeGreaterThan(0);
+  expect(invalidations.every((h) => h === 'ui.render')).toBe(true);
+  await repoll($); // same content: no redraw
+  expect(invalidations.length).toBe(first);
+  v.counts.done = 3; // the text changes
+  await repoll($);
+  expect(invalidations.length).toBe(first + 1);
+  await repoll($);
+  expect(invalidations.length).toBe(first + 1);
+  v.paused = false; // only a tone changes (the paused marker goes: the line changes too)
+  await repoll($);
+  expect(invalidations.length).toBe(first + 2);
   await side.unmount();
 });
 

@@ -5,7 +5,7 @@
 use crate::connection::Page;
 use crate::dashboard::{money, Link};
 use crate::deps::{dependencies, DepLink};
-use crate::markdown::{parse_document, Block};
+use crate::markdown::{parse_sections, Document};
 use crate::models::{Detail, DetailKind, Graph, TaskSummary};
 
 /// Where "back" leads.
@@ -71,6 +71,8 @@ impl Navigator {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepLine {
     pub label: String,
+    /// The task's status, shown as a tag; empty when unknown.
+    pub status: String,
     /// `None` when the dependency is missing: shown, not a link.
     pub link: Option<Link>,
 }
@@ -79,6 +81,7 @@ fn dep_line(d: &DepLink) -> DepLine {
     if d.missing {
         return DepLine {
             label: format!("{} (missing)", d.name),
+            status: String::new(),
             link: None,
         };
     }
@@ -96,7 +99,8 @@ fn dep_line(d: &DepLink) -> DepLine {
         String::new()
     };
     DepLine {
-        label: format!("{} - {title} ({status}){cross}", d.name),
+        label: format!("{} - {title}{cross}", d.name),
+        status,
         link: Some(Link::Task(d.name.clone())),
     }
 }
@@ -111,7 +115,13 @@ pub struct DetailView {
     pub pr: Option<String>,
     pub cost: Option<String>,
     pub review: Option<String>,
-    pub blocks: Vec<Block>,
+    /// The body, split into the sections the page shows as panels.
+    pub document: Document,
+    /// The project id of a task; empty for an ad hoc task or a project.
+    pub project: String,
+    /// True for a task assigned to a person.
+    pub human: bool,
+    pub repo: Option<String>,
     pub depends_on: Vec<DepLine>,
     pub dependents: Vec<DepLine>,
     /// A project's tasks (empty for a task).
@@ -154,7 +164,8 @@ impl DetailView {
             let lines = own
                 .into_iter()
                 .map(|t| DepLine {
-                    label: format!("{} - {} ({})", t.name, t.title, t.status),
+                    label: format!("{} - {}", t.name, t.title),
+                    status: t.status.clone(),
                     link: Some(Link::Task(t.name.clone())),
                 })
                 .collect();
@@ -175,7 +186,14 @@ impl DetailView {
             pr: fm("pr"),
             cost: detail.facts.as_ref().and_then(|f| f.cost).map(money),
             review: review_line(detail),
-            blocks: parse_document(&detail.body),
+            document: parse_sections(&detail.body, &detail.title),
+            project: if is_project {
+                String::new()
+            } else {
+                detail.project.clone()
+            },
+            human: fm("assignee").as_deref() == Some("human"),
+            repo: fm("repo"),
             depends_on,
             dependents,
             tasks: project_tasks,
@@ -186,6 +204,7 @@ impl DetailView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markdown::Block;
     use crate::models::{GraphEdge, GraphNode};
     use serde_json::json;
 
@@ -274,13 +293,12 @@ mod tests {
         assert_eq!(v.pr.as_deref(), Some("https://x/pull/1"));
         assert_eq!(v.cost.as_deref(), Some(money(1.5).as_str()));
         assert_eq!(v.review.as_deref(), Some("approved, 0 must-fix, 2 nits"));
-        assert!(v.blocks.iter().any(|b| matches!(b, Block::Heading { .. })));
-        assert!(v.blocks.iter().any(|b| matches!(b, Block::List { .. })));
-        assert!(v
-            .blocks
-            .iter()
-            .any(|b| matches!(b, Block::CodeBlock { .. })));
-        assert!(v.blocks.iter().any(|b| matches!(b, Block::Table { .. })));
+        let blocks = &v.document.intro;
+        assert!(blocks.iter().any(|b| matches!(b, Block::Heading { .. })));
+        assert!(blocks.iter().any(|b| matches!(b, Block::List { .. })));
+        assert!(v.project == "A" && !v.human);
+        assert!(blocks.iter().any(|b| matches!(b, Block::CodeBlock { .. })));
+        assert!(blocks.iter().any(|b| matches!(b, Block::Table { .. })));
         assert_eq!(v.depends_on.len(), 2);
         assert_eq!(v.depends_on[0].link, Some(Link::Task("A-1".into())));
         assert_eq!(v.depends_on[1].label, "A-9 (missing)");

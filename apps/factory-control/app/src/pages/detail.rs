@@ -37,21 +37,22 @@ fn spans<V: 'static>(
     cx: &mut Context<V>,
     follow: Follow<V>,
 ) -> Div {
-    let mut row = div().flex().flex_row().flex_wrap().items_baseline().min_w_0();
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_baseline()
+        .min_w_0();
     for s in list {
         *ids += 1;
         let id = SharedString::from(format!("md-{ids}"));
         match &s.link {
             Some(LinkTarget::Task(name)) => {
                 let link = Link::Task(name.clone());
-                row = row.child(
-                    Button::new(id)
-                        .ghost()
-                        .label(s.text.clone())
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| follow(this, link.clone(), cx)),
-                        ),
-                );
+                row =
+                    row.child(Button::new(id).ghost().label(s.text.clone()).on_click(
+                        cx.listener(move |this, _, _, cx| follow(this, link.clone(), cx)),
+                    ));
             }
             Some(LinkTarget::External(url)) => {
                 let url = url.clone();

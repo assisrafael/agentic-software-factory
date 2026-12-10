@@ -1,6 +1,6 @@
 // packages/sf/src/agents/reviewer.ts
 import fs16 from "node:fs";
-import path14 from "node:path";
+import path13 from "node:path";
 
 // packages/sf/src/journal.ts
 import fs6 from "node:fs";
@@ -2282,51 +2282,16 @@ async function baseBranch(repo, cfg) {
   return git(repo, "rev-parse", "--abbrev-ref", "HEAD");
 }
 
-// packages/sf/src/overlap.ts
-import path10 from "node:path";
-function globRe(g) {
-  let re = "";
-  for (let i = 0; i < g.length; i++) {
-    const c = g[i];
-    if (c === "*") {
-      if (g[i + 1] === "*") {
-        i++;
-        if (g[i + 1] === "/") {
-          i++;
-          re += "(?:.*/)?";
-        } else re += ".*";
-      } else re += "[^/]*";
-    } else if (c === "?") re += "[^/]";
-    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  }
-  return new RegExp(`^${re}$`);
-}
-var FOOTPRINTS_FILE = path10.join(STATE, "footprints.json");
-
-// packages/sf/src/merge-util.ts
-async function rawChanged(repo, range) {
-  const parts = (await git(repo, "diff", "--name-status", "-z", "--no-renames", range)).split("\0");
-  const out = /* @__PURE__ */ new Set();
-  for (let i = 0; i < parts.length; i++) {
-    const status = parts[i];
-    if (!status) continue;
-    const n = /^[RC]/.test(status) ? 2 : 1;
-    for (const f of parts.slice(i + 1, i + 1 + n)) if (f) out.add(f);
-    i += n;
-  }
-  return [...out];
-}
-
 // packages/sf/src/agents/auditor.ts
 import fs14 from "node:fs";
 
 // packages/sf/src/agents/rules.ts
 import fs12 from "node:fs";
-import path11 from "node:path";
-var rulesFile = (control = CONTROL) => path11.join(control, "RULES.md");
+import path10 from "node:path";
+var rulesFile = (control = CONTROL) => path10.join(control, "RULES.md");
 function rulesLines(role, control = CONTROL, root = ROOT) {
   const lines = [
-    `Read ${path11.join(root, "rules", "common.md")} (rules for every agent), ${path11.join(root, "rules", `${role}.md`)} (your role's rules) and ${path11.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
+    `Read ${path10.join(root, "rules", "common.md")} (rules for every agent), ${path10.join(root, "rules", `${role}.md`)} (your role's rules) and ${path10.join(root, "CLAUDE.md")} (the plugin's conventions). They are the plugin's rules; the plugin folder is read-only, never write there.`
   ];
   const extra = rulesFile(control);
   if (fs12.existsSync(extra)) {
@@ -2339,7 +2304,7 @@ function rulesLines(role, control = CONTROL, root = ROOT) {
 
 // packages/sf/src/agents/run.ts
 import fs13 from "node:fs";
-import path13 from "node:path";
+import path12 from "node:path";
 import { spawn as spawn2 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
@@ -2348,9 +2313,9 @@ var RECORD_FORMAT = 1;
 var RESTART_STALE_MS = 2 * 6e4;
 
 // packages/sf/src/agents/guard.ts
-import path12 from "node:path";
+import path11 from "node:path";
 var CONTROL_PATHS = ["projects", "tasks", "config.yml", ".dispatcher"];
-var abs = (p) => `/${path12.resolve(p)}`;
+var abs = (p) => `/${path11.resolve(p)}`;
 var PUBLISH = [
   "git push",
   "git -C * push",
@@ -2429,10 +2394,10 @@ function commandRules(role) {
 function denyRules(control, role) {
   const rules = [];
   for (const p of CONTROL_PATHS) {
-    const target = abs(path12.join(control, p));
+    const target = abs(path11.join(control, p));
     rules.push(`Edit(${target})`, `Edit(${target}/**)`);
   }
-  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path12.resolve(ROOT)}/dist/*)`);
+  rules.push("Bash(node *dispatch.mjs*)", `Bash(node ${path11.resolve(ROOT)}/dist/*)`);
   for (const r of ROLES) if (r !== role) rules.push(`Bash(sf-${r}:*)`, `Bash(sf-${r} *)`);
   rules.push(...commandRules(role));
   return rules;
@@ -2495,12 +2460,12 @@ var agentExits = new EventEmitter();
 // packages/sf/src/agents/run.ts
 var ROLE_CLIS = ["builder", "reviewer", "resolver", "planner", "auditor"];
 function roleBin() {
-  const dir = path13.join(STATE, "bin");
+  const dir = path12.join(STATE, "bin");
   fs13.mkdirSync(dir, { recursive: true });
   for (const r of ROLE_CLIS) {
-    const file = path13.join(dir, `sf-${r}`);
+    const file = path12.join(dir, `sf-${r}`);
     const body = `#!/bin/sh
-exec "${process.execPath}" "${path13.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
+exec "${process.execPath}" "${path12.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
 `;
     let cur = "";
     try {
@@ -2561,9 +2526,9 @@ function spawnClaude({
   resumeSession,
   onError
 }) {
-  fs13.mkdirSync(path13.join(STATE, kind), { recursive: true });
+  fs13.mkdirSync(path12.join(STATE, kind), { recursive: true });
   fs13.mkdirSync(LOGS, { recursive: true });
-  const logPath = path13.join(LOGS, logName);
+  const logPath = path12.join(LOGS, logName);
   const outPath = logPath.replace(/\.log$/, ".out.json");
   const run2 = randomUUID();
   const transcript = outPath.replace(/\.out\.json$/, `.${run2}.jsonl`);
@@ -2580,7 +2545,7 @@ function spawnClaude({
     FACTORY_JOURNAL: journalFile(name),
     FACTORY_CONTROL: CONTROL,
     ...extraEnv,
-    PATH: `${roleBin()}${path13.delimiter}${process.env.PATH ?? ""}`
+    PATH: `${roleBin()}${path12.delimiter}${process.env.PATH ?? ""}`
   } : { ...agentEnv(), ...extraEnv };
   let snapHash = null;
   if (role) {
@@ -2633,11 +2598,11 @@ function spawnClaude({
 }
 var RUN_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 function transcriptsOf(outPath) {
-  const dir = path13.dirname(outPath);
-  const base = path13.basename(outPath).replace(/\.out\.json$/, "");
+  const dir = path12.dirname(outPath);
+  const base = path12.basename(outPath).replace(/\.out\.json$/, "");
   const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.${RUN_ID}\\.jsonl$`);
   try {
-    return fs13.readdirSync(dir).filter((f) => re.test(f)).map((f) => path13.join(dir, f)).map((f) => [f, fs13.statSync(f).mtimeMs]).sort((a, b) => a[1] - b[1]).map((x) => x[0]);
+    return fs13.readdirSync(dir).filter((f) => re.test(f)).map((f) => path12.join(dir, f)).map((f) => [f, fs13.statSync(f).mtimeMs]).sort((a, b) => a[1] - b[1]).map((x) => x[0]);
   } catch {
     return [];
   }
@@ -2725,7 +2690,7 @@ function keepFailedOutput(outPath) {
     return null;
   }
 }
-var LIMIT_FILE = path13.join(STATE, "limit");
+var LIMIT_FILE = path12.join(STATE, "limit");
 var TRANSIENT_RE = /overloaded|\b(429|500|502|503|504|529)\b|timed? ?out|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporar|try again|internal server error|unavailable/i;
 var LIMIT_RE = /hit your .{0,40}limit|usage limit|rate limit|limit reached/i;
 function classifyRun(outPath) {
@@ -2775,7 +2740,7 @@ function holdForLimit(msg) {
   return until;
 }
 var hhmm = (ms) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-var BREAKER_FILE = path13.join(STATE, "breaker.json");
+var BREAKER_FILE = path12.join(STATE, "breaker.json");
 var readBreaker = () => {
   try {
     return JSON.parse(fs13.readFileSync(BREAKER_FILE, "utf8"));
@@ -2995,7 +2960,7 @@ async function startFindingsReviewer(task, cfg) {
   if (!fs16.existsSync(wt)) {
     const base = await baseBranch(repo, cfg);
     const sp = await startPoint(repo, cfg, base);
-    fs16.mkdirSync(path14.dirname(wt), { recursive: true });
+    fs16.mkdirSync(path13.dirname(wt), { recursive: true });
     await git(repo, "worktree", "add", "--detach", wt, sp.ref);
   }
   setFields2(task.file, { review_verdict: "pending", updated: ts() });
@@ -3018,31 +2983,12 @@ async function startFindingsReviewer(task, cfg) {
     }
   });
 }
-async function agentConfigHits(task, repo, branch) {
-  const base = String(task.fm.base_sha ?? "");
-  if (!base) return [];
-  const res = AGENT_CONFIG_PATHS.map(globRe);
-  return (await rawChanged(repo, `${base}...${branch}`)).filter((f) => res.some((r) => r.test(f)));
-}
 async function startReviewer(task, cfg) {
   const { branch } = task.fm;
   const repo = repoOf(task);
   const worktree = worktreeOf(task, cfg);
   if (!fs16.existsSync(worktree)) throw new Error("worktree missing: <worktree>");
   const tip = await git(repo, "rev-parse", branch);
-  const hits = await agentConfigHits(task, repo, branch);
-  if (hits.length) {
-    const why = `the diff changes agent configuration (${hits.slice(0, 5).join(", ")}${hits.length > 5 ? ", ..." : ""}); a reviewer would load it, so a person must review this`;
-    setFields2(task.file, {
-      status: "blocked",
-      blocked_reason: "agent_config",
-      blocked_detail: blockedDetail(why),
-      reviewed_sha: tip,
-      updated: ts()
-    });
-    appendLog2(task.file, why);
-    return;
-  }
   setFields2(task.file, { review_verdict: "pending", updated: ts() });
   appendLog2(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
   event("review_started", task.name, {
@@ -3350,7 +3296,6 @@ async function startReviews(cfg, say, act, dry, budget) {
   }
 }
 export {
-  agentConfigHits,
   checksLine,
   collectReviews,
   findingsReviewPrompt,

@@ -84,7 +84,6 @@ Values the engine reads or writes. Anything outside these lists is free text.
 | `conflict_limit` | `merge.max_conflict_rounds` reached |
 | `merge_attempts` | `merge.max_attempts` reached |
 | `rework_limit` | `reviewer.max_rework_rounds` reached (review or human feedback) |
-| `agent_config` | The diff changes agent configuration (`.claude/**`, `.mcp.json`, `CLAUDE.md`, `packages/sf/rules/**`); a person reviews it instead of a reviewer |
 | `ci_limit` | `ci.max_rounds` reached |
 | `repo_unusable` | The task's repo is missing or unusable |
 | `start_failed` | The builder could not be started |

@@ -256,3 +256,14 @@ test('the default protected paths cover the files that configure agents', async 
     );
   assert.ok(AGENT_CONFIG_PATHS.length >= 5);
 });
+
+test('an approved diff that changes agent configuration is held for a person, not merged', async () => {
+  const w = world(['src/a.ts', '.claude/settings.json', 'CLAUDE.md']);
+  await run();
+  assert.doesNotMatch(calls(), /pr merge/);
+  assert.match(calls(), /pr edit .*--add-label needs-human-merge/);
+  assert.equal(task(w.name).fm.status, 'review');
+  assert.equal(task(w.name).fm.review_verdict, 'approved');
+  assert.equal(task(w.name).fm.human_merge, '.claude/settings.json, CLAUDE.md');
+  assert.notEqual(task(w.name).fm.blocked_reason, 'agent_config');
+});

@@ -115,7 +115,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 let prompt = '';
 process.stdin.on('data', (d) => (prompt += d));
-process.stdin.on('end', () => {
+process.stdin.on('end', async () => {
   const sh = (cmd, ...a) => execFileSync(cmd, a); // sf-* are on PATH, bound by FACTORY_*
   const done = () => console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }));
   if (/validate the findings/.test(prompt)) {
@@ -131,7 +131,15 @@ process.stdin.on('end', () => {
     sh('sf-auditor', 'result', '--summary', 'fake audit done');
     return done();
   }
-  fs.writeFileSync('smoke.txt', 'built by the fake agent\\n');
+  const me = process.env.FACTORY_TASK;
+  if (me === 'SMK-0003-frozen') await new Promise((r) => setTimeout(r, 4000)); // a builder that outlives the frozen-box gap
+  if (me === 'SMK-0005-format') {
+    // rework after a format-only CI failure: the task file must hold the formatter diff the engine wrote
+    const file = fs.globSync('projects/*/tasks/' + me + '.md', { cwd: process.env.FACTORY_CONTROL })[0];
+    const text = fs.readFileSync(process.env.FACTORY_CONTROL + '/' + file, 'utf8');
+    if (/formatting-only failure/.test(text) && text.includes('+fn main() {}')) fs.writeFileSync(${JSON.stringify(path.join(ws, 'format-diff-seen'))}, '1');
+  }
+  fs.appendFileSync('smoke.txt', 'built by the fake agent\\n');
   execFileSync('git', ['add', 'smoke.txt']);
   execFileSync('git', ['commit', '-q', '-m', 'fake agent work']);
   // on PATH, bound by FACTORY_*; the summary has the sections a task with a repo requires
@@ -194,6 +202,129 @@ process.stdin.on('end', () => {
   check(git(target, 'rev-parse', 'main') === mainHead, 'the target main is unchanged');
   check(git(target, 'status', '--porcelain') === '', 'the target working tree is clean');
   check(status() === 'review', 'the builder task still sits in review');
+
+  // ---- recovery scenarios: the engine's three self-healing rules, with the fake agent and a fake `gh` ----
+  const taskFile = (name) => path.join(proj, 'tasks', `${name}.md`);
+  const field = (name, key) => fs.readFileSync(taskFile(name), 'utf8').match(new RegExp(`^${key}: (.*)$`, 'm'))?.[1];
+  const until = async (cond, tries = 100) => {
+    for (let i = 0; i < tries && !cond(); i++) {
+      await sleep(200);
+      run('once');
+    }
+    return cond();
+  };
+  const seedBranch = (branch) => {
+    git(target, 'checkout', '-q', '-b', branch, 'main');
+    fs.writeFileSync(path.join(target, 'seed.txt'), `${branch}\n`);
+    git(target, 'add', '.');
+    git(target, 'commit', '-q', '-m', `seed ${branch}`);
+    const tip = git(target, 'rev-parse', 'HEAD');
+    git(target, 'checkout', '-q', 'main');
+    return tip;
+  };
+  const newTask = (name, fm, title) =>
+    fs.writeFileSync(
+      taskFile(name),
+      `---\n${fm}updated: 2026-01-01 00:00\n---\n\n# ${title}\n\n## Goal\n${title}.\n\n## Log\n\n`,
+    );
+  const HOUR = 3600e3;
+
+  // 1. a frozen box: the box stops for 5 h while a builder runs (its limit is 4 h); the agent is not stopped
+  newTask('SMK-0003-frozen', `status: todo\nrepo: ${target}\ndepends_on: []\ntouches: []\n`, 'Frozen box');
+  const brec = path.join(ws, 'factory', '.dispatcher', 'builders', 'SMK-0003-frozen.json');
+  run('once');
+  check(await until(() => fs.existsSync(brec), 25), 'frozen box: the builder of SMK-0003 is running');
+  const rec = JSON.parse(fs.readFileSync(brec, 'utf8'));
+  rec.started -= 5 * HOUR; // as if it started 5 h ago, all of it inside the gap
+  fs.writeFileSync(brec, JSON.stringify(rec));
+  fs.writeFileSync(path.join(factory, '.dispatcher', 'last-pass.json'), JSON.stringify({ at: Date.now() - 5 * HOUR }));
+  const frozenPass = run('once');
+  check(/box frozen for/.test(frozenPass.stdout), 'frozen box: the pass notices the gap and says so');
+  check(
+    field('SMK-0003-frozen', 'status') !== 'blocked',
+    'frozen box: the running builder is not stopped as timed out',
+  );
+  check(
+    await until(() => field('SMK-0003-frozen', 'status') === 'review'),
+    `frozen box: the builder finishes and the task reaches review (is ${field('SMK-0003-frozen', 'status')})`,
+  );
+
+  // 2. a task stuck in review after a rejection: nobody is working on it, the tip is the rejected commit
+  const stuckTip = seedBranch('task/SMK-0004-stuck');
+  newTask(
+    'SMK-0004-stuck',
+    `status: review\nrepo: ${target}\nbranch: task/SMK-0004-stuck\ndepends_on: []\ntouches: []\nreview_verdict: changes_requested\nreviewed_sha: ${stuckTip}\nrework_round: 0\n`,
+    'Stuck review',
+  );
+  check(
+    await until(() => field('SMK-0004-stuck', 'rework_round') === '1'),
+    `stuck review: the rejected task goes back to rework (round ${field('SMK-0004-stuck', 'rework_round')})`,
+  );
+  check(
+    await until(
+      () =>
+        field('SMK-0004-stuck', 'status') === 'review' &&
+        git(target, 'log', '--format=%s', 'task/SMK-0004-stuck').includes('fake agent work'),
+    ),
+    `stuck review: the rework completes and the task is back in review (is ${field('SMK-0004-stuck', 'status')})`,
+  );
+  check(
+    /recovered: the last review requested changes/.test(fs.readFileSync(taskFile('SMK-0004-stuck'), 'utf8')),
+    'stuck review: the recovery is logged',
+  );
+
+  // 3. a format-only CI failure: the first rework round is free and the builder gets the formatter diff
+  const fmtTip = seedBranch('task/SMK-0005-format');
+  const bin = path.join(ws, 'bin');
+  fs.mkdirSync(bin);
+  const fakeGh = path.join(bin, 'gh');
+  fs.writeFileSync(
+    fakeGh,
+    `#!${process.execPath}
+const a = process.argv.slice(2);
+const out = (v) => process.stdout.write(typeof v === 'string' ? v : JSON.stringify(v));
+const tip = () => require('node:child_process').execFileSync('git', ['rev-parse', 'task/SMK-0005-format'], { encoding: 'utf8' }).trim();
+const red = () => tip() === ${JSON.stringify(fmtTip)};
+const key = a.slice(0, 2).join(' ');
+if (key === 'pr view')
+  out({
+    mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', reviews: [], comments: [], labels: [], isDraft: false, state: 'OPEN', headRefOid: tip(),
+    statusCheckRollup: red() ? [{ __typename: 'CheckRun', name: 'fmt', workflowName: 'CI', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/smoke/target/actions/runs/77' }] : [],
+  });
+else if (key === 'run view' && a.includes('--log-failed'))
+  out('fmt\\tcheck\\t2026-01-01T00:00:00Z Diff in src/main.rs:1:\\nfmt\\tcheck\\t2026-01-01T00:00:00Z -fn main(){}\\nfmt\\tcheck\\t2026-01-01T00:00:00Z +fn main() {}\\n');
+else if (key === 'run view' && a.includes('attempt')) out({ attempt: 1 });
+else if (key === 'run view') out({ jobs: [] });
+else if (key === 'run list' || key === 'pr list') out([]);
+else if (key === 'pr diff') out('src/main.rs\\n');
+else if (['label create', 'pr edit', 'pr ready', 'pr comment'].includes(key)) out('');
+else process.exit(1);
+`,
+  );
+  fs.chmodSync(fakeGh, 0o755);
+  env.PATH = `${bin}${path.delimiter}${env.PATH}`;
+  // the failed jobs were already re-run once at this tip, so the next red result is read for what it is
+  newTask(
+    'SMK-0005-format',
+    `status: review\nrepo: ${target}\nbranch: task/SMK-0005-format\npr: https://github.com/smoke/target/pull/9\ndepends_on: []\ntouches: []\nreview_verdict: approved\nreviewed_sha: ${fmtTip}\nci_rerun_sha: ${fmtTip}\nci_rerun_at: 0\nci_round: 0\n`,
+    'Format only',
+  );
+  check(
+    await until(() => field('SMK-0005-format', 'ci_format_free') === '1'),
+    `format CI: the red pull request goes back for a free round (ci_format_free ${field('SMK-0005-format', 'ci_format_free')})`,
+  );
+  check(
+    field('SMK-0005-format', 'ci_round') === '0',
+    `format CI: no CI round is counted (ci_round ${field('SMK-0005-format', 'ci_round')})`,
+  );
+  check(
+    /formatting-only failure/.test(fs.readFileSync(taskFile('SMK-0005-format'), 'utf8')),
+    'format CI: the review entry holds the formatter diff',
+  );
+  check(
+    await until(() => fs.existsSync(path.join(ws, 'format-diff-seen')), 50),
+    'format CI: the builder was started with the formatter diff in its task file',
+  );
 } catch (e) {
   check(false, e instanceof Error ? e.message : String(e));
 } finally {

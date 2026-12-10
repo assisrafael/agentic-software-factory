@@ -218,7 +218,7 @@ var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 // packages/core/src/tasks/files.ts
 var projectsDir = (ctx) => path2.join(ctx.control, "projects");
 var tasksDir = (ctx) => path2.join(ctx.control, "tasks");
-var gardenerDir = (ctx) => path2.join(ctx.control, "gardener");
+var gardenerDir = (ctx) => path2.join(ctx.control, ".dispatcher", "gardener");
 var mdFiles = (dir) => fs2.existsSync(dir) ? fs2.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
 function listProjects(ctx) {
   const root = projectsDir(ctx);
@@ -366,6 +366,22 @@ var FIELDS = [
     owner: "human",
     writtenBy: "person or planner",
     description: "Marks the task as an audit and names its lens, one lowercase word such as `security`. Needs a `repo`; never a human task."
+  },
+  {
+    name: "category",
+    scope: T,
+    type: "string",
+    owner: "agent",
+    writtenBy: "gardener",
+    description: "Gardener records only: the clean-up category the record belongs to."
+  },
+  {
+    name: "dir_hash",
+    scope: T,
+    type: "string",
+    owner: "agent",
+    writtenBy: "gardener",
+    description: "Gardener records only: hash of the directory the clean-up covers, to tell when it changed."
   },
   {
     name: "check",

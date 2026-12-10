@@ -8,8 +8,8 @@ export const projectsDir = (ctx: FactoryContext): string => path.join(ctx.contro
 /** Ad hoc tasks, too small for a project. */
 export const tasksDir = (ctx: FactoryContext): string => path.join(ctx.control, 'tasks');
 
-/** The gardener's own task records (not part of any project). */
-export const gardenerDir = (ctx: FactoryContext): string => path.join(ctx.control, 'gardener');
+/** The gardener's own task records (`G00001-<slug>.md`), in the dispatcher's state folder; not part of any project. */
+export const gardenerDir = (ctx: FactoryContext): string => path.join(ctx.control, '.dispatcher', 'gardener');
 
 const mdFiles = (dir: string): string[] =>
   fs.existsSync(dir)

@@ -54,7 +54,7 @@ export type {
   TaskReadOptions,
   TaskSource,
 } from './types.ts';
-export { addTask, nextTaskNumber, slugify, validateNewTask } from './validate.ts';
+export { addGardenerTask, addTask, nextGardenerNumber, nextTaskNumber, slugify, validateNewTask } from './validate.ts';
 export type { NewTask, NewTaskInput } from './validate.ts';
 export { appendFindingsText, parseFindings, renderFindingsRun } from './findings.ts';
 export type { AuditFinding, FindingSeverity, FindingValidation, FindingsRun, ValidationState } from './findings.ts';

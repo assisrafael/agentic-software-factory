@@ -650,7 +650,7 @@ var init_files = __esm({
     init_types();
     projectsDir = (ctx2) => path2.join(ctx2.control, "projects");
     tasksDir = (ctx2) => path2.join(ctx2.control, "tasks");
-    gardenerDir = (ctx2) => path2.join(ctx2.control, "gardener");
+    gardenerDir = (ctx2) => path2.join(ctx2.control, ".dispatcher", "gardener");
     mdFiles = (dir) => fs3.existsSync(dir) ? fs3.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
     depRefs = (t) => {
       const d = t.fm.depends_on;
@@ -752,6 +752,22 @@ var init_fields = __esm({
         owner: "human",
         writtenBy: "person or planner",
         description: "Marks the task as an audit and names its lens, one lowercase word such as `security`. Needs a `repo`; never a human task."
+      },
+      {
+        name: "category",
+        scope: T,
+        type: "string",
+        owner: "agent",
+        writtenBy: "gardener",
+        description: "Gardener records only: the clean-up category the record belongs to."
+      },
+      {
+        name: "dir_hash",
+        scope: T,
+        type: "string",
+        owner: "agent",
+        writtenBy: "gardener",
+        description: "Gardener records only: hash of the directory the clean-up covers, to tell when it changed."
       },
       {
         name: "check",

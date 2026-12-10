@@ -529,7 +529,7 @@ test('the status line leads with the task bar, done/total, and agents, then usag
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   const last = statuses[statuses.length - 1] ?? '';
-  expect(last).toMatch(/^\S+ 0\/1 · agents 0\/3 · /);
+  expect(last).toMatch(/^\S+ 0\/1 · agents 0\/3 │ /);
   expect(last).not.toMatch(/working|review|need you/);
   expect(last).toContain('5h');
   await side.unmount();
@@ -1276,7 +1276,7 @@ test('status line: a narrow width drops the bar, then 5h, then the alert gauges'
   for (const k of ['7d', 'mem', 'cpu 4/3', 'disk 19G']) expect(no5h).toContain(k);
   // gauges gone
   const bare = statusLine(v, 0, len(no5h) - 1);
-  expect(bare).toBe('3/10 · agents 2/3 · ◆ 1 blocked');
+  expect(bare).toBe('3/10 · agents 2/3 │ ◆ 1 blocked');
   // narrower than the never-dropped parts: printed in full anyway
   expect(statusLine(v, 0, 3)).toBe(bare);
 });
@@ -1300,7 +1300,7 @@ test('status line: narrow with no alerts drops the bar then 5h; the hold marker,
   expect(no5h).not.toContain('5h');
   expect(no5h).toContain('⏸ usage hold until 14:05 UTC');
   const t = statusLine(v, 0, 1);
-  expect(t).toBe('3/10 · agents 2/3 · ◆ 1 blocked · 1 to merge · ⏸ paused · ⏸ usage hold until 14:05 UTC');
+  expect(t).toBe('3/10 · agents 2/3 │ ◆ 1 blocked · 1 to merge · ⏸ paused │ ⏸ usage hold until 14:05 UTC');
 });
 
 test('status line: width counts characters, so ◆ is one', () => {
@@ -1308,11 +1308,11 @@ test('status line: width counts characters, so ◆ is one', () => {
     heldPrs: [],
     box: { memUsedMb: 800, memTotalMb: 2900, load: 1, cpus: 3, minFreeMb: 256, diskFreeMb: 90000 },
   });
-  const bare = '3/10 · agents 2/3 · ◆ 1 blocked';
+  const bare = '3/10 · agents 2/3 │ ◆ 1 blocked';
   expect(bare.length).toBe(Array.from(bare).length); // ◆ is a single UTF-16 unit; a byte count would differ
   expect(statusLine(v, 0, Array.from(bare).length + 100)).toContain('5h');
-  const t = statusLine(v, 0, Array.from(bare).length + Array.from(' · 5h ███░░ 62%').length);
-  expect(t).toBe('3/10 · agents 2/3 · ◆ 1 blocked · 5h ███░░ 62%');
+  const t = statusLine(v, 0, Array.from(bare).length + Array.from(' │ 5h ███░░ 62%').length);
+  expect(t).toBe('3/10 · agents 2/3 │ ◆ 1 blocked │ 5h ███░░ 62%');
 });
 
 test('status line: the usage hold marker still shows', () => {
@@ -1341,11 +1341,11 @@ test('status line: no attention segment and no state when everything is 0 or hea
 
 test('status line: each attention part alone and all together', () => {
   const zero = { total: 4, doing: 1, review: 0, blocked: 0, todo: 2, done: 1, cancelled: 0 };
-  expect(statusLine(slv({ counts: { ...zero, blocked: 2 } }), 0)).toContain('agents 2/3 · ◆ 2 blocked · 5h');
+  expect(statusLine(slv({ counts: { ...zero, blocked: 2 } }), 0)).toContain('agents 2/3 │ ◆ 2 blocked │ 5h');
   expect(statusLine(slv({ counts: zero, heldPrs: [held(false), held(true)] }), 0)).toContain(
-    'agents 2/3 · 1 to merge · 5h',
+    'agents 2/3 │ 1 to merge │ 5h',
   );
-  expect(statusLine(slv({ counts: zero, attentionItems: [doItem] }), 0)).toContain('agents 2/3 · 1 human step · 5h');
+  expect(statusLine(slv({ counts: zero, attentionItems: [doItem] }), 0)).toContain('agents 2/3 │ 1 human step │ 5h');
   expect(statusLine(slv({ counts: zero, attentionItems: [doItem, doItem] }), 0)).toContain('2 human steps');
   expect(
     statusLine(
@@ -1356,13 +1356,13 @@ test('status line: each attention part alone and all together', () => {
       }),
       0,
     ),
-  ).toContain('agents 2/3 · ◆ 2 blocked · 1 to merge · 1 human step · 5h');
+  ).toContain('agents 2/3 │ ◆ 2 blocked · 1 to merge · 1 human step │ 5h');
 });
 
 test('status line: paused, stopped and running', () => {
   const zero = { total: 4, doing: 1, review: 0, blocked: 0, todo: 2, done: 1, cancelled: 0 };
-  expect(statusLine(slv({ counts: zero, running: true, paused: true }), 0)).toContain('agents 2/3 · ⏸ paused · 5h');
-  expect(statusLine(slv({ counts: zero, running: false, paused: false }), 0)).toContain('agents 2/3 · ⏹ stopped · 5h');
+  expect(statusLine(slv({ counts: zero, running: true, paused: true }), 0)).toContain('agents 2/3 │ ⏸ paused │ 5h');
+  expect(statusLine(slv({ counts: zero, running: false, paused: false }), 0)).toContain('agents 2/3 │ ⏹ stopped │ 5h');
   expect(statusLine(slv({ counts: zero, running: true, paused: false }), 0)).not.toMatch(/⏸ paused|⏹/);
 });
 
@@ -1794,7 +1794,7 @@ test('status line: an unreadable value prints ?, a real 0 prints 0', () => {
     }),
     0,
   );
-  expect(z).toContain('0/0 · agents 0/0 · 5h ░░░░░ 0%');
+  expect(z).toContain('0/0 · agents 0/0 │ 5h ░░░░░ 0%');
   expect(z).not.toContain('?');
   // counts, agents and slots
   const c = statusLine(
@@ -1849,7 +1849,8 @@ const toneView = {
   limits: [{ kind: 'five_hour', percentUsed: 95, resetsAt: '' }],
   box: { memUsedMb: 2500, memTotalMb: 2900, load: 1, cpus: 3, minFreeMb: 1536, diskFreeMb: 30_000 },
 };
-const colourOf = async (ui: any, text: RegExp) => (await ui.find({ type: 'Text', text }))?.props.color;
+// The innermost Text that matches: the line is one outer Text (it truncates as a whole) holding one Text per part.
+const colourOf = async (ui: any, text: RegExp) => (await ui.findAll({ type: 'Text', text })).at(-1)?.props.color;
 
 test('statusParts: joined text equals the plain string, bar cells carry the stage tone', () => {
   const v = toneView as never;
@@ -1867,11 +1868,11 @@ test('statusParts: joined text equals the plain string, bar cells carry the stag
   expect(tone('mem')).toBe('alert');
 });
 
-test('statusParts: usage 70-89% is yellow, healthy usage blue, an idle agent count plain', () => {
+test('statusParts: usage 70-89% is yellow, healthy usage plain, an idle agent count plain', () => {
   const lim = (p: number) =>
     ({ ...(SL_VIEW as object), limits: [{ kind: 'five_hour', percentUsed: p, resetsAt: '' }] }) as never;
   expect(statusParts(lim(75), 0).find((p) => p.text.startsWith('5h'))?.tone).toBe('warn');
-  expect(statusParts(lim(20), 0).find((p) => p.text.startsWith('5h'))?.tone).toBe('working');
+  expect(statusParts(lim(20), 0).find((p) => p.text.startsWith('5h'))?.tone).toBe('plain');
   const idle = { ...(SL_VIEW as object), agents: { total: 0 } } as never;
   expect(statusParts(idle, 0).find((p) => p.text.startsWith('agents'))?.tone).toBe('plain');
 });
@@ -1885,6 +1886,26 @@ test('the StatusLine render draws each part in its tone; a colourless viewport k
   expect(await colourOf(ui, /agents 2\/3/)).toBe('blue');
   expect(await colourOf(ui, /blocked/)).toBe('magenta');
   expect(await colourOf(ui, /5h/)).toBe('red');
+  await ui.unmount();
+  await side.unmount();
+});
+
+test('statusParts: the work, the person and the resources are separate groups joined by │', () => {
+  const parts = statusParts(toneView as never, 0, 200);
+  const seps = parts.map((p) => p.sep).filter((x) => x === ' │ ');
+  expect(seps.length).toBe(2);
+  expect(partsText(parts)).toMatch(/agents 2\/3 │ ◆ 1 blocked.* │ 5h/);
+});
+
+test('the StatusLine render starts with the sf label and the plain pinned line is cleared once it draws', async ($, on) => {
+  engine(on, () => DETAIL, [], [], toneView);
+  usageLimits = toneView.limits;
+  statuses.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const ui = await $.ui.mount(STATUS_LINE);
+  expect(await ui.find({ type: 'Text', text: /^sf: $/ })).toBeTruthy();
+  expect(statuses[statuses.length - 1]).toBeUndefined();
   await ui.unmount();
   await side.unmount();
 });

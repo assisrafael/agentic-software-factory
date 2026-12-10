@@ -8720,15 +8720,14 @@ function readEventLines() {
   const skipped = [];
   for (const f of archives()) {
     try {
-      lines.push(
-        ...zlib.gunzipSync(fs40.readFileSync(path29.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
-      );
+      const text2 = zlib.gunzipSync(fs40.readFileSync(path29.join(STATE, f))).toString("utf8");
+      for (const l of text2.split("\n")) if (l) lines.push(l);
     } catch {
       skipped.push(f);
     }
   }
   try {
-    lines.push(...fs40.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean));
+    for (const l of fs40.readFileSync(EVENTS, "utf8").split("\n")) if (l) lines.push(l);
   } catch {
   }
   return { lines, skipped };
@@ -8789,7 +8788,9 @@ function prune(cfg, { dryRun = false, now = Date.now() } = {}) {
       if (!dryRun) {
         const tmp = `${EVENTS}.rotating`;
         fs40.renameSync(EVENTS, tmp);
-        fs40.writeFileSync(path29.join(STATE, name), zlib.gzipSync(fs40.readFileSync(tmp)));
+        const part2 = path29.join(STATE, `${name}.part`);
+        fs40.writeFileSync(part2, zlib.gzipSync(fs40.readFileSync(tmp)));
+        fs40.renameSync(part2, path29.join(STATE, name));
         fs40.rmSync(tmp, { force: true });
       }
     }
@@ -9006,9 +9007,12 @@ var reviewOf = (file) => {
     return reviewCounts([]);
   }
 };
+var warnedArchives = /* @__PURE__ */ new Set();
 var readEvents = () => {
   const { lines, skipped } = readEventLines();
-  if (skipped.length) console.error(`metrics: skipped unreadable event archives: ${skipped.join(", ")}`);
+  const fresh = skipped.filter((f) => !warnedArchives.has(f));
+  for (const f of fresh) warnedArchives.add(f);
+  if (fresh.length) console.error(`metrics: skipped unreadable event archives: ${fresh.join(", ")}`);
   return lines.map((l) => JSON.parse(l));
 };
 var dur = (ms2) => {

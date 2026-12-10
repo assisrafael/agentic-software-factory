@@ -3362,15 +3362,14 @@ function readEventLines() {
   const skipped = [];
   for (const f of archives()) {
     try {
-      lines.push(
-        ...zlib.gunzipSync(fs19.readFileSync(path18.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
-      );
+      const text = zlib.gunzipSync(fs19.readFileSync(path18.join(STATE, f))).toString("utf8");
+      for (const l of text.split("\n")) if (l) lines.push(l);
     } catch {
       skipped.push(f);
     }
   }
   try {
-    lines.push(...fs19.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean));
+    for (const l of fs19.readFileSync(EVENTS, "utf8").split("\n")) if (l) lines.push(l);
   } catch {
   }
   return { lines, skipped };

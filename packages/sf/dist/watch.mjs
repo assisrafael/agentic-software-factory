@@ -4130,15 +4130,14 @@ function readEventLines() {
   const skipped = [];
   for (const f of archives()) {
     try {
-      lines.push(
-        ...zlib.gunzipSync(fs24.readFileSync(path20.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
-      );
+      const text = zlib.gunzipSync(fs24.readFileSync(path20.join(STATE, f))).toString("utf8");
+      for (const l of text.split("\n")) if (l) lines.push(l);
     } catch {
       skipped.push(f);
     }
   }
   try {
-    lines.push(...fs24.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean));
+    for (const l of fs24.readFileSync(EVENTS, "utf8").split("\n")) if (l) lines.push(l);
   } catch {
   }
   return { lines, skipped };
@@ -4198,7 +4197,9 @@ function prune(cfg, { dryRun = false, now = Date.now() } = {}) {
       if (!dryRun) {
         const tmp = `${EVENTS}.rotating`;
         fs24.renameSync(EVENTS, tmp);
-        fs24.writeFileSync(path20.join(STATE, name), zlib.gzipSync(fs24.readFileSync(tmp)));
+        const part2 = path20.join(STATE, `${name}.part`);
+        fs24.writeFileSync(part2, zlib.gzipSync(fs24.readFileSync(tmp)));
+        fs24.renameSync(part2, path20.join(STATE, name));
         fs24.rmSync(tmp, { force: true });
       }
     }

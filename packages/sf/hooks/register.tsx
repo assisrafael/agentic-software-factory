@@ -15,6 +15,7 @@ import {
   tokenCount,
   until,
   usageLine,
+  STATUS_DEFAULTS,
   boxLine,
   statusLine,
 } from './shared.ts';
@@ -124,10 +125,11 @@ const noItem: TaskViewState = {
   actionNotice: '',
   trace: '',
   traceOpen: false,
+  showTimeline: false,
   showAllTimeline: false,
 };
 // Change the tag when TaskViewState's fields change.
-const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-7' });
+const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-8' });
 
 // The line of a Node error worth showing (`Error [ERR_X]: message`), not the first line of the stack.
 const headline = (err: string) => {
@@ -182,7 +184,12 @@ async function showUsage($: EngineInterface, v: DispatcherView) {
   const text =
     v.state === 'ok'
       ? statusLine(v, now, width())
-      : [usageLine(v.limits, v.usageHold ?? '', now), boxLine(v.box)].filter(Boolean).join(' · ');
+      : [
+          usageLine(v.limits, v.usageHold ?? '', now, { ...STATUS_DEFAULTS, ...v.statusLine }.usage7dPct),
+          boxLine(v.box, { ...STATUS_DEFAULTS, ...v.statusLine }),
+        ]
+          .filter(Boolean)
+          .join(' · ');
   $.ui.status(text || undefined);
   const stored = JSON.stringify(v.limits);
   if (stored === lastUsage) return;
@@ -536,12 +543,6 @@ async function mergeHeld($: EngineInterface, task: string) {
 // Whether the sidebar is open: set when the mod opens it, cleared when it closes (by the toggle or by the person).
 let paneOpen = false;
 
-// Hide the sidebar from its title row; the toggle command opens it again.
-async function hidePane($: EngineInterface) {
-  paneOpen = false;
-  await $.ui.close({ id: PANE });
-}
-
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -629,6 +630,8 @@ export const register: Register = (on) => {
             <Button key="close" label="✕" plain onPress={() => closeItem($)} />
           </Box>
         </Box>
+        <Text dimColor>{'─'.repeat(cols)}</Text>
+        <Text> </Text>
         {chip !== '' && <Text dimColor>{fit(chip, cols - 2)}</Text>}
         {t.gone && (
           <Text color={colorOf('waiting')}>
@@ -794,8 +797,16 @@ export const register: Register = (on) => {
           <Box flexDirection="column">
             <Text> </Text>
             <Box flexDirection="row" gap={2}>
-              <Text bold>Timeline</Text>
-              {d.timeline.some((x) => x.minor) && (
+              <Text bold>Timeline ({d.timeline.filter((x) => !x.minor).length})</Text>
+              <Button
+                key="timeline-toggle"
+                plain
+                label={t.showTimeline ? 'hide' : 'show'}
+                onPress={() =>
+                  update($, taskView, (s) => ({ ...s, showTimeline: !s.showTimeline, showAllTimeline: false }))
+                }
+              />
+              {t.showTimeline && d.timeline.some((x) => x.minor) && (
                 <Button
                   key="timeline-all"
                   plain
@@ -804,13 +815,14 @@ export const register: Register = (on) => {
                 />
               )}
             </Box>
-            {d.timeline
-              .filter((x) => t.showAllTimeline || !x.minor)
-              .map((e, i) => (
-                <Text key={i} dimColor={e.source === 'event'}>
-                  {clockOf(e.at)} {e.text}
-                </Text>
-              ))}
+            {t.showTimeline &&
+              d.timeline
+                .filter((x) => t.showAllTimeline || !x.minor)
+                .map((e, i) => (
+                  <Text key={i} dimColor={e.source === 'event'}>
+                    {clockOf(e.at)} {e.text}
+                  </Text>
+                ))}
           </Box>
         )}
         {d?.kind === 'task' && d.records && d.records.length > 0 && (
@@ -870,29 +882,29 @@ export const register: Register = (on) => {
       setView: (fn) => update($, view, fn),
       projectAction: (action, id) => sidebarProjectAction($, action, id),
     };
+    // Header row: status text left, dispatcher buttons right; the factory name is shortened first.
+    const state = v.paused ? 'paused' : v.running ? 'running' : 'stopped';
+    const hb = v.heartbeatAge >= 0 ? `hb ${v.heartbeatAge}s` : '';
+    const btnW = v.running ? (v.paused ? 6 : 5) + 1 + (v.confirm === 'x' ? 12 : 4) + 8 : 5 + 4;
+    const room = cols - btnW - 1;
+    const fixed = `● ${state}`.length + 1;
+    const fullName = FACTORY.split('/').filter(Boolean).pop() ?? 'factory';
+    const showHb = hb !== '' && room - fixed - hb.length - 1 >= 4;
+    const headName = fit(fullName, Math.max(1, room - fixed - (showHb ? hb.length + 1 : 0)));
     const tab = TABS.some(([t]) => t === v.tab) ? v.tab : 'overview';
 
     return (
       <Box flexDirection="column">
         <Box>
-          <Box flexGrow={1}>
+          <Box flexGrow={1} flexShrink={1}>
             <Text>
-              <Text bold>{FACTORY.split('/').filter(Boolean).pop() ?? 'factory'} </Text>
-              <Text color={dot}>● {v.paused ? 'paused' : v.running ? 'running' : 'stopped'}</Text>
-              {v.heartbeatAge >= 0 && <Text dimColor> hb {v.heartbeatAge}s</Text>}
+              <Text bold>{headName} </Text>
+              <Text color={dot}>● {state}</Text>
+              {showHb && <Text dimColor> {hb}</Text>}
             </Text>
           </Box>
-          <Button key="hide" label="[ hide ]" plain onPress={() => hidePane($)} />
-        </Box>
-        {v.notice !== '' && <Text color={colorOf('waiting')}>{fit(v.notice, cols)}</Text>}
-        {v.stale !== '' && (
-          <Text color={colorOf('waiting')} dimColor>
-            {fit(`stale: ${v.stale}`, cols)}
-          </Text>
-        )}
-        <Box>
           {v.running ? (
-            <Box>
+            <Box flexShrink={0}>
               <Button
                 key="pause"
                 label={v.paused ? 'Resume' : 'Pause'}
@@ -901,7 +913,7 @@ export const register: Register = (on) => {
               <Text> </Text>
               <Button
                 key="stop"
-                label={v.confirm === 'x' ? 'Stop the dispatcher? Click to confirm' : 'Stop'}
+                label={v.confirm === 'x' ? 'Confirm stop' : 'Stop'}
                 onPress={() =>
                   v.confirm === 'x'
                     ? act($, 'stop')
@@ -911,9 +923,17 @@ export const register: Register = (on) => {
               />
             </Box>
           ) : (
-            <Button key="start" label="Start" onPress={() => act($, 'start')} />
+            <Box flexShrink={0}>
+              <Button key="start" label="Start" onPress={() => act($, 'start')} />
+            </Box>
           )}
         </Box>
+        {v.notice !== '' && <Text color={colorOf('waiting')}>{fit(v.notice, cols)}</Text>}
+        {v.stale !== '' && (
+          <Text color={colorOf('waiting')} dimColor>
+            {fit(`stale: ${v.stale}`, cols)}
+          </Text>
+        )}
         <Box>
           {TABS.map(([t, label]) => (
             <Box key={`tab-box:${t}`}>

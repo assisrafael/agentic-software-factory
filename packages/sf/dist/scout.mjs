@@ -88,6 +88,7 @@ var DEFAULTS = {
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null },
+  status_line: { disk_warn_mb: 51200, disk_alert_mb: 20480, usage_7d_pct: 70 },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
@@ -1139,7 +1140,12 @@ function formatCounts(c) {
   const states = STATE_ORDER.filter((k) => c.byState[k]).map((k) => `${c.byState[k]} ${k === "pending" ? "pending validation" : k}`).join(", ");
   return `${c.total} finding${c.total === 1 ? "" : "s"}: ${part(c.bySeverity, SEVERITY_ORDER)}; ${states}`;
 }
-var where = (f) => f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+function findingLocation(f) {
+  if (f.file === ".") return "whole repo";
+  if (f.file.endsWith("/")) return `${f.file} (folder)`;
+  return f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+}
+var where = findingLocation;
 function findingsSummary(run2, lens) {
   const l = run2?.lens ?? lens;
   const head = `Audit${l ? ` (${l})` : ""}: ${formatCounts(countFindings(run2?.findings ?? []))}.`;
@@ -1257,6 +1263,8 @@ function validateEntry(e) {
   }
   if (o.type === "audit_finding" && /[`\r\n]/.test(String(o.file)))
     return "file must not contain a backtick or a line break";
+  if (o.type === "audit_finding" && o.line !== void 0 && (o.file === "." || /\/$/.test(String(o.file))))
+    return "line is only allowed with a file, not with a folder or the whole repo (.)";
   return null;
 }
 var oneLine2 = (s) => s.replace(/\s+/g, " ").trim();

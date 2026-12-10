@@ -27,8 +27,8 @@ pub mod stream;
 pub mod watch;
 
 pub use board::{
-    cards, group, is_limited, limit_cards, short_title, waiting_on, BoardData, Card, CardColumn,
-    Column, Filter, Order, CARD_TITLE_MAX, COLUMN_LIMIT,
+    cards, group, is_limited, limit_cards, short_id, short_title, split_chips, waiting_on,
+    BoardData, Card, CardColumn, Column, Filter, Order, CARD_TITLE_MAX, CHIP_LIMIT, COLUMN_LIMIT,
 };
 pub use client::{Client, ConnectionSettings, SUPPORTED_API_VERSION};
 pub use connection::{
@@ -54,7 +54,7 @@ pub use forms::{
 pub use graph_view::{focus_choices, GraphEdgeView, GraphNodeView, GraphView, Viewport};
 pub use ideas::{group_ideas, read_ideas, Idea, IdeaGroup, IdeaStatus, IdeaTable};
 pub use layout::{layout, EdgeRoute, Layout, LayoutConfig, LayoutError, NodePlacement};
-pub use log_view::{new_lines, LogView, MAX_LINES};
+pub use log_view::{new_lines, parse_line, LogLevel, LogLine, LogView, MAX_LINES};
 pub use models::*;
 pub use offline::{control_banner, validate_folder, Snapshot};
 pub use pairing::{

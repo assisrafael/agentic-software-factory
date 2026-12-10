@@ -85,6 +85,7 @@ var DEFAULTS = {
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null },
+  status_line: { disk_warn_mb: 51200, disk_alert_mb: 20480, usage_7d_pct: 70 },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
@@ -217,6 +218,13 @@ function loadConfig(configFile) {
     if (typeof n !== "number" || !Number.isInteger(n) || n < 1) {
       cfg.warnings.push(`config: dispatcher.${k3} must be a whole number of 1 or more; using ${DEFAULTS.dispatcher[k3]}`);
       cfg.dispatcher[k3] = DEFAULTS.dispatcher[k3];
+    }
+  }
+  for (const k3 of ["disk_warn_mb", "disk_alert_mb", "usage_7d_pct"]) {
+    const n = cfg.status_line[k3];
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) {
+      cfg.warnings.push(`config: status_line.${k3} must be a number of 0 or more; using ${DEFAULTS.status_line[k3]}`);
+      cfg.status_line[k3] = DEFAULTS.status_line[k3];
     }
   }
   const heal = cfg.recovery.ci_heal;
@@ -2175,7 +2183,12 @@ function auditNote(file, lens) {
   const pending = f.counts.byState.pending ?? 0;
   return `audit ${l}: ${f.counts.total} finding${f.counts.total === 1 ? "" : "s"}${pending ? ` (${pending} pending)` : ""}`;
 }
-var where = (f) => f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+function findingLocation(f) {
+  if (f.file === ".") return "whole repo";
+  if (f.file.endsWith("/")) return `${f.file} (folder)`;
+  return f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+}
+var where = findingLocation;
 function formatFinding(f, indent = "  ") {
   const v = f.validation;
   return [
@@ -2302,6 +2315,8 @@ function validateEntry(e) {
   }
   if (o.type === "audit_finding" && /[`\r\n]/.test(String(o.file)))
     return "file must not contain a backtick or a line break";
+  if (o.type === "audit_finding" && o.line !== void 0 && (o.file === "." || /\/$/.test(String(o.file))))
+    return "line is only allowed with a file, not with a folder or the whole repo (.)";
   return null;
 }
 var oneLine3 = (s) => s.replace(/\s+/g, " ").trim();
@@ -5485,6 +5500,11 @@ function buildView(now = Date.now()) {
     usageLimits: readUsage(now),
     usageHold: usageHold ? hhmm(usageHold.until) : "",
     box: readBox(cfg.dispatcher.min_free_mb ?? 0),
+    statusLine: {
+      diskWarnMb: cfg.status_line.disk_warn_mb,
+      diskAlertMb: cfg.status_line.disk_alert_mb,
+      usage7dPct: cfg.status_line.usage_7d_pct
+    },
     running,
     paused,
     heartbeatAge,
@@ -5979,7 +5999,7 @@ function auditOf2(file) {
     counts: formatCounts(f.counts),
     findings: f.runs.flatMap((r) => r.findings).slice(0, 50).map((x) => ({
       severity: x.severity,
-      where: clean2(x.line !== void 0 ? `${x.file}:${x.line}` : x.file),
+      where: clean2(findingLocation(x)),
       evidence: clean2(x.evidence).slice(0, 300),
       fix: clean2(x.fix).slice(0, 300),
       validation: clean2(

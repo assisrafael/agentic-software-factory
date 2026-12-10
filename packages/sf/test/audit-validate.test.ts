@@ -212,3 +212,14 @@ test('validate is refused for other roles and for a bad state; the prompt lists 
   assert.doesNotMatch(p, /a\.ts/);
   assert.match(p, /2\. low `b.ts`/);
 });
+
+test('an audit finding location may be a file, a folder or the whole repo; a line only fits a file', async () => {
+  const { validateEntry } = await import('../src/journal.ts');
+  const base = { type: 'audit_finding', ts: 't', run: 'r', role: 'auditor', severity: 'high', evidence: 'e', fix: 'f' };
+  assert.equal(validateEntry({ ...base, file: 'src/a.ts', line: 3 }), null);
+  assert.equal(validateEntry({ ...base, file: 'src/lib/' }), null);
+  assert.equal(validateEntry({ ...base, file: '.' }), null);
+  assert.match(String(validateEntry({ ...base, file: 'src/lib/', line: 3 })), /line is only allowed/);
+  assert.match(String(validateEntry({ ...base, file: '.', line: 1 })), /line is only allowed/);
+  assert.match(String(validateEntry({ ...base, file: '.', evidence: undefined })), /evidence/);
+});

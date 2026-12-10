@@ -36,6 +36,7 @@ import { rawChanged } from '../merge-util.ts';
 import { globRe } from '../overlap.ts';
 import { isAuditTask, releaseWorktree } from './auditor.ts';
 import { hasPendingFindings } from '../journal.ts';
+import { findingLocation } from '../findings-view.ts';
 import { classifyChecks, nextReviewRound, readView } from '../ci.ts';
 import { rulesLines } from './rules.ts';
 import { ranMs } from '../lib-procs.ts';
@@ -130,7 +131,7 @@ export function pendingFindings(text: string): { n: number; line: string }[] {
     for (const f of r.findings) {
       n++;
       if (f.validation.state !== 'pending') continue;
-      const loc = f.line !== undefined ? `${f.file}:${f.line}` : f.file;
+      const loc = findingLocation(f);
       out.push({ n, line: `${n}. ${f.severity} \`${loc}\`\n   evidence: ${f.evidence}\n   suggested fix: ${f.fix}` });
     }
   return out;

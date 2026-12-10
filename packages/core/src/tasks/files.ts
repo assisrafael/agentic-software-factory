@@ -46,7 +46,12 @@ export function listProjects(ctx: FactoryContext): Project[] {
 }
 
 /** Reads one task file. The source is `project` with a project, else `source` (default `adhoc`). */
-export function readTask(full: string, project: Project | null = null, source: TaskSource = 'adhoc'): Task {
+export function readTask(
+  full: string,
+  project: Project | null = null,
+  source: TaskSource = 'adhoc',
+  withText = false,
+): Task {
   const text = fs.readFileSync(full, 'utf8');
   const file = path.basename(full);
   return {
@@ -56,6 +61,7 @@ export function readTask(full: string, project: Project | null = null, source: T
     title: (text.match(/^# (.+)$/m) || [])[1] || file,
     project,
     source: project ? 'project' : source,
+    ...(withText ? { text } : {}),
   };
 }
 
@@ -69,15 +75,15 @@ export function listTasks(ctx: FactoryContext, opts: TaskReadOptions = {}): Task
   if (want.has('project'))
     for (const p of listProjects(ctx)) {
       const dir = path.join(p.dir, 'tasks');
-      for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), p));
+      for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), p, 'adhoc', opts.withText));
     }
   if (want.has('adhoc')) {
     const adhoc = tasksDir(ctx);
-    for (const f of mdFiles(adhoc)) tasks.push(readTask(path.join(adhoc, f), null, 'adhoc'));
+    for (const f of mdFiles(adhoc)) tasks.push(readTask(path.join(adhoc, f), null, 'adhoc', opts.withText));
   }
   if (want.has('gardener')) {
     const dir = gardenerDir(ctx);
-    for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), null, 'gardener'));
+    for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), null, 'gardener', opts.withText));
   }
   return tasks;
 }

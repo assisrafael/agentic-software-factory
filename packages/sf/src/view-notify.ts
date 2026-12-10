@@ -90,9 +90,9 @@ export function ciHealAlerts(
 }
 
 /** Parsed lines of the event file (`.dispatcher/events.jsonl`); torn or foreign lines are skipped. */
-export function parseEvents(text: string): Record<string, unknown>[] {
+export function parseEvents(text: string | string[]): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
-  for (const l of text.split('\n')) {
+  for (const l of typeof text === 'string' ? text.split('\n') : text) {
     if (!l) continue;
     try {
       const e = JSON.parse(l);

@@ -571,7 +571,7 @@ function listProjects(ctx2) {
   }
   return out;
 }
-function readTask(full, project = null, source = "adhoc") {
+function readTask(full, project = null, source = "adhoc", withText = false) {
   const text = fs3.readFileSync(full, "utf8");
   const file = path2.basename(full);
   return {
@@ -580,7 +580,8 @@ function readTask(full, project = null, source = "adhoc") {
     fm: parseFrontmatter(text),
     title: (text.match(/^# (.+)$/m) || [])[1] || file,
     project,
-    source: project ? "project" : source
+    source: project ? "project" : source,
+    ...withText ? { text } : {}
   };
 }
 function listTasks(ctx2, opts2 = {}) {
@@ -589,15 +590,15 @@ function listTasks(ctx2, opts2 = {}) {
   if (want.has("project"))
     for (const p of listProjects(ctx2)) {
       const dir = path2.join(p.dir, "tasks");
-      for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p));
+      for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p, "adhoc", opts2.withText));
     }
   if (want.has("adhoc")) {
     const adhoc = tasksDir(ctx2);
-    for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null, "adhoc"));
+    for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null, "adhoc", opts2.withText));
   }
   if (want.has("gardener")) {
     const dir = gardenerDir(ctx2);
-    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), null, "gardener"));
+    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), null, "gardener", opts2.withText));
   }
   return tasks;
 }
@@ -2239,8 +2240,8 @@ function findingsOfFile(file) {
     return null;
   }
 }
-function auditNote(file, lens) {
-  const f = findingsOfFile(file);
+function auditNote(file, lens, text) {
+  const f = text !== void 0 ? findingsOfText(text) : findingsOfFile(file);
   const l = f?.lens ?? lens;
   if (!f) return `audit ${l}`;
   const pending = f.counts.byState.pending ?? 0;
@@ -2731,6 +2732,7 @@ import { createHash } from "node:crypto";
 var ctx = { control: CONTROL };
 var listProjects2 = () => listProjects(ctx);
 var listTasks2 = (opts2) => listTasks(ctx, opts2);
+var listTasksWithText = (opts2) => listTasks(ctx, { ...opts2, withText: true });
 var findTask2 = (ref, opts2) => findTask(ctx, String(ref), opts2);
 var WITH_GARDENER = { sources: TASK_SOURCES };
 var SNAPSHOTS = path11.join(STATE, "snapshots");
@@ -3582,9 +3584,9 @@ var readTail = (f, bytes = 64 * 1024) => {
     if (fd !== void 0) fs20.closeSync(fd);
   }
 };
-function recordsOf(file) {
+function recordsOf(file, text) {
   try {
-    return logRecords(fs20.readFileSync(file, "utf8")).map((r) => ({ ...r, text: clean2(r.text) }));
+    return logRecords(text ?? fs20.readFileSync(file, "utf8")).map((r) => ({ ...r, text: clean2(r.text) }));
   } catch {
     return [];
   }
@@ -3790,22 +3792,46 @@ var archives = () => {
     return [];
   }
 };
-function readEventLines() {
+function pushLines(buf, out, skip) {
+  const needles = skip.map((x) => Buffer.from(x));
+  let start = 0;
+  while (start < buf.length) {
+    let end = buf.indexOf(10, start);
+    if (end < 0) end = buf.length;
+    if (end > start) {
+      const line = buf.subarray(start, end);
+      if (!needles.some((n) => line.includes(n))) out.push(line.toString("utf8"));
+    }
+    start = end + 1;
+  }
+}
+function readEventLines(skip = []) {
   const lines = [];
   const skipped = [];
   for (const f of archives()) {
     try {
-      const text = zlib.gunzipSync(fs23.readFileSync(path19.join(STATE, f))).toString("utf8");
-      for (const l of text.split("\n")) if (l) lines.push(l);
+      const buf = zlib.gunzipSync(fs23.readFileSync(path19.join(STATE, f)));
+      const mark = lines.length;
+      try {
+        pushLines(buf, lines, skip);
+      } catch (e) {
+        lines.length = mark;
+        throw e;
+      }
     } catch {
       skipped.push(f);
     }
   }
   try {
-    for (const l of fs23.readFileSync(EVENTS, "utf8").split("\n")) if (l) lines.push(l);
+    pushLines(fs23.readFileSync(EVENTS), lines, skip);
   } catch {
   }
   return { lines, skipped };
+}
+var VIEW_SKIP = ['"type":"cmd"', '"type":"pass"'];
+var T_OF = /"t":(\d+)/;
+function linesSince(lines, sinceMs) {
+  return lines.filter((l) => Number(T_OF.exec(l)?.[1] ?? NaN) >= sinceMs);
 }
 
 // packages/sf/src/budget.ts
@@ -3818,9 +3844,9 @@ var merge = (s, o) => {
   s.usd += o.usd;
   s.runs += o.runs;
 };
-function spendBySubject() {
+function spendBySubject(lines = readEventLines().lines) {
   const by = /* @__PURE__ */ new Map();
-  for (const l of readEventLines().lines) {
+  for (const l of lines) {
     let e;
     try {
       e = JSON.parse(l);
@@ -3841,12 +3867,12 @@ function spendBySubject() {
   }
   return by;
 }
-function projectSpend() {
+function projectSpend(lines, tasks = listTasks2(WITH_GARDENER)) {
   const owner = /* @__PURE__ */ new Map();
-  for (const t of listTasks2(WITH_GARDENER)) if (t.project) owner.set(t.name, t.project.id);
+  for (const t of tasks) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
   const used = /* @__PURE__ */ new Map();
-  for (const [subject, s] of spendBySubject()) {
+  for (const [subject, s] of spendBySubject(lines)) {
     const id = owner.get(subject);
     if (!id) continue;
     let t = used.get(id);
@@ -3855,12 +3881,12 @@ function projectSpend() {
   }
   return used;
 }
-function spendByDay() {
+function spendByDay(lines = readEventLines().lines, tasks = listTasks2(WITH_GARDENER)) {
   const owner = /* @__PURE__ */ new Map();
-  for (const t of listTasks2(WITH_GARDENER)) if (t.project) owner.set(t.name, t.project.id);
+  for (const t of tasks) if (t.project) owner.set(t.name, t.project.id);
   for (const p of listProjects2()) owner.set(p.name, p.id);
   const out = /* @__PURE__ */ new Map();
-  for (const l of readEventLines().lines) {
+  for (const l of lines) {
     let e;
     try {
       e = JSON.parse(l);
@@ -4941,7 +4967,7 @@ function ciHealAlerts(events, rows, now) {
 }
 function parseEvents(text) {
   const out = [];
-  for (const l of text.split("\n")) {
+  for (const l of typeof text === "string" ? text.split("\n") : text) {
     if (!l) continue;
     try {
       const e = JSON.parse(l);
@@ -5028,6 +5054,7 @@ var weekStart = (t) => {
   const d = Math.floor(t / DAY) * DAY;
   return d - (new Date(d).getUTCDay() + 6) % 7 * DAY;
 };
+var windowStart = (now, count = 12) => weekStart(now) - (count - 1) * 7 * DAY;
 function weeklySummary(events, owner, now, count = 12) {
   const last = weekStart(now);
   const starts = Array.from({ length: count }, (_, i) => last - (count - 1 - i) * 7 * DAY);
@@ -5127,11 +5154,10 @@ function finishedFromEvents(lines, tasks) {
   }
   return out;
 }
-function gatherEstimateInput(cfg = loadConfig2(), now = Date.now()) {
-  const all = listTasks2();
+function gatherEstimateInput(cfg = loadConfig2(), now = Date.now(), lines = readEventLines().lines, all = listTasks2()) {
   const projects = listProjects2();
   const spent = /* @__PURE__ */ new Map();
-  const finished = finishedFromEvents(readEventLines().lines, all);
+  const finished = finishedFromEvents(lines, all);
   for (const f of finished) if (f.project) spent.set(f.project, (spent.get(f.project) ?? 0) + (f.usd ?? 0));
   const pending = all.filter((t) => PENDING.has(String(t.fm.status)));
   const tasks = pending.map((t) => {
@@ -5205,7 +5231,7 @@ function summarizeEstimate(e, statuses) {
     projects
   };
 }
-function viewEstimate(statuses, now, compute = () => estimateEta(gatherEstimateInput(void 0, now))) {
+function viewEstimate(statuses, now, compute = () => estimateEta(gatherEstimateInput(void 0, now, lines, tasks)), lines, tasks) {
   try {
     return summarizeEstimate(compute(), statuses);
   } catch {
@@ -5248,10 +5274,10 @@ function metricsByTask() {
   }
   return { by, total };
 }
-function reviewOf(file) {
+function reviewOf(text) {
   const rounds = (() => {
     try {
-      return parseReview(fs32.readFileSync(file, "utf8"));
+      return parseReview(text);
     } catch {
       return [];
     }
@@ -5313,13 +5339,13 @@ function buildView(now = Date.now()) {
   const paused = cfg.dispatcher.paused === true;
   const { by, total } = metricsByTask();
   const agentCounts = liveAgentCounts();
-  const tasks = listTasks2();
+  const tasks = listTasksWithText();
   const prStates = readPrStates();
   const inflight = readFootprints();
   const logOf2 = (t) => {
     let sec = "";
     let last = "";
-    for (const line of readText(t.file).split("\n")) {
+    for (const line of (t.text ?? "").split("\n")) {
       if (line.startsWith("## ")) sec = line;
       else if (sec === "## Log" && line.startsWith("- ")) last = line;
     }
@@ -5361,7 +5387,7 @@ function buildView(now = Date.now()) {
       info = info ? `${info} \xB7 overlap off` : "overlap off";
     const conflict = ph.phase === "resolving" ? ph.resolverRunning ? "resolving" : "conflicts" : "";
     if (t.fm.audit)
-      info = info ? `${info} \xB7 ${auditNote(t.file, String(t.fm.audit))}` : auditNote(t.file, String(t.fm.audit));
+      info = info ? `${info} \xB7 ${auditNote(t.file, String(t.fm.audit), t.text ?? "")}` : auditNote(t.file, String(t.fm.audit), t.text ?? "");
     const yours = ph.phase === "human_step";
     if (yours) {
       const id = (/^[A-Za-z]+-\d+/.exec(t.name) || [t.name])[0];
@@ -5393,10 +5419,12 @@ function buildView(now = Date.now()) {
       info: clean2(info),
       stats: m && m.turns > 0 ? `${m.turns}t ${usd(m.usd)}` : "",
       workSeconds: m ? m.work / 1e3 : 0,
-      review: reviewOf(t.file),
-      records: recordsOf(t.file)
+      review: reviewOf(t.text ?? ""),
+      records: recordsOf(t.file, t.text ?? "")
     };
   }).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
+  const eventLines = readEventLines(VIEW_SKIP).lines;
+  const events = parseEvents(linesSince(eventLines, windowStart(typeof now === "number" ? now : Date.now())));
   const logText = readTail(LOG);
   const logLinesAll = logText.split("\n");
   const logTail2 = logLinesAll.filter((l) => l.trim()).slice(-20).map(clean2);
@@ -5451,11 +5479,7 @@ function buildView(now = Date.now()) {
       else if (streak === 1) notes.push(`${r.name} approved, merge waiting (retries next pass): ${why}`);
     }
   }
-  for (const a of ciHealAlerts(
-    parseEvents(readEventLines().lines.join("\n")),
-    rows,
-    typeof now === "number" ? now : Date.now()
-  ))
+  for (const a of ciHealAlerts(events, rows, typeof now === "number" ? now : Date.now()))
     addAttention(a.text, "review", a.task);
   const active = rows.filter(
     (r) => r.status === "doing" || r.status === "review" || r.status === "todo" && !r.unmet
@@ -5485,9 +5509,9 @@ function buildView(now = Date.now()) {
       cancelled: c("cancelled")
     };
   };
-  const byDay = spendByDay();
+  const byDay = spendByDay(eventLines, tasks);
   const days = (id) => [...byDay.get(id) ?? []].sort(([a], [b]) => a.localeCompare(b)).map(([day, dollars]) => ({ day, usd: dollars }));
-  const tokenSpend = projectSpend();
+  const tokenSpend = projectSpend(eventLines, tasks);
   const costOf = (id, maxUsd, maxTokens = null) => {
     const perDay = days(id);
     const spend = perDay.reduce((a, d) => a + d.usd, 0);
@@ -5520,7 +5544,7 @@ function buildView(now = Date.now()) {
     (a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name)
   );
   const ready = projects.filter((p) => p.status === "active" && p.counts.total > 0 && p.counts.done === p.counts.total);
-  const spent = projectSpend();
+  const spent = projectSpend(eventLines, tasks);
   for (const p of listProjects2()) {
     const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
     const dollars = spent.get(p.id)?.usd ?? 0;
@@ -5578,7 +5602,10 @@ function buildView(now = Date.now()) {
   const usageHold = limitHold();
   const estimate = viewEstimate(
     new Map(listProjects2().map((p) => [p.id, p.status])),
-    typeof now === "number" ? now : Date.now()
+    typeof now === "number" ? now : Date.now(),
+    void 0,
+    eventLines,
+    tasks
   );
   return {
     at: now,
@@ -5618,7 +5645,7 @@ function buildView(now = Date.now()) {
     rows,
     heldPrs,
     weekly: weeklySummary(
-      parseEvents(readEventLines().lines.join("\n")),
+      events,
       new Map([
         ...tasks.filter((t) => t.project).map((t) => [t.name, t.project.id]),
         ...listProjects2().map((p) => [p.name, p.id])

@@ -39,6 +39,8 @@ export {
 const ctx = { control: CONTROL };
 export const listProjects = (): Project[] => coreListProjects(ctx);
 export const listTasks = (opts?: TaskReadOptions): Task[] => coreListTasks(ctx, opts);
+/** Like listTasks, with each file's text on `Task.text` (one read per file for a caller that needs the text). */
+export const listTasksWithText = (opts?: TaskReadOptions): Task[] => coreListTasks(ctx, { ...opts, withText: true });
 export const findTask = (ref: string | number, opts?: TaskReadOptions): Task | null =>
   coreFindTask(ctx, String(ref), opts);
 // Callers that also handle gardener tasks (review, merge, CI retries, accounting, plumbing, look-ups) pass this;

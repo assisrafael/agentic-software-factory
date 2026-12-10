@@ -90,6 +90,7 @@ var DEFAULTS = {
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null },
+  status_line: { disk_warn_mb: 51200, disk_alert_mb: 20480, usage_7d_pct: 70 },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
@@ -222,6 +223,13 @@ function loadConfig(configFile) {
     if (typeof n !== "number" || !Number.isInteger(n) || n < 1) {
       cfg.warnings.push(`config: dispatcher.${k4} must be a whole number of 1 or more; using ${DEFAULTS.dispatcher[k4]}`);
       cfg.dispatcher[k4] = DEFAULTS.dispatcher[k4];
+    }
+  }
+  for (const k4 of ["disk_warn_mb", "disk_alert_mb", "usage_7d_pct"]) {
+    const n = cfg.status_line[k4];
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) {
+      cfg.warnings.push(`config: status_line.${k4} must be a number of 0 or more; using ${DEFAULTS.status_line[k4]}`);
+      cfg.status_line[k4] = DEFAULTS.status_line[k4];
     }
   }
   const heal = cfg.recovery.ci_heal;

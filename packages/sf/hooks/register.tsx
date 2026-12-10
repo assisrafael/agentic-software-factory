@@ -15,6 +15,7 @@ import {
   tokenCount,
   until,
   usageLine,
+  STATUS_DEFAULTS,
   boxLine,
   statusLine,
 } from './shared.ts';
@@ -183,7 +184,12 @@ async function showUsage($: EngineInterface, v: DispatcherView) {
   const text =
     v.state === 'ok'
       ? statusLine(v, now, width())
-      : [usageLine(v.limits, v.usageHold ?? '', now), boxLine(v.box)].filter(Boolean).join(' · ');
+      : [
+          usageLine(v.limits, v.usageHold ?? '', now, { ...STATUS_DEFAULTS, ...v.statusLine }.usage7dPct),
+          boxLine(v.box, { ...STATUS_DEFAULTS, ...v.statusLine }),
+        ]
+          .filter(Boolean)
+          .join(' · ');
   $.ui.status(text || undefined);
   const stored = JSON.stringify(v.limits);
   if (stored === lastUsage) return;

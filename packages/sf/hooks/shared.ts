@@ -54,15 +54,28 @@ export const usageLine = (
   limits: { kind: string; percentUsed: number; resetsAt: string }[],
   hold: string,
   now: number,
+  /** when set, the 7-day window shows only above this percentage (the 5-hour one always shows) */
+  sevenDayAbovePct?: number,
 ) => {
-  const parts = limits
-    .filter((l) => l.kind === 'five_hour' || l.kind === 'seven_day')
+  const ok = (l: { percentUsed: number }) => typeof l.percentUsed === 'number' && Number.isFinite(l.percentUsed);
+  const list = limits ?? [];
+  // An unreadable window prints `?` (it cannot be proven below its threshold); a 5-hour window missing from a
+  // non-empty reading is `5h ?` too. No reading at all (no list) shows nothing.
+  const missing5h = list.length > 0 && !list.some((l) => l.kind === 'five_hour');
+  const parts = list
+    .filter(
+      (l) =>
+        l.kind === 'five_hour' ||
+        (l.kind === 'seven_day' && (!ok(l) || sevenDayAbovePct === undefined || l.percentUsed > sevenDayAbovePct)),
+    )
     .map((l) => {
+      if (!ok(l)) return `${LIMIT_LABEL[l.kind]} ?`;
       const pct = Math.max(0, Math.min(100, l.percentUsed));
       const filled = Math.round(pct / 20);
       const reset = l.resetsAt ? until(l.resetsAt, now) : '';
       return `${LIMIT_LABEL[l.kind]} ${'█'.repeat(filled)}${'░'.repeat(5 - filled)} ${Math.round(pct)}%${reset ? ` ↻${reset}` : ''}`;
     });
+  if (missing5h) parts.unshift('5h ?');
   if (hold) parts.push(`⏸ usage hold until ${hold}`);
   return parts.join(' · ');
 };
@@ -240,10 +253,18 @@ export type TabCtx = {
   projectAction: (action: string, id: string) => unknown;
 };
 
-// The box part of the status line: `mem 0.8/2.9 GB · cpu 1.2/3`, '' when unreadable. Yellow when free memory is
-// below the dispatcher's hold threshold (min_free_mb), red below half of it; cpu yellow when the load is above the CPUs.
-export const DISK_YELLOW_MB = 50 * 1024; // free disk below this: yellow
-export const DISK_RED_MB = 20 * 1024; // below this: red
+// The box part of the status line: only the gauges in alert, `mem 2.5/2.9 GB · cpu 4/3 · disk 19G`, '' when none is
+// (or the box is unreadable). mem: free memory below the dispatcher's hold threshold (min_free_mb), red below half of
+// it; cpu: load above the CPUs; disk: free disk below `status_line.disk_warn_mb`, red below `disk_alert_mb`.
+export const DISK_YELLOW_MB = 50 * 1024; // default of status_line.disk_warn_mb
+export const DISK_RED_MB = 20 * 1024; // default of status_line.disk_alert_mb
+export const USAGE_7D_PCT = 70; // default of status_line.usage_7d_pct
+export type StatusThresholds = { diskWarnMb: number; diskAlertMb: number; usage7dPct: number };
+export const STATUS_DEFAULTS: StatusThresholds = {
+  diskWarnMb: DISK_YELLOW_MB,
+  diskAlertMb: DISK_RED_MB,
+  usage7dPct: USAGE_7D_PCT,
+};
 const paint = (code: number, t: string) => `\u001b[${code}m${t}\u001b[0m`;
 export const boxLine = (
   b:
@@ -257,23 +278,30 @@ export const boxLine = (
       }
     | null
     | undefined,
+  th: Partial<StatusThresholds> | null | undefined = STATUS_DEFAULTS,
 ) => {
-  if (!b || !(b.memTotalMb > 0)) return '';
+  if (!b) return '';
+  const warn = th?.diskWarnMb ?? DISK_YELLOW_MB;
+  const alert = th?.diskAlertMb ?? DISK_RED_MB;
   const free = b.memTotalMb - b.memUsedMb;
   const gb = (mb: number) => (mb / 1024).toFixed(1);
-  const mem = `mem ${gb(b.memUsedMb)}/${gb(b.memTotalMb)} GB`;
-  const memText =
-    b.minFreeMb > 0 && free < b.minFreeMb / 2
-      ? paint(31, mem)
-      : b.minFreeMb > 0 && free < b.minFreeMb
-        ? paint(33, mem)
-        : mem;
-  const cpu = `cpu ${b.load}/${b.cpus}`;
-  const base = `${memText} · ${b.load > b.cpus ? paint(33, cpu) : cpu}`;
+  const parts: string[] = [];
+  const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+  // A value that cannot be read prints `?`: it cannot be proven healthy.
+  if (!num(b.memTotalMb) || !(b.memTotalMb > 0) || !num(b.memUsedMb)) parts.push(paint(33, 'mem ?'));
+  else if (b.minFreeMb > 0 && free < b.minFreeMb) {
+    const mem = `mem ${gb(b.memUsedMb)}/${gb(b.memTotalMb)} GB`;
+    parts.push(paint(free < b.minFreeMb / 2 ? 31 : 33, mem));
+  }
+  if (!num(b.load) || !num(b.cpus)) parts.push(paint(33, 'cpu ?'));
+  else if (b.load > b.cpus) parts.push(paint(33, `cpu ${b.load}/${b.cpus}`));
   const d = b.diskFreeMb;
-  if (typeof d !== 'number' || !Number.isFinite(d) || d < 0) return base;
-  const disk = `disk ${d < 1024 ? `${Math.floor(d)}MB` : `${Math.floor(d / 1024)}G`}`;
-  return `${base} · ${d < DISK_RED_MB ? paint(31, disk) : d < DISK_YELLOW_MB ? paint(33, disk) : disk}`;
+  if (!num(d) || d < 0) parts.push(paint(33, 'disk ?'));
+  else if (d < warn) {
+    const disk = `disk ${d < 1024 ? `${Math.floor(d)}MB` : `${Math.floor(d / 1024)}G`}`;
+    parts.push(paint(d < alert ? 31 : 33, disk));
+  }
+  return parts.join(' · ');
 };
 
 // The task bar of the status line: one symbol per stage, blocked marked apart. Cells are shared out by count (largest
@@ -304,24 +332,42 @@ export const taskBar = (counts: Partial<Record<keyof typeof BAR_SYMBOL, number>>
 };
 
 // The whole factory status line, plain text: `▒▒░░ 3/9 · agents 1/3 · 5h … · mem … · cpu …`.
-// Order: task bar, done/total, agent slots, plan usage (with the hold marker), memory and CPU. Too wide for
+// Order: task bar, done/total, agent slots, attention items, dispatcher state, plan usage (5h always, 7d above its threshold, the hold marker), then the memory, CPU and disk gauges that are in alert. Too wide for
 // `width`: the bar shrinks first (full, a few cells, none), everything else stays.
 export const BAR_FULL = 20;
 export const BAR_SHORT = 5;
 export const statusLine = (
-  v: Pick<DispatcherView, 'counts' | 'agents' | 'maxAgents' | 'limits' | 'box'> & {
-    usageHold?: string;
-  },
+  v: Pick<DispatcherView, 'counts' | 'agents' | 'maxAgents' | 'limits' | 'box'> &
+    Partial<Pick<DispatcherView, 'running' | 'paused' | 'heldPrs' | 'attentionItems' | 'statusLine'>> & {
+      usageHold?: string;
+    },
   now: number,
   width = Infinity,
 ) => {
-  const c = v.counts;
+  const c = v.counts ?? ({} as typeof v.counts);
   const strip = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
-  const tail = [usageLine(v.limits ?? [], v.usageHold ?? '', now), strip(boxLine(v.box))].filter(Boolean);
+  const th = { ...STATUS_DEFAULTS, ...v.statusLine };
+  const q = (x: unknown) => (typeof x === 'number' ? (Number.isFinite(x) ? String(x) : '?') : x ? String(x) : '?');
+  const tail = [
+    usageLine(v.limits ?? [], v.usageHold ?? '', now, th.usage7dPct),
+    strip(boxLine(v.box ?? {}, th)),
+  ].filter(Boolean);
+  // What waits on the person: blocked tasks, approved PRs held for a merge (a queued one is already handed to the
+  // dispatcher), human steps (the 'do' attention items; a blocked task is 'unblock', so nothing counts twice).
+  const toMerge = (v.heldPrs ?? []).filter((h) => !h.queued).length;
+  const human = (v.attentionItems ?? []).filter((a) => a.action === 'do').length;
+  const attn = [
+    c.blocked > 0 ? `◆ ${c.blocked} blocked` : '',
+    toMerge > 0 ? `${toMerge} to merge` : '',
+    human > 0 ? `${human} human step${human === 1 ? '' : 's'}` : '',
+  ].filter(Boolean);
+  // Dispatcher state: nothing when it runs normally. Unknown (field absent) shows nothing.
+  const state = v.running === false ? '⏹ stopped' : v.paused ? '⏸ paused' : '';
+  const mid = [attn.join(' · '), state].filter(Boolean);
   const build = (cells: number) => {
     const bar = taskBar(c, cells);
-    const head = `${bar ? `${bar} ` : ''}${c.done}/${c.total}`;
-    return [head, `agents ${v.agents.total}/${v.maxAgents}`, ...tail].join(' · ');
+    const head = `${bar ? `${bar} ` : ''}${q(c?.done)}/${q(c?.total)}`;
+    return [head, `agents ${q(v.agents?.total)}/${q(v.maxAgents)}`, ...mid, ...tail].join(' · ');
   };
   for (const cells of [BAR_FULL, BAR_SHORT]) {
     const s = build(cells);

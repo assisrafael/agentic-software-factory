@@ -42,6 +42,8 @@ export interface DoctorInput {
   requiredChecks?: readonly string[];
   auditLenses?: readonly string[];
   pluginRoot?: string;
+  /** Tool lookup for the repo toolchain check (default: look on PATH). */
+  hasTool?: (cmd: string) => boolean;
 }
 
 const MODEL_ALIAS = /^(sonnet|opus|fable|haiku|best|default|opusplan)(\[\d+[km]\])?$/;
@@ -128,6 +130,35 @@ function onPath(cmd: string): boolean {
       return false;
     }
   });
+}
+
+/** True when the repo holds a Rust project: a Cargo.toml at its root or one folder down. */
+export function hasRustProject(dir: string): boolean {
+  if (fs.existsSync(path.join(dir, 'Cargo.toml'))) return true;
+  try {
+    return fs
+      .readdirSync(dir, { withFileTypes: true })
+      .some(
+        (e) =>
+          e.isDirectory() &&
+          !['.git', 'node_modules', 'target'].includes(e.name) &&
+          fs.existsSync(path.join(dir, e.name, 'Cargo.toml')),
+      );
+  } catch {
+    return false;
+  }
+}
+
+/** One warning per missing Rust tool for a repo with a Rust project; nothing when both are present. Never fails. */
+export function checkRustToolchain(repo: string, hasRust: boolean, hasTool: (cmd: string) => boolean): Check[] {
+  if (!hasRust) return [];
+  return ['cargo', 'rustfmt']
+    .filter((t) => !hasTool(t))
+    .map((t) => ({
+      name: `repo ${repo} toolchain`,
+      level: 'warn' as Level,
+      message: `contains a Rust project but \`${t}\` is not on PATH; update the box image to one with the Rust toolchain`,
+    }));
 }
 
 // ">=a.b.c" only (what `engines` uses here); anything else is not checked.
@@ -310,6 +341,7 @@ export function doctor(i: DoctorInput): Check[] {
   }
   for (const r of repos) {
     const dir = path.join(reposDir, r);
+    checks.push(...checkRustToolchain(r, hasRustProject(dir), i.hasTool ?? onPath));
     if (!fs.existsSync(path.join(dir, '.githooks'))) continue;
     const hp = sh('git', ['-C', dir, 'config', '--get', 'core.hooksPath']);
     const val = hp.status === 0 ? hp.out.trim() : '';

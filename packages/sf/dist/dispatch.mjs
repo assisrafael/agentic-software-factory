@@ -11887,6 +11887,24 @@ function onPath(cmd) {
     }
   });
 }
+function hasRustProject(dir) {
+  if (fs58.existsSync(path42.join(dir, "Cargo.toml"))) return true;
+  try {
+    return fs58.readdirSync(dir, { withFileTypes: true }).some(
+      (e) => e.isDirectory() && ![".git", "node_modules", "target"].includes(e.name) && fs58.existsSync(path42.join(dir, e.name, "Cargo.toml"))
+    );
+  } catch {
+    return false;
+  }
+}
+function checkRustToolchain(repo, hasRust, hasTool) {
+  if (!hasRust) return [];
+  return ["cargo", "rustfmt"].filter((t) => !hasTool(t)).map((t) => ({
+    name: `repo ${repo} toolchain`,
+    level: "warn",
+    message: `contains a Rust project but \`${t}\` is not on PATH; update the box image to one with the Rust toolchain`
+  }));
+}
 function satisfies(version, range) {
   const m = range.trim().match(/^>=\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?$/);
   if (!m) return null;
@@ -12039,6 +12057,7 @@ function doctor(i) {
   }
   for (const r of repos) {
     const dir = path42.join(reposDir, r);
+    checks.push(...checkRustToolchain(r, hasRustProject(dir), i.hasTool ?? onPath));
     if (!fs58.existsSync(path42.join(dir, ".githooks"))) continue;
     const hp = sh("git", ["-C", dir, "config", "--get", "core.hooksPath"]);
     const val = hp.status === 0 ? hp.out.trim() : "";

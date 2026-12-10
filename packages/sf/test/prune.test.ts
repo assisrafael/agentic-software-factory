@@ -91,3 +91,27 @@ test('transcripts: old ones of finished tasks go, live ones stay, the size cap r
   assert.ok(!fs.existsSync(path.join(logs, `P-0001-done.${id(3)}.jsonl`)), 'oldest goes');
   assert.ok(fs.existsSync(path.join(logs, `P-0001-done.${id(4)}.jsonl`)));
 });
+
+test('a big valid archive is read without a skip, a corrupt one warns once per run', () => {
+  const big = path.join(state, 'events-2001-01-01.jsonl.gz');
+  const line = JSON.stringify({ t: 1, at: 'a', type: 'eligible', task: 'P-0001-done' });
+  fs.writeFileSync(big, zlib.gzipSync(Array(600000).fill(line).join('\n') + '\n'));
+  const r = readEventLines();
+  assert.deepEqual(r.skipped, []);
+  assert.ok(r.lines.length >= 600000, 'every line of the archive is read (no spread over the call stack)');
+  fs.rmSync(big);
+  const bad = path.join(state, 'events-2002-02-02.jsonl.gz');
+  fs.writeFileSync(bad, 'not gzip');
+  const seen: string[] = [];
+  const orig = console.error;
+  console.error = (...a: unknown[]) => void seen.push(a.join(' '));
+  try {
+    compute();
+    compute();
+    compute();
+  } finally {
+    console.error = orig;
+    fs.rmSync(bad);
+  }
+  assert.equal(seen.filter((m) => m.includes('events-2002-02-02')).length, 1);
+});

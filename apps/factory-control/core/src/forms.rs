@@ -51,6 +51,22 @@ pub fn actions_for(status: &str) -> Vec<TaskAction> {
     }
 }
 
+/// Why `action` cannot be taken on a task in `status`; `None` when it can.
+pub fn task_action_block(status: &str, action: TaskAction) -> Option<String> {
+    if actions_for(status).contains(&action) {
+        return None;
+    }
+    let status = status.trim();
+    Some(format!(
+        "Not available: the task is {}.",
+        if status.is_empty() {
+            "in an unknown state"
+        } else {
+            status
+        }
+    ))
+}
+
 pub fn action_label(action: TaskAction) -> &'static str {
     match action {
         TaskAction::Retry => "Retry",
@@ -238,6 +254,15 @@ pub fn confirm_project_action(action: ProjectAction, id: &str) -> Confirmation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_actions_say_why_they_are_blocked() {
+        assert_eq!(task_action_block("todo", TaskAction::Cancel), None);
+        assert!(task_action_block("done", TaskAction::Cancel)
+            .unwrap()
+            .contains("done"));
+        assert!(task_action_block("done", TaskAction::Done).is_some());
+    }
 
     #[test]
     fn empty_title_is_refused() {

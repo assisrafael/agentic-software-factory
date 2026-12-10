@@ -48,7 +48,8 @@ pub use error::ClientError;
 pub use folder::{read_folder, FolderData, Section, Unreadable};
 pub use forms::{
     action_label, actions_for, confirm_project_action, confirm_task_action, project_action_label,
-    project_actions_for, Confirmation, Pending, PendingAction, ProjectForm, TaskForm,
+    project_actions_for, task_action_block, Confirmation, Pending, PendingAction, ProjectForm,
+    TaskForm,
 };
 pub use graph_view::{focus_choices, GraphEdgeView, GraphNodeView, GraphView, Viewport};
 pub use ideas::{group_ideas, read_ideas, Idea, IdeaGroup, IdeaStatus, IdeaTable};

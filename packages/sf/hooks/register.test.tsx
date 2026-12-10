@@ -33,6 +33,8 @@ const DETAIL = {
 const VIEW: Record<string, unknown> = {
   state: 'ok',
   running: true,
+  heartbeatAge: 5,
+  at: Date.now() + 3_600_000, // never older than the stale-reading threshold
   paused: false,
   counts: { total: 1, doing: 0, review: 1, blocked: 0, todo: 0, done: 0, cancelled: 0 },
   agents: { total: 0, builders: 0, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
@@ -1296,6 +1298,29 @@ test('status line: paused, stopped and running', () => {
   expect(statusLine(slv({ counts: zero, running: true, paused: true }), 0)).toContain('agents 2/3 · ⏸ paused · 5h');
   expect(statusLine(slv({ counts: zero, running: false, paused: false }), 0)).toContain('agents 2/3 · ⏹ stopped · 5h');
   expect(statusLine(slv({ counts: zero, running: true, paused: false }), 0)).not.toMatch(/⏸ paused|⏹/);
+});
+
+test('status line: dispatcher heartbeat states', () => {
+  const t = (heartbeatAge: number, paused = false) => statusLine(slv({ heartbeatAge, paused, running: false }), 0);
+  expect(t(-1)).toContain('⏹ stopped');
+  expect(t(90)).not.toMatch(/⏹|⚠|⏸/);
+  expect(t(91)).toContain('⚠ dispatcher stale 1m31s');
+  expect(t(130)).toContain('⚠ dispatcher stale 2m10s');
+  expect(t(10, true)).toContain('⏸ paused');
+  expect(t(0)).not.toMatch(/⏹|⚠|⏸/);
+});
+
+test('status line: stale reading', () => {
+  const t = (over: object) => statusLine(slv({ at: 100_000, ...over }), 100_000 + 30_000);
+  expect(t({ stale: '' })).not.toContain('⚠ stale');
+  expect(statusLine(slv({ at: 100_000 }), 130_001)).toMatch(/^⚠ stale · /);
+  expect(t({ stale: 'gh failed' })).toMatch(/^⚠ stale · /);
+});
+
+test('status line: stale markers survive a narrow width', () => {
+  const t = statusLine(slv({ at: 0, stale: 'x', heartbeatAge: 200, running: false }), 1000, 10);
+  expect(t).toContain('⚠ stale');
+  expect(t).toContain('⚠ dispatcher stale 3m20s');
 });
 
 test('status line: the attention segment and state marker survive a narrow width', () => {

@@ -180,6 +180,11 @@ const noneText = () =>
 let lastUsage = '';
 // The parts the coloured StatusLine render draws; the plain `$.ui.status` text stays the fallback.
 let lastParts: Part[] = [];
+// Builds the parts for a given width, so the coloured line fits the viewport it is drawn in.
+let lastBuild: ((w: number) => Part[]) | null = null;
+const LABEL = 'sf: ';
+// True once the coloured StatusLine hook has drawn; the plain pinned line is then cleared so it is not shown twice.
+let colourDrawn = false;
 // The terminal width, when the mod's runtime exposes one; no limit otherwise.
 const width = () => (typeof process !== 'undefined' && process.stdout?.columns) || Infinity;
 async function showUsage($: EngineInterface, v: DispatcherView) {
@@ -187,8 +192,10 @@ async function showUsage($: EngineInterface, v: DispatcherView) {
   // With a factory reading: the whole line (task bar first), shortened to the terminal width. Without one: only
   // plan usage, the hold marker and the machine load, so the line clears when there is nothing to show.
   let parts: Part[];
-  if (v.state === 'ok') parts = statusParts(v, now, width());
-  else {
+  if (v.state === 'ok') {
+    parts = statusParts(v, now, width() - LABEL.length);
+    lastBuild = (w) => statusParts(v, now, w);
+  } else {
     const th = { ...STATUS_DEFAULTS, ...v.statusLine };
     const sub = [
       usageLine(v.limits, v.usageHold ?? '', now, th.usage7dPct),
@@ -197,10 +204,11 @@ async function showUsage($: EngineInterface, v: DispatcherView) {
       .filter(Boolean)
       .join(' · ');
     parts = sub ? [{ text: sub, tone: 'plain' }] : [];
+    lastBuild = null;
   }
   lastParts = parts;
   const text = partsText(parts);
-  $.ui.status(text || undefined);
+  $.ui.status(colourDrawn ? undefined : text || undefined);
   const stored = JSON.stringify(v.limits);
   if (stored === lastUsage) return;
   lastUsage = stored;
@@ -626,15 +634,27 @@ export const register: Register = (on) => {
   // The status line in colour (terminal only). Same data as the plain text; a colourless viewport, or no reading,
   // keeps the host's own drawing of the plain string.
   on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
-    if (!colourParts(e.viewport, lastParts)) return next(e);
+    if (!colourParts(e.viewport, lastParts)) {
+      colourDrawn = false;
+      return next(e);
+    }
+    if (!colourDrawn) {
+      colourDrawn = true;
+      $.ui.status(undefined); // clear the plain row now, not at the next poll
+    }
     const { Box, Text } = $.ui.resolve(e);
+    const cols = (e.viewport as { columns?: number } | undefined)?.columns;
+    const parts = lastBuild && typeof cols === 'number' && cols > 0 ? lastBuild(cols - LABEL.length) : lastParts;
     return (
       <Box>
-        {lastParts.map((p, i) => (
-          <Text key={i} color={TONE_COLOR[p.tone]} dimColor={p.tone === 'dim'} wrap="truncate-end">
-            {(i === 0 ? '' : (p.sep ?? ' · ')) + p.text}
-          </Text>
-        ))}
+        <Text wrap="truncate-end">
+          <Text dimColor>{LABEL}</Text>
+          {parts.map((p, i) => (
+            <Text key={i} color={TONE_COLOR[p.tone]} dimColor={p.tone === 'dim'}>
+              {(i === 0 ? '' : (p.sep ?? ' · ')) + p.text}
+            </Text>
+          ))}
+        </Text>
       </Box>
     );
   });

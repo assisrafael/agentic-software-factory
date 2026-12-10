@@ -352,7 +352,7 @@ export const TONE_COLOR: Record<Tone, string | undefined> = {
 };
 
 // The whole factory status line, plain text: `▒▒░░ 3/9 · agents 1/3 · 5h … · mem … · cpu …`.
-// Order: task bar, done/total, agent slots, attention items, dispatcher state, plan usage (5h always, 7d above its threshold, the hold marker), then the memory, CPU and disk gauges that are in alert. Too wide for
+// Three groups joined by ' │ ': the work (task bar, done/total, agent slots), what waits on the person (attention items, dispatcher state), the resources (plan usage: 5h always, 7d above its threshold, the hold marker; then the memory, CPU and disk gauges that are in alert). Too wide for
 // `width`, parts drop in this order: the bar (20 cells, 5, none), 5h, the gauges in alert (mem, cpu, disk, 7d).
 // Never dropped: done/total, agents, attention, dispatcher state, stale markers, the usage hold marker.
 export const HEARTBEAT_FRESH_S = 90; // mirrors HEARTBEAT_FRESH_S of core (a hooks module cannot import it): the threshold that sets `running`
@@ -396,7 +396,7 @@ export const statusParts = (
     const m = /(\d+)%/.exec(t);
     if (!m) return t.startsWith('⏸') || t.includes('?') ? 'warn' : 'plain';
     const p = Number(m[1]);
-    return p >= 90 ? 'alert' : p >= 70 ? 'warn' : 'working';
+    return p >= 90 ? 'alert' : p >= 70 ? 'warn' : 'plain';
   };
   const usagePart = (t: string): Part => ({ text: t, tone: usageTone(t) });
   // What waits on the person: blocked tasks, approved PRs held for a merge (a queued one is already handed to the
@@ -447,17 +447,23 @@ export const statusParts = (
       else runs.push({ text: ch, tone: BAR_TONE[stage], sep: runs.length ? '' : undefined });
     }
     const total: Part = { text: `${q(c?.done)}/${q(c?.total)}`, tone: 'plain', sep: bar ? ' ' : undefined };
-    return [
+    // three groups: the work (bar, done/total, agents), what waits on the person, the resources (usage, gauges)
+    const work: Part[] = [
       { text: stale, tone: 'warn' as Tone },
       ...runs,
       total,
       { text: `agents ${q(v.agents?.total)}/${q(v.maxAgents)}`, tone: running ? 'working' : 'plain' },
-      ...mid,
+    ];
+    const res: Part[] = [
       ...(with5h ? five.map(usagePart) : []),
       ...(withGauges ? seven.map(usagePart) : []),
       ...hold.map(usagePart),
       ...(withGauges ? gauges : []),
-    ].filter((p) => p.text);
+    ];
+    return [work, mid, res]
+      .map((g) => g.filter((p) => p.text))
+      .filter((g) => g.length > 0)
+      .flatMap((g, gi) => g.map((p, i) => (gi > 0 && i === 0 ? { ...p, sep: ' │ ' } : p)));
   };
   // Drop order: the bar (full, short, none), then 5h, then the alert gauges. `Array.from(s).length` counts characters
   // (code points), not UTF-16 units. What is never dropped is printed in full even when it does not fit.

@@ -13,6 +13,7 @@ import {
   runnable,
   setFields,
   appendLog,
+  appendLogOnce,
   git,
   gitOk,
   baseBranch,
@@ -448,6 +449,54 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
   }
 }
 
+// A silent skip leaves one Log line per task and reason (appendLogOnce skips a line equal to the last one).
+function skipLog(t: Task, act: Act, why: string): void {
+  act(() => appendLogOnce(t.file, why));
+}
+
+// Makes `refs/heads/<branch>` exist for a task in review. It fetches the branch from origin; when origin does not
+// have it either (proved by `ls-remote`, so a network failure is not taken for it) the task is blocked as `branch_gone`.
+// Returns whether the local branch now exists.
+async function ensureBranch(t: Task, repo: string, branch: string, cfg: Config, say: Say, act: Act): Promise<boolean> {
+  try {
+    await git(repo, 'fetch', 'origin', `${branch}:${branch}`);
+    // the reviewer reads the branch in the task's worktree, which a clone that lacked the branch lacks too
+    const wt = worktreeOf(t, cfg);
+    if (!fs.existsSync(wt)) {
+      await git(repo, 'worktree', 'prune');
+      await git(repo, 'worktree', 'add', wt, branch);
+    }
+    say(`${t.name}: fetched branch ${branch} from origin`);
+    act(() => appendLogOnce(t.file, `branch ${branch} was not local; fetched it from origin`));
+    return true;
+  } catch (e) {
+    const detail = String((e as Error).message ?? e).split('\n')[0];
+    let onOrigin: boolean | undefined;
+    try {
+      onOrigin = (await git(repo, 'ls-remote', '--heads', 'origin', branch)) !== '';
+    } catch {
+      onOrigin = undefined;
+    }
+    if (onOrigin === false) {
+      say(`${t.name}: branch ${branch} is on neither the clone nor origin -> blocked`);
+      act(() => {
+        const why = `branch ${branch} exists neither locally nor on origin`;
+        setFields(t.file, {
+          status: 'blocked',
+          blocked_reason: 'branch_gone',
+          blocked_detail: blockedDetail(why),
+          updated: ts(),
+        });
+        appendLog(t.file, why);
+      });
+    } else {
+      say(`${t.name}: could not fetch ${branch} from origin (${detail})`);
+      skipLog(t, act, `could not fetch branch ${branch} from origin (will retry): ${detail}`);
+    }
+    return false;
+  }
+}
+
 export async function startReviews(
   cfg: Config,
   say: Say,
@@ -489,13 +538,25 @@ export async function startReviews(
     if (t.fm.status !== 'review' || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
     const repo = repoOf(t) as string;
     const branch = String(t.fm.branch);
-    if (!(await gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) continue;
+    if (!(await gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) {
+      // the branch may exist only on origin (a clone that never had it, a pruned local branch): fetch it
+      if (dry || !(await ensureBranch(t, repo, branch, cfg, say, act))) continue;
+    }
     if (readRecord(KIND, t.name) || taskAgentAlive(t.name)) continue;
     // a finished builder's record stays until the engine has published its branch: do not review (or merge) before that
-    if (readRecord('builders', t.name)) continue;
-    if (readRecord('resolvers', t.name)) continue;
+    if (readRecord('builders', t.name)) {
+      skipLog(t, act, "waiting for the builder's branch to be published before review");
+      continue;
+    }
+    if (readRecord('resolvers', t.name)) {
+      skipLog(t, act, 'waiting for the conflict resolver to finish before review');
+      continue;
+    }
     // a PR is reviewed only once its CI is green; an unset `ci_state` waits too (the PR pass sets it for the current tip)
-    if (t.fm.pr && t.fm.ci_state !== 'green') continue;
+    if (t.fm.pr && t.fm.ci_state !== 'green') {
+      skipLog(t, act, `waiting for green CI before review (ci_state: ${String(t.fm.ci_state ?? 'unset')})`);
+      continue;
+    }
     const tip = await git(repo, 'rev-parse', branch);
     if (t.fm.reviewed_sha === tip) {
       if (t.fm.review_verdict === 'sent_back') {

@@ -8,7 +8,8 @@ use gpui_kit::component::Disableable;
 use gpui_kit::*;
 
 use crate::theme::{self, Mode};
-use crate::widgets::panel;
+use crate::widgets::{panel, skeleton};
+use gpui_kit::component::tag::Tag;
 
 pub enum Data {
     Loading,
@@ -52,6 +53,50 @@ fn alert<V: 'static>(
     )
 }
 
+/// Theme status key a state word is drawn in. Unknown words are neutral grey.
+pub fn state_key(state: &str) -> &'static str {
+    match state.split_whitespace().next().unwrap_or("") {
+        "running" => "done",
+        "paused" => "review",
+        "stopped" => "cancelled",
+        "not" => "blocked",
+        _ => "",
+    }
+}
+
+/// The short state word shown in a tag ("unknown (the server ...)" is "unknown").
+pub fn state_word(state: &str) -> &str {
+    state
+        .split_whitespace()
+        .next()
+        .filter(|w| *w != "not")
+        .unwrap_or(if state.starts_with("not") {
+            "not ready"
+        } else {
+            "unknown"
+        })
+}
+
+fn state_tag(state: &str, mode: Mode) -> Tag {
+    let fg: Hsla = rgb(theme::status_color(state_key(state), mode)).into();
+    Tag::custom(fg.opacity(0.14), fg, fg.opacity(0.5)).child(state_word(state).to_string())
+}
+
+/// An error alert shown inside a panel.
+fn inline_alert(mode: Mode, text: String) -> Div {
+    let c = rgb(theme::status_color("blocked", mode));
+    div()
+        .p(px(theme::SPACE_MEDIUM))
+        .border_1()
+        .border_color(c)
+        .text_color(c)
+        .child(text)
+}
+
+fn fact(text: String) -> Div {
+    div().text_size(px(theme::TEXT_BODY)).child(text)
+}
+
 pub fn render<V: 'static>(
     mode: Mode,
     data: &Data,
@@ -73,10 +118,28 @@ pub fn render<V: 'static>(
             (false, Some(t)) => Some(alert(mode, t, alert_open, cx, actions.toggle_alert)),
             _ => None,
         })
-        .child(div().text_xl().child("Container and dispatcher"));
+        .child(
+            div()
+                .text_size(px(theme::TEXT_PAGE_TITLE))
+                .child("Container and dispatcher"),
+        );
     let view =
         match data {
-            Data::Loading => return page.child("Checking..."),
+            Data::Loading => {
+                return page
+                    .child(panel::render(
+                        mode,
+                        "Container",
+                        None,
+                        skeleton::render(mode, 3),
+                    ))
+                    .child(panel::render(
+                        mode,
+                        "Dispatcher",
+                        None,
+                        skeleton::render(mode, 3),
+                    ));
+            }
             Data::NoFolder => return page.child(
                 "Choose a factory folder on the first screen to control its container from here.",
             ),
@@ -96,23 +159,71 @@ pub fn render<V: 'static>(
             _ => b,
         }
     };
-    page.child(div().child(format!("Container: {}", view.container)))
-        .child(div().child(format!("Dispatcher: {}", view.dispatcher)))
-        .children(view.instruction.clone().map(|i| div().child(i)))
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(button(Action::Start, actions.start, cx))
-                .child(button(Action::Stop, actions.stop, cx))
-                .child(button(Action::Pause, actions.pause, cx))
-                .child(button(Action::Resume, actions.resume, cx)),
-        )
-        .children(notice.map(|n| div().child(n.to_string())))
-        .child(
-            Button::new("control-refresh")
-                .ghost()
-                .label("Check again")
-                .on_click(cx.listener(move |this, _, _, cx| (actions.refresh)(this, cx))),
-        )
+    let row = |buttons: Vec<Button>| {
+        div()
+            .flex()
+            .flex_row()
+            .gap(px(theme::SPACE_MEDIUM))
+            .children(buttons)
+    };
+    let container_body = div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_MEDIUM))
+        .child(state_tag(&view.container, mode))
+        .child(fact(format!("Container: {}", view.container)))
+        .children(view.instruction.clone().map(|i| inline_alert(mode, i)));
+    let container_action = row(vec![
+        button(Action::Start, actions.start, cx),
+        button(Action::Stop, actions.stop, cx),
+    ]);
+    let dispatcher_body = div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_MEDIUM))
+        .child(state_tag(&view.dispatcher, mode))
+        .child(fact(format!("Dispatcher: {}", view.dispatcher)));
+    let dispatcher_action = row(vec![
+        button(Action::Pause, actions.pause, cx),
+        button(Action::Resume, actions.resume, cx),
+    ]);
+    page.child(panel::render(
+        mode,
+        "Container",
+        Some(container_action.into_any_element()),
+        container_body,
+    ))
+    .child(panel::render(
+        mode,
+        "Dispatcher",
+        Some(dispatcher_action.into_any_element()),
+        dispatcher_body,
+    ))
+    .children(notice.map(|n| div().child(n.to_string())))
+    .child(
+        Button::new("control-refresh")
+            .ghost()
+            .label("Check again")
+            .on_click(cx.listener(move |this, _, _, cx| (actions.refresh)(this, cx))),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_words_and_colors() {
+        assert_eq!(state_word("running"), "running");
+        assert_eq!(state_word("paused"), "paused");
+        assert_eq!(state_word("stopped"), "stopped");
+        assert_eq!(state_word("not ready"), "not ready");
+        assert_eq!(
+            state_word("unknown (the server does not answer)"),
+            "unknown"
+        );
+        assert_eq!(state_key("running"), "done");
+        assert_eq!(state_key("unknown (x)"), "");
+        assert_eq!(state_key("not ready"), "blocked");
+    }
 }

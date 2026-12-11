@@ -12,6 +12,11 @@ export const COMMANDS: { name: string; usage: string; doc: string }[] = [
   { name: 'start', usage: 'start', doc: 'start the dispatcher detached; returns at once' },
   { name: 'stop', usage: 'stop', doc: 'stop the dispatcher' },
   { name: 'restart', usage: 'restart [--wait <s>]', doc: 'stop, wait, start, confirm by heartbeat' },
+  {
+    name: 'update-plugin',
+    usage: 'update-plugin [--dry-run] [--wait <s>]',
+    doc: 'replace the installed plugin with the marketplace commit (pause, reinstall, restart)',
+  },
   { name: 'init', usage: 'init [folder] [--repo <url>]...', doc: 'scaffold a factory folder' },
   {
     name: 'migrate',

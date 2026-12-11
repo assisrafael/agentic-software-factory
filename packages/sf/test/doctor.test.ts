@@ -449,3 +449,14 @@ test('control sync: warnings for a missing author, repo or origin; silent when o
   );
   assert.match(checkControlSync({ ...base, hasOrigin: false })[0]?.message ?? '', /no `origin`/);
 });
+
+test('doctor accepts the architecture and devops lenses of the plugin and warns on an unknown one', async () => {
+  const { checkLensFiles } = await import('../src/doctor.ts');
+  const { AUDIT_LENSES } = await import('../src/agents/rules.ts');
+  const { ROOT } = await import('../src/lib.ts');
+  assert.deepEqual(checkLensFiles(AUDIT_LENSES, ROOT), []);
+  assert.deepEqual(checkLensFiles(['architecture', 'devops'], ROOT), []);
+  const w = checkLensFiles(['architecture', 'devops', 'nonsense'], ROOT);
+  assert.equal(w.length, 1);
+  assert.match(w[0]!.message, /no rules file rules\/lenses\/nonsense.md/);
+});

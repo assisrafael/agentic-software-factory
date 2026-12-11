@@ -223,3 +223,33 @@ test('an audit finding location may be a file, a folder or the whole repo; a lin
   assert.match(String(validateEntry({ ...base, file: '.', line: 1 })), /line is only allowed/);
   assert.match(String(validateEntry({ ...base, file: '.', evidence: undefined })), /evidence/);
 });
+
+test('findings at a file with a line, a folder, the whole repo and without a line go through the auditor command into the task file and the reviewer prompt', async () => {
+  const name = 'P-0001-a';
+  write(name, `status: todo\nrepo: ${repo}\naudit: architecture`);
+  await pass(cfg(), false);
+  const rest = ['--severity', 'low', '--evidence', 'e', '--fix', 'f'];
+  const send = (...a: string[]) => asRun('auditors', 'auditor', name, 'finding', ...rest, ...a).res;
+  assert.equal(send('--file', 'f.txt', '--line', '1').code, 0);
+  assert.equal(send('--file', 'f.txt').code, 0);
+  assert.equal(send('--file', 'src/lib/').code, 0);
+  assert.equal(send('--file', '.').code, 0);
+  // a line does not fit a folder or the whole repo
+  assert.notEqual(send('--file', 'src/lib/', '--line', '2').code, 0);
+  assert.notEqual(send('--file', '.', '--line', '2').code, 0);
+  const { rec } = asRun('auditors', 'auditor', name, 'result', '--summary', 'done');
+  end('auditors', name, rec);
+  await pass(cfg(), false);
+  const text = fs.readFileSync(find(name).file, 'utf8');
+  assert.match(text, /- low `f\.txt:1`/);
+  assert.match(text, /- low `f\.txt`\n/);
+  assert.match(text, /- low `src\/lib\/`/);
+  assert.match(text, /- low `\.`/);
+  assert.doesNotMatch(text, /src\/lib\/:2|`\.:/);
+  const p = findingsReviewPrompt(find(name), cfg(), '/wt', text);
+  assert.match(p, /1\. low `f\.txt:1`/);
+  assert.match(p, /2\. low `f\.txt`/);
+  assert.match(p, /3\. low `src\/lib\/ \(folder\)`/);
+  assert.match(p, /4\. low `whole repo`/);
+  assert.match(p, /A location that ends in a slash is a folder and `\.` is the whole repo/);
+});

@@ -9,10 +9,6 @@ import { fanOut } from './fanout.ts';
 import {
   agentBudget,
   ts,
-  listTasks,
-  setFields,
-  appendLog,
-  appendLogOnce,
   git,
   gitOk,
   baseBranch,
@@ -39,6 +35,7 @@ import {
   noteFreeze,
   notePassEligible,
   setCmdTask,
+  taskStore,
 } from './lib.ts';
 import { collectBuilders, startBuilder, liveBuilders, recoverFailures } from './agents/builder.ts';
 import { collectAuditors, isAuditTask, startAuditor, auditorSlots } from './agents/auditor.ts';
@@ -104,21 +101,21 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       );
     }
   }
-  let tasks = listTasks();
+  let tasks = taskStore.list();
 
   // 0. agent journals: apply what agents reported (also the final sweep of agents that just ended)
   setSnapshotSay(say);
   act(() => restoreAgentEdits(say));
   act(() => unlockIdleTasks());
   act(() => consolidateJournals(say));
-  tasks = listTasks();
+  tasks = taskStore.list();
 
   // 1. builders that ended (or ran too long)
   await collectBuilders(tasks, cfg, say, act);
   await recoverFailures(tasks, cfg, say, act);
   await collectAuditors(tasks, cfg, say, act);
   if (stopped()) return report;
-  tasks = listTasks();
+  tasks = taskStore.list();
 
   setCmdTask(null);
 
@@ -154,20 +151,20 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
         say(`${t.name}: PR merged -> done`);
         if (!dry) {
           const err = t.fm.repo ? await syncBaseFromRemote(repoOf(t) as string, cfg) : null;
-          if (err) appendLog(t.file, `PR merged, but the local base branch could not be updated: ${err}`);
+          if (err) taskStore.appendLog(t.file, `PR merged, but the local base branch could not be updated: ${err}`);
           await finish(t, cfg, 'PR merged', 'merged_by_person'); // the dispatcher finishes its own merges at once
         }
       } else if (state === 'CLOSED') {
         say(`${t.name}: PR closed unmerged -> blocked`);
         act(() => {
           const why = 'PR closed without merging';
-          setFields(t.file, {
+          taskStore.setFields(t.file, {
             status: 'blocked',
             blocked_reason: 'pr_closed',
             blocked_detail: blockedDetail(why),
             updated: ts(),
           });
-          appendLog(t.file, why);
+          taskStore.appendLog(t.file, why);
         });
       }
       continue;
@@ -180,13 +177,13 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       say(`${t.name}: branch ${branch} is gone -> blocked`);
       act(() => {
         const why = `branch ${branch} no longer exists and was not recorded as merged`;
-        setFields(t.file, {
+        taskStore.setFields(t.file, {
           status: 'blocked',
           blocked_reason: 'branch_gone',
           blocked_detail: blockedDetail(why),
           updated: ts(),
         });
-        appendLog(t.file, why);
+        taskStore.appendLog(t.file, why);
       });
       continue;
     }
@@ -195,13 +192,13 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       say(`${t.name}: branch has no commits -> blocked`);
       act(() => {
         const why = 'builder finished but the branch has no commits';
-        setFields(t.file, {
+        taskStore.setFields(t.file, {
           status: 'blocked',
           blocked_reason: 'no_commits',
           blocked_detail: blockedDetail(why),
           updated: ts(),
         });
-        appendLog(t.file, why);
+        taskStore.appendLog(t.file, why);
       });
     } else if (await gitOk(repo, 'merge-base', '--is-ancestor', branch, base)) {
       say(`${t.name}: ${branch} merged into ${base} -> done`);
@@ -296,7 +293,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   setCmdTask(null);
 
   // 4. scouts and builders for eligible tasks
-  tasks = listTasks();
+  tasks = taskStore.list();
   const waiting: string[] = [];
   const heldNames: string[] = [];
   const guardHeld: string[] = [];
@@ -323,14 +320,14 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
         say(`${t.name}: depends on ${gone.name}, which was cancelled -> blocked`);
         act(() => {
           const why = `blocked: it depends on ${gone.name}, which was cancelled; change depends_on or cancel this task, it resumes by itself once it no longer depends on it`;
-          setFields(t.file, {
+          taskStore.setFields(t.file, {
             status: 'blocked',
             blocked_reason: 'dep_cancelled',
             blocked_detail: blockedDetail(why),
             blocked_dep: gone.name,
             updated: ts(),
           });
-          appendLog(t.file, why);
+          taskStore.appendLog(t.file, why);
         });
       }
     } else if (
@@ -344,8 +341,8 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       if (!still) {
         say(`${t.name}: no longer depends on ${t.fm.blocked_dep} -> todo`);
         act(() => {
-          setFields(t.file, { status: 'todo', blocked_dep: '', updated: ts() });
-          appendLog(t.file, `depends_on no longer names ${t.fm.blocked_dep}; back to todo`);
+          taskStore.setFields(t.file, { status: 'todo', blocked_dep: '', updated: ts() });
+          taskStore.appendLog(t.file, `depends_on no longer names ${t.fm.blocked_dep}; back to todo`);
         });
       }
     }
@@ -356,13 +353,13 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
     if (repoProblem(t)) continue;
     say(`${t.name}: its repo is usable again -> todo`);
     act(() => {
-      setFields(t.file, { status: 'todo', blocked_reason: '', blocked_detail: '', updated: ts() });
-      appendLog(t.file, 'its repo is usable again; back to todo');
+      taskStore.setFields(t.file, { status: 'todo', blocked_reason: '', blocked_detail: '', updated: ts() });
+      taskStore.appendLog(t.file, 'its repo is usable again; back to todo');
     });
   }
   // Tasks waiting on a CI fix task go back to todo, once, when it is done.
   releaseWaiting(say, act);
-  tasks = listTasks();
+  tasks = taskStore.list();
 
   // Highest project priority first (critical > high > medium > low), then the filename order.
   const order = tasks
@@ -392,13 +389,13 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       say(`${t.name}: ${repoErr} -> blocked`);
       act(() => {
         const why = repoErr;
-        setFields(t.file, {
+        taskStore.setFields(t.file, {
           status: 'blocked',
           blocked_reason: 'repo_unusable',
           blocked_detail: blockedDetail(why),
           updated: ts(),
         });
-        appendLogOnce(t.file, why);
+        taskStore.appendLogOnce(t.file, why);
       });
       continue;
     }
@@ -434,8 +431,8 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
         try {
           startScout(t, cfg);
         } catch (e) {
-          setFields(t.file, { scouted: true, updated: ts() });
-          appendLogOnce(t.file, `dispatcher could not start the scout: ${errMessage(e)}`);
+          taskStore.setFields(t.file, { scouted: true, updated: ts() });
+          taskStore.appendLogOnce(t.file, `dispatcher could not start the scout: ${errMessage(e)}`);
         }
       });
       continue;
@@ -457,13 +454,13 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
         } catch (e) {
           breakerFailure(cfg, `could not start ${t.name}: ${errMessage(e)}`);
           const why = `dispatcher could not start the task: ${errMessage(e)}`;
-          setFields(t.file, {
+          taskStore.setFields(t.file, {
             status: 'blocked',
             blocked_reason: 'start_failed',
             blocked_detail: blockedDetail(why),
             updated: ts(),
           });
-          appendLogOnce(t.file, why);
+          taskStore.appendLogOnce(t.file, why);
           say(`${t.name}: could not start -> blocked (${errMessage(e)})`);
         }
       }
@@ -513,13 +510,13 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       } catch (e) {
         breakerFailure(cfg, `could not start ${t.name}: ${errMessage(e)}`);
         const why = `dispatcher could not start the task: ${errMessage(e)}`;
-        setFields(t.file, {
+        taskStore.setFields(t.file, {
           status: 'blocked',
           blocked_reason: 'start_failed',
           blocked_detail: blockedDetail(why),
           updated: ts(),
         });
-        appendLogOnce(t.file, why);
+        taskStore.appendLogOnce(t.file, why);
         say(`${t.name}: could not start -> blocked (${errMessage(e)})`);
       }
     }

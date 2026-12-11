@@ -6,22 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Config } from '@software-factory/core';
 import type { Act, Say, Task } from './lib.ts';
-import {
-  run,
-  CONTROL,
-  STATE,
-  ts,
-  runnable,
-  listTasks,
-  findTask,
-  setFields,
-  appendLog,
-  event,
-  timed,
-  setCmdTask,
-  depRefs,
-  resolveDep,
-} from './lib.ts';
+import { run, CONTROL, STATE, ts, runnable, event, timed, setCmdTask, depRefs, resolveDep, taskStore } from './lib.ts';
 
 export const isHuman = (t: Task): boolean =>
   String(t.fm.assignee ?? 'agent')
@@ -177,7 +162,7 @@ export async function runCheck(command: string, timeoutSeconds: number, allow: s
 }
 
 export async function collectHumanChecks(cfg: Config, say: Say, act: Act): Promise<void> {
-  const tasks = listTasks();
+  const tasks = taskStore.list();
   let last: Record<string, number> = {};
   try {
     last = JSON.parse(fs.readFileSync(CHECKS, 'utf8'));
@@ -208,7 +193,7 @@ export async function collectHumanChecks(cfg: Config, say: Say, act: Act): Promi
         // once: the stored result marks it as already said
         results[t.name] = NOT_ALLOWED;
         say(`${t.name}: check not run, ${refusal}`);
-        appendLog(t.file, `check not run (${refusal}); a person closes this with /sf:task:done`);
+        taskStore.appendLog(t.file, `check not run (${refusal}); a person closes this with /sf:task:done`);
       }
       continue;
     }
@@ -224,8 +209,8 @@ export async function collectHumanChecks(cfg: Config, say: Say, act: Act): Promi
     if (r.ok) {
       say(`${t.name}: check passed -> done`);
       event('done', t.name, { why: 'check passed', via: 'check_passed' });
-      setFields(t.file, { status: 'done', done_via: 'check_passed', updated: ts() });
-      appendLog(t.file, `check passed, done${r.line ? `: ${r.line}` : ''}`);
+      taskStore.setFields(t.file, { status: 'done', done_via: 'check_passed', updated: ts() });
+      taskStore.appendLog(t.file, `check passed, done${r.line ? `: ${r.line}` : ''}`);
     } else failed.push(`${t.name}${r.line ? ` (${r.line})` : ''}`);
   }
   if (!act.dry) {
@@ -243,12 +228,12 @@ export async function collectHumanChecks(cfg: Config, say: Say, act: Act): Promi
 
 // `dispatch task done <task>`: a person says the step is finished.
 export function doneHumanTask(ref: string | undefined): string {
-  const t = findTask(String(ref));
+  const t = taskStore.find(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
   if (!isHuman(t)) throw new Error(`${t.name} is not a human task (assignee: human); only those are closed by hand`);
   if (['done', 'cancelled'].includes(String(t.fm.status))) throw new Error(`${t.name} is already ${t.fm.status}`);
   event('done', t.name, { why: 'done by the human', via: 'done_by_hand' });
-  setFields(t.file, { status: 'done', done_via: 'done_by_hand', updated: ts() });
-  appendLog(t.file, 'done by the human');
+  taskStore.setFields(t.file, { status: 'done', done_via: 'done_by_hand', updated: ts() });
+  taskStore.appendLog(t.file, 'done by the human');
   return `${t.name} done`;
 }

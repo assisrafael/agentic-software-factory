@@ -3,7 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { addTask, createTaskFile, listProjects, listTasks, slugify, validateNewTask } from '@software-factory/core';
+import { addTask, fileTaskStore, listProjects, slugify, validateNewTask } from '@software-factory/core';
 import type { NewTaskInput } from '@software-factory/core';
 
 export const taskAddUsage = `usage: dispatch.mjs task add (--project <name|ID> | --adhoc) [--priority low|medium|high|critical (ad hoc)]
@@ -162,11 +162,16 @@ export function taskAdd(args: string[], control: string, readStdin: () => string
   };
   const r = validateNewTask(ctx, stand as never, input, 1);
   if (!r.ok) throw new Error(r.error);
-  if (listTasks(ctx).some((t) => t.name === slug)) throw new Error(`a task named ${slug} exists already`);
+  if (
+    fileTaskStore(ctx)
+      .list()
+      .some((t) => t.name === slug)
+  )
+    throw new Error(`a task named ${slug} exists already`);
   const text = r.text.replace(/^(---\nstatus: todo\n)/, `$1${v.priority ? `priority: ${v.priority}\n` : ''}`);
   const file = path.join(dir, `${slug}.md`);
   try {
-    createTaskFile(file, text);
+    fileTaskStore(ctx).create(file, text);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`a task named ${slug} exists already`);
     throw e;

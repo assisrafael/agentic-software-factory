@@ -1,6 +1,6 @@
 // `dispatch status`: the task overview. Read-only. Rows are built once; text, --json and --summary print them.
 
-import { listTasks, loadConfig, isAlive, readRecord } from './lib.ts';
+import { loadConfig, isAlive, readRecord, taskStore } from './lib.ts';
 import fs from 'node:fs';
 import { redact } from '@software-factory/core';
 import { readBuilder } from './agents/builder.ts';
@@ -37,7 +37,7 @@ const firstLine = (s: string): string => redact(s.split('\n')[0] ?? '').trim();
 
 export function statusRows(opts: StatusOpts = {}): StatusRow[] {
   const cfg = loadConfig();
-  const all = listTasks();
+  const all = taskStore.list();
   const prStates = readPrStates();
   const inflight = inflightFootprintsSync(all, cfg);
   const rows: StatusRow[] = [];

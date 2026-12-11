@@ -124,6 +124,7 @@ var DEFAULTS = {
     run_tests: true,
     on_ambiguity: "assume",
     max_task_hours: 4,
+    max_parallel_builders: null,
     claude_command: "claude",
     model: null,
     effort: null,
@@ -235,6 +236,15 @@ function loadConfig(configFile) {
     if (v != null && !EFFORTS.includes(String(v))) {
       cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
       target[key] = null;
+    }
+  }
+  {
+    const n = cfg.workers.max_parallel_builders;
+    if (n != null && (typeof n !== "number" || !Number.isInteger(n) || n < 1)) {
+      cfg.warnings.push(
+        "config: workers.max_parallel_builders must be a whole number of 1 or more or null; using null"
+      );
+      cfg.workers.max_parallel_builders = null;
     }
   }
   for (const k of ["max_network_calls", "max_heavy_commands"]) {
@@ -1888,6 +1898,13 @@ var readRecord = (kind, name) => {
     return null;
   }
 };
+var listRecords = (kind) => {
+  try {
+    return fs8.readdirSync(path7.join(STATE, kind)).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
+  } catch {
+    return [];
+  }
+};
 var AGENT_ROLES = {
   builders: "builder",
   reviewers: "reviewer",
@@ -3133,6 +3150,10 @@ function breakerSuccess() {
 }
 
 // packages/sf/src/agents/builder.ts
+var liveBuilders = () => listRecords("builders").filter((n) => {
+  const r = readRecord("builders", n);
+  return r && isAlive(r);
+}).length;
 var readBuilder = (name) => readRecord("builders", name);
 var SUMMARY_FORMAT_PROMPT = '"## What changed" (a few bullets), "## How it was checked" (the commands you ran and their results; say plainly what you did not run) and optionally "## Notes for the reviewer" (risks, follow-ups, what to look at first), in this order, no text before the first heading, up to 2000 characters in all. A report after review feedback uses the same format.';
 function workerPrompt(task, cfg, wt) {
@@ -3510,6 +3531,7 @@ export {
   builderExitDecision,
   checkProvenance,
   collectBuilders,
+  liveBuilders,
   readBuilder,
   recoverFailures,
   startBuilder,

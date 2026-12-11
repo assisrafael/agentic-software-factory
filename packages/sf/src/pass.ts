@@ -40,7 +40,7 @@ import {
   notePassEligible,
   setCmdTask,
 } from './lib.ts';
-import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
+import { collectBuilders, startBuilder, liveBuilders, recoverFailures } from './agents/builder.ts';
 import { collectAuditors, isAuditTask, startAuditor, auditorSlots } from './agents/auditor.ts';
 import { collectReviews, recoverRejectedReviews, startReviews } from './agents/reviewer.ts';
 import { collectResolvers } from './agents/resolver.ts';
@@ -305,6 +305,11 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   let auditorsStarted = 0;
   const auditorFree = (): number => auditorSlots(cfg) - (dry ? auditorsStarted : 0);
   let scoutSlots = Math.max(0, cfg.scheduler.max_parallel_scouts - liveScouts());
+  // builders may have their own cap (workers.max_parallel_builders); null = only the shared budget limits them
+  let builderSlots =
+    cfg.workers.max_parallel_builders == null
+      ? Infinity
+      : Math.max(0, cfg.workers.max_parallel_builders - liveBuilders());
 
   // Dependents of a cancelled task need a human re-plan: block them (and name the cancelled task);
   // they go back to todo by themselves once their depends_on no longer names it.
@@ -470,10 +475,15 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       continue;
     }
     notePassEligible(t.name);
+    if (builderSlots <= 0) {
+      say(`${t.name}: eligible, waiting for a builder slot`);
+      continue;
+    }
     if (budget.left <= 0) {
       say(`${t.name}: eligible, no free agent slot`);
       continue;
     }
+    builderSlots--;
     for (const a of alongside)
       say(`${t.name}: critical, starting alongside ${a.by} in review (overlaps ${logNames([a.on])})`);
     budget.left--;

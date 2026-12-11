@@ -124,6 +124,7 @@ var DEFAULTS = {
     run_tests: true,
     on_ambiguity: "assume",
     max_task_hours: 4,
+    max_parallel_builders: null,
     claude_command: "claude",
     model: null,
     effort: null,
@@ -235,6 +236,15 @@ function loadConfig(configFile) {
     if (v != null && !EFFORTS.includes(String(v))) {
       cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
       target[key] = null;
+    }
+  }
+  {
+    const n = cfg.workers.max_parallel_builders;
+    if (n != null && (typeof n !== "number" || !Number.isInteger(n) || n < 1)) {
+      cfg.warnings.push(
+        "config: workers.max_parallel_builders must be a whole number of 1 or more or null; using null"
+      );
+      cfg.workers.max_parallel_builders = null;
     }
   }
   for (const k4 of ["max_network_calls", "max_heavy_commands"]) {
@@ -4962,6 +4972,10 @@ function activeHold(cfg) {
 }
 
 // packages/sf/src/agents/builder.ts
+var liveBuilders = () => listRecords("builders").filter((n) => {
+  const r = readRecord("builders", n);
+  return r && isAlive(r);
+}).length;
 var readBuilder = (name) => readRecord("builders", name);
 var SUMMARY_FORMAT_PROMPT = '"## What changed" (a few bullets), "## How it was checked" (the commands you ran and their results; say plainly what you did not run) and optionally "## Notes for the reviewer" (risks, follow-ups, what to look at first), in this order, no text before the first heading, up to 2000 characters in all. A report after review feedback uses the same format.';
 function workerPrompt(task, cfg, wt) {
@@ -11409,6 +11423,7 @@ async function passBody(cfg, dry, opts2) {
   let auditorsStarted = 0;
   const auditorFree = () => auditorSlots(cfg) - (dry ? auditorsStarted : 0);
   let scoutSlots = Math.max(0, cfg.scheduler.max_parallel_scouts - liveScouts());
+  let builderSlots = cfg.workers.max_parallel_builders == null ? Infinity : Math.max(0, cfg.workers.max_parallel_builders - liveBuilders());
   for (const t of tasks) {
     if (t.fm.status === "todo") {
       const gone = depRefs(t).map((d) => resolveDep(tasks, d)).find((d) => d && d.fm.status === "cancelled");
@@ -11554,10 +11569,15 @@ async function passBody(cfg, dry, opts2) {
       continue;
     }
     notePassEligible(t.name);
+    if (builderSlots <= 0) {
+      say(`${t.name}: eligible, waiting for a builder slot`);
+      continue;
+    }
     if (budget.left <= 0) {
       say(`${t.name}: eligible, no free agent slot`);
       continue;
     }
+    builderSlots--;
     for (const a of alongside)
       say(`${t.name}: critical, starting alongside ${a.by} in review (overlaps ${logNames([a.on])})`);
     budget.left--;
@@ -12089,7 +12109,7 @@ function gatherEstimateInput(cfg = loadConfig2(), now = Date.now(), lines = read
     projects: estProjects,
     finished,
     limits: {
-      maxWorkers: cfg.dispatcher.max_parallel_workers,
+      maxWorkers: Math.min(cfg.dispatcher.max_parallel_workers, cfg.workers.max_parallel_builders ?? Infinity),
       maxReviewers: cfg.reviewer.max_parallel_reviewers,
       overlap: cfg.scheduler.overlap
     },

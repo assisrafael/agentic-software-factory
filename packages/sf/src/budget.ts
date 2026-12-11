@@ -124,3 +124,21 @@ export function projectUsdLimit(p: { fm: Record<string, unknown> }, defaultMax: 
 }
 
 export const usd = (n: number): string => `$${n.toFixed(2)}`;
+
+// Spend of the gardener's runs (`gardener_finished` events), summed: it shows in the accounting even though
+// a run belongs to no project until it publishes a task.
+export function gardenerSpend(lines: string[] = readEventLines().lines): Spend {
+  const total = empty();
+  for (const l of lines) {
+    let e: { type?: string; task?: string };
+    try {
+      e = JSON.parse(l);
+    } catch {
+      continue;
+    }
+    if (e.type !== 'gardener_finished' || !e.task) continue;
+    const s = spendBySubject([l]).get(e.task);
+    if (s) merge(total, s);
+  }
+  return total;
+}

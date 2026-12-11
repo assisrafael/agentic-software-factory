@@ -52,6 +52,9 @@ export async function syncControl(dir: string, cfg: ControlSyncSettings, now = D
       out.push(`control sync: ${msg}`);
     }
   };
+  const id: string[] = [];
+  if (cfg.author_name) id.push('-c', `user.name=${cfg.author_name}`);
+  if (cfg.author_email) id.push('-c', `user.email=${cfg.author_email}`);
   const git = (args: string[]) => run('git', ['-C', dir, ...args], { long: true });
 
   let gitDir: string;
@@ -78,9 +81,6 @@ export async function syncControl(dir: string, cfg: ControlSyncSettings, now = D
       const changed = (await git(['status', '--porcelain', '--', ...paths])).trim();
       if (changed) {
         await git(['add', '--', ...paths]);
-        const id: string[] = [];
-        if (cfg.author_name) id.push('-c', `user.name=${cfg.author_name}`);
-        if (cfg.author_email) id.push('-c', `user.email=${cfg.author_email}`);
         await git([...id, 'commit', '-m', SYNC_MESSAGE, '--', ...paths]);
         out.push('control sync: committed factory files');
       }
@@ -112,7 +112,7 @@ export async function syncControl(dir: string, cfg: ControlSyncSettings, now = D
       if (!behind && !ahead) return out;
       if (behind) {
         try {
-          await git(['rebase', ref]);
+          await git([...id, 'rebase', ref]);
         } catch (e) {
           await git(['rebase', '--abort']).catch(() => undefined);
           st.conflictAt = remote;

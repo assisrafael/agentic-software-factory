@@ -9707,6 +9707,9 @@ async function syncControl(dir, cfg, now = Date.now()) {
       out.push(`control sync: ${msg}`);
     }
   };
+  const id = [];
+  if (cfg.author_name) id.push("-c", `user.name=${cfg.author_name}`);
+  if (cfg.author_email) id.push("-c", `user.email=${cfg.author_email}`);
   const git2 = (args) => run("git", ["-C", dir, ...args], { long: true });
   let gitDir;
   try {
@@ -9731,9 +9734,6 @@ async function syncControl(dir, cfg, now = Date.now()) {
       const changed = (await git2(["status", "--porcelain", "--", ...paths])).trim();
       if (changed) {
         await git2(["add", "--", ...paths]);
-        const id = [];
-        if (cfg.author_name) id.push("-c", `user.name=${cfg.author_name}`);
-        if (cfg.author_email) id.push("-c", `user.email=${cfg.author_email}`);
         await git2([...id, "commit", "-m", SYNC_MESSAGE, "--", ...paths]);
         out.push("control sync: committed factory files");
       }
@@ -9761,7 +9761,7 @@ async function syncControl(dir, cfg, now = Date.now()) {
       if (!behind && !ahead) return out;
       if (behind) {
         try {
-          await git2(["rebase", ref]);
+          await git2([...id, "rebase", ref]);
         } catch (e) {
           await git2(["rebase", "--abort"]).catch(() => void 0);
           st.conflictAt = remote;

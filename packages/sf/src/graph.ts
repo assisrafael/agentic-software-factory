@@ -6,14 +6,14 @@ import path from 'node:path';
 import { buildGraph, graphToDot } from '@software-factory/core';
 import type { Config, Graph } from '@software-factory/core';
 import { depRefs, resolveDep } from '@software-factory/core';
-import { CONTROL, STATE, listTasks } from './lib.ts';
+import { CONTROL, STATE, taskStore } from './lib.ts';
 import { blockedBy, inflightFootprints, inflightFootprintsSync } from './overlap.ts';
 import { phaseOf, readPrStates } from './phase.ts';
 
 export const GRAPH_FILE = path.join(STATE, 'graph.json');
 
 export function currentGraph(cfg: Config): Graph {
-  const tasks = listTasks();
+  const tasks = taskStore.list();
   const prStates = readPrStates();
   const inflight = inflightFootprintsSync(tasks, cfg);
   return buildGraph({ control: CONTROL }, { phaseOf: (t) => phaseOf(t, { tasks, cfg, prStates, inflight }) });
@@ -21,7 +21,7 @@ export function currentGraph(cfg: Config): Graph {
 
 /** The graph for the pass: the git reads (footprints, overlap holds) are awaited instead of blocking. */
 async function passGraph(cfg: Config): Promise<Graph> {
-  const tasks = listTasks();
+  const tasks = taskStore.list();
   const prStates = readPrStates();
   const inflight = await inflightFootprints(tasks, cfg);
   const holds = new Map<string, string | null>();

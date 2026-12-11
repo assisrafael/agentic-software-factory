@@ -9,12 +9,11 @@ import {
   AGENT_KINDS,
   EVENTS,
   LOGS,
-  findTask,
   isAlive,
-  listTasks,
   loadConfig,
   readRecord,
   worktreeOf,
+  taskStore,
 } from './lib.ts';
 import { runSync } from './cli-sync.ts';
 import { ensureOut, transcriptsOf } from './agents/run.ts';
@@ -110,7 +109,7 @@ const redactRuns = (runs: FindingsRun[]): FindingsRun[] =>
   }));
 
 export function showTask(ref: string | undefined): TaskShow {
-  const t = findTask(String(ref), WITH_GARDENER);
+  const t = taskStore.find(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   const cfg = loadConfig();
   const fm = t.fm;
@@ -143,7 +142,7 @@ export function showTask(ref: string | undefined): TaskShow {
   return {
     task: t.name,
     status,
-    phase: phaseLabel(phaseOf(t, { tasks: listTasks(WITH_GARDENER), cfg, prStates })),
+    phase: phaseLabel(phaseOf(t, { tasks: taskStore.list(WITH_GARDENER), cfg, prStates })),
     blocked_reason: status === 'blocked' && fm.blocked_reason ? redact(String(fm.blocked_reason)) : null,
     blocked_log:
       status === 'blocked'
@@ -280,7 +279,7 @@ export function taskLogs(
   ref: string | undefined,
   opts: { kind?: string; all?: boolean },
 ): { entries: LogEntry[]; failed: LogEntry[] } {
-  const t = findTask(String(ref), WITH_GARDENER);
+  const t = taskStore.find(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   const everything = logsOf(t.name, { kind: opts.kind, all: true });
   const failed = everything.filter((e) => e.failed);

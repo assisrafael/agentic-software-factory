@@ -15,7 +15,7 @@ import {
   depRefs,
   fieldSpec,
   listProjects,
-  listTasks,
+  fileTaskStore,
   resolveDep,
 } from '@software-factory/core';
 import type { FactoryContext, Task } from '@software-factory/core';
@@ -75,7 +75,7 @@ export function lint(ctx: FactoryContext, root: string = ROOT): Finding[] {
   const out: Finding[] = [];
   const add = (level: LintLevel, where: string, message: string) => out.push({ level, where, message });
   const projects = listProjects(ctx);
-  const tasks = listTasks(ctx, { sources: TASK_SOURCES });
+  const tasks = fileTaskStore(ctx).list({ sources: TASK_SOURCES });
 
   const checkFields = (where: string, file: string, fm: Record<string, unknown>, scope: 'task' | 'project') => {
     const names = FIELDS.filter((f) => f.scope.includes(scope)).map((f) => f.name);

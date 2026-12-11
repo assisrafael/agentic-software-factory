@@ -1,7 +1,8 @@
 // A read-only projection of the links the factory already has (docs/KNOWLEDGE-GRAPH.md).
 // Markdown, git and GitHub stay the sources of truth: nothing reads this graph to decide anything.
 
-import { depRefs, listProjects, listTasks, resolveDep } from '../tasks/files.ts';
+import { depRefs, listProjects, resolveDep } from '../tasks/files.ts';
+import { fileTaskStore } from '../tasks/store.ts';
 import type { TaskPhase } from '../tasks/phase.ts';
 import type { FactoryContext, Task } from '../tasks/types.ts';
 
@@ -75,7 +76,7 @@ export function buildGraph(ctx: FactoryContext, opts: GraphOptions = {}): Graph 
   };
 
   const projects = listProjects(ctx);
-  const tasks = listTasks(ctx);
+  const tasks = fileTaskStore(ctx).list();
   for (const p of projects)
     node('project', p.name, p.title, { projectId: p.id, status: p.status, priority: p.priority });
 

@@ -3,8 +3,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { createTaskFile } from './write.ts';
-import { depRefs, gardenerDir, listProjects, listTasks, resolveDep } from './files.ts';
+import { fileTaskStore } from './store.ts';
+import { depRefs, gardenerDir, listProjects, resolveDep } from './files.ts';
 import type { FactoryContext, Project, Task } from './types.ts';
 
 export interface NewTaskInput {
@@ -149,7 +149,7 @@ export function validateNewTask(ctx: FactoryContext, project: Project, input: Ne
   const file = path.join(dir, `${name}.md`);
   if (path.dirname(path.resolve(file)) !== path.resolve(dir)) return fail('the task file would be outside the project');
 
-  const tasks = listTasks(ctx);
+  const tasks = fileTaskStore(ctx).list();
   const own = tasks.filter((t) => t.project?.name === project.name);
   const deps: string[] = [];
   for (const ref of input.depends_on ?? []) {
@@ -198,7 +198,7 @@ export function addTask(ctx: FactoryContext, projectName: string, input: NewTask
     const r = validateNewTask(ctx, project, input, number);
     if (!r.ok) return r;
     try {
-      createTaskFile(r.file, r.text);
+      fileTaskStore(ctx).create(r.file, r.text);
       return r;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
@@ -260,7 +260,7 @@ export function addGardenerTask(ctx: FactoryContext, input: NewGardenerTask): Ne
       `status: todo\ncategory: ${input.category.trim()}\ndir_hash: ${input.dir_hash.trim()}\n`,
     );
     try {
-      createTaskFile(file, text);
+      fileTaskStore(ctx).create(file, text);
       return { ok: true, name, file, text };
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;

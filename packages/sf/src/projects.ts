@@ -14,12 +14,6 @@ import {
   PRIORITIES,
   AGENT_KINDS,
   listProjects,
-  listTasks,
-  findTask,
-  setFields,
-  appendLog,
-  updateTask,
-  createTaskFile,
   ts,
   readRecord,
   isAlive,
@@ -27,6 +21,7 @@ import {
   CONTROL,
   worktreeOf,
   repoOf,
+  taskStore,
 } from './lib.ts';
 import type { Project, Task } from './lib.ts';
 import { ideaCounts, ideaCountsLine } from './ideas.ts';
@@ -59,7 +54,7 @@ export function findProject(ref: unknown): Project {
   return p;
 }
 
-const tasksOf = (p: Project): Task[] => listTasks().filter((t) => t.project && t.project.name === p.name);
+const tasksOf = (p: Project): Task[] => taskStore.list().filter((t) => t.project && t.project.name === p.name);
 
 // Stop every live agent of a task and drop its run records. Returns what it stopped.
 function stopAgents(t: Task, outcome: string): string[] {
@@ -99,7 +94,7 @@ const liveAgentsOf = (t: Task): string[] =>
   }).map((k) => k.replace(/s$/, ''));
 
 export function cancelTask(ref: string | undefined): string {
-  const t = findTask(String(ref));
+  const t = taskStore.find(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
   if (FINISHED.includes(String(t.fm.status))) throw new Error(`${t.name} is already ${t.fm.status}`);
   const notes: string[] = [];
@@ -134,8 +129,8 @@ export function cancelTask(ref: string | undefined): string {
       notes.push(`could not delete the branch (${String(errMessage(e)).split('\n')[0]})`);
     }
   }
-  setFields(t.file, { status: 'cancelled', updated: ts() });
-  appendLog(t.file, `cancelled by a human${notes.length ? `: ${notes.join('; ')}` : ''}`);
+  taskStore.setFields(t.file, { status: 'cancelled', updated: ts() });
+  taskStore.appendLog(t.file, `cancelled by a human${notes.length ? `: ${notes.join('; ')}` : ''}`);
   return `${t.name} cancelled${notes.length ? ` (${notes.join('; ')})` : ''}`;
 }
 
@@ -144,7 +139,7 @@ const RETRY_CLEARED = ['blocked_reason', 'blocked_detail', 'blocked_dep', 'retry
 
 /** Puts one blocked task back to `todo` (cleared block fields; `reset` also zeroes the round counters). */
 export function retryTask(ref: string | undefined, opts: { resetRounds?: boolean } = {}): string {
-  const t = findTask(String(ref));
+  const t = taskStore.find(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
   if (
     String(t.fm.assignee ?? 'agent')
@@ -157,7 +152,7 @@ export function retryTask(ref: string | undefined, opts: { resetRounds?: boolean
   if (live.length) throw new Error(`${t.name} has a live agent (${live.join(', ')}); stop it first`);
   if (t.fm.status !== 'blocked') throw new Error(`${t.name} is ${t.fm.status}, not blocked`);
   const keys = [...RETRY_CLEARED, ...(opts.resetRounds ? RETRY_COUNTERS : [])];
-  updateTask(t.file, [
+  taskStore.update(t.file, [
     {
       edit: (text) => {
         const m = text.match(/^---\n([\s\S]*?)\n---/);
@@ -206,7 +201,7 @@ function parseSetValue(key: string, raw: string): Scalar {
 
 /** `task set <task> key=value...`: hand edit of registry fields (not `status`), refused while an agent is live. */
 export function setTaskFields(ref: string | undefined, pairs: string[]): string {
-  const t = findTask(String(ref));
+  const t = taskStore.find(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
   if (!pairs.length) throw new Error('usage: dispatch.mjs task set <task> key=value...');
   const fields: Record<string, Scalar> = {};
@@ -218,7 +213,7 @@ export function setTaskFields(ref: string | undefined, pairs: string[]): string 
   }
   const live = liveAgentsOf(t);
   if (live.length) throw new Error(`${t.name} has a live agent (${live.join(', ')}); stop it first`);
-  updateTask(t.file, [
+  taskStore.update(t.file, [
     { set: { ...fields, updated: ts() } },
     { log: `set by a person: ${Object.keys(fields).join(', ')}` },
   ]);
@@ -227,14 +222,14 @@ export function setTaskFields(ref: string | undefined, pairs: string[]): string 
 
 /** `task review <task>`: re-queues a failed review of a `review` task (clears `review_verdict` and `reviewed_sha`). */
 export function requeueReview(ref: string | undefined): string {
-  const t = findTask(String(ref));
+  const t = taskStore.find(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
   if (t.fm.status !== 'review') throw new Error(`${t.name} is ${t.fm.status}, not review`);
   if (t.fm.review_verdict !== 'failed')
     throw new Error(`${t.name} has no failed review (verdict: ${t.fm.review_verdict ?? 'none'})`);
   const live = liveAgentsOf(t);
   if (live.length) throw new Error(`${t.name} has a live agent (${live.join(', ')}); stop it first`);
-  updateTask(t.file, [
+  taskStore.update(t.file, [
     {
       edit: (text) => {
         const fm = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? '';
@@ -254,7 +249,7 @@ export function requeueReview(ref: string | undefined): string {
 /** Pushes a task's branch to its PR by hand. A diverged branch is refused unless `lease`, which allows
  *  `--force-with-lease` pinned to the remote head observed now, for `task/*` branches only. Logs both SHAs. */
 export function pushTask(ref: string | undefined, opts: { lease?: boolean } = {}): string {
-  const t = findTask(String(ref));
+  const t = taskStore.find(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
   const branch = String(t.fm.branch ?? '');
   const repo = repoOf(t);
@@ -274,14 +269,14 @@ export function pushTask(ref: string | undefined, opts: { lease?: boolean } = {}
   } catch (e) {
     const first = (e instanceof Error ? e.message : String(e)).split('\n')[0];
     const msg = `push of ${branch} failed (local ${local.slice(0, 7)}, remote ${before.slice(0, 7)}): ${first}`;
-    appendLog(t.file, msg);
+    taskStore.appendLog(t.file, msg);
     throw new Error(
       `${msg}${opts.lease || !branch.startsWith('task/') ? '' : '; if the branch diverged, retry with --lease'}`,
     );
   }
   const after = gitSync(dir, 'ls-remote', 'origin', `refs/heads/${branch}`).split(/\s/)[0] || '(none)';
   const out = `${t.name}: pushed ${branch} (local ${local.slice(0, 7)}, remote ${before.slice(0, 7)} -> ${after.slice(0, 7)})${opts.lease ? ' [lease allowed]' : ''}`;
-  appendLog(t.file, out.slice(t.name.length + 2));
+  taskStore.appendLog(t.file, out.slice(t.name.length + 2));
   return out;
 }
 
@@ -289,7 +284,7 @@ export function pushTask(ref: string | undefined, opts: { lease?: boolean } = {}
 export function retryAll(reason: string | undefined, opts: { resetRounds?: boolean } = {}): string {
   if (!reason) throw new Error('--all needs --reason <blocked_reason>');
   const out: string[] = [];
-  for (const t of listTasks()) {
+  for (const t of taskStore.list()) {
     if (t.fm.status !== 'blocked' || String(t.fm.blocked_reason ?? '') !== reason) continue;
     try {
       out.push(retryTask(t.name, opts));
@@ -301,7 +296,7 @@ export function retryAll(reason: string | undefined, opts: { resetRounds?: boole
 }
 
 function setProjectStatus(p: Project, status: string): void {
-  updateTask(p.file, [{ set: { status } }, { history: `status: ${status}` }]);
+  taskStore.update(p.file, [{ set: { status } }, { history: `status: ${status}` }]);
 }
 
 export function pauseProject(ref: string | undefined): string {
@@ -313,10 +308,13 @@ export function pauseProject(ref: string | undefined): string {
     const stopped = stopAgents(t, 'paused');
     if (!stopped.length) continue;
     if (t.fm.status === 'doing') {
-      setFields(t.file, { status: 'todo', resume: true, updated: ts() });
-      appendLog(t.file, `project ${p.name} paused: builder stopped; worktree and branch kept, it resumes from them`);
+      taskStore.setFields(t.file, { status: 'todo', resume: true, updated: ts() });
+      taskStore.appendLog(
+        t.file,
+        `project ${p.name} paused: builder stopped; worktree and branch kept, it resumes from them`,
+      );
     } else {
-      appendLog(t.file, `project ${p.name} paused: stopped ${stopped.join(', ')}; it restarts on resume`);
+      taskStore.appendLog(t.file, `project ${p.name} paused: stopped ${stopped.join(', ')}; it restarts on resume`);
     }
     lines.push(`${t.name}: stopped ${stopped.join(', ')}`);
   }
@@ -336,7 +334,7 @@ export function enforceTokenBudgets(cfg: Config, say: Say, act: Act): void {
     if (usdLimit != null && dollars >= usdLimit) {
       say(`${p.name}: dollar budget reached (${usd(dollars)} of ${usd(usdLimit)}) -> paused`);
       act(() =>
-        updateTask(p.file, [
+        taskStore.update(p.file, [
           { set: { status: 'paused' } },
           {
             history: `status: paused (dollar budget reached: ${usd(dollars)} of ${usd(usdLimit)}; raise max_usd, then project resume ${p.id})`,
@@ -350,7 +348,7 @@ export function enforceTokenBudgets(cfg: Config, say: Say, act: Act): void {
     if (limit == null || n < limit) continue;
     say(`${p.name}: token budget reached (${n} of ${limit}) -> paused`);
     act(() =>
-      updateTask(p.file, [
+      taskStore.update(p.file, [
         { set: { status: 'paused' } },
         {
           history: `status: paused (token budget reached: ${n} of ${limit} input+output tokens; raise max_tokens, then project resume ${p.id})`,
@@ -407,7 +405,7 @@ export function approveProject(ref: string | undefined): string {
   }
   if (String(p.fm.change) === 'draft') {
     const cloned = cloneProjectRepos(p);
-    updateTask(p.file, [{ set: { change: 'planning' } }, { history: 'change approved' }]);
+    taskStore.update(p.file, [{ set: { change: 'planning' } }, { history: 'change approved' }]);
     return `${cloned}${p.name}: change approved; the planner will add tasks and the project is paused afterwards (project resume ${p.id}).`;
   }
   throw new Error(
@@ -436,7 +434,7 @@ export function newProject(
     throw new Error('a project with that name or id exists already');
   const dir = path.join(PROJECTS_DIR, name as string);
   fs.mkdirSync(path.join(dir, 'tasks'), { recursive: true });
-  createTaskFile(
+  taskStore.create(
     path.join(dir, 'project.md'),
     `---\nid: ${id}\nstatus: ${draft ? 'draft' : 'active'}\npriority: ${priority}\n---\n\n# ${name}\n\n## Goal\n${goal?.trim() || 'What should be true when this project is done.'}\n`,
   );
@@ -459,7 +457,7 @@ export function listProjectsText(): string {
       `${p.id.padEnd(6)} ${p.name.padEnd(24)} ${p.status.padEnd(9)} ${p.priority.padEnd(8)} ${ts_.length} tasks: ${n('done')} done, ${n('doing') + n('review')} in progress, ${n('todo')} todo, ${n('blocked')} blocked, ${n('cancelled')} cancelled`,
     );
   }
-  const adhoc = listTasks().filter((t) => !t.project);
+  const adhoc = taskStore.list().filter((t) => !t.project);
   if (adhoc.length) lines.push(`(ad hoc) ${adhoc.length} task(s) in tasks/`);
   const il = ideaCountsLine(ideaCounts(CONTROL));
   return [

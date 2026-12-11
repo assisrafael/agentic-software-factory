@@ -9,12 +9,7 @@ import type { Act, Say, Task } from './lib.ts';
 import {
   ts,
   WITH_GARDENER,
-  listTasks,
   runnable,
-  setFields,
-  appendLog,
-  appendLogOnce,
-  updateTask,
   setApprovedLabel,
   event,
   readRecord,
@@ -23,6 +18,7 @@ import {
   repoOf,
   run,
   blockedDetail,
+  taskStore,
 } from './lib.ts';
 
 const num = (v: unknown): number => Number(v) || 0;
@@ -136,7 +132,7 @@ export function feedbackEntry(fb: Feedback, round: number, pr: string): string {
 
 // Appends `entry` to the `## Review` section (created at the end if missing).
 export function appendReview(file: string, entry: string): void {
-  updateTask(file, [{ review: entry }]);
+  taskStore.update(file, [{ review: entry }]);
 }
 
 const gh = (repo: string, ...a: string[]): Promise<string> => run('gh', a, { cwd: repo });
@@ -222,7 +218,7 @@ async function replyTaken(t: Task, repo: string, pr: string, fb: Feedback, text:
   const n = prNumber(pr);
   const ids: string[] = [];
   const fail = (e: unknown): void =>
-    appendLogOnce(t.file, `could not reply on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+    taskStore.appendLogOnce(t.file, `could not reply on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
   for (const r of fb.reviews) {
     for (const c of r.inline) {
       if (!c.id) continue;
@@ -270,7 +266,7 @@ export function resultNotes(text: string): { path: string; line: string; fixed: 
 // After the reworked tip is approved: answer each thread with what changed and resolve the ones the builder fixed.
 // A thread the builder did not report on, or did not fix, gets a reply and stays open.
 async function closeThreads(say: Say, act: Act): Promise<void> {
-  for (const t of listTasks(WITH_GARDENER)) {
+  for (const t of taskStore.list(WITH_GARDENER)) {
     const ids = threadsOf(t);
     const repo = repoOf(t);
     const pr = t.fm.pr as string | undefined;
@@ -334,7 +330,10 @@ async function closeThreads(say: Say, act: Act): Promise<void> {
           first: String(x.comments?.nodes?.[0]?.databaseId ?? ''),
         }));
       } catch (e) {
-        appendLogOnce(t.file, `could not read the review threads of PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+        taskStore.appendLogOnce(
+          t.file,
+          `could not read the review threads of PR ${pr}: ${errMessage(e).split('\n')[0]}`,
+        );
       }
       const sha = tip.slice(0, 7);
       let resolved = 0;
@@ -359,7 +358,7 @@ async function closeThreads(say: Say, act: Act): Promise<void> {
             `body=${text}\n\n${MARKER}`,
           );
         } catch (e) {
-          appendLogOnce(t.file, `could not reply on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+          taskStore.appendLogOnce(t.file, `could not reply on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
           continue;
         }
         const node = nodes.find((x) => x.first === id);
@@ -376,12 +375,12 @@ async function closeThreads(say: Say, act: Act): Promise<void> {
             );
             resolved++;
           } catch (e) {
-            appendLogOnce(t.file, `could not resolve a thread on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+            taskStore.appendLogOnce(t.file, `could not resolve a thread on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
           }
         }
       }
-      setFields(t.file, { feedback_threads: [], updated: ts() });
-      appendLog(t.file, `answered ${ids.length} review thread(s) on PR ${pr}, resolved ${resolved}`);
+      taskStore.setFields(t.file, { feedback_threads: [], updated: ts() });
+      taskStore.appendLog(t.file, `answered ${ids.length} review thread(s) on PR ${pr}, resolved ${resolved}`);
       say(`${t.name}: answered ${ids.length} thread(s) on PR ${pr}, resolved ${resolved}`);
     }
   }
@@ -405,7 +404,7 @@ export async function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): Pro
   const fb = await selectFeedback(data.reviews, data.inline, since, authorCheck(cfg, repo), ignored);
   if (ignored.size && !act.dry)
     act(() =>
-      appendLogOnce(
+      taskStore.appendLogOnce(
         t.file,
         `ignored feedback from ${[...ignored].sort().join(', ')} on PR ${pr}: not allowed by feedback.authors`,
       ),
@@ -431,11 +430,11 @@ export async function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): Pro
   );
   const threads = [...new Set([...threadsOf(t), ...taken])];
   const err = await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-  if (err) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
+  if (err) taskStore.appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
   if (round >= limit) {
     say(`${t.name}: human feedback on PR ${pr} after ${round} rework round(s) -> blocked`);
     const why = `human feedback on PR ${pr} (${fb.count} item(s), see ## Review), but the rework limit (reviewer.max_rework_rounds = ${limit}) is reached; needs a human`;
-    setFields(t.file, {
+    taskStore.setFields(t.file, {
       status: 'blocked',
       blocked_reason: 'rework_limit',
       blocked_detail: blockedDetail(why),
@@ -444,12 +443,12 @@ export async function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): Pro
       feedback_threads: threads,
       updated: ts(),
     });
-    appendLog(t.file, why);
+    taskStore.appendLog(t.file, why);
     return true;
   }
   say(`${t.name}: human feedback on PR ${pr} -> todo (rework round ${round + 1})`);
   event('sent_back', t.name, { reason: 'human', round: round + 1 });
-  setFields(t.file, {
+  taskStore.setFields(t.file, {
     status: 'todo',
     review_verdict: 'sent_back',
     rework_round: round + 1,
@@ -458,7 +457,7 @@ export async function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): Pro
     feedback_threads: threads,
     updated: ts(),
   });
-  appendLog(
+  taskStore.appendLog(
     t.file,
     `human feedback on PR ${pr} from ${[...new Set(fb.reviews.map((r) => r.author))].join(', ')} (${fb.count} item(s)), sent back for rework round ${round + 1} of ${limit}`,
   );
@@ -469,7 +468,7 @@ export async function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): Pro
 // Returns the names of the tasks it sent back or blocked.
 export async function collectFeedback(cfg: Config, say: Say, act: Act): Promise<Set<string>> {
   const handled = new Set<string>();
-  for (const t of listTasks(WITH_GARDENER)) {
+  for (const t of taskStore.list(WITH_GARDENER)) {
     if (t.fm.status !== 'review' || !t.fm.pr || live(t)) continue;
     if (await feedbackFor(cfg, t, say, act)) handled.add(t.name);
   }

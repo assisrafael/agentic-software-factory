@@ -12,7 +12,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { currentGraph } from './graph.ts';
-import { EVENTS, ELIGIBLE, PROJECTS_DIR, TASKS_DIR, listProjects, listTasks, loadConfig } from './lib.ts';
+import { EVENTS, ELIGIBLE, PROJECTS_DIR, TASKS_DIR, listProjects, loadConfig, taskStore } from './lib.ts';
 import { LOG, clean, readTail } from './view-format.ts';
 import { buildView } from './view-build.ts';
 import { projectDetail, taskDetail } from './view-detail.ts';
@@ -196,7 +196,7 @@ route(
   async (_req, _url, p) => {
     const action = p.action ?? '';
     if (!TASK_ACTIONS.includes(action)) throw new HttpError(404, 'not_found', `unknown task action "${clean(action)}"`);
-    const t = listTasks().find((x) => x.name === p.name);
+    const t = taskStore.list().find((x) => x.name === p.name);
     if (!t) throw new HttpError(404, 'not_found', 'unknown task');
     const before = fs.readFileSync(t.file, 'utf8');
     const message = action === 'done' ? markDone(t.name) : await taskAction(action, t.name);

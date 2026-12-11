@@ -1,6 +1,6 @@
 # @software-factory/meta
 
-Read-only reports on how well the factory itself works: delivery, cost, quality after merge, review quality, and an overview of the four. Each file in `src/commands/*.ts` is bundled by `build.mjs` into `dist/<name>.mjs` (committed; `pnpm build:check` fails when it is stale) and runs with plain Node.
+Read-only reports on how well the factory itself works: delivery, cost, quality after merge, review quality, and an overview of the four. Each file in `src/commands/*.ts` is bundled by `build.mjs` into `dist/<name>.mjs` (not committed; `pnpm build` makes it) and runs with plain Node.
 
 ## Commands
 

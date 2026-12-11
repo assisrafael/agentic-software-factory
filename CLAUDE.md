@@ -32,13 +32,25 @@ This repo must stay portable: everything an agent needs to work here lives in it
 
 - Known claude-box issue, to be fixed there (<https://github.com/assisrafael/claude-box/issues/9>): on its workspace mount `sed -i` and shell-written files can end up mode 600 and lose the executable bit. Until then, prefer the editor tools, `chmod 644` new files, and check `git diff --summary` for mode changes before committing.
 
-## Git hooks (keep `dist/` current)
+## Building `dist/` (not committed)
 
-`pnpm install` points `core.hooksPath` at the tracked `.githooks/` (worktrees share it). A commit or a merge that touches a build input (`packages/*/src/**`, `packages/sf/build.mjs`, `package.json`, `pnpm-lock.yaml`, `packages/sf/dist/**`) runs `pnpm build` and adds `packages/sf/dist` to it, so `dist/` is never stale; other commits exit at once. A failing build aborts the commit or merge, and a missing `node_modules` triggers `pnpm install --frozen-lockfile` first. For a clean merge, `pre-merge-commit` rebuilds and `post-merge` folds the result into the merge commit. `git commit --no-verify` skips them; CI `build:check` and the required `checks` status remain the backstop.
+`packages/*/dist/` is gitignored: CI builds it and the `release` branch ships it, so two PRs that change `src/` never conflict on `dist/` or `dist/.src-hash`. After `pnpm install`, run `pnpm build` once in a checkout to get a runnable `dist/` (it also writes the local `dist/.src-hash` stamp). The dispatcher rebuilds by itself after `main` moves: its self-update compares the sources with the local stamp, runs `pnpm build` and restarts. There are no git hooks.
 
 ## CI security checks
 
 `.github/workflows/security.yml` has one `security` job with three named steps: gitleaks secret scan over the PR's commits, `pnpm audit --prod --audit-level high`, and GitHub's dependency review (pull requests only; skipped until the dependency graph is enabled and the repository variable `DEPENDENCY_GRAPH_ENABLED` is set to `true`, otherwise the action errors). Every action is pinned to a commit SHA. The job is not a required check yet: add `security` to the ruleset's required status checks to enforce it (see docs/GUARDRAILS.md gaps 7 and 8).
+
+## CI code scanning (CodeQL)
+
+CodeQL runs from three workflows, one per language, instead of GitHub's default setup (turn the default setup off in Settings > Code security, or a `CodeQL / dynamic` run keeps appearing). One workflow per language lets each have its own `paths:` filter, so a PR only waits for the scans of languages it changes (the Rust scan alone takes about 7 minutes). Each workflow also runs on push to `main` and weekly (Monday), unfiltered, so the code-scanning dashboard stays current for all three. Each uploads under its own `category` (`/language:<lang>`) and uses the default query suite.
+
+| Workflow | Language | PR paths |
+| --- | --- | --- |
+| `codeql-js.yml` | `javascript-typescript` | `**/*.ts`, `**/*.tsx`, `**/*.js`, `**/*.mjs`, `**/package.json`, `pnpm-lock.yaml`, `**/tsconfig*.json` |
+| `codeql-actions.yml` | `actions` | `.github/workflows/**`, `.github/actions/**` |
+| `codeql-rust.yml` | `rust` | `**/*.rs`, `**/Cargo.toml`, `**/Cargo.lock` |
+
+None is a required check, so a skipped scan never blocks a PR. Add a new extension to the matching `paths:` list when the repo starts using one.
 
 ## Factory conventions
 

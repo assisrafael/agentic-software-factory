@@ -9,7 +9,7 @@
       "name": "sf",
       "source": {
         "source": "git-subdir",
-        "url": "assisrafael/agentic-software-factory",
+        "url": "https://github.com/assisrafael/agentic-software-factory.git",
         "path": "packages/sf",
         "ref": "release"
       },

@@ -110,6 +110,7 @@ export const BLOCKED_REASONS = [
   'dep_ci_fix',
   'repo_unusable',
   'start_failed',
+  'publish_failed',
   'needs_human',
 ] as const;
 

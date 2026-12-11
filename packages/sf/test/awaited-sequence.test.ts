@@ -185,7 +185,7 @@ test('publishTask: results, task log lines and git/gh sequence are repeatable', 
   assert.ok(a[0].seq.some((l: string) => l.startsWith('gh ') && l.includes('pr create')));
   assert.ok(a[1].seq.some((l: string) => l.includes('pr edit')));
   assert.match(a[2].task, /dispatcher refused to use PR .* is from branch other/);
-  assert.match(a[3].task, /could not push for task\/none/);
+  assert.match(a[3].task, /could not publish task\/none: `git push` failed/);
   assert.match(a[0].head, /^chore: fixups/);
   assert.deepEqual(b, a);
 });

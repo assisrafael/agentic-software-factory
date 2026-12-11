@@ -16,6 +16,7 @@ var DEFAULTS = {
     poll_interval_minutes: 1,
     max_parallel_workers: 3,
     stale_doing_hours: 2,
+    freeze_gap_minutes: 30,
     paused: false,
     command_timeout_seconds: 120,
     min_free_mb: 256,
@@ -83,9 +84,17 @@ var DEFAULTS = {
   },
   ci: { max_rounds: 3, required_checks: [], start_wait_minutes: 30 },
   quality: { gating_workflows: ["CI"] },
+  control_sync: {
+    mode: "off",
+    interval_minutes: 10,
+    paths: ["tasks/", "projects/", "ideas/"],
+    author_name: null,
+    author_email: null
+  },
   setup: {},
   fixups: {},
-  budget: { default_max_tokens: null, default_max_usd: null },
+  budget: { default_max_tokens: null, default_max_usd: null, weekly_usage_guard_pct: null },
+  status_line: { disk_warn_mb: 51200, disk_alert_mb: 20480, usage_7d_pct: 70 },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
@@ -97,10 +106,21 @@ var DEFAULTS = {
     effort: null
   },
   auditor: { model: "opus", effort: "high", max_minutes: 30, max_parallel_auditors: 1 },
+  gardener: {
+    model: "sonnet",
+    effort: "low",
+    max_tokens: 2e5,
+    max_files: 5,
+    max_changed_lines: 150,
+    pr_timeout_days: 7,
+    tools: {},
+    forbidden_paths: {}
+  },
   workers: {
     run_tests: true,
     on_ambiguity: "assume",
     max_task_hours: 4,
+    max_parallel_builders: null,
     claude_command: "claude",
     model: null,
     effort: null,
@@ -204,7 +224,8 @@ function loadConfig(configFile) {
   for (const [sec, key] of [
     ["workers", "effort"],
     ["reviewer", "effort"],
-    ["planner", "effort"]
+    ["planner", "effort"],
+    ["gardener", "effort"]
   ]) {
     const target = cfg[sec];
     const v = target[key];
@@ -213,12 +234,46 @@ function loadConfig(configFile) {
       target[key] = null;
     }
   }
+  {
+    const n = cfg.workers.max_parallel_builders;
+    if (n != null && (typeof n !== "number" || !Number.isInteger(n) || n < 1)) {
+      cfg.warnings.push(
+        "config: workers.max_parallel_builders must be a whole number of 1 or more or null; using null"
+      );
+      cfg.workers.max_parallel_builders = null;
+    }
+  }
   for (const k of ["max_network_calls", "max_heavy_commands"]) {
     const n = cfg.dispatcher[k];
     if (typeof n !== "number" || !Number.isInteger(n) || n < 1) {
       cfg.warnings.push(`config: dispatcher.${k} must be a whole number of 1 or more; using ${DEFAULTS.dispatcher[k]}`);
       cfg.dispatcher[k] = DEFAULTS.dispatcher[k];
     }
+  }
+  for (const k of ["disk_warn_mb", "disk_alert_mb", "usage_7d_pct"]) {
+    const n = cfg.status_line[k];
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) {
+      cfg.warnings.push(`config: status_line.${k} must be a number of 0 or more; using ${DEFAULTS.status_line[k]}`);
+      cfg.status_line[k] = DEFAULTS.status_line[k];
+    }
+  }
+  const fg = cfg.dispatcher.freeze_gap_minutes;
+  const poll = Number(cfg.dispatcher.poll_interval_minutes);
+  if (typeof fg !== "number" || !Number.isFinite(fg) || fg <= 0) {
+    cfg.warnings.push(
+      `config: dispatcher.freeze_gap_minutes must be a number of minutes above 0; using ${DEFAULTS.dispatcher.freeze_gap_minutes}`
+    );
+    cfg.dispatcher.freeze_gap_minutes = DEFAULTS.dispatcher.freeze_gap_minutes;
+  } else if (Number.isFinite(poll) && fg < poll) {
+    cfg.warnings.push(
+      `config: dispatcher.freeze_gap_minutes (${fg}) is below dispatcher.poll_interval_minutes (${poll}); using ${DEFAULTS.dispatcher.freeze_gap_minutes}`
+    );
+    cfg.dispatcher.freeze_gap_minutes = DEFAULTS.dispatcher.freeze_gap_minutes;
+  }
+  const guard = cfg.budget.weekly_usage_guard_pct;
+  if (guard != null && (typeof guard !== "number" || !Number.isFinite(guard) || guard < 1 || guard > 100)) {
+    cfg.warnings.push("config: budget.weekly_usage_guard_pct must be a number from 1 to 100 or null; the guard is off");
+    cfg.budget.weekly_usage_guard_pct = null;
   }
   const heal = cfg.recovery.ci_heal;
   if (!["propose", "auto"].includes(String(heal.mode))) {
@@ -245,6 +300,30 @@ function loadConfig(configFile) {
   if (!Array.isArray(gw) || !gw.every((x) => typeof x === "string")) {
     cfg.warnings.push("config: quality.gating_workflows must be a flow list like [CI]; using the default");
     cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
+  }
+  const cs = cfg.control_sync;
+  if (!["off", "commit", "push"].includes(String(cs.mode))) {
+    cfg.warnings.push(`config: control_sync.mode is "${cs.mode}", expected off, commit or push; using off`);
+    cs.mode = "off";
+  }
+  const iv = cs.interval_minutes;
+  if (typeof iv !== "number" || !Number.isInteger(iv) || iv < 1) {
+    cfg.warnings.push(
+      `config: control_sync.interval_minutes must be a whole number of 1 or more; using ${DEFAULTS.control_sync.interval_minutes}`
+    );
+    cs.interval_minutes = DEFAULTS.control_sync.interval_minutes;
+  }
+  const cp = cs.paths;
+  if (!Array.isArray(cp) || !cp.every((x) => typeof x === "string" && x.trim() !== "")) {
+    cfg.warnings.push("config: control_sync.paths must be a flow list like [tasks/, projects/]; using the default");
+    cs.paths = [...DEFAULTS.control_sync.paths];
+  }
+  for (const k of ["author_name", "author_email"]) {
+    const v = cs[k];
+    if (v != null && (typeof v !== "string" || v.trim() === "")) {
+      cfg.warnings.push(`config: control_sync.${k} must be a non-empty text or null; using null`);
+      cs[k] = null;
+    }
   }
   const rc2 = cfg.ci.required_checks;
   if (!Array.isArray(rc2) || !rc2.every((x) => typeof x === "string")) {
@@ -274,6 +353,29 @@ function loadConfig(configFile) {
       }
     }
   }
+  for (const k of ["max_tokens", "max_files", "max_changed_lines", "pr_timeout_days"]) {
+    const n = cfg.gardener[k];
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1) {
+      cfg.warnings.push(`config: gardener.${k} must be a whole number of 1 or more; using ${DEFAULTS.gardener[k]}`);
+      cfg.gardener[k] = DEFAULTS.gardener[k];
+    }
+  }
+  for (const sec of ["tools", "forbidden_paths"]) {
+    const map = cfg.gardener[sec];
+    if (map === null || typeof map !== "object" || Array.isArray(map)) {
+      cfg.warnings.push(`config: gardener.${sec} must be a map of repo to a list; ignoring it`);
+      cfg.gardener[sec] = {};
+      continue;
+    }
+    const m = map;
+    for (const [repo, v] of Object.entries(m)) {
+      if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) {
+        if (v !== null)
+          cfg.warnings.push(`config: gardener.${sec}.${repo} must be a flow list like [a, b]; ignoring it`);
+        delete m[repo];
+      }
+    }
+  }
   return cfg;
 }
 
@@ -298,10 +400,12 @@ import path from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
 var projectsDir = (ctx) => path.join(ctx.control, "projects");
 var tasksDir = (ctx) => path.join(ctx.control, "tasks");
+var gardenerDir = (ctx) => path.join(ctx.control, ".dispatcher", "gardener");
 var mdFiles = (dir) => fs2.existsSync(dir) ? fs2.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
 function listProjects(ctx) {
   const root = projectsDir(ctx);
@@ -327,7 +431,7 @@ function listProjects(ctx) {
   }
   return out;
 }
-function readTask(full, project = null) {
+function readTask(full, project = null, source = "adhoc", withText = false) {
   const text = fs2.readFileSync(full, "utf8");
   const file = path.basename(full);
   return {
@@ -335,17 +439,27 @@ function readTask(full, project = null) {
     file: full,
     fm: parseFrontmatter(text),
     title: (text.match(/^# (.+)$/m) || [])[1] || file,
-    project
+    project,
+    source: project ? "project" : source,
+    ...withText ? { text } : {}
   };
 }
-function listTasks(ctx) {
+function listTasks(ctx, opts = {}) {
+  const want = new Set(opts.sources ?? DEFAULT_TASK_SOURCES);
   const tasks = [];
-  for (const p of listProjects(ctx)) {
-    const dir = path.join(p.dir, "tasks");
-    for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), p));
+  if (want.has("project"))
+    for (const p of listProjects(ctx)) {
+      const dir = path.join(p.dir, "tasks");
+      for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), p, "adhoc", opts.withText));
+    }
+  if (want.has("adhoc")) {
+    const adhoc = tasksDir(ctx);
+    for (const f of mdFiles(adhoc)) tasks.push(readTask(path.join(adhoc, f), null, "adhoc", opts.withText));
   }
-  const adhoc = tasksDir(ctx);
-  for (const f of mdFiles(adhoc)) tasks.push(readTask(path.join(adhoc, f), null));
+  if (want.has("gardener")) {
+    const dir = gardenerDir(ctx);
+    for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), null, "gardener", opts.withText));
+  }
   return tasks;
 }
 
@@ -435,6 +549,22 @@ var FIELDS = [
     owner: "human",
     writtenBy: "person or planner",
     description: "Marks the task as an audit and names its lens, one lowercase word such as `security`. Needs a `repo`; never a human task."
+  },
+  {
+    name: "category",
+    scope: T,
+    type: "string",
+    owner: "agent",
+    writtenBy: "gardener",
+    description: "Gardener records only: the clean-up category the record belongs to."
+  },
+  {
+    name: "dir_hash",
+    scope: T,
+    type: "string",
+    owner: "agent",
+    writtenBy: "gardener",
+    description: "Gardener records only: hash of the directory the clean-up covers, to tell when it changed."
   },
   {
     name: "check",
@@ -594,6 +724,14 @@ var FIELDS = [
     description: "Automatic builder retries after a transient failure; reset when the task reaches review."
   },
   {
+    name: "publish_failures",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "builder",
+    description: "Consecutive passes in which publishing the branch (push, PR create or edit) failed; at `recovery.max_retries` the task blocks as `publish_failed`. Reset to 0 on success."
+  },
+  {
     name: "nudged",
     scope: T,
     type: "boolean",
@@ -743,6 +881,14 @@ var FIELDS = [
     description: "Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them."
   },
   {
+    name: "ci_format_free",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Format-only CI rework rounds already given for free (the first one does not count as a CI round)."
+  },
+  {
     name: "ci_signature",
     scope: T,
     type: "string",
@@ -843,6 +989,8 @@ var EVENT_SPECS = {
   ci_heal_fix_refused: "A fix task's pull request was refused by the diff scan or the path limits (`refusals`).",
   ci_heal_waiting: "A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.",
   ci_heal_retry: "A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).",
+  ci_format_round: "A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`).",
+  review_recovered: "A stuck rejected review (no agent working on it) was sent back for rework (`round`, `limit`, `sha`).",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
   review_started: "A reviewer started (`round`, `sha`).",

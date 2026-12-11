@@ -28,6 +28,21 @@ export interface Project {
   title: string;
 }
 
+/** Where a task comes from: a project's folder, the ad hoc folder, or the gardener's own records. */
+export const TASK_SOURCES = ['project', 'adhoc', 'gardener'] as const;
+export type TaskSource = (typeof TASK_SOURCES)[number];
+
+/** What a reader returns when the caller names no source: exactly the tasks that existed before sources. */
+export const DEFAULT_TASK_SOURCES: readonly TaskSource[] = ['project', 'adhoc'];
+
+/** Options of the task readers. */
+export interface TaskReadOptions {
+  /** The sources wanted; default project and ad hoc tasks only. */
+  sources?: readonly TaskSource[];
+  /** Keep each file's text on the task (`Task.text`), so a caller that needs it does not read the file again. */
+  withText?: boolean;
+}
+
 export interface Task {
   /** File name without `.md`. */
   name: string;
@@ -36,4 +51,8 @@ export interface Task {
   title: string;
   /** The owning project, or null for an ad hoc task. */
   project: Project | null;
+  /** Where the task comes from. */
+  source: TaskSource;
+  /** The file's text; only set when read with `withText`. */
+  text?: string;
 }

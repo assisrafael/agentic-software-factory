@@ -14,6 +14,7 @@ var DEFAULTS = {
     poll_interval_minutes: 1,
     max_parallel_workers: 3,
     stale_doing_hours: 2,
+    freeze_gap_minutes: 30,
     paused: false,
     command_timeout_seconds: 120,
     min_free_mb: 256,
@@ -81,9 +82,17 @@ var DEFAULTS = {
   },
   ci: { max_rounds: 3, required_checks: [], start_wait_minutes: 30 },
   quality: { gating_workflows: ["CI"] },
+  control_sync: {
+    mode: "off",
+    interval_minutes: 10,
+    paths: ["tasks/", "projects/", "ideas/"],
+    author_name: null,
+    author_email: null
+  },
   setup: {},
   fixups: {},
-  budget: { default_max_tokens: null, default_max_usd: null },
+  budget: { default_max_tokens: null, default_max_usd: null, weekly_usage_guard_pct: null },
+  status_line: { disk_warn_mb: 51200, disk_alert_mb: 20480, usage_7d_pct: 70 },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
@@ -95,10 +104,21 @@ var DEFAULTS = {
     effort: null
   },
   auditor: { model: "opus", effort: "high", max_minutes: 30, max_parallel_auditors: 1 },
+  gardener: {
+    model: "sonnet",
+    effort: "low",
+    max_tokens: 2e5,
+    max_files: 5,
+    max_changed_lines: 150,
+    pr_timeout_days: 7,
+    tools: {},
+    forbidden_paths: {}
+  },
   workers: {
     run_tests: true,
     on_ambiguity: "assume",
     max_task_hours: 4,
+    max_parallel_builders: null,
     claude_command: "claude",
     model: null,
     effort: null,
@@ -211,10 +231,12 @@ import path2 from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
 var projectsDir = (ctx) => path2.join(ctx.control, "projects");
 var tasksDir = (ctx) => path2.join(ctx.control, "tasks");
+var gardenerDir = (ctx) => path2.join(ctx.control, ".dispatcher", "gardener");
 var mdFiles = (dir) => fs2.existsSync(dir) ? fs2.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
 function listProjects(ctx) {
   const root = projectsDir(ctx);
@@ -240,7 +262,7 @@ function listProjects(ctx) {
   }
   return out;
 }
-function readTask(full, project = null) {
+function readTask(full, project = null, source = "adhoc", withText = false) {
   const text = fs2.readFileSync(full, "utf8");
   const file = path2.basename(full);
   return {
@@ -248,17 +270,27 @@ function readTask(full, project = null) {
     file: full,
     fm: parseFrontmatter(text),
     title: (text.match(/^# (.+)$/m) || [])[1] || file,
-    project
+    project,
+    source: project ? "project" : source,
+    ...withText ? { text } : {}
   };
 }
-function listTasks(ctx) {
+function listTasks(ctx, opts = {}) {
+  const want = new Set(opts.sources ?? DEFAULT_TASK_SOURCES);
   const tasks = [];
-  for (const p of listProjects(ctx)) {
-    const dir = path2.join(p.dir, "tasks");
-    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p));
+  if (want.has("project"))
+    for (const p of listProjects(ctx)) {
+      const dir = path2.join(p.dir, "tasks");
+      for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p, "adhoc", opts.withText));
+    }
+  if (want.has("adhoc")) {
+    const adhoc = tasksDir(ctx);
+    for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null, "adhoc", opts.withText));
   }
-  const adhoc = tasksDir(ctx);
-  for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null));
+  if (want.has("gardener")) {
+    const dir = gardenerDir(ctx);
+    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), null, "gardener", opts.withText));
+  }
   return tasks;
 }
 var depRefs = (t) => {
@@ -353,6 +385,22 @@ var FIELDS = [
     owner: "human",
     writtenBy: "person or planner",
     description: "Marks the task as an audit and names its lens, one lowercase word such as `security`. Needs a `repo`; never a human task."
+  },
+  {
+    name: "category",
+    scope: T,
+    type: "string",
+    owner: "agent",
+    writtenBy: "gardener",
+    description: "Gardener records only: the clean-up category the record belongs to."
+  },
+  {
+    name: "dir_hash",
+    scope: T,
+    type: "string",
+    owner: "agent",
+    writtenBy: "gardener",
+    description: "Gardener records only: hash of the directory the clean-up covers, to tell when it changed."
   },
   {
     name: "check",
@@ -512,6 +560,14 @@ var FIELDS = [
     description: "Automatic builder retries after a transient failure; reset when the task reaches review."
   },
   {
+    name: "publish_failures",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "builder",
+    description: "Consecutive passes in which publishing the branch (push, PR create or edit) failed; at `recovery.max_retries` the task blocks as `publish_failed`. Reset to 0 on success."
+  },
+  {
     name: "nudged",
     scope: T,
     type: "boolean",
@@ -661,6 +717,14 @@ var FIELDS = [
     description: "Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them."
   },
   {
+    name: "ci_format_free",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Format-only CI rework rounds already given for free (the first one does not count as a CI round)."
+  },
+  {
     name: "ci_signature",
     scope: T,
     type: "string",
@@ -761,6 +825,8 @@ var EVENT_SPECS = {
   ci_heal_fix_refused: "A fix task's pull request was refused by the diff scan or the path limits (`refusals`).",
   ci_heal_waiting: "A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.",
   ci_heal_retry: "A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).",
+  ci_format_round: "A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`).",
+  review_recovered: "A stuck rejected review (no agent working on it) was sent back for rework (`round`, `limit`, `sha`).",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
   review_started: "A reviewer started (`round`, `sha`).",
@@ -984,7 +1050,7 @@ function parseSummary(text) {
 }
 
 // packages/sf/src/journal.ts
-var ROLES = ["builder", "reviewer", "resolver", "planner", "auditor"];
+var ROLES = ["builder", "reviewer", "resolver", "planner", "auditor", "gardener"];
 var isRole = (s) => ROLES.includes(String(s));
 var MAX_LINE_BYTES = 4096;
 var MAX_TEXT = 2e3;
@@ -1027,7 +1093,8 @@ var ROLE_VERBS = {
   reviewer: ["log", "finding", "validate", "verdict"],
   resolver: ["log", "blocked"],
   planner: ["log", "assumption", "decision"],
-  auditor: ["log", "finding", "assumption", "decision", "result", "blocked"]
+  auditor: ["log", "finding", "assumption", "decision", "result", "blocked"],
+  gardener: ["log", "assumption", "decision", "result", "blocked"]
 };
 var VERB_TYPE = {
   auditor: { finding: "audit_finding" },
@@ -1039,7 +1106,8 @@ var ROLE_REGISTRY = {
   reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
   resolver: { journal: ROLE_VERBS.resolver, direct: [] },
   planner: { journal: ROLE_VERBS.planner, direct: ["task add"] },
-  auditor: { journal: ROLE_VERBS.auditor, direct: [] }
+  auditor: { journal: ROLE_VERBS.auditor, direct: [] },
+  gardener: { journal: ROLE_VERBS.gardener, direct: [] }
 };
 function validateEntry(e) {
   if (!e || typeof e !== "object" || Array.isArray(e)) return "not an object";

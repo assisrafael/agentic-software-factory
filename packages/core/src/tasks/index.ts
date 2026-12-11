@@ -13,6 +13,7 @@ export type { TaskChange, TaskOp, TextChange } from './write.ts';
 export {
   depRefs,
   findTask,
+  gardenerDir,
   listProjects,
   listTasks,
   priorityOf,
@@ -42,9 +43,18 @@ export type { LogRecord, LogRecordKind } from './records.ts';
 export { parseReview, reviewCounts } from './review.ts';
 export type { ReviewCounts, ReviewFinding, ReviewRound, ReviewSource, Severity } from './review.ts';
 export type { Phase, PhaseContext, TaskPhase } from './phase.ts';
-export { PRIORITIES, PROJECT_STATUSES } from './types.ts';
-export type { FactoryContext, Frontmatter, Priority, Project, ProjectStatus, Task } from './types.ts';
-export { addTask, nextTaskNumber, slugify, validateNewTask } from './validate.ts';
+export { DEFAULT_TASK_SOURCES, PRIORITIES, PROJECT_STATUSES, TASK_SOURCES } from './types.ts';
+export type {
+  FactoryContext,
+  Frontmatter,
+  Priority,
+  Project,
+  ProjectStatus,
+  Task,
+  TaskReadOptions,
+  TaskSource,
+} from './types.ts';
+export { addGardenerTask, addTask, nextGardenerNumber, nextTaskNumber, slugify, validateNewTask } from './validate.ts';
 export type { NewTask, NewTaskInput } from './validate.ts';
 export { appendFindingsText, parseFindings, renderFindingsRun } from './findings.ts';
 export type { AuditFinding, FindingSeverity, FindingValidation, FindingsRun, ValidationState } from './findings.ts';

@@ -15,6 +15,8 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `touches` | task | list |  | agent | person, planner or scout | Files, directories or globs the task will edit; overlapping tasks run one at a time. |
 | `assignee` | task | enum | `agent`, `human` | human | person or planner | `human` marks a step only a person can do. |
 | `audit` | task | string |  | human | person or planner | Marks the task as an audit and names its lens, one lowercase word such as `security`. Needs a `repo`; never a human task. |
+| `category` | task | string |  | agent | gardener | Gardener records only: the clean-up category the record belongs to. |
+| `dir_hash` | task | string |  | agent | gardener | Gardener records only: hash of the directory the clean-up covers, to tell when it changed. |
 | `check` | task | string |  | human | person or planner | Human tasks only: a shell command whose exit 0 completes the task. |
 | `merge` | task, project | enum | `auto`, `manual` | human | person | Overrides `merge.mode` for the task or project. |
 | `overlap` | task, project | enum | `serialize`, `off` | human | person | Overrides `scheduler.overlap` for the task or project. |
@@ -34,6 +36,7 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `done_via` | task | string |  | dispatcher | finish, journal, human tasks | Why the task is `done`: `merged_by_dispatcher`, `merged_by_person`, `delivered`, `check_passed` or `done_by_hand` (see docs/TAXONOMY.md). |
 | `blocked_dep` | task | string |  | dispatcher | pass | The cancelled dependency that blocked the task. |
 | `retries` | task | number |  | dispatcher | builder | Automatic builder retries after a transient failure; reset when the task reaches review. |
+| `publish_failures` | task | number |  | dispatcher | builder | Consecutive passes in which publishing the branch (push, PR create or edit) failed; at `recovery.max_retries` the task blocks as `publish_failed`. Reset to 0 on success. |
 | `nudged` | task | boolean |  | dispatcher | builder | The builder ended ok without reporting `result` or `blocked` and was resumed once with a nudge; a second such exit blocks. Cleared when the task reaches review. |
 | `retry_after` | task | number |  | dispatcher | builder | Epoch milliseconds before which a retry does not start (backoff). |
 | `review_retries` | task | number |  | dispatcher | reviewer | Automatic re-reviews after a transient reviewer failure. |
@@ -52,6 +55,7 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `ci_rerun_sha` | task | string |  | dispatcher | merge | The tip whose failed CI jobs were already rerun once. |
 | `ci_rerun_at` | task | number |  | dispatcher | merge | Epoch milliseconds of that rerun. |
 | `ci_heal_reruns` | task | number |  | dispatcher | merge | Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them. |
+| `ci_format_free` | task | number |  | dispatcher | merge | Format-only CI rework rounds already given for free (the first one does not count as a CI round). |
 | `ci_signature` | task | string |  | dispatcher | ci-heal | On a fix task filed for red CI: the failure signature key it fixes (one open fix task per signature). |
 | `ci_heal_manual` | task | boolean |  | dispatcher | merge | On a fix task whose pull request changes engine or core source: merge mode is manual. |
 | `ci_heal_scan_sha` | task | string |  | dispatcher | merge | On a fix task: the branch tip whose diff was last scanned (scan and path limits). |
@@ -80,6 +84,8 @@ One JSON line per event in `.dispatcher/events.jsonl`: `{ t, at, type, task, ...
 | `ci_heal_fix_refused` | A fix task's pull request was refused by the diff scan or the path limits (`refusals`). |
 | `ci_heal_waiting` | A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round. |
 | `ci_heal_retry` | A task waiting on a finished fix task was put back to todo once (`signature`, `fix`). |
+| `ci_format_round` | A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`). |
+| `review_recovered` | A stuck rejected review (no agent working on it) was sent back for rework (`round`, `limit`, `sha`). |
 | `builder_started` | A builder started (`round`, `reason`). |
 | `scout_started` | A scout started. |
 | `review_started` | A reviewer started (`round`, `sha`). |

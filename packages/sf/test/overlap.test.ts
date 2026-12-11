@@ -7,12 +7,20 @@ import {
   firstOverlap,
   footprintSync,
   blockedBySync,
+  blockedBy,
   inflightFootprintsSync,
   overlapMode,
 } from '../src/overlap.ts';
 
 const cfg = () => structuredClone(DEFAULTS);
-const task = (name: string, fm: Task['fm']): Task => ({ name, file: `/x/${name}.md`, fm, title: name, project: null });
+const task = (name: string, fm: Task['fm']): Task => ({
+  name,
+  file: `/x/${name}.md`,
+  fm,
+  title: name,
+  project: null,
+  source: 'adhoc',
+});
 
 test('entriesOverlap: files and directories', async () => {
   assert.equal(entriesOverlap('src/a.ts', 'src/a.ts'), true);
@@ -51,7 +59,7 @@ test('blockedBy holds a fresh task that overlaps an in-flight one in the same re
   const c = cfg();
   const running = task('T-1', { status: 'doing', repo: '/r', touches: ['src/'] });
   const inflight = inflightFootprintsSync([running, task('T-9', { status: 'todo', repo: '/r', touches: ['x'] })], c);
-  assert.deepEqual(inflight, [{ name: 'T-1', repo: '/r', files: ['src/'] }]);
+  assert.deepEqual(inflight, [{ name: 'T-1', repo: '/r', files: ['src/'], status: 'doing' }]);
   assert.deepEqual(blockedBySync(task('T-2', { repo: '/r', touches: ['src/a.ts'] }), inflight, c), {
     by: 'T-1',
     on: 'src/a.ts ~ src/',
@@ -64,6 +72,47 @@ test('blockedBy holds a fresh task that overlaps an in-flight one in the same re
   const off = cfg();
   off.scheduler.overlap = 'off';
   assert.equal(blockedBySync(task('T-2', { repo: '/r', touches: ['src/a.ts'] }), inflight, off), null);
+});
+
+test('a critical task is not held by a task in review, still by one in doing', async () => {
+  const c = cfg();
+  const inflight = inflightFootprintsSync(
+    [
+      task('T-R', { status: 'review', repo: '/r', touches: ['src/a.ts'] }),
+      task('T-D', { status: 'doing', repo: '/r', touches: ['lib/b.ts'] }),
+    ],
+    c,
+  );
+  const mk = (priority: string, touches: string[]) => task('T-N', { repo: '/r', priority, touches });
+  // critical against review: eligible
+  const crit = blockedBySync(mk('critical', ['src/a.ts']), inflight, c);
+  assert.equal(crit, null);
+  // critical against doing: held
+  assert.deepEqual(blockedBySync(mk('critical', ['lib/b.ts']), inflight, c), { by: 'T-D', on: 'lib/b.ts' });
+  // non-critical against review: held
+  for (const p of ['high', 'medium', 'low'])
+    assert.deepEqual(blockedBySync(mk(p, ['src/a.ts']), inflight, c), { by: 'T-R', on: 'src/a.ts' });
+  // overlap: off
+  assert.equal(
+    blockedBySync(
+      task('T-N', { repo: '/r', priority: 'critical', overlap: 'off', touches: ['lib/b.ts'] }),
+      inflight,
+      c,
+    ),
+    null,
+  );
+  const off = cfg();
+  off.scheduler.overlap = 'off';
+  assert.equal(blockedBySync(mk('medium', ['src/a.ts']), inflight, off), null);
+});
+
+test('blockedBy reports the review task a critical task starts alongside', async () => {
+  const c = cfg();
+  const inflight = [{ name: 'T-R', repo: '/r', files: ['src/a.ts'], status: 'review' }];
+  const along: { by: string; on: string }[] = [];
+  const t = task('T-N', { repo: '/r', priority: 'critical', touches: ['src/a.ts'] });
+  assert.equal(await blockedBy(t, inflight, c, along), null);
+  assert.deepEqual(along, [{ by: 'T-R', on: 'src/a.ts' }]);
 });
 
 const proj = (fm: Record<string, string>) =>

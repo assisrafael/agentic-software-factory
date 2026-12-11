@@ -35,6 +35,7 @@ import {
   logOnce,
 } from './lib.ts';
 import { pass } from './pass.ts';
+import { readControlSync, controlSyncLine } from './control-sync.ts';
 import { guardedPass, readPassError, passErrorLine } from './passerror.ts';
 import { isPlanning } from './agents/planner.ts';
 import { sleepUntil } from './wake.ts';
@@ -63,6 +64,7 @@ import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
 import { AUDIT_LENSES } from './agents/rules.ts';
 import { cloneRepo, HEARTBEAT_FRESH_S } from '@software-factory/core';
 import { createUpdater, realDeps, confirmRestart, restartFailure } from './selfupdate.ts';
+import { updatePlugin, realDeps as pluginDeps } from './plugin-update.ts';
 
 // ---------------------------------------------------------------- lock + commands
 
@@ -231,6 +233,11 @@ async function main(): Promise<void> {
       if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
       const rf = restartFailure(RESTART_FILE, path.join(STATE, 'dispatcher.log'), h !== null);
       if (rf) console.log(`ERROR: ${rf.join('\n  ')}`);
+      const cs = readControlSync(CONTROL);
+      if (cs) {
+        const l = controlSyncLine(cs);
+        console.log(l.needsYou ? `ERROR: ${l.text}` : l.text);
+      }
     }
     const args = process.argv.slice(3);
     const pi = args.indexOf('--project');
@@ -313,6 +320,7 @@ async function main(): Promise<void> {
       auditor: cfg?.auditor,
       protectedPaths: cfg?.merge?.protected_paths,
       requiredChecks: cfg?.ci?.required_checks,
+      controlSync: cfg?.control_sync,
       auditLenses: AUDIT_LENSES,
       pluginRoot: ROOT,
       control: CONTROL,
@@ -600,6 +608,25 @@ async function main(): Promise<void> {
       process.exit(2);
     }
     const r = await restartDispatcher(waitS * 1000);
+    (r.ok ? console.log : console.error)(r.message);
+    process.exit(r.ok ? 0 : 1);
+  }
+  if (cmd === 'update-plugin') {
+    const wi = process.argv.indexOf('--wait');
+    const waitS = wi > 0 ? Number(process.argv[wi + 1]) : 300;
+    if (!Number.isFinite(waitS) || waitS < 0) {
+      console.error('usage: dispatch.mjs update-plugin [--dry-run] [--wait <seconds>]');
+      process.exit(2);
+    }
+    const r = await updatePlugin(
+      pluginDeps({
+        pluginRoot: ROOT,
+        liveAgents,
+        running: () => lockHolder() !== null,
+        paused: () => loadConfig().dispatcher.paused === true,
+      }),
+      { dryRun: process.argv.includes('--dry-run'), waitSeconds: waitS, pluginRoot: ROOT, node: process.execPath },
+    );
     (r.ok ? console.log : console.error)(r.message);
     process.exit(r.ok ? 0 : 1);
   }

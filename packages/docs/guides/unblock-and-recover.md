@@ -38,6 +38,7 @@ When the base branch has moved under a task in `review`, run `/sf:task:resolve <
 | Hold new work but let running agents finish | `/sf:dispatcher:pause`, undo with `/sf:dispatcher:resume` |
 | Stop it (running agents keep going) | `/sf:dispatcher:stop` |
 | Load new engine code | `/sf:dispatcher:restart` |
+| Install a newer plugin build | `/sf:plugin:update` |
 
 After a restart the dispatcher picks up running builders and reviewers again. If `/sf:dispatcher:restart` fails, do not start a second dispatcher by hand: read its output and fix the cause first.
 

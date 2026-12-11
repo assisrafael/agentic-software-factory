@@ -20,8 +20,9 @@ for (const [n, st] of [
   fs.writeFileSync(path.join(tdir, `${n}.md`), `---\nstatus: ${st}\n---\n\n# ${n}\n`);
 
 const { loadConfig } = await import('../src/lib.ts');
-const { prune, pruneIfDue, readEventLines } = await import('../src/prune.ts');
+const { prune, pruneIfDue, readEventLines, linesSince } = await import('../src/prune.ts');
 const { compute } = await import('../src/metrics.ts');
+const { parseEvents } = await import('../src/view-notify.ts');
 
 const old = (f: string) => {
   const t = new Date(Date.now() - 60 * 86400e3);
@@ -90,4 +91,49 @@ test('transcripts: old ones of finished tasks go, live ones stay, the size cap r
   prune(cfg);
   assert.ok(!fs.existsSync(path.join(logs, `P-0001-done.${id(3)}.jsonl`)), 'oldest goes');
   assert.ok(fs.existsSync(path.join(logs, `P-0001-done.${id(4)}.jsonl`)));
+});
+
+test('a big valid archive is read without a skip, a corrupt one warns once per run', () => {
+  const big = path.join(state, 'events-2001-01-01.jsonl.gz');
+  const line = JSON.stringify({ t: 1, at: 'a', type: 'eligible', task: 'P-0001-done' });
+  fs.writeFileSync(big, zlib.gzipSync(Array(600000).fill(line).join('\n') + '\n'));
+  const r = readEventLines();
+  assert.deepEqual(r.skipped, []);
+  assert.ok(r.lines.length >= 600000, 'every line of the archive is read (no spread over the call stack)');
+  fs.rmSync(big);
+  const bad = path.join(state, 'events-2002-02-02.jsonl.gz');
+  fs.writeFileSync(bad, 'not gzip');
+  const seen: string[] = [];
+  const orig = console.error;
+  console.error = (...a: unknown[]) => void seen.push(a.join(' '));
+  try {
+    compute();
+    compute();
+    compute();
+  } finally {
+    console.error = orig;
+    fs.rmSync(bad);
+  }
+  assert.equal(seen.filter((m) => m.includes('events-2002-02-02')).length, 1);
+});
+
+test('linesSince keeps the events inside the window, drops older ones, skips torn lines', () => {
+  const line = (t: number) => JSON.stringify({ t, type: 'x', task: 'a' });
+  const lines = [line(100), line(299), '{"t":350,"ty', line(300), line(400), 'garbage'];
+  // a torn line with a readable time stays (parseEvents skips it as before); one without a time is dropped
+  assert.deepEqual(linesSince(lines, 300), ['{"t":350,"ty', line(300), line(400)]);
+  assert.equal(linesSince(lines, 0).length, 5);
+  assert.deepEqual(parseEvents(linesSince(lines, 300)), [
+    { t: 300, type: 'x', task: 'a' },
+    { t: 400, type: 'x', task: 'a' },
+  ]);
+  assert.deepEqual(linesSince([], 300), []);
+});
+
+test('readEventLines with skip leaves out the listed event types and keeps a torn tail', () => {
+  const ev = path.join(state, 'events.jsonl');
+  for (const f of fs.readdirSync(state)) if (/^events/.test(f)) fs.rmSync(path.join(state, f));
+  fs.writeFileSync(ev, '{"t":1,"type":"cmd"}\n{"t":2,"type":"done"}\n{"t":3,"type":"pass"}\n{"t":4,"ty');
+  assert.deepEqual(readEventLines(['"type":"cmd"', '"type":"pass"']).lines, ['{"t":2,"type":"done"}', '{"t":4,"ty']);
+  assert.equal(readEventLines().lines.length, 4);
 });

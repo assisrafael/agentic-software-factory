@@ -26,8 +26,9 @@ try {
   const market = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin', 'marketplace.json'), 'utf8'));
   const entry = market.plugins.find((p) => p.name === 'sf');
   check(!!entry, 'marketplace lists the sf plugin');
-  const src = path.resolve(root, entry.source);
-  check(fs.existsSync(path.join(src, '.claude-plugin', 'plugin.json')), `plugin manifest at ${entry.source}`);
+  const srcPath = typeof entry.source === 'string' ? entry.source : entry.source.path;
+  const src = path.resolve(root, srcPath);
+  check(fs.existsSync(path.join(src, '.claude-plugin', 'plugin.json')), `plugin manifest at ${srcPath}`);
 
   // only the plugin folder, as an installed copy has it: no node_modules (workspace links), no outside files
   fs.mkdirSync(plugin, { recursive: true });

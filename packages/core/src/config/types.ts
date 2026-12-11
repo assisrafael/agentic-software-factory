@@ -5,6 +5,7 @@ export interface Config {
     poll_interval_minutes: number;
     max_parallel_workers: number;
     stale_doing_hours: number;
+    freeze_gap_minutes: number;
     paused: boolean;
     command_timeout_seconds: number;
     min_free_mb: number;
@@ -47,13 +48,28 @@ export interface Config {
   ci: { max_rounds: number; required_checks: string[]; start_wait_minutes: number };
   /** The quality report: `gating_workflows` are the CI workflows whose red run flags a merged PR; others are informational. */
   quality: { gating_workflows: string[] };
+  /** Syncing the factory folder to git: `mode` off|commit|push, every `interval_minutes`, only the listed `paths`; the commit author is `author_name`/`author_email` (null = git's identity). */
+  control_sync: {
+    mode: string;
+    interval_minutes: number;
+    paths: string[];
+    author_name: Nullable<string>;
+    author_email: Nullable<string>;
+  };
   /** Per repo (key: folder name under `.repos/`, or `.` for the workspace): a shell command run in a new worktree. */
   setup: Record<string, string>;
   /** Per repo: shell commands run in the worktree after the builder's result and before the push. */
   fixups: Record<string, string[]>;
   /** Token budget per project: input+output tokens of its agent runs (cache reads and writes excluded) and `default_max_usd` caps their dollar cost; null = unlimited. */
-  budget: { default_max_tokens: Nullable<number>; default_max_usd: Nullable<number> };
+  budget: {
+    default_max_tokens: Nullable<number>;
+    default_max_usd: Nullable<number>;
+    /** While weekly (7-day) plan usage is at or above this percentage, no new agent starts for tasks below high priority; null = off. */
+    weekly_usage_guard_pct: Nullable<number>;
+  };
   /** Housekeeping of `.dispatcher/`: logs of finished tasks older than `logs_days` are removed; `events.jsonl` over `events_max_mb` is archived. */
+  /** The sidebar status line: gauges show only in alert. Free disk below `disk_warn_mb` (red below `disk_alert_mb`), 7-day plan usage above `usage_7d_pct`. */
+  status_line: { disk_warn_mb: number; disk_alert_mb: number; usage_7d_pct: number };
   retention: { logs_days: number; events_max_mb: number };
   human: { check_timeout_seconds: number; check_allow: string[] };
   planner: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number };
@@ -78,10 +94,22 @@ export interface Config {
     effort: Nullable<string>;
   };
   auditor: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number; max_parallel_auditors: number };
+  /** The gardener: small upkeep pull requests. `tools` and `forbidden_paths` map a repo folder name to its commands / globs. */
+  gardener: {
+    model: Nullable<string>;
+    effort: Nullable<string>;
+    max_tokens: number;
+    max_files: number;
+    max_changed_lines: number;
+    pr_timeout_days: number;
+    tools: Record<string, string[]>;
+    forbidden_paths: Record<string, string[]>;
+  };
   workers: {
     run_tests: boolean;
     on_ambiguity: string;
     max_task_hours: number;
+    max_parallel_builders: Nullable<number>;
     claude_command: string;
     model: Nullable<string>;
     effort: Nullable<string>;

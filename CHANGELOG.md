@@ -7,6 +7,7 @@ First release of the `sf` plugin and the monorepo that publishes it.
 ### Plugin (`packages/sf`)
 
 - Installable from the repo's marketplace: `/plugin install sf --marketplace assisrafael/agentic-software-factory`; the sidebar mod ships inside the plugin.
+- `/sf:plugin:update` (`dispatch.mjs update-plugin`): reinstalls the plugin from the marketplace's current commit with the dispatcher paused and no agent running, then restarts it; `claude plugin update` alone does not refresh a copy whose version string is unchanged.
 - Commands `/sf:<scope>:<action>`: `factory:init`, `factory:migrate`, `project:*` (new, plan, approve, pause, resume, done, cancel), `task:*` (add, cancel, done, resolve), `dispatcher:*` (start, stop, pause, resume, restart), `doctor` and `status`.
 - Engine and agents (scout, planner, builder, reviewer, resolver) in TypeScript, bundled by esbuild into dependency-free `dist/*.mjs` (committed).
 - Dispatcher: event-driven wake-ups, 1-minute poll default, overlap serialization with per-task and per-project override, merge conflict resolution on approved PRs in every merge mode, CI and PR signals, do-not-merge guard, human tasks (`assignee: human`, `check:`), handling of human PR feedback.
@@ -14,7 +15,9 @@ First release of the `sf` plugin and the monorepo that publishes it.
 - Repo resolution by name (`.repos/<name>`), GitHub URL or absolute path; one shared `.worktrees/`; the planner and init clone missing repos.
 - Agents read the plugin's rules plus an optional `RULES.md` in the factory folder.
 - Estimate: `dispatch.mjs eta [--project <id>] [--json]` gives a time and cost range for the pending work from the history of finished tasks, with confidence (`no data yet` below 3 finished tasks), waits on people and limits listed apart, budget stops and assumptions. The sidebar shows it per project in the Projects tab and combined next to the tasks counter in the Overview tab; the view data carries it too.
-- Sidebar and status line: the status line now starts with a task bar (`█` done, `▓` review, `▒` doing, `░` todo, `✗` blocked) and `done/total`, then agent slots, counters, plan usage, memory and CPU, and shrinks the bar first on a narrow terminal. The Overview tab is slimmer (Next, stage counters, status grid, projects table), and the Projects tab is a project explorer with the goal, milestones, cost, estimate, tasks by status and action buttons (Done and Cancel confirm).
+- Sidebar and status line: the status line now starts with the tasks left (`54/171 left`), then agent slots, counters, plan usage, memory and CPU, and drops the 5h usage first on a narrow terminal. The Overview tab is slimmer (Next, stage counters, status grid, projects table), and the Projects tab is a project explorer with the goal, milestones, cost, estimate, tasks by status and action buttons (Done and Cancel confirm).
+
+- Factory folder sync: `control_sync` (`off` | `commit` | `push`) keeps the factory folder's own git history; `status` and the sidebar show the last sync time, and a conflict or failed push appears under NEEDS YOU.
 
 ### Ideas
 

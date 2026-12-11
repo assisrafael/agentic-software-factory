@@ -115,6 +115,22 @@ export const FIELDS: readonly FieldSpec[] = [
       'Marks the task as an audit and names its lens, one lowercase word such as `security`. Needs a `repo`; never a human task.',
   },
   {
+    name: 'category',
+    scope: T,
+    type: 'string',
+    owner: 'agent',
+    writtenBy: 'gardener',
+    description: 'Gardener records only: the clean-up category the record belongs to.',
+  },
+  {
+    name: 'dir_hash',
+    scope: T,
+    type: 'string',
+    owner: 'agent',
+    writtenBy: 'gardener',
+    description: 'Gardener records only: hash of the directory the clean-up covers, to tell when it changed.',
+  },
+  {
     name: 'check',
     scope: T,
     type: 'string',
@@ -276,6 +292,15 @@ export const FIELDS: readonly FieldSpec[] = [
     description: 'Automatic builder retries after a transient failure; reset when the task reaches review.',
   },
   {
+    name: 'publish_failures',
+    scope: T,
+    type: 'number',
+    owner: 'dispatcher',
+    writtenBy: 'builder',
+    description:
+      'Consecutive passes in which publishing the branch (push, PR create or edit) failed; at `recovery.max_retries` the task blocks as `publish_failed`. Reset to 0 on success.',
+  },
+  {
     name: 'nudged',
     scope: T,
     type: 'boolean',
@@ -427,6 +452,14 @@ export const FIELDS: readonly FieldSpec[] = [
     description: 'Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them.',
   },
   {
+    name: 'ci_format_free',
+    scope: T,
+    type: 'number',
+    owner: 'dispatcher',
+    writtenBy: 'merge',
+    description: 'Format-only CI rework rounds already given for free (the first one does not count as a CI round).',
+  },
+  {
     name: 'ci_signature',
     scope: T,
     type: 'string',
@@ -540,6 +573,10 @@ export const EVENT_SPECS = {
   ci_heal_waiting:
     'A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.',
   ci_heal_retry: 'A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).',
+  ci_format_round:
+    'A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`).',
+  review_recovered:
+    'A stuck rejected review (no agent working on it) was sent back for rework (`round`, `limit`, `sha`).',
   builder_started: 'A builder started (`round`, `reason`).',
   scout_started: 'A scout started.',
   review_started: 'A reviewer started (`round`, `sha`).',

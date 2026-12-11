@@ -23,7 +23,7 @@ claude plugin marketplace add .
 claude plugin install sf@software-factory
 ```
 
-The root marketplace (`.claude-plugin/marketplace.json`) lists `sf` with source `./packages/sf`, so only that folder reaches the install cache.
+The root marketplace (`.claude-plugin/marketplace.json`) lists `sf` with a `git-subdir` source pinned to the `release` branch (path `packages/sf`), so the plugin is installed from the CI-built `release` branch and only that folder reaches the install cache. See [`docs/release.md`](docs/release.md).
 
 The plugin gives you:
 
@@ -43,6 +43,7 @@ The plugin gives you:
 | `/sf:dispatcher:start` | Start the dispatcher in the background. |
 | `/sf:dispatcher:pause`, `/sf:dispatcher:resume` | Hold or release new agents; running ones finish. |
 | `/sf:dispatcher:restart` | Stop and start the dispatcher so it loads new engine code; running agents keep going. |
+| `/sf:plugin:update` | Replace the installed plugin with the marketplace's current commit: pauses the dispatcher, waits for running agents, reinstalls, restarts. `claude plugin update` alone does nothing while the version stays `0.1.0`. |
 | `/sf:dispatcher:stop` | Stop the dispatcher; running agents keep going. |
 | `/sf:status` | Dispatcher, projects and tasks at a glance. |
 | sidebar (`sf-dispatcher-sidebar` toggles it) | Dispatcher, projects, tasks and plan usage. Needs a setup where plugin hooks are allowed. |

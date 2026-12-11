@@ -6,7 +6,18 @@
 
 import fs from 'node:fs';
 import type { Config } from '@software-factory/core';
-import { STATE, listTasks, runnable, git, gitOk, repoOf, mergeModeOf, priorityOf, baseBranch } from './lib.ts';
+import {
+  WITH_GARDENER,
+  STATE,
+  listTasks,
+  runnable,
+  git,
+  gitOk,
+  repoOf,
+  mergeModeOf,
+  priorityOf,
+  baseBranch,
+} from './lib.ts';
 import type { Task } from './lib.ts';
 import { protectedHits } from './merge.ts';
 
@@ -59,7 +70,7 @@ export async function computeQueues(cfg: Config, persist: boolean): Promise<Queu
   const now = Date.now();
   const groups = new Map<string, { t: Task; at: number }[]>();
   const seen = new Set<string>();
-  for (const t of listTasks()) {
+  for (const t of listTasks(WITH_GARDENER)) {
     const { branch, pr } = t.fm as Record<string, string | undefined>;
     const repo = repoOf(t);
     if (t.fm.status !== 'review' || !runnable(t) || !repo || !branch || !pr) continue;

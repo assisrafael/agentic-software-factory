@@ -14,7 +14,7 @@ use factory_control_core::{
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::{IconName, Root};
+use gpui_kit::component::{Icon, IconName, Root};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -108,6 +108,8 @@ struct AppShell {
     /// The tasks and projects the person opened, for the back action.
     nav: Navigator,
     detail: pages::detail::Data,
+    /// Whether the Log panel of the detail page is open (it starts collapsed).
+    detail_log_open: bool,
     graph: pages::graph::Data,
     graph_source: Option<(
         factory_control_core::Graph,
@@ -198,6 +200,7 @@ impl AppShell {
             board_text,
             nav: Navigator::default(),
             detail: pages::detail::Data::Loading,
+            detail_log_open: false,
             graph: pages::graph::Data::Loading,
             graph_source: None,
             graph_focus: None,
@@ -1195,6 +1198,7 @@ impl AppShell {
     /// Opens a task or project from a list page.
     fn open_link(&mut self, link: Link, cx: &mut Context<Self>) {
         self.action_notice = None;
+        self.detail_log_open = false;
         self.nav.open_from(self.page, link.clone());
         self.page = Page::Detail;
         self.load_detail(link, cx);
@@ -1202,12 +1206,14 @@ impl AppShell {
 
     /// Follows a dependency link on the detail page.
     fn follow_link(&mut self, link: Link, cx: &mut Context<Self>) {
+        self.detail_log_open = false;
         self.nav.follow(link.clone());
         self.load_detail(link, cx);
     }
 
     /// Goes back to the previous task or project, or to the page before.
     fn go_back(&mut self, cx: &mut Context<Self>) {
+        self.detail_log_open = false;
         match self.nav.back() {
             Back::Link(link) => self.load_detail(link, cx),
             Back::Page(page) => {
@@ -1215,6 +1221,11 @@ impl AppShell {
                 cx.notify();
             }
         }
+    }
+
+    fn toggle_detail_log(&mut self, cx: &mut Context<Self>) {
+        self.detail_log_open = !self.detail_log_open;
+        cx.notify();
     }
 
     fn load_detail(&mut self, link: Link, cx: &mut Context<Self>) {
@@ -1419,6 +1430,9 @@ impl AppShell {
                 &self.action_notice,
                 connected,
                 Self::ask_action,
+                mode,
+                self.detail_log_open,
+                Self::toggle_detail_log,
             )
             .into_any_element(),
             Page::Graph => pages::graph::render(
@@ -1646,13 +1660,15 @@ impl AppShell {
     fn render_main(&mut self, mode: theme::Mode, cx: &mut Context<Self>) -> Div {
         let items = SIDEBAR_PAGES.into_iter().map(|(page, icon)| {
             let active = page == self.page;
-            Button::new(page.title())
-                .icon(icon)
-                .label(page.title())
-                .w_full()
-                .justify_start()
-                .when(active, |b| b.primary())
-                .when(!active, |b| b.ghost())
+            let accent = rgba(theme::sidebar_accent(mode));
+            sidebar_row(icon, page.title(), mode, active)
+                .id(page.title())
+                .cursor_pointer()
+                .when(!active, |d| {
+                    d.hover(|h| h.bg(rgba(theme::sidebar_hover_bg(mode))))
+                })
+                .border_l_2()
+                .border_color(if active { accent } else { rgba(0x00000000) })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if page == Page::Chat {
                         this.refresh_chats(cx);
@@ -1665,11 +1681,14 @@ impl AppShell {
                 }))
         });
         let view = cx.entity();
+        // The button's own icon and label are centred inside it, so the row is passed as
+        // custom content: a full-width left-aligned row.
         let new_button = Button::new("sidebar-new")
-            .icon(IconName::Plus)
-            .label("New")
+            .outline()
             .w_full()
-            .justify_start()
+            .h(px(theme::SIDEBAR_ROW_HEIGHT))
+            .px_2()
+            .child(sidebar_row(IconName::Plus, "New", mode, false).w_full())
             .dropdown_menu(move |menu, _, _| {
                 let task_view = view.clone();
                 let project_view = view.clone();
@@ -1713,6 +1732,10 @@ impl AppShell {
                 div()
                     .w(px(SIDEBAR_WIDTH))
                     .flex_none()
+                    .bg(rgb(theme::sidebar_surface(mode)))
+                    .border_r_1()
+                    .border_color(rgb(theme::sidebar_border(mode)))
+                    .shadow_sm()
                     .p_2()
                     .flex()
                     .flex_col()
@@ -1755,6 +1778,29 @@ impl AppShell {
                 )
             }))
     }
+}
+
+/// One left-aligned sidebar row: icon, then label, fixed height and padding.
+fn sidebar_row(icon: IconName, label: &str, mode: theme::Mode, active: bool) -> Div {
+    let color = if active {
+        theme::sidebar_accent(mode)
+    } else {
+        theme::sidebar_text(mode)
+    };
+    div()
+        .w_full()
+        .h(px(theme::SIDEBAR_ROW_HEIGHT))
+        .px_2()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_start()
+        .gap_2()
+        .rounded(px(theme::SIDEBAR_ROW_RADIUS))
+        .text_color(rgb(color))
+        .when(active, |d| d.bg(rgba(theme::sidebar_active_bg(mode))))
+        .child(Icon::new(icon).size_4())
+        .child(div().child(label.to_string()))
 }
 
 impl Render for AppShell {

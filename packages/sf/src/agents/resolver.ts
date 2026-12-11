@@ -9,6 +9,7 @@ import path from 'node:path';
 import {
   ROOT,
   CONTROL,
+  WITH_GARDENER,
   listTasks,
   appendLog,
   git,
@@ -29,6 +30,7 @@ import {
 import { rulesLines, provenanceLine, provenanceTrailers } from './rules.ts';
 import { installTrailerHook } from './trailerhook.ts';
 import { checkProvenance } from './builder.ts';
+import { ranMs } from '../lib-procs.ts';
 import type { Task, Act } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
@@ -194,7 +196,7 @@ export const resolving = (name: string): boolean => !!readRecord(KIND, name);
 
 // Resolvers that finished (or ran too long): check the outcome and clean up.
 export async function collectResolvers(cfg: Config, say: Say, act: Act): Promise<void> {
-  const byName = new Map(listTasks().map((t) => [t.name, t]));
+  const byName = new Map(listTasks(WITH_GARDENER).map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
     const t = byName.get(name);
@@ -204,7 +206,7 @@ export async function collectResolvers(cfg: Config, say: Say, act: Act): Promise
     }
     let timedOut = false;
     if (isAlive(rec)) {
-      if (Date.now() - rec.started <= cfg.resolver.max_minutes * 60e3) continue;
+      if (ranMs(rec) <= cfg.resolver.max_minutes * 60e3) continue;
       timedOut = true;
       act(() => {
         try {

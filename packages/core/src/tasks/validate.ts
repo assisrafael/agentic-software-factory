@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createTaskFile } from './write.ts';
-import { depRefs, listProjects, listTasks, resolveDep } from './files.ts';
+import { depRefs, gardenerDir, listProjects, listTasks, resolveDep } from './files.ts';
 import type { FactoryContext, Project, Task } from './types.ts';
 
 export interface NewTaskInput {
@@ -206,4 +206,66 @@ export function addTask(ctx: FactoryContext, projectName: string, input: NewTask
     }
   }
   return { ok: false, error: 'could not find a free task number' };
+}
+
+const GARDENER_NUM = /^G(\d{5,})-.*\.md$/;
+
+/** The next gardener number: one more than the highest `G<digits>-` file name in `dir` (1 when none). */
+export function nextGardenerNumber(dir: string): number {
+  let max = 0;
+  if (fs.existsSync(dir))
+    for (const f of fs.readdirSync(dir)) {
+      const m = GARDENER_NUM.exec(f);
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+  return max + 1;
+}
+
+export interface NewGardenerTask extends NewTaskInput {
+  /** The clean-up category. */
+  category: string;
+  /** Hash of the directory the clean-up covers. */
+  dir_hash: string;
+}
+
+/**
+ * Writes a gardener record `G<5 digits>-<slug>.md` into the gardener folder, with the next G number, the same
+ * body as any task and the extra fields `category` and `dir_hash`. A concurrent add is retried with the next number.
+ */
+export function addGardenerTask(ctx: FactoryContext, input: NewGardenerTask): NewTask {
+  const dir = gardenerDir(ctx);
+  const stand = {
+    name: '',
+    dir: ctx.control,
+    file: '',
+    fm: {},
+    id: 'G',
+    status: 'active',
+    priority: 'medium',
+    title: '',
+  };
+  if (!oneLine(input.category) || /[,[\]]/.test(input.category))
+    return { ok: false, error: 'category must be one simple line' };
+  if (!oneLine(input.dir_hash) || /[,[\]]/.test(input.dir_hash))
+    return { ok: false, error: 'dir_hash must be one simple line' };
+  let number = nextGardenerNumber(dir);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const r = validateNewTask(ctx, stand as never, input, 1);
+    if (!r.ok) return r;
+    if (number > 99999) return { ok: false, error: 'the gardener has no record numbers left' };
+    const name = `G${String(number).padStart(5, '0')}-${slugify(input.title)}`;
+    const file = path.join(dir, `${name}.md`);
+    const text = r.text.replace(
+      /^status: todo\n/m,
+      `status: todo\ncategory: ${input.category.trim()}\ndir_hash: ${input.dir_hash.trim()}\n`,
+    );
+    try {
+      createTaskFile(file, text);
+      return { ok: true, name, file, text };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      number = nextGardenerNumber(dir);
+    }
+  }
+  return { ok: false, error: 'could not find a free gardener number' };
 }

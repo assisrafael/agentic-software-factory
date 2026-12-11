@@ -2,9 +2,18 @@
 
 import fs from 'node:fs';
 import { parseReview } from '@software-factory/core';
-import { findingsOfFile, formatCounts } from './findings-view.ts';
+import { findingLocation, findingsOfFile, formatCounts } from './findings-view.ts';
 import type { LogRecord, Config } from '@software-factory/core';
-import { listProjects, parseFrontmatter, fmtValue, listTasks, depRefs, resolveDep, loadConfig } from './lib.ts';
+import {
+  listProjects,
+  parseFrontmatter,
+  fmtValue,
+  listTasks,
+  WITH_GARDENER,
+  depRefs,
+  resolveDep,
+  loadConfig,
+} from './lib.ts';
 import type { Task, Project } from './lib.ts';
 import { readFootprints, blockedBySync } from './overlap.ts';
 import { phaseOf, phaseLabel } from './phase.ts';
@@ -100,7 +109,7 @@ function auditOf(file: string): TaskFacts['audit'] {
       .slice(0, 50)
       .map((x) => ({
         severity: x.severity,
-        where: clean(x.line !== undefined ? `${x.file}:${x.line}` : x.file),
+        where: clean(findingLocation(x)),
         evidence: clean(x.evidence).slice(0, 300),
         fix: clean(x.fix).slice(0, 300),
         validation: clean(
@@ -330,7 +339,7 @@ const plainName = (q: unknown): q is string =>
 // One task by full name or unique prefix (an id such as SF-0042), only among the tasks listTasks knows.
 export function taskDetail(query: unknown): Detail {
   if (!plainName(query)) return { error: `not a task name: "${clean(query)}"` };
-  const tasks = listTasks();
+  const tasks = listTasks(WITH_GARDENER);
   const q = query.toLowerCase();
   let hits = tasks.filter((t: Task) => t.name.toLowerCase() === q);
   if (!hits.length) hits = tasks.filter((t: Task) => t.name.toLowerCase().startsWith(q));

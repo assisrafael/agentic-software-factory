@@ -5,6 +5,7 @@
 dispatcher:
   poll_interval_minutes: 1      # longest the dispatcher sleeps between passes (min 1); it also wakes at once when an agent finishes, so this only bounds how late it notices changes made outside it (a hand edit, a new task file, a merge by hand)
   max_parallel_workers: 3       # max agents running at once, of any kind (builders, reviewers, scouts, resolvers), so the machine is not exhausted; resolvers and reviewers get slots before scouts and builders
+  freeze_gap_minutes: 30        # a gap this long (at least twice the poll interval) between two passes means the machine was frozen: the dispatcher logs it and extends the time limit of every running agent by the gap, so frozen time is not counted against them
   stale_doing_hours: 2          # `doing` with no update and no live builder goes back to `todo`
   paused: false                 # true = dispatcher keeps running but starts no new agents
   command_timeout_seconds: 120  # every git and gh call the engine makes is killed after this many seconds (a timeout is an ordinary failure of that call); push, PR merge and CI-log calls get 3x as much
@@ -24,6 +25,7 @@ git:
 workers:
   run_tests: true               # run the repo's existing tests/checks before opening a PR
   on_ambiguity: assume          # assume | block
+  max_parallel_builders: null   # builders running at once, a cap below dispatcher.max_parallel_workers that keeps slots free for reviewers and resolvers; whole number, 1 or more; null = no separate cap (the shared limit still applies)
   max_task_hours: 4             # a builder that runs longer is stopped and the task marked `blocked`
   claude_command: claude        # executable used to start every agent (headless `claude -p`); `pnpm smoke` points it at a fake agent script
   model: sonnet                 # default model for every agent (builder, reviewer, scout, resolver unless their section overrides it): an alias (sonnet, opus, fable) or a full name; null = Claude Code's default
@@ -46,6 +48,16 @@ auditor:
   max_minutes: 30               # an auditor that runs longer is stopped
   max_parallel_auditors: 1      # auditors running at once (also limited by dispatcher.max_parallel_workers)
 
+gardener:
+  model: sonnet                 # gardener model (same forms as workers.model); null = same as workers.model
+  effort: low                   # gardener effort (low, medium, high, xhigh or max); null = same as workers.effort
+  max_tokens: 200000            # token budget of one gardener run (input+output)
+  max_files: 5                  # a gardener pull request may change at most this many files
+  max_changed_lines: 150        # ... and at most this many changed lines
+  pr_timeout_days: 7            # a gardener pull request still open after this many days is closed
+  tools:                        # per repo (folder name under .repos/), the commands the gardener runs, one flow list per repo indented 4, e.g. `    my-repo: [pnpm lint, pnpm test]`; none = the gardener runs nothing
+  forbidden_paths:              # per repo, globs the gardener never changes, same shape, e.g. `    my-repo: ['.github/**']`
+
 scheduler:
   overlap: serialize            # serialize = hold a task that touches files an in-flight task also touches (declared `touches` + what its branch changed); off = start by dependencies only. A task or project can override this with `overlap: serialize|off` in its frontmatter (task over project over this), e.g. `overlap: off` on a repo-wide formatting task so it neither holds nor is held; its PR may then conflict with the others, which the conflict pass resolves
   scout: true                   # a short read-only run guesses `touches` for eligible tasks that declare none (needs overlap: serialize)
@@ -59,6 +71,12 @@ scheduler:
 budget:
   default_max_tokens: null      # a project whose agent runs used this many input+output tokens (cache reads and writes excluded) is paused by the dispatcher; a `max_tokens:` in its project.md wins; null = unlimited. Raise the limit, then `project resume`
   default_max_usd: null         # same for dollars: the summed `total_cost_usd` of the project's agent runs (cache included); a `max_usd:` in its project.md wins; null = unlimited
+  weekly_usage_guard_pct: null  # optional guard, off when null: while the weekly (7-day) plan usage is at or above this percentage (1-100), no new agent starts for tasks of priority below high (medium, low); high and critical continue, running agents are never stopped. Held tasks start again once usage drops below it. Needs the usage reading the status line hook stores; with no fresh reading the guard does not hold
+
+status_line:
+  disk_warn_mb: 51200           # the sidebar status line shows `disk <free>` only when free disk is below this many MB (yellow)
+  disk_alert_mb: 20480          # below this many MB the disk gauge turns red
+  usage_7d_pct: 70              # the 7-day plan usage shows only above this percentage (the 5-hour usage always shows); mem shows below dispatcher.min_free_mb free, cpu when the load is above the CPUs
 
 retention:
   logs_days: 30                 # `dispatch prune` (run by the dispatcher once a day) removes .dispatcher/logs files of done or cancelled tasks older than this many days; live tasks' logs stay
@@ -97,6 +115,13 @@ ci:
 
 quality:
   gating_workflows: [CI]       # the quality report flags a merged PR for red CI only when one of these workflows is red; other red workflows are shown as information
+
+control_sync:
+  mode: off                     # off | commit | push: keep the factory folder's own git history. off = nothing; commit = commit the listed paths every interval; push = commit and push to origin
+  interval_minutes: 10          # whole minutes between syncs (1 or more)
+  paths: [tasks/, projects/, ideas/]  # what is synced; config.yml is not included unless listed
+  author_name: null             # commit author name; null = git's own identity
+  author_email: null            # commit author email; null = git's own identity
 
 # Commands the engine runs per repo, declared here and never guessed. The key is the repo's folder name under
 # `.repos/`, or "." for the workspace itself (the repo of a task's `repo:`). Default: none, nothing is run.

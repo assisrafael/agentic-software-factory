@@ -24,6 +24,7 @@ import {
   readTask,
   portablePath,
 } from '../lib.ts';
+import { ranMs } from '../lib-procs.ts';
 import type { AgentRecord, Project } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import { resolveRepo } from '@software-factory/core';
@@ -166,7 +167,7 @@ export function collectPlanners(cfg: Config, say: (msg: string) => void, act: (f
     }
     let timedOut = false;
     if (isAlive(rec)) {
-      if (Date.now() - rec.started <= cfg.planner.max_minutes * 60e3) continue;
+      if (ranMs(rec) <= cfg.planner.max_minutes * 60e3) continue;
       timedOut = true;
       act(() => {
         try {

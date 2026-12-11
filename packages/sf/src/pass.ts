@@ -36,12 +36,13 @@ import {
   beginPass,
   endPass,
   notePassSlots,
+  noteFreeze,
   notePassEligible,
   setCmdTask,
 } from './lib.ts';
-import { collectBuilders, startBuilder, recoverFailures } from './agents/builder.ts';
+import { collectBuilders, startBuilder, liveBuilders, recoverFailures } from './agents/builder.ts';
 import { collectAuditors, isAuditTask, startAuditor, auditorSlots } from './agents/auditor.ts';
-import { collectReviews, startReviews } from './agents/reviewer.ts';
+import { collectReviews, recoverRejectedReviews, startReviews } from './agents/reviewer.ts';
 import { collectResolvers } from './agents/resolver.ts';
 import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.ts';
 import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
@@ -52,7 +53,11 @@ import { readView, startViewCache, stopViewCache } from './ci.ts';
 import { inflightFootprints, writeFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
 import { writeGraphFile } from './graph.ts';
+import { syncControl } from './control-sync.ts';
+import { CONTROL } from './lib-config.ts';
 import { enforceTokenBudgets } from './projects.ts';
+import { readUsage } from './view-format.ts';
+import { weeklyGuardUsage, heldByGuard, guardChange } from './usage-guard.ts';
 import { activeHold, breakerFailure, hhmm, memoryHold } from './agents/run.ts';
 
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -89,6 +94,15 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
     say('stop requested: the pass ends here');
     return true;
   };
+  if (!dry) {
+    const gap = noteFreeze(cfg);
+    if (gap) {
+      const min = Math.round(gap / 60e3);
+      say(
+        `box frozen for ${min >= 120 ? `${(min / 60).toFixed(1)} h` : `${min} min`}: the time limit of every running agent is extended by that gap`,
+      );
+    }
+  }
   let tasks = listTasks();
 
   // 0. agent journals: apply what agents reported (also the final sweep of agents that just ended)
@@ -199,6 +213,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   // 2b. reviewers that finished: approve, or send the task back for rework
   if (stopped()) return report;
   await collectReviews(cfg, say, act);
+  await recoverRejectedReviews(cfg, say, act);
 
   // 2c. resolvers that finished: check the merge they were asked to complete
   if (stopped()) return report;
@@ -232,6 +247,11 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
     say(`${lowMem}: no new agents until it recovers`);
     cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
   }
+
+  // Optional weekly usage guard: tasks below high priority wait while weekly usage is at or above the limit.
+  const guardUsage = weeklyGuardUsage(cfg, cfg.budget.weekly_usage_guard_pct == null ? [] : readUsage());
+  const guardLine = guardChange(cfg, guardUsage);
+  if (guardLine) say(guardLine);
 
   // Agent slots left under dispatcher.max_parallel_workers, shared by every kind of agent.
   // Spent in priority order: resolvers, reviewers, scouts, builders.
@@ -278,12 +298,18 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   tasks = listTasks();
   const waiting: string[] = [];
   const heldNames: string[] = [];
+  const guardHeld: string[] = [];
   const inflight = await inflightFootprints(tasks, cfg);
   if (!dry) writeFootprints(inflight);
   // a started auditor already counts through its record; only a dry run has to count its own would-starts
   let auditorsStarted = 0;
   const auditorFree = (): number => auditorSlots(cfg) - (dry ? auditorsStarted : 0);
   let scoutSlots = Math.max(0, cfg.scheduler.max_parallel_scouts - liveScouts());
+  // builders may have their own cap (workers.max_parallel_builders); null = only the shared budget limits them
+  let builderSlots =
+    cfg.workers.max_parallel_builders == null
+      ? Infinity
+      : Math.max(0, cfg.workers.max_parallel_builders - liveBuilders());
 
   // Dependents of a cancelled task need a human re-plan: block them (and name the cancelled task);
   // they go back to todo by themselves once their depends_on no longer names it.
@@ -322,6 +348,16 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
         });
       }
     }
+  }
+  // A task blocked because its repo was unusable returns to todo once the repo is usable (no counter changes).
+  for (const t of tasks) {
+    if (t.fm.status !== 'blocked' || t.fm.blocked_reason !== 'repo_unusable') continue;
+    if (repoProblem(t)) continue;
+    say(`${t.name}: its repo is usable again -> todo`);
+    act(() => {
+      setFields(t.file, { status: 'todo', blocked_reason: '', blocked_detail: '', updated: ts() });
+      appendLog(t.file, 'its repo is usable again; back to todo');
+    });
   }
   // Tasks waiting on a CI fix task go back to todo, once, when it is done.
   releaseWaiting(say, act);
@@ -372,6 +408,10 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       continue;
     }
     act(() => markEligible(t.name));
+    if (guardUsage != null && heldByGuard(priorityOf(t))) {
+      guardHeld.push(t.name);
+      continue;
+    }
     if (cfg.dispatcher.paused) {
       heldNames.push(t.name);
       continue;
@@ -428,22 +468,31 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       }
       continue;
     }
-    const held = await blockedBy(t, inflight, cfg);
+    const alongside: { by: string; on: string }[] = [];
+    const held = await blockedBy(t, inflight, cfg, alongside);
     if (held) {
       say(`${t.name}: held, overlaps ${held.by} (${logNames([held.on])})`);
       continue;
     }
     notePassEligible(t.name);
+    if (builderSlots <= 0) {
+      say(`${t.name}: eligible, waiting for a builder slot`);
+      continue;
+    }
     if (budget.left <= 0) {
       say(`${t.name}: eligible, no free agent slot`);
       continue;
     }
+    builderSlots--;
+    for (const a of alongside)
+      say(`${t.name}: critical, starting alongside ${a.by} in review (overlaps ${logNames([a.on])})`);
     budget.left--;
     if (t.fm.repo && overlapMode(t, cfg) !== 'off')
       inflight.push({
         name: t.name,
         repo: repoOf(t) as string,
         files: await footprint(t, cfg),
+        status: 'doing',
       });
     say(`${t.name}: ${dry ? 'would start' : 'starting'} builder`);
     act(() =>
@@ -477,5 +526,6 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
 
   act(() => writeMetricsFile(cfg.budget.default_max_tokens, cfg.budget.default_max_usd));
   if (!dry) await writeGraphFile(cfg);
+  if (!dry && cfg.control_sync.mode !== 'off') for (const l of await syncControl(CONTROL, cfg.control_sync)) say(l);
   return report;
 }

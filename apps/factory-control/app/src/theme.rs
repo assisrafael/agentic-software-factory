@@ -57,6 +57,40 @@ pub fn human_marker_color(mode: Mode) -> u32 {
     pick(0xb45309, 0xf5a524, mode)
 }
 
+/// Sidebar surface: a little different from the page in both modes.
+pub fn sidebar_surface(mode: Mode) -> u32 {
+    pick(0xf3f4f7, 0x1b1e24, mode)
+}
+
+/// Sidebar right-edge border.
+pub fn sidebar_border(mode: Mode) -> u32 {
+    pick(0xd9dce2, 0x2e323a, mode)
+}
+
+/// Accent of the open page (bar and icon).
+pub fn sidebar_accent(mode: Mode) -> u32 {
+    pick(0x1a62d6, 0x5b9cff, mode)
+}
+
+/// Soft accent background of the open page (RGBA, low alpha).
+pub fn sidebar_active_bg(mode: Mode) -> u32 {
+    pick(0x1a62d61f, 0x5b9cff2e, mode)
+}
+
+/// Rounded hover background of a sidebar row (RGBA, low alpha).
+pub fn sidebar_hover_bg(mode: Mode) -> u32 {
+    pick(0x0000000f, 0xffffff12, mode)
+}
+
+/// Sidebar label colour of a row that is not open.
+pub fn sidebar_text(mode: Mode) -> u32 {
+    pick(0x2b2f36, 0xd5d9e0, mode)
+}
+
+/// Sidebar row height and radius in pixels.
+pub const SIDEBAR_ROW_HEIGHT: f32 = 32.0;
+pub const SIDEBAR_ROW_RADIUS: f32 = 6.0;
+
 fn pick(light: u32, dark: u32, mode: Mode) -> u32 {
     match mode {
         Mode::Light => light,

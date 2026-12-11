@@ -54,15 +54,28 @@ export const usageLine = (
   limits: { kind: string; percentUsed: number; resetsAt: string }[],
   hold: string,
   now: number,
+  /** when set, the 7-day window shows only above this percentage (the 5-hour one always shows) */
+  sevenDayAbovePct?: number,
 ) => {
-  const parts = limits
-    .filter((l) => l.kind === 'five_hour' || l.kind === 'seven_day')
+  const ok = (l: { percentUsed: number }) => typeof l.percentUsed === 'number' && Number.isFinite(l.percentUsed);
+  const list = limits ?? [];
+  // An unreadable window prints `?` (it cannot be proven below its threshold); a 5-hour window missing from a
+  // non-empty reading is `5h ?` too. No reading at all (no list) shows nothing.
+  const missing5h = list.length > 0 && !list.some((l) => l.kind === 'five_hour');
+  const parts = list
+    .filter(
+      (l) =>
+        l.kind === 'five_hour' ||
+        (l.kind === 'seven_day' && (!ok(l) || sevenDayAbovePct === undefined || l.percentUsed > sevenDayAbovePct)),
+    )
     .map((l) => {
+      if (!ok(l)) return `${LIMIT_LABEL[l.kind]} ?`;
       const pct = Math.max(0, Math.min(100, l.percentUsed));
       const filled = Math.round(pct / 20);
       const reset = l.resetsAt ? until(l.resetsAt, now) : '';
       return `${LIMIT_LABEL[l.kind]} ${'█'.repeat(filled)}${'░'.repeat(5 - filled)} ${Math.round(pct)}%${reset ? ` ↻${reset}` : ''}`;
     });
+  if (missing5h) parts.unshift('5h ?');
   if (hold) parts.push(`⏸ usage hold until ${hold}`);
   return parts.join(' · ');
 };
@@ -240,10 +253,18 @@ export type TabCtx = {
   projectAction: (action: string, id: string) => unknown;
 };
 
-// The box part of the status line: `mem 0.8/2.9 GB · cpu 1.2/3`, '' when unreadable. Yellow when free memory is
-// below the dispatcher's hold threshold (min_free_mb), red below half of it; cpu yellow when the load is above the CPUs.
-export const DISK_YELLOW_MB = 50 * 1024; // free disk below this: yellow
-export const DISK_RED_MB = 20 * 1024; // below this: red
+// The box part of the status line: only the gauges in alert, `mem 2.5/2.9 GB · cpu 4/3 · disk 19G`, '' when none is
+// (or the box is unreadable). mem: free memory below the dispatcher's hold threshold (min_free_mb), red below half of
+// it; cpu: load above the CPUs; disk: free disk below `status_line.disk_warn_mb`, red below `disk_alert_mb`.
+export const DISK_YELLOW_MB = 50 * 1024; // default of status_line.disk_warn_mb
+export const DISK_RED_MB = 20 * 1024; // default of status_line.disk_alert_mb
+export const USAGE_7D_PCT = 70; // default of status_line.usage_7d_pct
+export type StatusThresholds = { diskWarnMb: number; diskAlertMb: number; usage7dPct: number };
+export const STATUS_DEFAULTS: StatusThresholds = {
+  diskWarnMb: DISK_YELLOW_MB,
+  diskAlertMb: DISK_RED_MB,
+  usage7dPct: USAGE_7D_PCT,
+};
 const paint = (code: number, t: string) => `\u001b[${code}m${t}\u001b[0m`;
 export const boxLine = (
   b:
@@ -257,78 +278,174 @@ export const boxLine = (
       }
     | null
     | undefined,
+  th: Partial<StatusThresholds> | null | undefined = STATUS_DEFAULTS,
 ) => {
-  if (!b || !(b.memTotalMb > 0)) return '';
+  if (!b) return '';
+  const warn = th?.diskWarnMb ?? DISK_YELLOW_MB;
+  const alert = th?.diskAlertMb ?? DISK_RED_MB;
   const free = b.memTotalMb - b.memUsedMb;
   const gb = (mb: number) => (mb / 1024).toFixed(1);
-  const mem = `mem ${gb(b.memUsedMb)}/${gb(b.memTotalMb)} GB`;
-  const memText =
-    b.minFreeMb > 0 && free < b.minFreeMb / 2
-      ? paint(31, mem)
-      : b.minFreeMb > 0 && free < b.minFreeMb
-        ? paint(33, mem)
-        : mem;
-  const cpu = `cpu ${b.load}/${b.cpus}`;
-  const base = `${memText} · ${b.load > b.cpus ? paint(33, cpu) : cpu}`;
+  const parts: string[] = [];
+  const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+  // A value that cannot be read prints `?`: it cannot be proven healthy.
+  if (!num(b.memTotalMb) || !(b.memTotalMb > 0) || !num(b.memUsedMb)) parts.push(paint(33, 'mem ?'));
+  else if (b.minFreeMb > 0 && free < b.minFreeMb) {
+    const mem = `mem ${gb(b.memUsedMb)}/${gb(b.memTotalMb)} GB`;
+    parts.push(paint(free < b.minFreeMb / 2 ? 31 : 33, mem));
+  }
+  if (!num(b.load) || !num(b.cpus)) parts.push(paint(33, 'cpu ?'));
+  else if (b.load > b.cpus) parts.push(paint(33, `cpu ${b.load}/${b.cpus}`));
   const d = b.diskFreeMb;
-  if (typeof d !== 'number' || !Number.isFinite(d) || d < 0) return base;
-  const disk = `disk ${d < 1024 ? `${Math.floor(d)}MB` : `${Math.floor(d / 1024)}G`}`;
-  return `${base} · ${d < DISK_RED_MB ? paint(31, disk) : d < DISK_YELLOW_MB ? paint(33, disk) : disk}`;
+  if (!num(d) || d < 0) parts.push(paint(33, 'disk ?'));
+  else if (d < warn) {
+    const disk = `disk ${d < 1024 ? `${Math.floor(d)}MB` : `${Math.floor(d / 1024)}G`}`;
+    parts.push(paint(d < alert ? 31 : 33, disk));
+  }
+  return parts.join(' · ');
 };
 
-// The task bar of the status line: one symbol per stage, blocked marked apart. Cells are shared out by count (largest
-// remainder), every stage present keeps at least one cell while there is room. '' with no tasks or no cells.
-export const BAR_SYMBOL = { done: '█', review: '▓', doing: '▒', todo: '░', blocked: '✗' } as const;
-const BAR_ORDER = ['done', 'review', 'doing', 'blocked', 'todo'] as const;
-export const taskBar = (counts: Partial<Record<keyof typeof BAR_SYMBOL, number>>, cells: number) => {
-  const n = (k: (typeof BAR_ORDER)[number]) => Math.max(0, counts[k] ?? 0);
-  const total = BAR_ORDER.reduce((s, k) => s + n(k), 0);
-  if (total === 0 || cells <= 0) return '';
-  const present = BAR_ORDER.filter((k) => n(k) > 0);
-  const alloc: Record<string, number> = {};
-  let left = cells;
-  for (const k of present) {
-    alloc[k] = cells >= present.length ? 1 : 0;
-    left -= alloc[k];
-  }
-  // the rest by largest remainder of the exact share
-  const rest = Math.max(0, left);
-  const exact = present.map((k) => ({ k, x: (n(k) / total) * rest }));
-  for (const e of exact) {
-    alloc[e.k] += Math.floor(e.x);
-    left -= Math.floor(e.x);
-  }
-  exact.sort((a, b) => b.x - Math.floor(b.x) - (a.x - Math.floor(a.x)));
-  for (let i = 0; left > 0 && i < exact.length; i++, left--) alloc[exact[i].k]++;
-  return BAR_ORDER.map((k) => BAR_SYMBOL[k].repeat(alloc[k] ?? 0)).join('');
+// The parts to draw in colour, or null when the plain string must stay: a colourless viewport (NO_COLOR, a dumb
+// terminal) or nothing to show.
+export const colourParts = <P>(viewport: { isColorless?: boolean } | null | undefined, parts: P[]) =>
+  viewport?.isColorless || parts.length === 0 ? null : parts;
+
+// One piece of the status line and what it means: the colour follows the tone. `sep` is what goes before it
+// (default ` · `).
+export type Tone = 'plain' | 'dim' | 'working' | 'attention' | 'warn' | 'alert';
+export type Part = { text: string; tone: Tone; sep?: string };
+export const partsText = (parts: Part[]) => parts.map((p, i) => (i === 0 ? '' : (p.sep ?? ' · ')) + p.text).join('');
+// Tone to terminal colour: blue = the machine is working, pink = needs the person, yellow/red = resource pressure.
+export const TONE_COLOR: Record<Tone, string | undefined> = {
+  plain: undefined,
+  dim: undefined,
+  working: 'blue',
+  attention: 'magenta',
+  warn: 'yellow',
+  alert: 'red',
 };
 
-// The whole factory status line, plain text: `▒▒░░ 3/9 · agents 1/3 · 5h … · mem … · cpu …`.
-// Order: task bar, done/total, agent slots, plan usage (with the hold marker), memory and CPU. Too wide for
-// `width`: the bar shrinks first (full, a few cells, none), everything else stays.
-export const BAR_FULL = 20;
-export const BAR_SHORT = 5;
-export const statusLine = (
-  v: Pick<DispatcherView, 'counts' | 'agents' | 'maxAgents' | 'limits' | 'box'> & {
-    usageHold?: string;
-  },
+// The whole factory status line, plain text: `6/9 left · agents 1/3 · 5h … · mem … · cpu …`.
+// Three groups joined by ' │ ': the work (tasks left, agent slots), what waits on the person (attention items, dispatcher state), the resources (plan usage: 5h always, 7d above its threshold, the hold marker; then the memory, CPU and disk gauges that are in alert). Too wide for
+// `width`, parts drop in this order: 5h, the gauges in alert (mem, cpu, disk, 7d).
+// Never dropped: left/total, agents, attention, dispatcher state, stale markers, the usage hold marker.
+export const HEARTBEAT_FRESH_S = 90; // mirrors HEARTBEAT_FRESH_S of core (a hooks module cannot import it): the threshold that sets `running`
+export const READING_STALE_S = 30; // a reading older than this is marked `⚠ stale`
+const clock = (s: number) => {
+  const t = Math.max(0, Math.floor(s));
+  return t < 60 ? `${t}s` : t < 3600 ? `${Math.floor(t / 60)}m${String(t % 60).padStart(2, '0')}s` : age(t);
+};
+export const statusParts = (
+  v: Pick<DispatcherView, 'counts' | 'agents' | 'maxAgents' | 'limits' | 'box'> &
+    Partial<
+      Pick<
+        DispatcherView,
+        'running' | 'paused' | 'heldPrs' | 'attentionItems' | 'statusLine' | 'heartbeatAge' | 'stale' | 'at'
+      >
+    > & {
+      usageHold?: string;
+    },
   now: number,
   width = Infinity,
 ) => {
-  const c = v.counts;
+  const c = v.counts ?? ({} as typeof v.counts);
   const strip = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
-  const tail = [usageLine(v.limits ?? [], v.usageHold ?? '', now), strip(boxLine(v.box))].filter(Boolean);
-  const build = (cells: number) => {
-    const bar = taskBar(c, cells);
-    const head = `${bar ? `${bar} ` : ''}${c.done}/${c.total}`;
-    return [head, `agents ${v.agents.total}/${v.maxAgents}`, ...tail].join(' · ');
+  const th = { ...STATUS_DEFAULTS, ...v.statusLine };
+  const q = (x: unknown) => (typeof x === 'number' ? (Number.isFinite(x) ? String(x) : '?') : x ? String(x) : '?');
+  // The plan usage and gauge parts, kept apart so a narrow terminal can drop them in order: 5h, then the gauges in
+  // alert (7d, mem, cpu, disk). The usage hold marker is never dropped.
+  const usage = usageLine(v.limits ?? [], v.usageHold ?? '', now, th.usage7dPct)
+    .split(' · ')
+    .filter(Boolean);
+  const five = usage.filter((p) => p.startsWith('5h'));
+  const seven = usage.filter((p) => p.startsWith('7d'));
+  const hold = usage.filter((p) => p.startsWith('⏸'));
+  const gauges: Part[] = boxLine(v.box ?? {}, th)
+    .split(' · ')
+    .filter(Boolean)
+    .map((g) => ({ text: strip(g), tone: g.startsWith('\u001b[31m') ? 'alert' : 'warn' }));
+  const usageTone = (t: string): Tone => {
+    const m = /(\d+)%/.exec(t);
+    if (!m) return t.startsWith('⏸') || t.includes('?') ? 'warn' : 'plain';
+    const p = Number(m[1]);
+    return p >= 90 ? 'alert' : p >= 70 ? 'warn' : 'plain';
   };
-  for (const cells of [BAR_FULL, BAR_SHORT]) {
-    const s = build(cells);
-    if (s.length <= width) return s;
+  const usagePart = (t: string): Part => ({ text: t, tone: usageTone(t) });
+  // What waits on the person: blocked tasks, approved PRs held for a merge (a queued one is already handed to the
+  // dispatcher), human steps (the 'do' attention items; a blocked task is 'unblock', so nothing counts twice).
+  const toMerge = (v.heldPrs ?? []).filter((h) => !h.queued).length;
+  const human = (v.attentionItems ?? []).filter((a) => a.action === 'do').length;
+  const attn = [
+    c.blocked > 0 ? `◆ ${c.blocked} blocked` : '',
+    toMerge > 0 ? `${toMerge} to merge` : '',
+    human > 0 ? `${human} human step${human === 1 ? '' : 's'}` : '',
+  ].filter(Boolean);
+  const running = (v.agents?.total ?? 0) > 0;
+  // Dispatcher state: nothing when it runs normally. Unknown (field absent) shows nothing.
+  // No heartbeat = stopped; a heartbeat older than the `running` threshold = stale (hung or dead); paused only counts
+  // with a live dispatcher. Without heartbeatAge (older view) the `running` flag decides.
+  const hb = v.heartbeatAge;
+  const state =
+    typeof hb === 'number'
+      ? hb < 0
+        ? '⏹ stopped'
+        : hb > HEARTBEAT_FRESH_S
+          ? `⚠ dispatcher stale ${clock(hb)}`
+          : v.paused
+            ? '⏸ paused'
+            : ''
+      : v.running === false
+        ? '⏹ stopped'
+        : v.paused
+          ? '⏸ paused'
+          : '';
+  const mid: Part[] = [
+    ...attn.map((text) => ({ text, tone: 'attention' as Tone })),
+    { text: state, tone: 'attention' },
+  ];
+  // The reading: the last poll failed (an old view is shown) or the view is older than READING_STALE_S.
+  const old = typeof v.at === 'number' && Number.isFinite(v.at) && (now - v.at) / 1000 > READING_STALE_S;
+  const stale = v.stale || old ? '⚠ stale' : '';
+  const build = (with5h: boolean, withGauges: boolean): Part[] => {
+    // `left/total left`; with no tasks, or no reading, the bare count as before
+    const left = typeof c?.total === 'number' && typeof c?.done === 'number' ? c.total - c.done : undefined;
+    const total: Part = {
+      text: left !== undefined && c.total > 0 ? `${q(left)}/${q(c.total)} left` : `${q(c?.done)}/${q(c?.total)}`,
+      tone: 'plain',
+    };
+    // three groups: the work (left/total, agents), what waits on the person, the resources (usage, gauges)
+    const work: Part[] = [
+      { text: stale, tone: 'warn' as Tone },
+      total,
+      { text: `agents ${q(v.agents?.total)}/${q(v.maxAgents)}`, tone: running ? 'working' : 'plain' },
+    ];
+    const res: Part[] = [
+      ...(with5h ? five.map(usagePart) : []),
+      ...(withGauges ? seven.map(usagePart) : []),
+      ...hold.map(usagePart),
+      ...(withGauges ? gauges : []),
+    ];
+    return [work, mid, res]
+      .map((g) => g.filter((p) => p.text))
+      .filter((g) => g.length > 0)
+      .flatMap((g, gi) => g.map((p, i) => (gi > 0 && i === 0 ? { ...p, sep: ' │ ' } : p)));
+  };
+  // Drop order: 5h, then the alert gauges. `Array.from(s).length` counts characters
+  // (code points), not UTF-16 units. What is never dropped is printed in full even when it does not fit.
+  const steps: [boolean, boolean][] = [
+    [true, true],
+    [false, true],
+    [false, false],
+  ];
+  let s: Part[] = [];
+  for (const [with5h, withGauges] of steps) {
+    s = build(with5h, withGauges);
+    if (Array.from(partsText(s)).length <= width) return s;
   }
-  return build(0);
+  return s;
 };
+
+/** The plain status line string: what `$.ui.status` shows and what a colourless terminal gets. */
+export const statusLine = (...a: Parameters<typeof statusParts>) => partsText(statusParts(...a));
 
 export const MIN_LOG_LINES = 4;
 export const MAX_LOG_LINES = 20;

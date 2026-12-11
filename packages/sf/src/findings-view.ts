@@ -62,15 +62,22 @@ export function statusNote(lens: string | null, counts: FindingCounts): string {
 }
 
 /** The sidebar mark of an audit task: `audit security: 3 findings (2 pending)`; `audit security` before any finding. */
-export function auditNote(file: string, lens: string): string {
-  const f = findingsOfFile(file);
+export function auditNote(file: string, lens: string, text?: string): string {
+  const f = text !== undefined ? findingsOfText(text) : findingsOfFile(file);
   const l = f?.lens ?? lens;
   if (!f) return `audit ${l}`;
   const pending = f.counts.byState.pending ?? 0;
   return `audit ${l}: ${f.counts.total} finding${f.counts.total === 1 ? '' : 's'}${pending ? ` (${pending} pending)` : ''}`;
 }
 
-const where = (f: AuditFinding): string => (f.line !== undefined ? `${f.file}:${f.line}` : f.file);
+/** A finding's location for people: `file:line`, `file`, `dir/ (folder)` or `whole repo` (written as `.`). */
+export function findingLocation(f: { file: string; line?: number }): string {
+  if (f.file === '.') return 'whole repo';
+  if (f.file.endsWith('/')) return `${f.file} (folder)`;
+  return f.line !== undefined ? `${f.file}:${f.line}` : f.file;
+}
+
+const where = findingLocation;
 
 /** One finding with all its fields, as lines (the task view and the trace). */
 export function formatFinding(f: AuditFinding, indent = '  '): string[] {

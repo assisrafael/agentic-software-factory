@@ -300,6 +300,16 @@ test('withMissingKeys adds the auditor keys to an older config, once', async () 
   assert.equal(two.text, one.text);
 });
 
+test('withMissingKeys adds the freeze gap and usage guard keys to an older config, once', async () => {
+  const { withMissingKeys } = await import('../src/add-missing-keys.ts');
+  const one = withMissingKeys('dispatcher:\n  max_parallel_workers: 3\n');
+  assert.ok(one.added.includes('dispatcher.freeze_gap_minutes'));
+  assert.ok(one.added.includes('budget.weekly_usage_guard_pct'));
+  assert.match(one.text, /freeze_gap_minutes: 30/);
+  assert.match(one.text, /weekly_usage_guard_pct: null/);
+  assert.deepEqual(withMissingKeys(one.text).added, []);
+});
+
 test('auditor settings and lens rules files', async () => {
   const { checkAuditor, checkLensFiles } = await import('../src/doctor.ts');
   const good = { model: 'opus', effort: 'high', max_minutes: 30, max_parallel_auditors: 1 };
@@ -331,4 +341,111 @@ test('checkProtectedPaths warns when the agent configuration paths are not prote
   const w = checkProtectedPaths(['.github/**']);
   assert.equal(w.level, 'warn');
   assert.match(w.message, /\.claude\/\*\*/);
+});
+
+test('checkRustToolchain warns per missing tool, and only for a Rust repo', async () => {
+  const { checkRustToolchain, hasRustProject } = await import('../src/doctor.ts');
+  const none = () => false;
+  const warns = checkRustToolchain('r', true, none);
+  assert.deepEqual(
+    warns.map((c) => c.level),
+    ['warn', 'warn'],
+  );
+  assert.match(warns[0]!.message, /cargo.*Rust toolchain/);
+  assert.match(warns[1]!.message, /rustfmt/);
+  assert.equal(checkRustToolchain('r', true, (t) => t === 'cargo').length, 1);
+  assert.deepEqual(
+    checkRustToolchain('r', true, () => true),
+    [],
+  );
+  assert.deepEqual(checkRustToolchain('r', false, none), []);
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-rust-'));
+  assert.equal(hasRustProject(d), false);
+  fs.mkdirSync(path.join(d, 'sub'));
+  fs.writeFileSync(path.join(d, 'sub', 'Cargo.toml'), '');
+  assert.equal(hasRustProject(d), true);
+});
+
+test('doctor prints the Rust warning from a repo with Cargo.toml and a fake lookup', async () => {
+  const { doctor } = await import('../src/doctor.ts');
+  const ws2 = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-rust-ws-'));
+  fs.mkdirSync(path.join(ws2, '.repos', 'rr'), { recursive: true });
+  fs.writeFileSync(path.join(ws2, '.repos', 'rr', 'Cargo.toml'), '');
+  const input = {
+    nodeVersion: '22.18.0',
+    engines: null,
+    claudeCommand: 'claude',
+    configWarnings: [],
+    configError: 'x',
+    control,
+    workspace: ws2,
+    dispatcher: { running: false, lockFile: false, passError: null, restartFailure: null, restartFile: false },
+  };
+  const rust = (c: { name: string }) => c.name.includes('toolchain');
+  assert.equal(doctor({ ...input, hasTool: () => false }).filter(rust).length, 2);
+  assert.equal(doctor({ ...input, hasTool: () => true }).filter(rust).length, 0);
+});
+
+test('gardener settings: unknown key, zero cap, bad model and effort are flagged; no section means no output', async () => {
+  const { gardenerSettingProblems, checkGardenerTools } = await import('../src/doctor.ts');
+  assert.deepEqual(gardenerSettingProblems('workers:\n  model: sonnet\n'), []);
+  assert.deepEqual(gardenerSettingProblems('gardener:\n  model: sonnet\n  max_files: 5\n  tools:\n'), []);
+  const bad = gardenerSettingProblems(
+    'gardener:\n  max_files: 0\n  max_tokns: 5\n  effort: huge\n  model: Not A Model\n  pr_timeout_days: -2\n',
+  );
+  const all = bad.join('\n');
+  assert.match(all, /gardener.max_files must be a whole number above zero \(got 0\)/);
+  assert.match(all, /unknown key gardener.max_tokns \(did you mean gardener.max_tokens\?\)/);
+  assert.match(all, /gardener.effort "huge"/);
+  assert.match(all, /gardener.model "Not A Model"/);
+  assert.match(all, /pr_timeout_days/);
+  assert.equal(checkGardenerTools('workers:\n  model: sonnet\n', '/x', () => false).length, 0);
+});
+
+test('gardener tools: a tool that cannot be run is a warning', async () => {
+  const { checkGardenerTools } = await import('../src/doctor.ts');
+  const text =
+    'gardener:\n  tools:\n    app: [pnpm lint, ./check.sh, nosuchtool x]\n    gone: [pnpm test]\n  max_files: 5\n';
+  const w = checkGardenerTools(
+    text,
+    '/repos',
+    (c) => c === 'pnpm',
+    (p) => p === '/repos/app',
+  );
+  assert.equal(w.length, 3);
+  assert.ok(w.every((c) => c.level === 'warn'));
+  assert.match(w.map((c) => c.message).join('\n'), /\.\/check\.sh does not exist/);
+  assert.match(w.map((c) => c.message).join('\n'), /`nosuchtool` is not on PATH/);
+  assert.match(w.map((c) => c.message).join('\n'), /\.repos\/gone does not exist/);
+  assert.deepEqual(
+    checkGardenerTools(
+      text,
+      '/repos',
+      () => true,
+      () => true,
+    ),
+    [],
+  );
+});
+
+test('control sync: warnings for a missing author, repo or origin; silent when off', async () => {
+  const { checkControlSync } = await import('../src/doctor.ts');
+  const base = {
+    mode: 'commit',
+    authorName: null,
+    authorEmail: null,
+    isRepo: true,
+    hasOrigin: true,
+    gitIdentity: true,
+  };
+  assert.equal(checkControlSync({ ...base, mode: 'off', isRepo: false })[0]?.level, 'ok');
+  assert.equal(checkControlSync(base)[0]?.level, 'ok');
+  const noId = checkControlSync({ ...base, gitIdentity: false });
+  assert.match(noId[0]?.message ?? '', /no author/);
+  assert.equal(checkControlSync({ ...base, gitIdentity: false, authorName: 'a', authorEmail: 'a@b' })[0]?.level, 'ok');
+  assert.match(
+    checkControlSync({ ...base, isRepo: false, hasOrigin: false })[0]?.message ?? '',
+    /not a git repository/,
+  );
+  assert.match(checkControlSync({ ...base, hasOrigin: false })[0]?.message ?? '', /no `origin`/);
 });

@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { METRICS_MD, STATE, listProjects, listTasks, loadConfig } from './lib.ts';
+import { WITH_GARDENER, METRICS_MD, STATE, listProjects, listTasks, loadConfig } from './lib.ts';
 import { logRecords, parseReview, recordCounts, reviewCounts } from '@software-factory/core';
 import { readEventLines } from './prune.ts';
 import { isHuman } from './human.ts';
@@ -131,9 +131,12 @@ const reviewOf = (file: string | undefined) => {
   }
 };
 
+const warnedArchives = new Set<string>();
 const readEvents = (): FactoryEvent[] => {
   const { lines, skipped } = readEventLines();
-  if (skipped.length) console.error(`metrics: skipped unreadable event archives: ${skipped.join(', ')}`);
+  const fresh = skipped.filter((f) => !warnedArchives.has(f));
+  for (const f of fresh) warnedArchives.add(f);
+  if (fresh.length) console.error(`metrics: skipped unreadable event archives: ${fresh.join(', ')}`);
   return lines.map((l) => JSON.parse(l));
 };
 
@@ -152,7 +155,7 @@ const avg = (a: number[]): number | null => (a.length ? sum(a) / a.length : null
 
 export function compute(): Metrics {
   const events = readEvents();
-  const all_ = listTasks();
+  const all_ = listTasks(WITH_GARDENER);
   const status = new Map(all_.map((t) => [t.name, String(t.fm.status)]));
   const humans = new Set(all_.filter(isHuman).map((t) => t.name));
   const taskFile = new Map(all_.map((t) => [t.name, t.file]));

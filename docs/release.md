@@ -1,5 +1,17 @@
 # Releasing
 
+## The `release` branch
+
+Users install the plugin from the `release` branch, not from `main`. The marketplace (`.claude-plugin/marketplace.json`) pins the `sf` plugin to it with a `git-subdir` source (`url` `assisrafael/agentic-software-factory`, `path` `packages/sf`, `ref` `release`).
+
+The `publish release branch` job in `.github/workflows/ci.yml` runs on every push to `main`, only after the `checks` job is green. It runs `pnpm build` and `pnpm run install-test`, then makes one orphan commit holding the sources and the built `dist/` and force-pushes it to `release`. Nothing is pushed before the build and the install test pass, so a failed job leaves `main` and the existing `release` unchanged. If `main` has moved on while the job ran, it skips the push and the newer run publishes. Never commit to `release` by hand: the next publish replaces it.
+
+To install: `/plugin marketplace add assisrafael/agentic-software-factory`, then `/plugin install sf@software-factory`. The marketplace file itself is read from the repository's default branch.
+
+The workflow file is a protected path: a person merges changes to it.
+
+## Tagged releases
+
 Builders never push tags or create releases: a human runs these steps. Example for `v0.1.0`; replace the version for later releases.
 
 1. **Versions.** `version` is the same in `package.json`, `packages/*/package.json` and `packages/sf/.claude-plugin/plugin.json`. `pnpm test` checks this (`packages/sf/test/versions.test.ts`), and that `CHANGELOG.md` has a section for the version. To look by hand: `grep -rn '"version"' package.json packages/*/package.json packages/sf/.claude-plugin/plugin.json`.

@@ -51,6 +51,7 @@ test('buildView on a fixture factory', async () => {
   assert.equal(v.running, false);
   assert.equal(v.paused, false);
   assert.equal(v.maxAgents, '3');
+  assert.deepEqual(v.statusLine, { diskWarnMb: 51200, diskAlertMb: 20480, usage7dPct: 70 });
   assert.deepEqual(v.counts, { total: 5, cancelled: 0, doing: 0, review: 1, blocked: 1, todo: 2, done: 1 });
   const by = Object.fromEntries(v.rows.map((r) => [r.name, r]));
   assert.equal(by['DEMO-0001-first']?.info, 'took 1m');
@@ -384,4 +385,17 @@ test('attention items carry the ID, the PR number and the title without the long
   assert.ok(!a.title.includes('long-name-here'));
   const b = items.find((i) => i.target === 'APP-0022-no-pr')!;
   assert.deepEqual([b.id, b.prNumber, b.pr], ['APP-0022', '', '']);
+});
+
+test('buildView carries the status line thresholds from config.yml', async () => {
+  const cfg = path.join(control, 'config.yml');
+  const before = fs.readFileSync(cfg, 'utf8');
+  try {
+    fs.writeFileSync(cfg, `${before}status_line:\n  disk_warn_mb: 1000\n  disk_alert_mb: 500\n  usage_7d_pct: 55\n`);
+    assert.deepEqual(buildView(Date.now()).statusLine, { diskWarnMb: 1000, diskAlertMb: 500, usage7dPct: 55 });
+    fs.writeFileSync(cfg, `${before}status_line:\n  usage_7d_pct: high\n`);
+    assert.equal(buildView(Date.now()).statusLine?.usage7dPct, 70);
+  } finally {
+    fs.writeFileSync(cfg, before);
+  }
 });

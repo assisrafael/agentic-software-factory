@@ -19,6 +19,7 @@ import {
   startPoint,
   isAlive,
   readRecord,
+  listRecords,
   repoOf,
   WORKSPACE,
   portablePath,
@@ -30,6 +31,7 @@ import { fixBranchProvenance } from './provenance.ts';
 import { publishTask } from './publish.ts';
 import { runSetup } from './repocmds.ts';
 import { installTrailerHook } from './trailerhook.ts';
+import { overlapsGap, ranMs } from '../lib-procs.ts';
 import type { Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
 import {
@@ -50,6 +52,12 @@ import type { RunClass } from './run.ts';
 type Say = (msg: string) => void;
 type Act = (fn: () => void) => void;
 type TaskWithResume = Task & { resuming?: boolean };
+
+export const liveBuilders = (): number =>
+  listRecords('builders').filter((n) => {
+    const r = readRecord('builders', n);
+    return r && isAlive(r);
+  }).length;
 
 export const readBuilder = (name: string) => readRecord('builders', name);
 
@@ -126,6 +134,11 @@ export function worktreePlan(workspace: string, cfg: Config, name: string): { br
 // go back to todo for another try when the failure is transient and retries are left, else block.
 export function builderExitDecision(cls: RunClass, cfg: Config, t: Task): 'retry' | 'blocked' {
   return retryable(cls) && retriesLeft(cfg, t) ? 'retry' : 'blocked';
+}
+
+// A timeout whose run overlapped a frozen-box gap is transient: retried like a crash while retries are left.
+export function timeoutDecision(rec: object, cfg: Config, t: Task): 'retry' | 'blocked' {
+  return overlapsGap(rec) && retriesLeft(cfg, t) ? 'retry' : 'blocked';
 }
 
 export async function startBuilder(task: TaskWithResume, cfg: Config): Promise<void> {
@@ -254,13 +267,29 @@ export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act:
     const w = readBuilder(t.name);
     if (w) {
       if (isAlive(w)) {
-        if (Date.now() - w.started > cfg.workers.max_task_hours * 3600e3) {
+        if (ranMs(w) > cfg.workers.max_task_hours * 3600e3) {
           say(`${t.name}: builder exceeded ${cfg.workers.max_task_hours}h, stopping it`);
           act(() => {
             try {
               process.kill(-w.pid, 'SIGTERM');
             } catch {
               /* gone */
+            }
+            if (timeoutDecision(w, cfg, t) === 'retry') {
+              const n = (Number(t.fm.retries) || 0) + 1;
+              breakerFailure(cfg, 'timeout overlapping a frozen-box gap');
+              setFields(t.file, {
+                status: 'todo',
+                retries: n,
+                retry_after: Date.now() + backoffMs(cfg, n),
+                updated: ts(),
+              });
+              appendLog(
+                t.file,
+                `builder timed out (${cfg.workers.max_task_hours}h) while the box was frozen; back to todo, retry ${n} of ${cfg.recovery.max_retries}`,
+              );
+              endRun('builders', t.name, w, { outcome: 'transient' });
+              return;
             }
             const why = `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`;
             setFields(t.file, {

@@ -33,6 +33,7 @@ export function prText(t: Task, repo: string): { title: string; body: string } {
   // an old or free-form result (before this format) goes whole under "What changed"
   const s: ParsedSummary = 'ok' in parsed ? parsed.ok : { 'What changed': result || '(no result text)' };
   const id = /^[A-Z]{2,6}-\d{4}/.exec(t.name)?.[0] ?? t.name;
+  const fixes = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/\d+$/.exec(String(t.fm.issue ?? '').trim())?.[0];
   const body = [
     '## Goal',
     '',
@@ -51,6 +52,7 @@ export function prText(t: Task, repo: string): { title: string; body: string } {
     '## Task',
     '',
     `${id}: ${title}`,
+    ...(fixes ? ['', `Fixes ${fixes}`] : []),
   ].join('\n');
   return { title, body: redact(body) };
 }

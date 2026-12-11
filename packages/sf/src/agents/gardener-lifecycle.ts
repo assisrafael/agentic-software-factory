@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { redact } from '@software-factory/core';
-import { STATE, LOGS, WORKSPACE, event, gitOk } from '../lib.ts';
+import { STATE, LOGS, WORKSPACE, event, gitOk, ts } from '../lib.ts';
 import { isAlive } from '../lib-procs.ts';
 import { runGardener, claudeAgent } from './gardener.ts';
 import type { GardenerRun, GardenerOutcome } from './gardener.ts';
@@ -36,6 +36,8 @@ export interface ManagedRun extends Omit<GardenerRun, 'agent'> {
   stateDir?: string;
   /** Process id recorded for the run; default this process. */
   pid?: number;
+  /** Writes a dispatcher log line; default stdout, which is dispatcher.log. */
+  say?: (line: string) => void;
 }
 
 interface RunRecord {
@@ -102,6 +104,8 @@ export async function runManagedGardener(m: ManagedRun): Promise<LifecycleOutcom
   const rec: RunRecord = { name: m.name, repo: m.repo, directory: m.directory, pid: me, started: Date.now() };
   fs.writeFileSync(file, JSON.stringify(rec));
   event('gardener_started', m.name, { repo: path.basename(m.repo), directory: m.directory });
+  const say = m.say ?? ((l: string) => console.log(`[${ts()}] ${l}`));
+  say(`${m.name}: gardener started on ${path.basename(m.repo)}/${m.directory}`);
 
   const limitMs = (m.maxMinutes ?? cfg.workers.max_task_hours * 60) * 60e3;
   const maxTokens = cfg.gardener.max_tokens;
@@ -156,5 +160,8 @@ export async function runManagedGardener(m: ManagedRun): Promise<LifecycleOutcom
     wall_ms: Date.now() - rec.started,
     ...(usage ? { usage } : {}),
   });
+  say(
+    `${m.name}: gardener finished: ${out.kind}${out.kind === 'blocked' ? ` (${out.reason})` : ''} after ${Math.round((Date.now() - rec.started) / 1000)}s`,
+  );
   return out;
 }

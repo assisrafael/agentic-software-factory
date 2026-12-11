@@ -110,6 +110,7 @@ One JSON line per event in `.dispatcher/events.jsonl`: `{ t, at, type, task, ...
 | `auditor_retry` | An auditor ended on a transient failure and the task was put back for another run (`kind`, `retry`). |
 | `gardener_started` | A gardener run started (`repo`, `directory`). |
 | `gardener_finished` | A gardener run ended, with usage (`outcome`: committed, nothing, rejected, failed or blocked; `reason` when blocked). |
+| `gardener_pr_expired` | A gardener pull request still open after `gardener.pr_timeout_days` was closed and its directory marked as handled (`pr`, `directory`). |
 | `gardener_recovered` | A gardener run interrupted by a dispatcher restart was cleaned up and started again (`pid`). |
 | `cmd` | A command the dispatcher ran and waited for (`kind`, `ms`, `ok`, `start`, `pass`; `task` is the task it was for, null when shared). Timing for the wait report. |
 | `pass` | One scheduling pass ended (`pass`, `start`, `end`, `ms`, `slots_free`, `slots_max`, `max_beat_gap_ms`). |

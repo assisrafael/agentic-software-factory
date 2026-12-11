@@ -238,7 +238,10 @@ process.stdin.on('end', async () => {
     check(/README\.md:1/.test(t), `${lens}: a finding with a file and line`);
     check(/src\/ \(folder\)/.test(t), `${lens}: a finding on a folder`);
     check(/whole repo/.test(t), `${lens}: a whole-repo finding`);
-    check((t.match(/validation: confirmed/g) || []).length === 3 && !/validation: pending/.test(t), `${lens}: all findings validated`);
+    check(
+      (t.match(/validation: confirmed/g) || []).length === 3 && !/validation: pending/.test(t),
+      `${lens}: all findings validated`,
+    );
   }
 
   // ---- recovery scenarios: the engine's three self-healing rules, with the fake agent and a fake `gh` ----

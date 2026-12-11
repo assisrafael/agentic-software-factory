@@ -4,7 +4,7 @@
 import type { Config } from '@software-factory/core';
 import { globRe } from './overlap.ts';
 import type { Task } from './lib.ts';
-import { appendLogOnce, git, pushBranch, readRecord, isAlive } from './lib.ts';
+import { git, pushBranch, readRecord, isAlive, taskStore } from './lib.ts';
 
 export const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 export const errStderr = (e: unknown): string => String((e as { stderr?: unknown } | null)?.stderr ?? '');
@@ -41,7 +41,7 @@ export async function pushTip(t: Task, worktree: string, branch: string): Promis
     return '';
   } catch (e) {
     const err = (errStderr(e) || errMessage(e)).trim().split('\n')[0];
-    appendLogOnce(t.file, `could not push ${branch} to PR ${t.fm.pr}: ${err}; will retry`);
+    taskStore.appendLogOnce(t.file, `could not push ${branch} to PR ${t.fm.pr}: ${err}; will retry`);
     return err || 'push failed';
   }
 }

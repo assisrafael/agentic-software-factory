@@ -6,7 +6,7 @@ import { ts } from '@software-factory/core';
 import type { Config, Task } from '@software-factory/core';
 import { JOURNAL, event, errMessage, errStderr, repoOf, worktreeOf } from './lib-config.ts';
 import { run } from './lib-run.ts';
-import { setFields, appendLog } from './lib-tasks.ts';
+import { taskStore } from './lib-tasks.ts';
 import { journalFile } from './lib-journal.ts';
 
 export function git(repo: string, ...args: string[]): Promise<string> {
@@ -176,8 +176,8 @@ export async function finish(t: Task, cfg: Config, why: string, via: DoneVia): P
     /* stats are best effort */
   }
   event('done', t.name, { why, via, ...stats });
-  setFields(t.file, { status: 'done', done_via: via, updated: ts() });
-  appendLog(t.file, `done: ${why}`);
+  taskStore.setFields(t.file, { status: 'done', done_via: via, updated: ts() });
+  taskStore.appendLog(t.file, `done: ${why}`);
   // a finished task keeps no journal or offset (archiving the task itself is `gc`'s)
   for (const f of [journalFile(t.name), path.join(JOURNAL, `${t.name}.offset`)]) fs.rmSync(f, { force: true });
   const repo = repoOf(t);
@@ -185,9 +185,9 @@ export async function finish(t: Task, cfg: Config, why: string, via: DoneVia): P
   if (repo && wt && fs.existsSync(wt)) {
     try {
       await git(repo, 'worktree', 'remove', wt);
-      appendLog(t.file, 'removed worktree <worktree>');
+      taskStore.appendLog(t.file, 'removed worktree <worktree>');
     } catch (e) {
-      appendLog(t.file, `could not remove worktree <worktree>: ${String(errMessage(e)).split('\n')[0]}`);
+      taskStore.appendLog(t.file, `could not remove worktree <worktree>: ${String(errMessage(e)).split('\n')[0]}`);
     }
   }
 }

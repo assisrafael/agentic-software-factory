@@ -11,11 +11,7 @@ import type { Act, Budget, Say, Task } from './lib.ts';
 import {
   STATE,
   WITH_GARDENER,
-  listTasks,
   runnable,
-  setFields,
-  appendLog,
-  appendLogOnce,
   git,
   gitOk,
   setHoldState,
@@ -23,6 +19,7 @@ import {
   repoOf,
   priorityOf,
   setCmdTask,
+  taskStore,
 } from './lib.ts';
 import { syncPr } from './merge-land.ts';
 import { sendBackRed } from './merge-ci.ts';
@@ -66,7 +63,7 @@ async function pushUnseenTip(t: Task, repo: string, branch: string, tip: string,
   if (!head || head === tip) return v;
   if (!(await gitOk(repo, 'merge-base', '--is-ancestor', head, tip))) {
     if (!branch.startsWith('task/') || !(await factoryWrote(repo, branch, head, t.name))) {
-      appendLogOnce(
+      taskStore.appendLogOnce(
         t.file,
         `PR ${t.fm.pr} head ${head.slice(0, 7)} is not an ancestor of ${branch} (${tip.slice(0, 7)}) and was not written by the factory; not pushed, needs a person: run \`task push ${t.name} --lease\``,
       );
@@ -74,7 +71,7 @@ async function pushUnseenTip(t: Task, repo: string, branch: string, tip: string,
     }
   }
   if (await pushTip(t, repo, branch)) return v;
-  appendLog(t.file, `pushed ${branch}: GitHub had ${head.slice(0, 7)}, the tip is ${tip.slice(0, 7)}`);
+  taskStore.appendLog(t.file, `pushed ${branch}: GitHub had ${head.slice(0, 7)}, the tip is ${tip.slice(0, 7)}`);
   try {
     return await readView(repo, String(t.fm.pr), true);
   } catch {
@@ -91,7 +88,7 @@ async function guardPr(t: Task, cfg: Config, repo: string, tip: string, v: PrVie
   if (draftOk && labelOk) return;
   if (act.dry) return;
   const errs = await setHoldState(repo, String(t.fm.pr), label, !approved, v);
-  if (errs.length) appendLogOnce(t.file, `PR ${t.fm.pr} do-not-merge guard: ${errs.join('; ')}`);
+  if (errs.length) taskStore.appendLogOnce(t.file, `PR ${t.fm.pr} do-not-merge guard: ${errs.join('; ')}`);
 }
 
 // CI that did not run (a startup failure, or a required check still absent) is not the task's failure: the PR stays
@@ -99,23 +96,23 @@ async function guardPr(t: Task, cfg: Config, repo: string, tip: string, v: PrVie
 // run" (Log line, `ci_no_run`, a NEEDS YOU entry). Checks appearing later clear it and the normal flow goes on.
 export function noteNoRun(t: Task, cfg: Config, tip: string, ci: Ci, say: Say, now = Date.now()): void {
   if (!ci.infra?.length) {
-    if (t.fm.ci_no_run && t.fm.ci_no_run !== 'none') setFields(t.file, { ci_no_run: 'none' });
+    if (t.fm.ci_no_run && t.fm.ci_no_run !== 'none') taskStore.setFields(t.file, { ci_no_run: 'none' });
     return;
   }
   if (t.fm.ci_wait_sha !== tip) {
-    setFields(t.file, { ci_wait_sha: tip, ci_wait_at: now });
+    taskStore.setFields(t.file, { ci_wait_sha: tip, ci_wait_at: now });
     return;
   }
   const waited = now - (Number(t.fm.ci_wait_at) || now);
   if (waited < cfg.ci.start_wait_minutes * 60_000 || t.fm.ci_no_run === tip) return;
-  setFields(t.file, { ci_no_run: tip });
+  taskStore.setFields(t.file, { ci_no_run: tip });
   const msg = `CI did not run on ${tip.slice(0, 7)} after ${cfg.ci.start_wait_minutes} min: ${ci.infra.join(', ')}; waiting, no rework round used`;
-  appendLog(t.file, msg);
+  taskStore.appendLog(t.file, msg);
   say(`${t.name}: ${msg}`);
 }
 
 async function guardIdle(cfg: Config, say: Say, act: Act): Promise<void> {
-  const idle = listTasks(WITH_GARDENER).filter((t) => {
+  const idle = taskStore.list(WITH_GARDENER).filter((t) => {
     const { branch, pr } = t.fm as Record<string, string | undefined>;
     return (t.fm.status === 'todo' || t.fm.status === 'blocked') && repoOf(t) && branch && pr;
   });
@@ -157,7 +154,8 @@ export async function prSignals(
   queues?: Queues,
 ): Promise<Set<string>> {
   const handled = new Set<string>();
-  const candidates = listTasks(WITH_GARDENER)
+  const candidates = taskStore
+    .list(WITH_GARDENER)
     .filter((t) => {
       const { branch, pr } = t.fm as Record<string, string | undefined>;
       return t.fm.status === 'review' && runnable(t) && repoOf(t) && branch && pr;
@@ -170,7 +168,7 @@ export async function prSignals(
   // One sync per repo at a time, queued or not: a PR the queue leaves out (merge mode manual, protected path) is
   // synced by this pass too, and several at once would each cost a resolver, a re-review and a CI run.
   const syncing = new Map<string, string>();
-  for (const t of listTasks(WITH_GARDENER)) {
+  for (const t of taskStore.list(WITH_GARDENER)) {
     const repo = repoOf(t);
     if (repo && live('resolvers', t.name)) syncing.set(repo, t.name);
   }
@@ -220,7 +218,7 @@ export async function prSignals(
     const approved = t.fm.review_verdict === 'approved' && t.fm.reviewed_sha === tip;
     if (approved && !act.dry) recordPrState(t.name, String(v.mergeable ?? ''), t.fm.reviewed_sha);
     const mark = (state: string): void => {
-      if (t.fm.ci_state !== state && !act.dry) setFields(t.file, { ci_state: state });
+      if (t.fm.ci_state !== state && !act.dry) taskStore.setFields(t.file, { ci_state: state });
     };
 
     // 1. conflicts, or behind the base with strict required checks
@@ -250,7 +248,7 @@ export async function prSignals(
         ? classifyChecks(v.statusCheckRollup, cfg.ci.required_checks)
         : { state: 'pending', failed: [] };
     if (ci.state === 'green' && !v.statusCheckRollup?.length && t.fm.ci_seen !== tip) {
-      if (!act.dry) setFields(t.file, { ci_seen: tip });
+      if (!act.dry) taskStore.setFields(t.file, { ci_seen: tip });
       ci = { state: 'pending', failed: [] };
     }
     if (v.headRefOid === tip && !act.dry) noteNoRun(t, cfg, tip, ci, say);

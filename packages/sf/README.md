@@ -4,6 +4,10 @@
 
 A pool of tasks written in markdown and implemented by background agents. This folder is self-contained: every rule lives here, and nothing depends on external agent memory or plugins.
 
+## Install
+
+Users install the plugin from the `release` branch, which CI builds from `main` (sources plus a current `dist/`): `/plugin marketplace add assisrafael/agentic-software-factory`, then `/plugin install sf@software-factory`. Details in [`docs/release.md`](../../docs/release.md).
+
 ## Layout
 
 - `ideas/` holds ideas, one `.md` file each (see "Ideas" below); the dispatcher ignores it.

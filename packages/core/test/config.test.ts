@@ -250,3 +250,35 @@ test('loadConfig: workers.max_parallel_builders defaults to null and a bad value
     assert.ok(cfg.warnings?.some((w) => w.includes('workers.max_parallel_builders')));
   }
 });
+
+test('tracker: off by default, overrides apply, invalid values warn', () => {
+  const d = loadConfig(write(''));
+  assert.deepEqual(d.tracker, DEFAULTS.tracker);
+  assert.equal(d.tracker.enabled, false);
+  assert.equal(d.tracker.label, 'factory');
+  assert.equal(d.tracker.authors, 'collaborators');
+  assert.equal(d.tracker.status_labels.todo, 'factory:todo');
+  assert.equal(d.tracker.priority_labels.critical, 'priority:critical');
+  const o = loadConfig(
+    write('tracker:\n  enabled: true\n  label: bot\n  authors: [alice]\n  status_labels:\n    todo: bot:todo\n'),
+  );
+  assert.equal(o.tracker.enabled, true);
+  assert.equal(o.tracker.label, 'bot');
+  assert.deepEqual(o.tracker.authors, ['alice']);
+  assert.equal(o.tracker.status_labels.todo, 'bot:todo');
+  assert.equal(o.tracker.status_labels.done, 'factory:done');
+  assert.deepEqual(o.warnings, []);
+  const bad = loadConfig(
+    write('tracker:\n  enabled: yes please\n  label:\n  colour: red\n  status_labels:\n    todo: ""\n    later: x\n'),
+  );
+  assert.equal(bad.tracker.enabled, false);
+  assert.equal(bad.tracker.label, 'factory');
+  assert.equal(bad.tracker.status_labels.todo, 'factory:todo');
+  assert.ok(bad.warnings?.some((w) => w.includes('tracker.enabled')));
+  assert.ok(bad.warnings?.some((w) => w.includes('tracker.label')));
+  assert.ok(bad.warnings?.some((w) => w.includes('tracker.colour')));
+  assert.ok(bad.warnings?.some((w) => w.includes('tracker.status_labels.later')));
+  assert.ok(bad.warnings?.some((w) => w.includes('tracker.status_labels.todo')));
+  const dup = loadConfig(write('tracker:\n  label: factory:todo\n'));
+  assert.ok(dup.warnings?.some((w) => w.includes('must all differ')));
+});

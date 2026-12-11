@@ -136,7 +136,7 @@ export const FIELDS: readonly FieldSpec[] = [
     type: 'string',
     owner: 'dispatcher',
     writtenBy: 'tracker import',
-    description: 'URL of the GitHub issue an imported task came from (https://github.com/<owner>/<repo>/issues/<n>).',
+    description: 'URL of the GitHub issue an imported task came from (`https://github.com/<owner>/<repo>/issues/<n>`).',
   },
   {
     name: 'project',

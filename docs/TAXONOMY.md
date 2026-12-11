@@ -59,7 +59,7 @@ Values the engine reads or writes. Anything outside these lists is free text.
 | Concept | What it is | Name |
 |---|---|---|
 | The tool | `packages/sf`: engine, commands, agents | "the plugin" (the code), "the dispatcher" (the running process) |
-| The factory folder | Where `config.yml`, `projects/`, `tasks/`, `rules` and `.dispatcher/` live (`examples/factory/` holds a sample) | **factory folder** (formerly also "control folder") |
+| The factory folder | Where `config.yml`, `projects/`, `tasks/`, `rules` and `.dispatcher/` live (`examples/factory/` holds a sample); can be kept in git by `control_sync` | **factory folder** (formerly also "control folder") |
 | The product repos | What the tasks change (`.repos/<name>`, or `.` for this monorepo) | "repo" |
 
 - **Monorepo:** in this repo one checkout is both the plugin (`packages/sf/`) and the factory folder (`examples/factory/`). That double role is the usual source of confusion.
@@ -79,14 +79,15 @@ Values the engine reads or writes. Anything outside these lists is free text.
 | `auditor_timeout` | The auditor ran past `auditor.max_minutes` |
 | `auditor_failed` | The auditor kept failing for a transient reason until `recovery.max_retries` was used up |
 | `no_commits` | The branch has no commits, or a rework added none |
-| `branch_gone` | The branch no longer exists and was not merged |
+| `branch_gone` | The branch no longer exists and was not merged, or a task in review has no local branch and origin does not have it either. Recovery: a branch only on origin is fetched automatically before review; otherwise recover the commits by hand (or `task retry` after restoring the branch) |
 | `pr_closed` | The PR was closed without merging |
 | `conflict_limit` | `merge.max_conflict_rounds` reached |
 | `merge_attempts` | `merge.max_attempts` reached |
 | `rework_limit` | `reviewer.max_rework_rounds` reached (review or human feedback) |
 | `ci_limit` | `ci.max_rounds` reached |
-| `repo_unusable` | The task's repo is missing or unusable |
+| `repo_unusable` | The task's repo is missing or unusable; recovers by itself: the task returns to `todo` once the repo is usable |
 | `start_failed` | The builder could not be started |
+| `publish_failed` | Pushing the branch or creating or updating its PR failed `recovery.max_retries` passes in a row; the reason names the failing command |
 | `needs_human` | The builder reported `blocked` itself, or the provenance check found pushed commits without a valid `Factory-Task` trailer (a person must fix them) |
 
 ## Task phases

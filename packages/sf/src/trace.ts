@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import { parseReview, redact } from '@software-factory/core';
 import type { ReviewRound } from '@software-factory/core';
-import { EVENTS, findTask, repoOf } from './lib.ts';
+import { WITH_GARDENER, EVENTS, findTask, repoOf } from './lib.ts';
 import { findingsOfText, formatCounts, formatFinding } from './findings-view.ts';
 import type { FindingsRun } from '@software-factory/core';
 import { runSync } from './cli-sync.ts';
@@ -332,7 +332,7 @@ export function formatTrace(r: Trace): string {
 
 /** The trace of a task by name or id; throws for an unknown task. */
 export function traceOf(ref: string | undefined, deps: TraceDeps = realDeps()): Trace {
-  const t = findTask(String(ref));
+  const t = findTask(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   return traceTask(t, deps, repoOf(t));
 }

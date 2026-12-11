@@ -14,7 +14,7 @@ use factory_control_core::{
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::{IconName, Root};
+use gpui_kit::component::{Icon, IconName, Root};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -1660,13 +1660,15 @@ impl AppShell {
     fn render_main(&mut self, mode: theme::Mode, cx: &mut Context<Self>) -> Div {
         let items = SIDEBAR_PAGES.into_iter().map(|(page, icon)| {
             let active = page == self.page;
-            Button::new(page.title())
-                .icon(icon)
-                .label(page.title())
-                .w_full()
-                .justify_start()
-                .when(active, |b| b.primary())
-                .when(!active, |b| b.ghost())
+            let accent = rgba(theme::sidebar_accent(mode));
+            sidebar_row(icon, page.title(), mode, active)
+                .id(page.title())
+                .cursor_pointer()
+                .when(!active, |d| {
+                    d.hover(|h| h.bg(rgba(theme::sidebar_hover_bg(mode))))
+                })
+                .border_l_2()
+                .border_color(if active { accent } else { rgba(0x00000000) })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if page == Page::Chat {
                         this.refresh_chats(cx);
@@ -1679,11 +1681,14 @@ impl AppShell {
                 }))
         });
         let view = cx.entity();
+        // The button's own icon and label are centred inside it, so the row is passed as
+        // custom content: a full-width left-aligned row.
         let new_button = Button::new("sidebar-new")
-            .icon(IconName::Plus)
-            .label("New")
+            .outline()
             .w_full()
-            .justify_start()
+            .h(px(theme::SIDEBAR_ROW_HEIGHT))
+            .px_2()
+            .child(sidebar_row(IconName::Plus, "New", mode, false).w_full())
             .dropdown_menu(move |menu, _, _| {
                 let task_view = view.clone();
                 let project_view = view.clone();
@@ -1727,6 +1732,10 @@ impl AppShell {
                 div()
                     .w(px(SIDEBAR_WIDTH))
                     .flex_none()
+                    .bg(rgb(theme::sidebar_surface(mode)))
+                    .border_r_1()
+                    .border_color(rgb(theme::sidebar_border(mode)))
+                    .shadow_sm()
                     .p_2()
                     .flex()
                     .flex_col()
@@ -1769,6 +1778,29 @@ impl AppShell {
                 )
             }))
     }
+}
+
+/// One left-aligned sidebar row: icon, then label, fixed height and padding.
+fn sidebar_row(icon: IconName, label: &str, mode: theme::Mode, active: bool) -> Div {
+    let color = if active {
+        theme::sidebar_accent(mode)
+    } else {
+        theme::sidebar_text(mode)
+    };
+    div()
+        .w_full()
+        .h(px(theme::SIDEBAR_ROW_HEIGHT))
+        .px_2()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_start()
+        .gap_2()
+        .rounded(px(theme::SIDEBAR_ROW_RADIUS))
+        .text_color(rgb(color))
+        .when(active, |d| d.bg(rgba(theme::sidebar_active_bg(mode))))
+        .child(Icon::new(icon).size_4())
+        .child(div().child(label.to_string()))
 }
 
 impl Render for AppShell {

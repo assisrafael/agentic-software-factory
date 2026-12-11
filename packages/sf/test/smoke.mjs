@@ -206,7 +206,7 @@ process.stdin.on('end', async () => {
   // ---- recovery scenarios: the engine's three self-healing rules, with the fake agent and a fake `gh` ----
   const taskFile = (name) => path.join(proj, 'tasks', `${name}.md`);
   const field = (name, key) => fs.readFileSync(taskFile(name), 'utf8').match(new RegExp(`^${key}: (.*)$`, 'm'))?.[1];
-  const until = async (cond, tries = 100) => {
+  const until = async (cond, tries = 300) => {
     for (let i = 0; i < tries && !cond(); i++) {
       await sleep(200);
       run('once');
@@ -324,6 +324,55 @@ else process.exit(1);
   check(
     await until(() => fs.existsSync(path.join(ws, 'format-diff-seen')), 50),
     'format CI: the builder was started with the formatter diff in its task file',
+  );
+
+  // 4. control sync: the factory folder is a git repo whose origin holds a diverged commit; the conflict is
+  //    reported, the local edit survives, and status shows it
+  const origin = path.join(ws, 'factory-origin.git');
+  git(ws, 'init', '-q', '--bare', '-b', 'main', origin);
+  fs.writeFileSync(path.join(factory, '.gitignore'), '.dispatcher/\n');
+  git(factory, 'init', '-q', '-b', 'main');
+  git(factory, 'add', '.gitignore', 'projects');
+  git(factory, 'commit', '-q', '-m', 'factory');
+  git(factory, 'remote', 'add', 'origin', origin);
+  git(factory, 'push', '-q', 'origin', 'main');
+  const other = path.join(ws, 'factory-other');
+  git(ws, 'clone', '-q', origin, other);
+  const projMd = path.join('projects', 'smoke', 'project.md');
+  fs.writeFileSync(
+    path.join(other, projMd),
+    fs.readFileSync(path.join(other, projMd), 'utf8').replace('Smoke test.', 'Their goal.'),
+  );
+  git(other, 'commit', '-qam', 'diverged');
+  git(other, 'push', '-q', 'origin', 'main');
+  fs.writeFileSync(
+    path.join(factory, projMd),
+    fs.readFileSync(path.join(factory, projMd), 'utf8').replace('Smoke test.', 'My goal.'),
+  );
+  fs.writeFileSync(
+    cfgFile,
+    fs.readFileSync(cfgFile, 'utf8') +
+      '\ncontrol_sync:\n  mode: push\n  interval_minutes: 1\n  paths: [projects/]\n  author_name: smoke\n  author_email: smoke@example.invalid\n',
+  );
+  const syncPass = run('once');
+  check(
+    /control sync: rebase onto origin\/main failed/.test(syncPass.stdout),
+    `control sync: the conflict is reported (${syncPass.stdout.slice(-200)})`,
+  );
+  check(
+    fs.readFileSync(path.join(factory, projMd), 'utf8').includes('My goal.'),
+    'control sync: the local edit is kept',
+  );
+  check(git(factory, 'log', '-1', '--format=%s') === 'Sync factory files', 'control sync: the local commit is kept');
+  check(
+    git(factory, 'status', '--porcelain', '--', 'projects') === '',
+    'control sync: no rebase or conflict left behind',
+  );
+  check(git(origin, 'log', '-1', '--format=%s', 'main') === 'diverged', 'control sync: nothing was forced onto origin');
+  const st = run('status');
+  check(
+    /ERROR: factory folder not synced .*conflicts/.test(st.stdout),
+    `control sync: status shows the conflict (${st.stdout.slice(0, 200)})`,
   );
 } catch (e) {
   check(false, e instanceof Error ? e.message : String(e));

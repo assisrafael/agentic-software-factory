@@ -55,12 +55,22 @@ export function loadConfig(configFile: string): Config {
     ['workers', 'effort'],
     ['reviewer', 'effort'],
     ['planner', 'effort'],
+    ['gardener', 'effort'],
   ] as const) {
     const target = cfg[sec] as { effort: string | null };
     const v = target[key];
     if (v != null && !(EFFORTS as readonly string[]).includes(String(v))) {
       cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(', ')}; ignoring it`);
       target[key] = null;
+    }
+  }
+  {
+    const n = cfg.workers.max_parallel_builders as unknown;
+    if (n != null && (typeof n !== 'number' || !Number.isInteger(n) || n < 1)) {
+      cfg.warnings.push(
+        'config: workers.max_parallel_builders must be a whole number of 1 or more or null; using null',
+      );
+      cfg.workers.max_parallel_builders = null;
     }
   }
   for (const k of ['max_network_calls', 'max_heavy_commands'] as const) {
@@ -121,6 +131,30 @@ export function loadConfig(configFile: string): Config {
     cfg.warnings.push('config: quality.gating_workflows must be a flow list like [CI]; using the default');
     cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
   }
+  const cs = cfg.control_sync;
+  if (!['off', 'commit', 'push'].includes(String(cs.mode))) {
+    cfg.warnings.push(`config: control_sync.mode is "${cs.mode}", expected off, commit or push; using off`);
+    cs.mode = 'off';
+  }
+  const iv = cs.interval_minutes as unknown;
+  if (typeof iv !== 'number' || !Number.isInteger(iv) || iv < 1) {
+    cfg.warnings.push(
+      `config: control_sync.interval_minutes must be a whole number of 1 or more; using ${DEFAULTS.control_sync.interval_minutes}`,
+    );
+    cs.interval_minutes = DEFAULTS.control_sync.interval_minutes;
+  }
+  const cp = cs.paths as unknown;
+  if (!Array.isArray(cp) || !cp.every((x) => typeof x === 'string' && x.trim() !== '')) {
+    cfg.warnings.push('config: control_sync.paths must be a flow list like [tasks/, projects/]; using the default');
+    cs.paths = [...DEFAULTS.control_sync.paths];
+  }
+  for (const k of ['author_name', 'author_email'] as const) {
+    const v = cs[k] as unknown;
+    if (v != null && (typeof v !== 'string' || v.trim() === '')) {
+      cfg.warnings.push(`config: control_sync.${k} must be a non-empty text or null; using null`);
+      cs[k] = null;
+    }
+  }
   const rc2 = cfg.ci.required_checks as unknown;
   if (!Array.isArray(rc2) || !rc2.every((x) => typeof x === 'string')) {
     cfg.warnings.push('config: ci.required_checks must be a flow list like [checks]; using the default (empty)');
@@ -149,6 +183,29 @@ export function loadConfig(configFile: string): Config {
       if (!ok) {
         if (v !== null) cfg.warnings.push(`config: ${sec}.${repo} must be ${want}; ignoring it`);
         delete map[repo];
+      }
+    }
+  }
+  for (const k of ['max_tokens', 'max_files', 'max_changed_lines', 'pr_timeout_days'] as const) {
+    const n = cfg.gardener[k] as unknown;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) {
+      cfg.warnings.push(`config: gardener.${k} must be a whole number of 1 or more; using ${DEFAULTS.gardener[k]}`);
+      cfg.gardener[k] = DEFAULTS.gardener[k];
+    }
+  }
+  for (const sec of ['tools', 'forbidden_paths'] as const) {
+    const map = cfg.gardener[sec] as unknown;
+    if (map === null || typeof map !== 'object' || Array.isArray(map)) {
+      cfg.warnings.push(`config: gardener.${sec} must be a map of repo to a list; ignoring it`);
+      cfg.gardener[sec] = {};
+      continue;
+    }
+    const m = map as Record<string, unknown>;
+    for (const [repo, v] of Object.entries(m)) {
+      if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) {
+        if (v !== null)
+          cfg.warnings.push(`config: gardener.${sec}.${repo} must be a flow list like [a, b]; ignoring it`);
+        delete m[repo];
       }
     }
   }

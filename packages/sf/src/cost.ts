@@ -1,6 +1,6 @@
 // `dispatch.mjs cost [<task>|--project <id>]`: tokens and dollars of agent runs, from events.jsonl.
 
-import { listProjects, listTasks } from './lib.ts';
+import { WITH_GARDENER, listProjects, listTasks } from './lib.ts';
 import { projectSpend, spendBySubject, usd, type Spend } from './budget.ts';
 
 const k = (n: number): string =>
@@ -25,7 +25,7 @@ export function costReport(args: string[]): string {
     const id = args[pi + 1];
     const p = listProjects().find((x) => x.id === id || x.name === id);
     if (!id || !p) throw new Error(`usage: dispatch.mjs cost --project <id> (no project ${id ?? ''})`);
-    for (const t of listTasks().filter((t) => t.project?.id === p.id)) {
+    for (const t of listTasks(WITH_GARDENER).filter((t) => t.project?.id === p.id)) {
       const s = by.get(t.name);
       if (!s) continue;
       out.push(line(t.name, s));
@@ -49,7 +49,7 @@ export function costReport(args: string[]): string {
     addTo(s);
   }
   const owned = new Set(
-    listTasks()
+    listTasks(WITH_GARDENER)
       .filter((t) => t.project)
       .map((t) => t.name),
   );

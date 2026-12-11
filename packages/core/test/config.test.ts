@@ -180,3 +180,73 @@ test('loadConfig: freeze_gap_minutes and weekly_usage_guard_pct are validated', 
   assert.equal(bad.dispatcher.freeze_gap_minutes, 30);
   assert.ok(bad.warnings?.some((w) => w.includes('freeze_gap_minutes')));
 });
+
+test('gardener: defaults, overrides with per-repo maps, invalid values warn', () => {
+  const d = loadConfig(write('')).gardener;
+  assert.deepEqual(d, DEFAULTS.gardener);
+  assert.equal(d.model, 'sonnet');
+  assert.equal(d.effort, 'low');
+  assert.equal(d.max_files, 5);
+  assert.equal(d.max_changed_lines, 150);
+  assert.equal(d.pr_timeout_days, 7);
+  assert.deepEqual(d.tools, {});
+  const o = loadConfig(
+    write(
+      'gardener:\n  model: opus\n  max_files: 3\n  tools:\n    web: [pnpm lint, pnpm test]\n  forbidden_paths:\n    web: [".github/**"]\n',
+    ),
+  );
+  assert.equal(o.gardener.model, 'opus');
+  assert.equal(o.gardener.max_files, 3);
+  assert.equal(o.gardener.max_changed_lines, 150);
+  assert.deepEqual(o.gardener.tools, { web: ['pnpm lint', 'pnpm test'] });
+  assert.deepEqual(o.gardener.forbidden_paths, { web: ['.github/**'] });
+  const bad = loadConfig(write('gardener:\n  max_files: 0\n  effort: huge\n  tools:\n    web: pnpm lint\n'));
+  assert.equal(bad.gardener.max_files, 5);
+  assert.equal(bad.gardener.effort, null);
+  assert.deepEqual(bad.gardener.tools, {});
+  assert.equal(bad.warnings?.filter((w) => w.includes('gardener.')).length, 3);
+});
+
+test('the example config loads with the gardener defaults and no warning', () => {
+  const cfg = loadConfig(new URL('../../sf/config.example.yml', import.meta.url).pathname);
+  assert.deepEqual(cfg.gardener, DEFAULTS.gardener);
+  assert.deepEqual(cfg.warnings, []);
+});
+
+test('control_sync: defaults, overrides, invalid values warn', () => {
+  assert.deepEqual(loadConfig(write('')).control_sync, DEFAULTS.control_sync);
+  assert.equal(DEFAULTS.control_sync.mode, 'off');
+  assert.deepEqual(DEFAULTS.control_sync.paths, ['tasks/', 'projects/', 'ideas/']);
+  const o = loadConfig(
+    write(
+      'control_sync:\n  mode: push\n  interval_minutes: 5\n  paths: [tasks/, config.yml]\n  author_name: Bot\n  author_email: bot@example.com\n',
+    ),
+  );
+  assert.deepEqual(o.control_sync, {
+    mode: 'push',
+    interval_minutes: 5,
+    paths: ['tasks/', 'config.yml'],
+    author_name: 'Bot',
+    author_email: 'bot@example.com',
+  });
+  assert.deepEqual(o.warnings, []);
+  const bad = loadConfig(
+    write('control_sync:\n  mode: sometimes\n  interval_minutes: 0\n  paths: tasks/\n  author_name: 5\n'),
+  );
+  assert.deepEqual(bad.control_sync, DEFAULTS.control_sync);
+  for (const k of ['mode', 'interval_minutes', 'paths', 'author_name'])
+    assert.ok(
+      bad.warnings?.some((w) => w.includes(`control_sync.${k}`)),
+      k,
+    );
+});
+
+test('loadConfig: workers.max_parallel_builders defaults to null and a bad value warns', () => {
+  assert.equal(loadConfig(write('workers:\n  run_tests: true\n')).workers.max_parallel_builders, null);
+  assert.equal(loadConfig(write('workers:\n  max_parallel_builders: 2\n')).workers.max_parallel_builders, 2);
+  for (const bad of ['0', 'lots', '1.5']) {
+    const cfg = loadConfig(write(`workers:\n  max_parallel_builders: ${bad}\n`));
+    assert.equal(cfg.workers.max_parallel_builders, null);
+    assert.ok(cfg.warnings?.some((w) => w.includes('workers.max_parallel_builders')));
+  }
+});

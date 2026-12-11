@@ -88,6 +88,13 @@ var DEFAULTS = {
   },
   ci: { max_rounds: 3, required_checks: [], start_wait_minutes: 30 },
   quality: { gating_workflows: ["CI"] },
+  control_sync: {
+    mode: "off",
+    interval_minutes: 10,
+    paths: ["tasks/", "projects/", "ideas/"],
+    author_name: null,
+    author_email: null
+  },
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null, weekly_usage_guard_pct: null },
@@ -103,10 +110,21 @@ var DEFAULTS = {
     effort: null
   },
   auditor: { model: "opus", effort: "high", max_minutes: 30, max_parallel_auditors: 1 },
+  gardener: {
+    model: "sonnet",
+    effort: "low",
+    max_tokens: 2e5,
+    max_files: 5,
+    max_changed_lines: 150,
+    pr_timeout_days: 7,
+    tools: {},
+    forbidden_paths: {}
+  },
   workers: {
     run_tests: true,
     on_ambiguity: "assume",
     max_task_hours: 4,
+    max_parallel_builders: null,
     claude_command: "claude",
     model: null,
     effort: null,
@@ -210,13 +228,23 @@ function loadConfig(configFile) {
   for (const [sec, key] of [
     ["workers", "effort"],
     ["reviewer", "effort"],
-    ["planner", "effort"]
+    ["planner", "effort"],
+    ["gardener", "effort"]
   ]) {
     const target = cfg[sec];
     const v = target[key];
     if (v != null && !EFFORTS.includes(String(v))) {
       cfg.warnings.push(`config: ${sec}.${key} is "${v}", expected one of ${EFFORTS.join(", ")}; ignoring it`);
       target[key] = null;
+    }
+  }
+  {
+    const n = cfg.workers.max_parallel_builders;
+    if (n != null && (typeof n !== "number" || !Number.isInteger(n) || n < 1)) {
+      cfg.warnings.push(
+        "config: workers.max_parallel_builders must be a whole number of 1 or more or null; using null"
+      );
+      cfg.workers.max_parallel_builders = null;
     }
   }
   for (const k of ["max_network_calls", "max_heavy_commands"]) {
@@ -277,6 +305,30 @@ function loadConfig(configFile) {
     cfg.warnings.push("config: quality.gating_workflows must be a flow list like [CI]; using the default");
     cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
   }
+  const cs = cfg.control_sync;
+  if (!["off", "commit", "push"].includes(String(cs.mode))) {
+    cfg.warnings.push(`config: control_sync.mode is "${cs.mode}", expected off, commit or push; using off`);
+    cs.mode = "off";
+  }
+  const iv = cs.interval_minutes;
+  if (typeof iv !== "number" || !Number.isInteger(iv) || iv < 1) {
+    cfg.warnings.push(
+      `config: control_sync.interval_minutes must be a whole number of 1 or more; using ${DEFAULTS.control_sync.interval_minutes}`
+    );
+    cs.interval_minutes = DEFAULTS.control_sync.interval_minutes;
+  }
+  const cp = cs.paths;
+  if (!Array.isArray(cp) || !cp.every((x) => typeof x === "string" && x.trim() !== "")) {
+    cfg.warnings.push("config: control_sync.paths must be a flow list like [tasks/, projects/]; using the default");
+    cs.paths = [...DEFAULTS.control_sync.paths];
+  }
+  for (const k of ["author_name", "author_email"]) {
+    const v = cs[k];
+    if (v != null && (typeof v !== "string" || v.trim() === "")) {
+      cfg.warnings.push(`config: control_sync.${k} must be a non-empty text or null; using null`);
+      cs[k] = null;
+    }
+  }
   const rc2 = cfg.ci.required_checks;
   if (!Array.isArray(rc2) || !rc2.every((x) => typeof x === "string")) {
     cfg.warnings.push("config: ci.required_checks must be a flow list like [checks]; using the default (empty)");
@@ -302,6 +354,29 @@ function loadConfig(configFile) {
       if (!ok) {
         if (v !== null) cfg.warnings.push(`config: ${sec}.${repo} must be ${want}; ignoring it`);
         delete map[repo];
+      }
+    }
+  }
+  for (const k of ["max_tokens", "max_files", "max_changed_lines", "pr_timeout_days"]) {
+    const n = cfg.gardener[k];
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1) {
+      cfg.warnings.push(`config: gardener.${k} must be a whole number of 1 or more; using ${DEFAULTS.gardener[k]}`);
+      cfg.gardener[k] = DEFAULTS.gardener[k];
+    }
+  }
+  for (const sec of ["tools", "forbidden_paths"]) {
+    const map = cfg.gardener[sec];
+    if (map === null || typeof map !== "object" || Array.isArray(map)) {
+      cfg.warnings.push(`config: gardener.${sec} must be a map of repo to a list; ignoring it`);
+      cfg.gardener[sec] = {};
+      continue;
+    }
+    const m = map;
+    for (const [repo, v] of Object.entries(m)) {
+      if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) {
+        if (v !== null)
+          cfg.warnings.push(`config: gardener.${sec}.${repo} must be a flow list like [a, b]; ignoring it`);
+        delete m[repo];
       }
     }
   }
@@ -379,6 +454,17 @@ ${line}
   return `${text.slice(0, idx)}${section}
 ${line}
 ${text.slice(end)}`;
+}
+function appendLogOnceText(text, msg) {
+  const idx = text.indexOf("\n## Log");
+  if (idx !== -1) {
+    const next = text.indexOf("\n## ", idx + 1);
+    const lines = text.slice(idx, next === -1 ? text.length : next).split("\n").filter((l) => l.startsWith("- "));
+    const last = lines[lines.length - 1];
+    if (last !== void 0 && last.replace(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "- ") === `- ${redact(msg)}`)
+      return text;
+  }
+  return appendLogText(text, msg);
 }
 function appendHistoryText(text, line) {
   let out = `${text.trimEnd()}
@@ -514,6 +600,9 @@ function setFields(file, fields) {
 function appendLog(file, msg) {
   updateTask(file, [{ log: msg }]);
 }
+function appendLogOnce(file, msg) {
+  updateTask(file, (text) => appendLogOnceText(text, msg));
+}
 
 // packages/core/src/tasks/files.ts
 import fs3 from "node:fs";
@@ -522,6 +611,7 @@ import path2 from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var TASK_SOURCES = ["project", "adhoc", "gardener"];
 var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
@@ -553,7 +643,7 @@ function listProjects(ctx2) {
   }
   return out;
 }
-function readTask(full, project = null, source = "adhoc") {
+function readTask(full, project = null, source = "adhoc", withText = false) {
   const text = fs3.readFileSync(full, "utf8");
   const file = path2.basename(full);
   return {
@@ -562,7 +652,8 @@ function readTask(full, project = null, source = "adhoc") {
     fm: parseFrontmatter(text),
     title: (text.match(/^# (.+)$/m) || [])[1] || file,
     project,
-    source: project ? "project" : source
+    source: project ? "project" : source,
+    ...withText ? { text } : {}
   };
 }
 function listTasks(ctx2, opts2 = {}) {
@@ -571,15 +662,15 @@ function listTasks(ctx2, opts2 = {}) {
   if (want.has("project"))
     for (const p of listProjects(ctx2)) {
       const dir = path2.join(p.dir, "tasks");
-      for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p));
+      for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p, "adhoc", opts2.withText));
     }
   if (want.has("adhoc")) {
     const adhoc = tasksDir(ctx2);
-    for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null, "adhoc"));
+    for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null, "adhoc", opts2.withText));
   }
   if (want.has("gardener")) {
     const dir = gardenerDir(ctx2);
-    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), null, "gardener"));
+    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), null, "gardener", opts2.withText));
   }
   return tasks;
 }
@@ -844,6 +935,14 @@ var FIELDS = [
     owner: "dispatcher",
     writtenBy: "builder",
     description: "Automatic builder retries after a transient failure; reset when the task reaches review."
+  },
+  {
+    name: "publish_failures",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "builder",
+    description: "Consecutive passes in which publishing the branch (push, PR create or edit) failed; at `recovery.max_retries` the task blocks as `publish_failed`. Reset to 0 on success."
   },
   {
     name: "nudged",
@@ -1494,7 +1593,7 @@ function findingsSummary(run2, lens) {
 var nestHeadings = (text) => text.replace(/^## /gm, "### ");
 
 // packages/sf/src/journal.ts
-var ROLES = ["builder", "reviewer", "resolver", "planner", "auditor"];
+var ROLES = ["builder", "reviewer", "resolver", "planner", "auditor", "gardener"];
 var isRole = (s) => ROLES.includes(String(s));
 var MAX_LINE_BYTES = 4096;
 var MAX_TEXT = 2e3;
@@ -1541,7 +1640,8 @@ var ROLE_VERBS = {
   reviewer: ["log", "finding", "validate", "verdict"],
   resolver: ["log", "blocked"],
   planner: ["log", "assumption", "decision"],
-  auditor: ["log", "finding", "assumption", "decision", "result", "blocked"]
+  auditor: ["log", "finding", "assumption", "decision", "result", "blocked"],
+  gardener: ["log", "assumption", "decision", "result", "blocked"]
 };
 var VERB_TYPE = {
   auditor: { finding: "audit_finding" },
@@ -1554,7 +1654,8 @@ var ROLE_REGISTRY = {
   reviewer: { journal: ROLE_VERBS.reviewer, direct: [] },
   resolver: { journal: ROLE_VERBS.resolver, direct: [] },
   planner: { journal: ROLE_VERBS.planner, direct: ["task add"] },
-  auditor: { journal: ROLE_VERBS.auditor, direct: [] }
+  auditor: { journal: ROLE_VERBS.auditor, direct: [] },
+  gardener: { journal: ROLE_VERBS.gardener, direct: [] }
 };
 function validateEntry(e) {
   if (!e || typeof e !== "object" || Array.isArray(e)) return "not an object";
@@ -1949,7 +2050,8 @@ import fs9 from "node:fs";
 import path8 from "node:path";
 import { createHash } from "node:crypto";
 var ctx = { control: CONTROL };
-var listTasks2 = () => listTasks(ctx);
+var listTasks2 = (opts2) => listTasks(ctx, opts2);
+var WITH_GARDENER = { sources: TASK_SOURCES };
 var SNAPSHOTS = path8.join(STATE, "snapshots");
 var snapshotOf = (file) => path8.join(SNAPSHOTS, path8.basename(file));
 var hashOf = (text) => createHash("sha256").update(text).digest("hex");
@@ -2006,7 +2108,11 @@ function appendLog2(file, msg) {
   appendLog(file, msg);
   refreshSnapshot(file);
 }
-var taskMap = (tasks = listTasks2()) => new Map(tasks.map((t) => [t.name, t]));
+function appendLogOnce2(file, msg) {
+  appendLogOnce(file, msg);
+  refreshSnapshot(file);
+}
+var taskMap = (tasks = listTasks2(WITH_GARDENER)) => new Map(tasks.map((t) => [t.name, t]));
 var taskFile = (name, byName) => (byName ?? taskMap()).get(name)?.file;
 function lockTask(name, byName) {
   const f = taskFile(name, byName);
@@ -3036,7 +3142,7 @@ async function startReviewer(task, cfg) {
   });
 }
 async function recoverRejectedReviews(cfg, say, act, tipOf = (repo, branch) => git(repo, "rev-parse", branch)) {
-  for (const t of listTasks2()) {
+  for (const t of listTasks2(WITH_GARDENER)) {
     if (t.fm.status !== "review" || t.fm.review_verdict !== "changes_requested" || !t.fm.reviewed_sha) continue;
     if (!t.fm.repo || !t.fm.branch || !runnable(t)) continue;
     if (readRecord(KIND, t.name) || readRecord("builders", t.name) || readRecord("resolvers", t.name)) continue;
@@ -3086,7 +3192,7 @@ async function recoverRejectedReviews(cfg, say, act, tipOf = (repo, branch) => g
   }
 }
 async function collectReviews(cfg, say, act) {
-  const byName = new Map(listTasks2().map((t) => [t.name, t]));
+  const byName = new Map(listTasks2(WITH_GARDENER).map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
     let t = byName.get(name);
@@ -3106,7 +3212,7 @@ async function collectReviews(cfg, say, act) {
       });
     }
     act(() => consolidateTaskJournal(name, say));
-    t = listTasks2().find((x) => x.name === name) ?? t;
+    t = listTasks2(WITH_GARDENER).find((x) => x.name === name) ?? t;
     const cur = t;
     act(
       () => endRun(KIND, name, rec, {
@@ -3236,6 +3342,47 @@ async function collectReviews(cfg, say, act) {
     }
   }
 }
+function skipLog(t, act, why) {
+  act(() => appendLogOnce2(t.file, why));
+}
+async function ensureBranch(t, repo, branch, cfg, say, act) {
+  try {
+    await git(repo, "fetch", "origin", `${branch}:${branch}`);
+    const wt = worktreeOf(t, cfg);
+    if (!fs16.existsSync(wt)) {
+      await git(repo, "worktree", "prune");
+      await git(repo, "worktree", "add", wt, branch);
+    }
+    say(`${t.name}: fetched branch ${branch} from origin`);
+    act(() => appendLogOnce2(t.file, `branch ${branch} was not local; fetched it from origin`));
+    return true;
+  } catch (e) {
+    const detail = String(e.message ?? e).split("\n")[0];
+    let onOrigin;
+    try {
+      onOrigin = await git(repo, "ls-remote", "--heads", "origin", branch) !== "";
+    } catch {
+      onOrigin = void 0;
+    }
+    if (onOrigin === false) {
+      say(`${t.name}: branch ${branch} is on neither the clone nor origin -> blocked`);
+      act(() => {
+        const why = `branch ${branch} exists neither locally nor on origin`;
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "branch_gone",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+        appendLog2(t.file, why);
+      });
+    } else {
+      say(`${t.name}: could not fetch ${branch} from origin (${detail})`);
+      skipLog(t, act, `could not fetch branch ${branch} from origin (will retry): ${detail}`);
+    }
+    return false;
+  }
+}
 async function startReviews(cfg, say, act, dry, budget) {
   if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
   const live = listRecords(KIND).filter((n) => {
@@ -3243,7 +3390,7 @@ async function startReviews(cfg, say, act, dry, budget) {
     return r && isAlive(r);
   }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
-  for (const t of listTasks2()) {
+  for (const t of listTasks2(WITH_GARDENER)) {
     setCmdTask(t.name);
     if (t.fm.status === "review" && isAuditTask(t)) {
       if (!runnable(t) || readRecord(KIND, t.name) || taskAgentAlive(t.name) || readRecord("auditors", t.name))
@@ -3269,11 +3416,22 @@ async function startReviews(cfg, say, act, dry, budget) {
     if (t.fm.status !== "review" || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
     const repo = repoOf(t);
     const branch = String(t.fm.branch);
-    if (!await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    if (!await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
+      if (dry || !await ensureBranch(t, repo, branch, cfg, say, act)) continue;
+    }
     if (readRecord(KIND, t.name) || taskAgentAlive(t.name)) continue;
-    if (readRecord("builders", t.name)) continue;
-    if (readRecord("resolvers", t.name)) continue;
-    if (t.fm.pr && t.fm.ci_state !== "green") continue;
+    if (readRecord("builders", t.name)) {
+      skipLog(t, act, "waiting for the builder's branch to be published before review");
+      continue;
+    }
+    if (readRecord("resolvers", t.name)) {
+      skipLog(t, act, "waiting for the conflict resolver to finish before review");
+      continue;
+    }
+    if (t.fm.pr && t.fm.ci_state !== "green") {
+      skipLog(t, act, `waiting for green CI before review (ci_state: ${String(t.fm.ci_state ?? "unset")})`);
+      continue;
+    }
     const tip = await git(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha === tip) {
       if (t.fm.review_verdict === "sent_back") {

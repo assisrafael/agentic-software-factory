@@ -93,9 +93,9 @@ export const readTail = (f: string, bytes = 64 * 1024): string => {
   }
 };
 
-export function recordsOf(file: string): LogRecord[] {
+export function recordsOf(file: string, text?: string): LogRecord[] {
   try {
-    return logRecords(fs.readFileSync(file, 'utf8')).map((r) => ({ ...r, text: clean(r.text) }));
+    return logRecords(text ?? fs.readFileSync(file, 'utf8')).map((r) => ({ ...r, text: clean(r.text) }));
   } catch {
     return [];
   }

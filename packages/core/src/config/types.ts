@@ -48,6 +48,14 @@ export interface Config {
   ci: { max_rounds: number; required_checks: string[]; start_wait_minutes: number };
   /** The quality report: `gating_workflows` are the CI workflows whose red run flags a merged PR; others are informational. */
   quality: { gating_workflows: string[] };
+  /** Syncing the factory folder to git: `mode` off|commit|push, every `interval_minutes`, only the listed `paths`; the commit author is `author_name`/`author_email` (null = git's identity). */
+  control_sync: {
+    mode: string;
+    interval_minutes: number;
+    paths: string[];
+    author_name: Nullable<string>;
+    author_email: Nullable<string>;
+  };
   /** Per repo (key: folder name under `.repos/`, or `.` for the workspace): a shell command run in a new worktree. */
   setup: Record<string, string>;
   /** Per repo: shell commands run in the worktree after the builder's result and before the push. */
@@ -86,10 +94,22 @@ export interface Config {
     effort: Nullable<string>;
   };
   auditor: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number; max_parallel_auditors: number };
+  /** The gardener: small upkeep pull requests. `tools` and `forbidden_paths` map a repo folder name to its commands / globs. */
+  gardener: {
+    model: Nullable<string>;
+    effort: Nullable<string>;
+    max_tokens: number;
+    max_files: number;
+    max_changed_lines: number;
+    pr_timeout_days: number;
+    tools: Record<string, string[]>;
+    forbidden_paths: Record<string, string[]>;
+  };
   workers: {
     run_tests: boolean;
     on_ambiguity: string;
     max_task_hours: number;
+    max_parallel_builders: Nullable<number>;
     claude_command: string;
     model: Nullable<string>;
     effort: Nullable<string>;

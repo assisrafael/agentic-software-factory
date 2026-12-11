@@ -113,3 +113,55 @@ jobs:
 
       - name: Smoke test (sample factory)
         run: pnpm smoke
+
+  # Publishes the installable plugin: one commit with the sources and the freshly built dist/,
+  # force-pushed to `release` (the marketplace pins the plugin to that ref). Runs only after
+  # `checks` is green on a push to main. Every step before the final push only reads, so a
+  # failure leaves `release` and `main` untouched.
+  publish-release:
+    name: publish release branch
+    needs: checks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # pushes the release branch only
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Clean-workspace install test
+        run: pnpm run install-test
+
+      - name: Commit sources and dist
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout --orphan release-build
+          git add -A
+          git add -f packages/sf/dist # stays in the release even once main ignores it
+          git commit -q -m "Release build of ${GITHUB_SHA}"
+
+      # A newer push to main has its own run; do not overwrite its result with an older build.
+      - name: Publish
+        run: |
+          head="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main moved to $head; a newer run publishes it"; exit 0
+          fi
+          git push --force origin release-build:refs/heads/release

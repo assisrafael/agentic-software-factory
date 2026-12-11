@@ -4,8 +4,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { planMigration, readFormatVersion, FORMAT_VERSION, AGENT_CONFIG_PATHS } from '@software-factory/core';
+import {
+  planMigration,
+  readFormatVersion,
+  FORMAT_VERSION,
+  AGENT_CONFIG_PATHS,
+  parseScalar,
+  stripComment,
+} from '@software-factory/core';
 import { missingConfigKeys } from './add-missing-keys.ts';
+import { didYouMean } from './lint.ts';
 
 export type Level = 'ok' | 'warn' | 'fail';
 export interface Check {
@@ -40,6 +48,8 @@ export interface DoctorInput {
   protectedPaths?: readonly string[];
   /** `ci.required_checks` as loaded (absent = not checked). */
   requiredChecks?: readonly string[];
+  /** The `control_sync` settings as loaded (absent = not checked). */
+  controlSync?: { mode: string; author_name: string | null; author_email: string | null };
   auditLenses?: readonly string[];
   pluginRoot?: string;
   /** Tool lookup for the repo toolchain check (default: look on PATH). */
@@ -49,6 +59,113 @@ export interface DoctorInput {
 const MODEL_ALIAS = /^(sonnet|opus|fable|haiku|best|default|opusplan)(\[\d+[km]\])?$/;
 const MODEL_FULL = /^[a-z][a-z0-9.:/_-]*$/;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+const GARDENER_KEYS = [
+  'model',
+  'effort',
+  'max_tokens',
+  'max_files',
+  'max_changed_lines',
+  'pr_timeout_days',
+  'tools',
+  'forbidden_paths',
+];
+const GARDENER_CAPS = ['max_tokens', 'max_files', 'max_changed_lines', 'pr_timeout_days'];
+
+/** The `gardener:` section of config.yml as written (no defaults), or null when the file has none. Reads the raw text because the loader resets invalid values and drops unknown keys. */
+export function readGardenerSection(
+  text: string,
+): { keys: Map<string, unknown>; maps: Record<string, Map<string, unknown>> } | null {
+  const keys = new Map<string, unknown>();
+  const maps: Record<string, Map<string, unknown>> = {};
+  let inSection = false;
+  let found = false;
+  let sub: string | null = null;
+  for (const raw of text.split('\n')) {
+    const line = stripComment(raw).replace(/\s+$/, '');
+    if (!line.trim()) continue;
+    const m = line.match(/^(\s*)([A-Za-z0-9_.-]+|"[^"]+"|'[^']+'):\s*(.*)$/);
+    if (!m) continue;
+    const indent = (m[1] as string).length;
+    const key = (m[2] as string).replace(/^(["'])(.*)\1$/, '$2');
+    const value = m[3] as string;
+    if (indent === 0) {
+      inSection = key === 'gardener';
+      if (inSection) found = true;
+      sub = null;
+      continue;
+    }
+    if (!inSection) continue;
+    if (indent <= 2 || sub === null) {
+      sub = null;
+      keys.set(key, parseScalar(value));
+      if (value === '' && (key === 'tools' || key === 'forbidden_paths')) {
+        sub = key;
+        maps[key] ??= new Map();
+      }
+    } else (maps[sub] as Map<string, unknown>).set(key, parseScalar(value));
+  }
+  return found ? { keys, maps } : null;
+}
+
+/** Problems in the gardener settings as written in config.yml: unknown keys, caps below 1, a model or effort that is not known. Empty when the section is absent. */
+export function gardenerSettingProblems(text: string): string[] {
+  const g = readGardenerSection(text);
+  if (!g) return [];
+  const bad: string[] = [];
+  for (const k of g.keys.keys())
+    if (!GARDENER_KEYS.includes(k)) {
+      const hint = didYouMean(k, GARDENER_KEYS);
+      bad.push(`unknown key gardener.${k}${hint ? ` (did you mean gardener.${hint}?)` : ''}`);
+    }
+  for (const k of GARDENER_CAPS) {
+    if (!g.keys.has(k)) continue;
+    const n = g.keys.get(k);
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1)
+      bad.push(`gardener.${k} must be a whole number above zero (got ${n === null ? 'nothing' : String(n)})`);
+  }
+  const model = g.keys.get('model');
+  if (typeof model === 'string' && !(MODEL_ALIAS.test(model) || (model.includes('-') && MODEL_FULL.test(model))))
+    bad.push(`gardener.model "${model}" is neither an alias (sonnet, opus, fable, haiku) nor a full model name`);
+  const effort = g.keys.get('effort');
+  if (typeof effort === 'string' && !EFFORTS.includes(effort))
+    bad.push(`gardener.effort "${effort}" is not one of ${EFFORTS.join(', ')}`);
+  return bad;
+}
+
+/** One warning per configured gardener tool that cannot be run in its repo: a repo folder that is missing, a command not on PATH, or a `./script` that does not exist. */
+export function checkGardenerTools(
+  text: string,
+  reposDir: string,
+  hasTool: (cmd: string) => boolean,
+  exists: (p: string) => boolean = fs.existsSync,
+): Check[] {
+  const g = readGardenerSection(text);
+  const out: Check[] = [];
+  if (!g?.maps.tools) return out;
+  for (const [repo, list] of g.maps.tools) {
+    if (!Array.isArray(list)) continue;
+    const name = `gardener tools (${repo})`;
+    const dir = path.join(reposDir, repo);
+    if (!exists(dir)) {
+      out.push({ name, level: 'warn', message: `repo folder .repos/${repo} does not exist; its tools cannot be run` });
+      continue;
+    }
+    for (const cmd of list) {
+      const first = String(cmd).trim().split(/\s+/)[0] ?? '';
+      if (!first) continue;
+      const local = first.includes('/');
+      const ok = local ? exists(path.resolve(dir, first)) : hasTool(first);
+      if (!ok)
+        out.push({
+          name,
+          level: 'warn',
+          message: `"${cmd}" cannot be run: ${local ? `${first} does not exist in the repo` : `\`${first}\` is not on PATH`}`,
+        });
+    }
+  }
+  return out;
+}
 
 /** Warnings about the `auditor` settings: model form, effort and positive limits. */
 export function checkAuditor(a: NonNullable<DoctorInput['auditor']>): Check {
@@ -92,6 +209,32 @@ export function checkRequiredChecks(names: readonly string[]): Check {
         'ci.required_checks is empty: a PR counts as green when any check is present, even if the expected workflows never started; list the checks the project expects (for example [checks])',
     };
   return { name, level: 'ok', message: `PRs wait for ${names.join(', ')}` };
+}
+
+export interface ControlSyncFacts {
+  mode: string;
+  authorName: string | null;
+  authorEmail: string | null;
+  isRepo: boolean;
+  hasOrigin: boolean;
+  gitIdentity: boolean;
+}
+
+/** Warns about a `control_sync` that cannot work: no commit author, or the factory folder is not a git repo or has no `origin`. Nothing when `mode` is off. */
+export function checkControlSync(f: ControlSyncFacts): Check[] {
+  const name = 'control sync';
+  if (f.mode === 'off') return [{ name, level: 'ok', message: 'off' }];
+  const out: Check[] = [];
+  const warn = (message: string) =>
+    out.push({ name, level: 'warn', message: `control_sync.mode is ${f.mode}: ${message}` });
+  if (!(f.authorName && f.authorEmail) && !f.gitIdentity)
+    warn(
+      'no author (control_sync.author_name and author_email) and git has no user.name/user.email; commits would fail',
+    );
+  if (!f.isRepo) warn('the factory folder is not a git repository; run `git init` in it');
+  else if (!f.hasOrigin) warn('the factory folder has no `origin` remote; add one with `git remote add origin <url>`');
+  if (!out.length) out.push({ name, level: 'ok', message: `${f.mode}` });
+  return out;
 }
 
 /** One warning per audit lens that has no rules file. */
@@ -314,9 +457,35 @@ export function doctor(i: DoctorInput): Check[] {
       /* no config.yml: the config check above covers it */
     }
   }
+  let gardenerText = '';
+  if (!i.configError)
+    try {
+      gardenerText = fs.readFileSync(path.join(i.control, 'config.yml'), 'utf8');
+    } catch {
+      /* no config.yml */
+    }
+  const gardenerBad = gardenerSettingProblems(gardenerText);
+  if (gardenerBad.length) add('gardener settings', 'warn', gardenerBad.join('; '));
+  checks.push(...checkGardenerTools(gardenerText, path.join(i.workspace, '.repos'), i.hasTool ?? onPath));
   if (i.maxParallelWorkers != null) checks.push(checkBox(i.maxParallelWorkers, i.memTotalMb ?? null, i.cpus ?? null));
 
   if (i.protectedPaths) checks.push(checkProtectedPaths(i.protectedPaths));
+  if (i.controlSync && i.controlSync.mode !== 'off') {
+    const g = (...a: string[]) => sh('git', ['-C', i.control, ...a]);
+    const top = g('rev-parse', '--show-toplevel');
+    // the folder itself must be the repo root, not a folder inside another repo
+    const isRepo = top.status === 0 && path.resolve(top.out.trim()) === path.resolve(i.control);
+    checks.push(
+      ...checkControlSync({
+        mode: i.controlSync.mode,
+        authorName: i.controlSync.author_name,
+        authorEmail: i.controlSync.author_email,
+        isRepo,
+        hasOrigin: isRepo && g('remote', 'get-url', 'origin').status === 0,
+        gitIdentity: !!n && !!e,
+      }),
+    );
+  }
   if (i.requiredChecks) checks.push(checkRequiredChecks(i.requiredChecks));
   if (i.auditor) checks.push(checkAuditor(i.auditor));
   if (i.auditLenses && i.pluginRoot) checks.push(...checkLensFiles(i.auditLenses, i.pluginRoot));

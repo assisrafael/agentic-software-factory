@@ -10,6 +10,7 @@ import type { Queues } from './queue.ts';
 import type { Act, Budget, Say, Task } from './lib.ts';
 import {
   STATE,
+  WITH_GARDENER,
   listTasks,
   runnable,
   setFields,
@@ -20,6 +21,7 @@ import {
   setHoldState,
   readRecord,
   repoOf,
+  priorityOf,
   setCmdTask,
 } from './lib.ts';
 import { syncPr } from './merge-land.ts';
@@ -113,7 +115,7 @@ export function noteNoRun(t: Task, cfg: Config, tip: string, ci: Ci, say: Say, n
 }
 
 async function guardIdle(cfg: Config, say: Say, act: Act): Promise<void> {
-  const idle = listTasks().filter((t) => {
+  const idle = listTasks(WITH_GARDENER).filter((t) => {
     const { branch, pr } = t.fm as Record<string, string | undefined>;
     return (t.fm.status === 'todo' || t.fm.status === 'blocked') && repoOf(t) && branch && pr;
   });
@@ -155,10 +157,23 @@ export async function prSignals(
   queues?: Queues,
 ): Promise<Set<string>> {
   const handled = new Set<string>();
-  const candidates = listTasks().filter((t) => {
-    const { branch, pr } = t.fm as Record<string, string | undefined>;
-    return t.fm.status === 'review' && runnable(t) && repoOf(t) && branch && pr;
-  });
+  const candidates = listTasks(WITH_GARDENER)
+    .filter((t) => {
+      const { branch, pr } = t.fm as Record<string, string | undefined>;
+      return t.fm.status === 'review' && runnable(t) && repoOf(t) && branch && pr;
+    })
+    // Who gets the repo's one sync slot (below): the head of the landing queue, then higher priority, then task order.
+    .sort(
+      (a, b) =>
+        Number(queues?.headOf(b) === b.name) - Number(queues?.headOf(a) === a.name) || priorityOf(b) - priorityOf(a),
+    );
+  // One sync per repo at a time, queued or not: a PR the queue leaves out (merge mode manual, protected path) is
+  // synced by this pass too, and several at once would each cost a resolver, a re-review and a CI run.
+  const syncing = new Map<string, string>();
+  for (const t of listTasks(WITH_GARDENER)) {
+    const repo = repoOf(t);
+    if (repo && live('resolvers', t.name)) syncing.set(repo, t.name);
+  }
   // Per-task reads and the updates that follow them (PR view, tip push, do-not-merge guard) have no order between
   // tasks: they run together on the network lane. Task-file decisions below stay serial, in task order.
   type Read = { tip: string; v: PrView } | { error: string } | null;
@@ -218,6 +233,12 @@ export async function prSignals(
         say(`${t.name}: PR ${pr} is ${why}, queued behind ${queues.headOf(t)}; left alone`);
         continue;
       }
+      const other = syncing.get(repo);
+      if (other && other !== t.name) {
+        say(`${t.name}: PR ${pr} is ${why}, but ${other} is syncing in this repo; left alone for now`);
+        continue;
+      }
+      syncing.set(repo, t.name);
       if (act.dry) say(`${t.name}: PR ${pr} is ${why} -> would merge the base`);
       else await syncPr(t, cfg, why, say, budget);
       continue;

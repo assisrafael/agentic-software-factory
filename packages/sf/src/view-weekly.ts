@@ -29,10 +29,13 @@ export interface WeeklyTrend {
 }
 
 const DAY = 86400000;
-const weekStart = (t: number): number => {
+export const weekStart = (t: number): number => {
   const d = Math.floor(t / DAY) * DAY;
   return d - ((new Date(d).getUTCDay() + 6) % 7) * DAY; // back to Monday
 };
+
+/** The first instant `weeklySummary` looks at: the Monday (UTC) `count` weeks back, so older events can stay unread. */
+export const windowStart = (now: number, count = 12): number => weekStart(now) - (count - 1) * 7 * DAY;
 
 /**
  * Weekly summary (tasks done, PRs merged, cost, first-pass approval rate) and cost per project per week, from the

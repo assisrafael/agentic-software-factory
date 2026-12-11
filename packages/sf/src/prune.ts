@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { EVENTS, JOURNAL, LOGS, SNAPSHOTS, STATE, listTasks, repoOf, worktreeOf } from './lib.ts';
+import { WITH_GARDENER, EVENTS, JOURNAL, LOGS, SNAPSHOTS, STATE, listTasks, repoOf, worktreeOf } from './lib.ts';
 import { baseBranchSync, gitSync } from './cli-sync.ts';
 import type { Config } from '@software-factory/core';
 
@@ -23,26 +23,58 @@ const archives = (): string[] => {
   }
 };
 
-/** Every event line, oldest first: the archives, then events.jsonl. An archive that cannot be read is named in `skipped`. */
-export function readEventLines(): { lines: string[]; skipped: string[] } {
+/**
+ * Pushes the non-empty lines of `buf` into `out`. A line is tested for the `skip` texts as bytes, so a skipped line is
+ * never decoded into a string: that keeps a 60 MB history (98% of it skipped) from costing hundreds of MB.
+ */
+function pushLines(buf: Buffer, out: string[], skip: readonly string[]): void {
+  const needles = skip.map((x) => Buffer.from(x));
+  let start = 0;
+  while (start < buf.length) {
+    let end = buf.indexOf(10, start);
+    if (end < 0) end = buf.length;
+    if (end > start) {
+      const line = buf.subarray(start, end);
+      if (!needles.some((n) => line.includes(n))) out.push(line.toString('utf8'));
+    }
+    start = end + 1;
+  }
+}
+
+/** Every event line, oldest first: the archives, then events.jsonl; a line containing any `skip` text is left out (the view drops the bulky command-timing lines it never uses). An archive that cannot be read is named in `skipped`. */
+export function readEventLines(skip: readonly string[] = []): { lines: string[]; skipped: string[] } {
   const lines: string[] = [];
   const skipped: string[] = [];
   for (const f of archives()) {
     try {
-      const text = zlib.gunzipSync(fs.readFileSync(path.join(STATE, f))).toString('utf8');
-      // a loop, not push(...array): spreading a big archive (about 125k lines or more) overflows the call stack,
-      // which the catch below used to report as an unreadable archive
-      for (const l of text.split('\n')) if (l) lines.push(l);
+      const buf = zlib.gunzipSync(fs.readFileSync(path.join(STATE, f)));
+      const mark = lines.length;
+      try {
+        pushLines(buf, lines, skip);
+      } catch (e) {
+        lines.length = mark;
+        throw e;
+      }
     } catch {
       skipped.push(f);
     }
   }
   try {
-    for (const l of fs.readFileSync(EVENTS, 'utf8').split('\n')) if (l) lines.push(l);
+    pushLines(fs.readFileSync(EVENTS), lines, skip);
   } catch {
     /* none yet */
   }
   return { lines, skipped };
+}
+
+/** Event lines the view never reads: command timings are about 98% of the file. */
+export const VIEW_SKIP = ['"type":"cmd"', '"type":"pass"'] as const;
+
+const T_OF = /"t":(\d+)/;
+
+/** The lines whose `t` is `sinceMs` or later, so a caller parses only the window it reports on. A line without a readable `t` (torn) is dropped. */
+export function linesSince(lines: string[], sinceMs: number): string[] {
+  return lines.filter((l) => Number(T_OF.exec(l)?.[1] ?? NaN) >= sinceMs);
 }
 
 const ymd = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -52,7 +84,7 @@ export function prune(cfg: Config, { dryRun = false, now = Date.now() } = {}): s
   const out: string[] = [];
   const days = Number(cfg.retention.logs_days);
   const maxMb = Number(cfg.retention.events_max_mb);
-  const finished = listTasks()
+  const finished = listTasks(WITH_GARDENER)
     .filter((t) => t.fm.status === 'done' || t.fm.status === 'cancelled')
     .map((t) => t.name);
   let files: string[] = [];
@@ -177,7 +209,7 @@ const rotateLog = (file: string, maxMb: number, dryRun: boolean, now: number, ou
 export function gc(cfg: Config, { dryRun = false, now = Date.now() } = {}): string[] {
   const out: string[] = [];
   const say = (verb: string, what: string) => out.push(`${dryRun ? `would ${verb}` : (PAST[verb] ?? verb)} ${what}`);
-  const tasks = listTasks();
+  const tasks = listTasks(WITH_GARDENER);
   const isFinished = (s: unknown) => s === 'done' || s === 'cancelled';
   const finished = tasks.filter((t) => isFinished(t.fm.status));
   const live = new Set(tasks.filter((t) => !isFinished(t.fm.status)).map((t) => t.name));

@@ -8,7 +8,7 @@ import { ROOT, CONTROL } from '../lib.ts';
 export const rulesFile = (control: string = CONTROL) => path.join(control, 'RULES.md');
 
 /** The agent roles that have a rules file in `rules/`. */
-export const RULE_ROLES = ['scout', 'builder', 'reviewer', 'resolver', 'planner'] as const;
+export const RULE_ROLES = ['scout', 'builder', 'reviewer', 'resolver', 'planner', 'gardener'] as const;
 export type RuleRole = (typeof RULE_ROLES)[number];
 
 /** The audit lenses that have a rules file in `rules/lenses/`. */

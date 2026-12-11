@@ -61,12 +61,16 @@ export function finishedFromEvents(lines: string[], tasks: Task[]): FinishedTask
 }
 
 /** Everything the estimator needs, read from the factory folder. A missing or empty event history gives no finished tasks. */
-export function gatherEstimateInput(cfg: Config = loadConfig(), now: number = Date.now()): EstimateInput {
-  const all = listTasks();
+export function gatherEstimateInput(
+  cfg: Config = loadConfig(),
+  now: number = Date.now(),
+  lines: string[] = readEventLines().lines,
+  all: Task[] = listTasks(),
+): EstimateInput {
   const projects = listProjects();
 
   const spent = new Map<string, number>();
-  const finished = finishedFromEvents(readEventLines().lines, all);
+  const finished = finishedFromEvents(lines, all);
   for (const f of finished) if (f.project) spent.set(f.project, (spent.get(f.project) ?? 0) + (f.usd ?? 0));
 
   const pending = all.filter((t) => PENDING.has(String(t.fm.status)));
@@ -100,7 +104,7 @@ export function gatherEstimateInput(cfg: Config = loadConfig(), now: number = Da
     projects: estProjects,
     finished,
     limits: {
-      maxWorkers: cfg.dispatcher.max_parallel_workers,
+      maxWorkers: Math.min(cfg.dispatcher.max_parallel_workers, cfg.workers.max_parallel_builders ?? Infinity),
       maxReviewers: cfg.reviewer.max_parallel_reviewers,
       overlap: cfg.scheduler.overlap,
     },

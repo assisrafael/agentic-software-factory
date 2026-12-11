@@ -9,7 +9,6 @@ import {
   BEAT,
   listProjects,
   PRIORITIES,
-  listTasks,
   depRefs,
   resolveDep,
   readRecord,
@@ -19,21 +18,23 @@ import {
   CONTROL,
 } from './lib.ts';
 import type { Task } from './lib.ts';
+import { listTasksWithText } from './lib-tasks.ts';
 import { ideaCounts } from './ideas.ts';
 import { overlapMode, readFootprints } from './overlap.ts';
 import { phaseOf, phaseLabel, readPrStates } from './phase.ts';
 import { projectSpend, projectLimit, projectUsdLimit, usd, spendByDay } from './budget.ts';
-import { readEventLines } from './prune.ts';
+import { readEventLines, linesSince, VIEW_SKIP } from './prune.ts';
 import { isReleased } from './merge.ts';
 import { activeHold, hhmm, limitHold } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
+import { readControlSync, controlSyncLine } from './control-sync.ts';
 import { restartFailure } from './selfupdate.ts';
 import { isHuman, CHECK_RESULTS, NOT_ALLOWED } from './human.ts';
 import { clean, short, age, readText, readTail, readUsage, recordsOf, LOG } from './view-format.ts';
 import { ciHealAlerts, parseEvents } from './view-notify.ts';
 import { auditNote } from './findings-view.ts';
 import { readBox } from './mem.ts';
-import { weeklySummary } from './view-weekly.ts';
+import { weeklySummary, windowStart } from './view-weekly.ts';
 import { viewEstimate } from './view-estimate.ts';
 import type { Row, Metric, AttentionAction, AttentionItem } from './view-types.ts';
 
@@ -75,10 +76,10 @@ function metricsByTask() {
   return { by, total };
 }
 
-function reviewOf(file: string): Row['review'] {
+function reviewOf(text: string): Row['review'] {
   const rounds = (() => {
     try {
-      return parseReview(fs.readFileSync(file, 'utf8'));
+      return parseReview(text);
     } catch {
       return [];
     }
@@ -154,13 +155,13 @@ export function buildView(now = Date.now()) {
   const { by, total } = metricsByTask();
   const agentCounts = liveAgentCounts();
 
-  const tasks = listTasks();
+  const tasks = listTasksWithText();
   const prStates = readPrStates();
   const inflight = readFootprints(); // written by the pass: no git calls per poll
   const logOf = (t: Task): string => {
     let sec = '';
     let last = '';
-    for (const line of readText(t.file).split('\n')) {
+    for (const line of (t.text ?? '').split('\n')) {
       if (line.startsWith('## ')) sec = line;
       else if (sec === '## Log' && line.startsWith('- ')) last = line;
     }
@@ -217,7 +218,9 @@ export function buildView(now = Date.now()) {
       const conflict = ph.phase === 'resolving' ? (ph.resolverRunning ? 'resolving' : 'conflicts') : '';
       // An audit task is marked with its lens and finding count (`audit security: 3 findings`).
       if (t.fm.audit)
-        info = info ? `${info} · ${auditNote(t.file, String(t.fm.audit))}` : auditNote(t.file, String(t.fm.audit));
+        info = info
+          ? `${info} · ${auditNote(t.file, String(t.fm.audit), t.text ?? '')}`
+          : auditNote(t.file, String(t.fm.audit), t.text ?? '');
       // A human task whose dependencies are met is the person's turn: its own stage, and a line in the attention list.
       const yours = ph.phase === 'human_step';
       if (yours) {
@@ -250,12 +253,15 @@ export function buildView(now = Date.now()) {
         info: clean(info),
         stats: m && m.turns > 0 ? `${m.turns}t ${usd(m.usd)}` : '',
         workSeconds: m ? m.work / 1000 : 0,
-        review: reviewOf(t.file),
-        records: recordsOf(t.file),
+        review: reviewOf(t.text ?? ''),
+        records: recordsOf(t.file, t.text ?? ''),
       };
     })
     .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
 
+  // the events are read once, and only the window the weekly trend reports on (the alerts look back less far)
+  const eventLines = readEventLines(VIEW_SKIP).lines;
+  const events = parseEvents(linesSince(eventLines, windowStart(typeof now === 'number' ? now : Date.now())));
   const logText = readTail(LOG);
   const logLinesAll = logText.split('\n');
   const logTail = logLinesAll
@@ -328,11 +334,7 @@ export function buildView(now = Date.now()) {
       else if (streak === 1) notes.push(`${r.name} approved, merge waiting (retries next pass): ${why}`);
     }
   }
-  for (const a of ciHealAlerts(
-    parseEvents(readEventLines().lines.join('\n')),
-    rows,
-    typeof now === 'number' ? now : Date.now(),
-  ))
+  for (const a of ciHealAlerts(events, rows, typeof now === 'number' ? now : Date.now()))
     addAttention(a.text, 'review', a.task);
   const active = rows.filter(
     (r) => r.status === 'doing' || r.status === 'review' || (r.status === 'todo' && !r.unmet),
@@ -341,6 +343,12 @@ export function buildView(now = Date.now()) {
   if (hold) addAttention(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`, 'dispatcher');
   const passError = readPassError();
   if (passError) addAttention(passErrorLine(passError), 'dispatcher', '', '', true);
+  const sync = readControlSync(CONTROL);
+  if (sync) {
+    const l = controlSyncLine(sync);
+    if (l.needsYou) addAttention(clean(l.text), 'dispatcher');
+    else notes.push(l.text);
+  }
   const restartFailed = restartFailure(path.join(STATE, 'restart.json'), LOG, running, now);
   if (restartFailed) addAttention(clean(restartFailed.join(' | ')), 'dispatcher', '', '', true);
   if (paused) addAttention('dispatcher is paused (dispatcher.paused in config.yml)', 'dispatcher');
@@ -366,10 +374,10 @@ export function buildView(now = Date.now()) {
       cancelled: c('cancelled'),
     };
   };
-  const byDay = spendByDay();
+  const byDay = spendByDay(eventLines, tasks);
   const days = (id: string) =>
     [...(byDay.get(id) ?? [])].sort(([a], [b]) => a.localeCompare(b)).map(([day, dollars]) => ({ day, usd: dollars }));
-  const tokenSpend = projectSpend();
+  const tokenSpend = projectSpend(eventLines, tasks);
   const costOf = (id: string, maxUsd: number | null, maxTokens: number | null = null) => {
     const perDay = days(id);
     const spend = perDay.reduce((a, d) => a + d.usd, 0);
@@ -408,7 +416,7 @@ export function buildView(now = Date.now()) {
     );
   // An active project whose tasks are all done (cancelled ones aside, at least one done) is ready to close; never closed automatically.
   const ready = projects.filter((p) => p.status === 'active' && p.counts.total > 0 && p.counts.done === p.counts.total);
-  const spent = projectSpend();
+  const spent = projectSpend(eventLines, tasks);
   for (const p of listProjects()) {
     const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
     const dollars = spent.get(p.id)?.usd ?? 0;
@@ -471,6 +479,9 @@ export function buildView(now = Date.now()) {
   const estimate = viewEstimate(
     new Map(listProjects().map((p) => [p.id, p.status])),
     typeof now === 'number' ? now : Date.now(),
+    undefined,
+    eventLines,
+    tasks,
   );
   return {
     at: now,
@@ -512,7 +523,7 @@ export function buildView(now = Date.now()) {
     rows,
     heldPrs,
     weekly: weeklySummary(
-      parseEvents(readEventLines().lines.join('\n')),
+      events,
       new Map([
         ...tasks.filter((t) => t.project).map((t): [string, string] => [t.name, (t.project as { id: string }).id]),
         ...listProjects().map((p): [string, string] => [p.name, p.id]),

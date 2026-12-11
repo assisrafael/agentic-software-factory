@@ -39,7 +39,7 @@ test('a committed run creates one G task linked to one pull request that cites t
     agent: async ({ cwd }) => {
       fs.writeFileSync(path.join(cwd, 'src/a.ts'), 'used\n');
       sh(cwd, 'add', '.');
-      sh(cwd, 'commit', '-qm', 'fix: unused variable');
+      sh(cwd, 'commit', '-qm', 'fix: unused variable (lint src/a.ts:1)');
       return 'fixed 1 finding';
     },
   });

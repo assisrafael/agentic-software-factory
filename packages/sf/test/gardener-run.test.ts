@@ -136,3 +136,19 @@ test('an agent that throws is a failure and leaves no worktree; forbidden globs 
     /at most 5 files/,
   );
 });
+
+test('a rename into a forbidden path is rejected, not hidden by rename detection', async () => {
+  const out = await runGardener({
+    ...base,
+    cfg: cfg(),
+    name: 'garden-8',
+    agent: async ({ cwd }) => {
+      fs.mkdirSync(path.join(cwd, '.github'), { recursive: true });
+      sh(cwd, 'mv', 'src/a.ts', '.github/a.ts');
+      sh(cwd, 'add', '.');
+      sh(cwd, 'commit', '-qm', 'fix: unused variable (lint src/a.ts:1)');
+      return 'x';
+    },
+  });
+  assert.equal(out.kind, 'rejected');
+});

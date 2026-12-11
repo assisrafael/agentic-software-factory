@@ -9251,10 +9251,10 @@ function spendBySubject(lines = readEventLines().lines) {
   }
   return by;
 }
-function projectSpend(lines, tasks = listTasks2(WITH_GARDENER)) {
+function projectSpend(lines, tasks = listTasks2(WITH_GARDENER), projects = listProjects2()) {
   const owner = /* @__PURE__ */ new Map();
   for (const t of tasks) if (t.project) owner.set(t.name, t.project.id);
-  for (const p of listProjects2()) owner.set(p.name, p.id);
+  for (const p of projects) owner.set(p.name, p.id);
   const used = /* @__PURE__ */ new Map();
   for (const [subject, s] of spendBySubject(lines)) {
     const id = owner.get(subject);
@@ -11798,8 +11798,7 @@ function finishedFromEvents(lines, tasks) {
   }
   return out;
 }
-function gatherEstimateInput(cfg = loadConfig2(), now = Date.now(), lines = readEventLines().lines, all = listTasks2()) {
-  const projects = listProjects2();
+function gatherEstimateInput(cfg = loadConfig2(), now = Date.now(), lines = readEventLines().lines, all = listTasks2(), projects = listProjects2()) {
   const spent = /* @__PURE__ */ new Map();
   const finished = finishedFromEvents(lines, all);
   for (const f of finished) if (f.project) spent.set(f.project, (spent.get(f.project) ?? 0) + (f.usd ?? 0));

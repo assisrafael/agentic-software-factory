@@ -2,7 +2,7 @@
 // Kept apart from metrics.ts, whose CLI entry must not end up in every bundle that imports this.
 
 import { WITH_GARDENER, listProjects, listTasks } from './lib.ts';
-import type { Task } from './lib.ts';
+import type { Task, Project } from '@software-factory/core';
 import { readEventLines } from './prune.ts';
 
 // Tokens an agent run counts against a project's budget: input + output, cache reads and writes excluded.
@@ -61,10 +61,14 @@ export function spendBySubject(lines: string[] = readEventLines().lines): Map<st
 }
 
 // Spend per project (by project id): its tasks' runs plus its planner's.
-export function projectSpend(lines?: string[], tasks: Task[] = listTasks(WITH_GARDENER)): Map<string, Spend> {
+export function projectSpend(
+  lines?: string[],
+  tasks: Task[] = listTasks(WITH_GARDENER),
+  projects: Project[] = listProjects(),
+): Map<string, Spend> {
   const owner = new Map<string, string>();
   for (const t of tasks) if (t.project) owner.set(t.name, t.project.id);
-  for (const p of listProjects()) owner.set(p.name, p.id);
+  for (const p of projects) owner.set(p.name, p.id);
   const used = new Map<string, Spend>();
   for (const [subject, s] of spendBySubject(lines)) {
     const id = owner.get(subject);
@@ -80,10 +84,11 @@ export function projectSpend(lines?: string[], tasks: Task[] = listTasks(WITH_GA
 export function spendByDay(
   lines: string[] = readEventLines().lines,
   tasks: Task[] = listTasks(WITH_GARDENER),
+  projects: Project[] = listProjects(),
 ): Map<string, Map<string, number>> {
   const owner = new Map<string, string>();
   for (const t of tasks) if (t.project) owner.set(t.name, t.project.id);
-  for (const p of listProjects()) owner.set(p.name, p.id);
+  for (const p of projects) owner.set(p.name, p.id);
   const out = new Map<string, Map<string, number>>();
   for (const l of lines) {
     let e: { t?: number; task?: string; usage?: EventUsage };

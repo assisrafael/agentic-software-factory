@@ -3,7 +3,7 @@
 // Read-only: it writes nothing and changes no scheduling. Printing and the sidebar are separate.
 
 import { depRefs, listProjects, listTasks, mergeModeOf, resolveDep, loadConfig } from './lib.ts';
-import type { Task } from './lib.ts';
+import type { Task, Project } from '@software-factory/core';
 import { readEventLines } from './prune.ts';
 import { isHuman } from './human.ts';
 import { activeHold } from './agents/run.ts';
@@ -66,9 +66,8 @@ export function gatherEstimateInput(
   now: number = Date.now(),
   lines: string[] = readEventLines().lines,
   all: Task[] = listTasks(),
+  projects: Project[] = listProjects(),
 ): EstimateInput {
-  const projects = listProjects();
-
   const spent = new Map<string, number>();
   const finished = finishedFromEvents(lines, all);
   for (const f of finished) if (f.project) spent.set(f.project, (spent.get(f.project) ?? 0) + (f.usd ?? 0));

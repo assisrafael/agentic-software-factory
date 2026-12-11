@@ -3528,10 +3528,10 @@ function spendBySubject(lines = readEventLines().lines) {
   }
   return by;
 }
-function projectSpend(lines, tasks = listTasks2(WITH_GARDENER)) {
+function projectSpend(lines, tasks = listTasks2(WITH_GARDENER), projects = listProjects2()) {
   const owner = /* @__PURE__ */ new Map();
   for (const t of tasks) if (t.project) owner.set(t.name, t.project.id);
-  for (const p of listProjects2()) owner.set(p.name, p.id);
+  for (const p of projects) owner.set(p.name, p.id);
   const used = /* @__PURE__ */ new Map();
   for (const [subject, s] of spendBySubject(lines)) {
     const id = owner.get(subject);
@@ -3542,10 +3542,10 @@ function projectSpend(lines, tasks = listTasks2(WITH_GARDENER)) {
   }
   return used;
 }
-function spendByDay(lines = readEventLines().lines, tasks = listTasks2(WITH_GARDENER)) {
+function spendByDay(lines = readEventLines().lines, tasks = listTasks2(WITH_GARDENER), projects = listProjects2()) {
   const owner = /* @__PURE__ */ new Map();
   for (const t of tasks) if (t.project) owner.set(t.name, t.project.id);
-  for (const p of listProjects2()) owner.set(p.name, p.id);
+  for (const p of projects) owner.set(p.name, p.id);
   const out = /* @__PURE__ */ new Map();
   for (const l of lines) {
     let e;
@@ -4845,8 +4845,7 @@ function finishedFromEvents(lines, tasks) {
   }
   return out;
 }
-function gatherEstimateInput(cfg = loadConfig2(), now = Date.now(), lines = readEventLines().lines, all = listTasks2()) {
-  const projects = listProjects2();
+function gatherEstimateInput(cfg = loadConfig2(), now = Date.now(), lines = readEventLines().lines, all = listTasks2(), projects = listProjects2()) {
   const spent = /* @__PURE__ */ new Map();
   const finished = finishedFromEvents(lines, all);
   for (const f of finished) if (f.project) spent.set(f.project, (spent.get(f.project) ?? 0) + (f.usd ?? 0));
@@ -4922,7 +4921,7 @@ function summarizeEstimate(e, statuses) {
     projects
   };
 }
-function viewEstimate(statuses, now, compute = () => estimateEta(gatherEstimateInput(void 0, now, lines, tasks)), lines, tasks) {
+function viewEstimate(statuses, now, compute = () => estimateEta(gatherEstimateInput(cfg, now, lines, tasks, projects)), lines, tasks, projects, cfg) {
   try {
     return summarizeEstimate(compute(), statuses);
   } catch {
@@ -5031,6 +5030,7 @@ function buildView(now = Date.now()) {
   const { by, total } = metricsByTask();
   const agentCounts = liveAgentCounts();
   const tasks = listTasksWithText();
+  const projectList = listProjects2();
   const prStates = readPrStates();
   const inflight = readFootprints();
   const logOf = (t) => {
@@ -5125,7 +5125,7 @@ function buildView(now = Date.now()) {
     const pr = kind === "task" ? clean2(String(tasks.find((t) => t.name === target)?.fm.pr ?? "")) : "";
     const id = kind === "task" ? (/^[A-Za-z]+-\d+/.exec(target) || [target])[0] : target;
     const prNumber = /\/pull\/(\d+)/.exec(pr)?.[1] ?? "";
-    const lead = [target, id, ...kind === "project" ? [listProjects2().find((p) => p.id === target)?.name ?? ""] : []].filter(Boolean).sort((a, b) => b.length - a.length).find((l) => text.startsWith(l));
+    const lead = [target, id, ...kind === "project" ? [projectList.find((p) => p.id === target)?.name ?? ""] : []].filter(Boolean).sort((a, b) => b.length - a.length).find((l) => text.startsWith(l));
     const title = lead ? text.slice(lead.length).replace(/^[\s:,]+/, "") : text;
     const item = { text, action, kind, target, pr, id, prNumber: prNumber ? `#${prNumber}` : "", title };
     if (front) {
@@ -5184,7 +5184,7 @@ function buildView(now = Date.now()) {
   if (paused) addAttention("dispatcher is paused (dispatcher.paused in config.yml)", "dispatcher");
   else if (!running && active > 0) addAttention("dispatcher is not running, work is waiting", "dispatcher");
   const openProjects = new Set(
-    listProjects2().filter((p) => ["active", "paused", "draft", "planning"].includes(p.status)).map((p) => p.id)
+    projectList.filter((p) => ["active", "paused", "draft", "planning"].includes(p.status)).map((p) => p.id)
   );
   const openRows = rows.filter((r) => !r.project || openProjects.has(r.project));
   const n = (s) => openRows.filter((r) => r.status === s).length;
@@ -5200,9 +5200,9 @@ function buildView(now = Date.now()) {
       cancelled: c("cancelled")
     };
   };
-  const byDay = spendByDay(eventLines, tasks);
+  const byDay = spendByDay(eventLines, tasks, projectList);
   const days = (id) => [...byDay.get(id) ?? []].sort(([a], [b]) => a.localeCompare(b)).map(([day, dollars]) => ({ day, usd: dollars }));
-  const tokenSpend = projectSpend(eventLines, tasks);
+  const tokenSpend = projectSpend(eventLines, tasks, projectList);
   const costOf = (id, maxUsd, maxTokens = null) => {
     const perDay = days(id);
     const spend = perDay.reduce((a, d) => a + d.usd, 0);
@@ -5216,7 +5216,7 @@ function buildView(now = Date.now()) {
       perDay
     };
   };
-  const projects = listProjects2().map((p) => ({
+  const projects = projectList.map((p) => ({
     cost: costOf(
       p.id,
       projectUsdLimit(p, cfg.budget.default_max_usd),
@@ -5235,8 +5235,8 @@ function buildView(now = Date.now()) {
     (a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.name.localeCompare(b.name)
   );
   const ready = projects.filter((p) => p.status === "active" && p.counts.total > 0 && p.counts.done === p.counts.total);
-  const spent = projectSpend(eventLines, tasks);
-  for (const p of listProjects2()) {
+  const spent = projectSpend(eventLines, tasks, projectList);
+  for (const p of projectList) {
     const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
     const dollars = spent.get(p.id)?.usd ?? 0;
     if (p.status === "paused" && usdLimit != null && dollars >= usdLimit)
@@ -5292,11 +5292,13 @@ function buildView(now = Date.now()) {
   });
   const usageHold = limitHold();
   const estimate = viewEstimate(
-    new Map(listProjects2().map((p) => [p.id, p.status])),
+    new Map(projectList.map((p) => [p.id, p.status])),
     typeof now === "number" ? now : Date.now(),
     void 0,
     eventLines,
-    tasks
+    tasks,
+    projectList,
+    cfg
   );
   return {
     at: now,
@@ -5339,7 +5341,7 @@ function buildView(now = Date.now()) {
       events,
       new Map([
         ...tasks.filter((t) => t.project).map((t) => [t.name, t.project.id]),
-        ...listProjects2().map((p) => [p.name, p.id])
+        ...projectList.map((p) => [p.name, p.id])
       ]),
       typeof now === "number" ? now : Date.now()
     ),

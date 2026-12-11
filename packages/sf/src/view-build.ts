@@ -155,6 +155,7 @@ export function buildView(now = Date.now()) {
   const agentCounts = liveAgentCounts();
 
   const tasks = listTasksWithText();
+  const projectList = listProjects(); // read once: every project.md is a file read
   const prStates = readPrStates();
   const inflight = readFootprints(); // written by the pass: no git calls per poll
   const logOf = (t: Task): string => {
@@ -282,7 +283,7 @@ export function buildView(now = Date.now()) {
     const id = kind === 'task' ? (/^[A-Za-z]+-\d+/.exec(target) || [target])[0] : target;
     const prNumber = /\/pull\/(\d+)/.exec(pr)?.[1] ?? '';
     // the row shows the ID, so the long name (or the ID) at the start of the text is dropped from the title
-    const lead = [target, id, ...(kind === 'project' ? [listProjects().find((p) => p.id === target)?.name ?? ''] : [])]
+    const lead = [target, id, ...(kind === 'project' ? [projectList.find((p) => p.id === target)?.name ?? ''] : [])]
       .filter(Boolean)
       .sort((a, b) => b.length - a.length)
       .find((l) => text.startsWith(l));
@@ -349,9 +350,7 @@ export function buildView(now = Date.now()) {
 
   // The overall bar counts open work only: tasks of active, paused, draft or planning projects, plus ad hoc tasks.
   const openProjects = new Set(
-    listProjects()
-      .filter((p) => ['active', 'paused', 'draft', 'planning'].includes(p.status))
-      .map((p) => p.id),
+    projectList.filter((p) => ['active', 'paused', 'draft', 'planning'].includes(p.status)).map((p) => p.id),
   );
   const openRows = rows.filter((r) => !r.project || openProjects.has(r.project));
   const n = (s: string) => openRows.filter((r) => r.status === s).length;
@@ -367,10 +366,10 @@ export function buildView(now = Date.now()) {
       cancelled: c('cancelled'),
     };
   };
-  const byDay = spendByDay(eventLines, tasks);
+  const byDay = spendByDay(eventLines, tasks, projectList);
   const days = (id: string) =>
     [...(byDay.get(id) ?? [])].sort(([a], [b]) => a.localeCompare(b)).map(([day, dollars]) => ({ day, usd: dollars }));
-  const tokenSpend = projectSpend(eventLines, tasks);
+  const tokenSpend = projectSpend(eventLines, tasks, projectList);
   const costOf = (id: string, maxUsd: number | null, maxTokens: number | null = null) => {
     const perDay = days(id);
     const spend = perDay.reduce((a, d) => a + d.usd, 0);
@@ -384,7 +383,7 @@ export function buildView(now = Date.now()) {
       perDay,
     };
   };
-  const projects = listProjects()
+  const projects = projectList
     .map((p) => ({
       cost: costOf(
         p.id,
@@ -409,8 +408,8 @@ export function buildView(now = Date.now()) {
     );
   // An active project whose tasks are all done (cancelled ones aside, at least one done) is ready to close; never closed automatically.
   const ready = projects.filter((p) => p.status === 'active' && p.counts.total > 0 && p.counts.done === p.counts.total);
-  const spent = projectSpend(eventLines, tasks);
-  for (const p of listProjects()) {
+  const spent = projectSpend(eventLines, tasks, projectList);
+  for (const p of projectList) {
     const usdLimit = projectUsdLimit(p, cfg.budget.default_max_usd);
     const dollars = spent.get(p.id)?.usd ?? 0;
     if (p.status === 'paused' && usdLimit != null && dollars >= usdLimit)
@@ -470,11 +469,13 @@ export function buildView(now = Date.now()) {
     });
   const usageHold = limitHold();
   const estimate = viewEstimate(
-    new Map(listProjects().map((p) => [p.id, p.status])),
+    new Map(projectList.map((p) => [p.id, p.status])),
     typeof now === 'number' ? now : Date.now(),
     undefined,
     eventLines,
     tasks,
+    projectList,
+    cfg,
   );
   return {
     at: now,
@@ -519,7 +520,7 @@ export function buildView(now = Date.now()) {
       events,
       new Map([
         ...tasks.filter((t) => t.project).map((t): [string, string] => [t.name, (t.project as { id: string }).id]),
-        ...listProjects().map((p): [string, string] => [p.name, p.id]),
+        ...projectList.map((p): [string, string] => [p.name, p.id]),
       ]),
       typeof now === 'number' ? now : Date.now(),
     ),

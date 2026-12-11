@@ -8756,7 +8756,14 @@ async function prSignals(cfg, say, act, budget, queues) {
   const candidates = listTasks2(WITH_GARDENER).filter((t) => {
     const { branch, pr } = t.fm;
     return t.fm.status === "review" && runnable(t) && repoOf(t) && branch && pr;
-  });
+  }).sort(
+    (a, b) => Number(queues?.headOf(b) === b.name) - Number(queues?.headOf(a) === a.name) || priorityOf(b) - priorityOf(a)
+  );
+  const syncing = /* @__PURE__ */ new Map();
+  for (const t of listTasks2(WITH_GARDENER)) {
+    const repo = repoOf(t);
+    if (repo && live("resolvers", t.name)) syncing.set(repo, t.name);
+  }
   const read = fanOut(
     cfg,
     candidates,
@@ -8806,6 +8813,12 @@ async function prSignals(cfg, say, act, budget, queues) {
         say(`${t.name}: PR ${pr} is ${why}, queued behind ${queues.headOf(t)}; left alone`);
         continue;
       }
+      const other = syncing.get(repo);
+      if (other && other !== t.name) {
+        say(`${t.name}: PR ${pr} is ${why}, but ${other} is syncing in this repo; left alone for now`);
+        continue;
+      }
+      syncing.set(repo, t.name);
       if (act.dry) say(`${t.name}: PR ${pr} is ${why} -> would merge the base`);
       else await syncPr(t, cfg, why, say, budget);
       continue;

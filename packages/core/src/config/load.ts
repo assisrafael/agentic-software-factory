@@ -247,7 +247,7 @@ export function loadConfig(configFile: string): Config {
       cfg.gardener[k] = DEFAULTS.gardener[k];
     }
   }
-  for (const sec of ['tools', 'forbidden_paths'] as const) {
+  for (const sec of ['tools', 'forbidden_paths', 'checks', 'coverage'] as const) {
     const map = cfg.gardener[sec] as unknown;
     if (map === null || typeof map !== 'object' || Array.isArray(map)) {
       cfg.warnings.push(`config: gardener.${sec} must be a map of repo to a list; ignoring it`);

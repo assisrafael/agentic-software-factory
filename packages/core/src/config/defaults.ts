@@ -141,6 +141,8 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     pr_timeout_days: 7,
     tools: {},
     forbidden_paths: {},
+    checks: {},
+    coverage: {},
   },
   workers: {
     run_tests: true,

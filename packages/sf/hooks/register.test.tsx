@@ -248,7 +248,7 @@ test('Overview: an open gardener pull request shows one line with its link, none
   const g = [{ task: 'G00001-x', pr: 'https://github.com/o/r/pull/7' }];
   engine(on, () => DETAIL, [], [], { ...VIEW, gardenerPrs: g });
   await start($);
-  const side = await $.ui.mount(SIDEBAR);
+  const side = await $.ui.mount({ ...SIDEBAR, props: { ...SIDEBAR.props, bodyColumns: 100 } });
   expect(
     await side.find({ type: 'Text', text: /gardener pull request waiting: https:\/\/github.com\/o\/r\/pull\/7/ }),
   ).toBeDefined();

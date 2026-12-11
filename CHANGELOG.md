@@ -37,8 +37,9 @@ First release of the `sf` plugin and the monorepo that publishes it.
 
 ### Auditor
 
-- Audit tasks: `audit: <lens>` on a task with a repo runs a read-only **auditor** (new role, `sf-auditor` command, `auditor:` settings) instead of a builder. The `security` lens ships; a lens is one rules file.
-- Findings (severity, file and line, evidence, fix) are stored in the task's `## Findings` section; the reviewer validates each one (`confirmed` or `unverified`) before the task is done. Report only: no fix task is created.
+- Audit tasks: `audit: <lens>` on a task with a repo runs a read-only **auditor** (new role, `sf-auditor` command, `auditor:` settings) instead of a builder. The `security`, `architecture` and `devops` lenses ship; a lens is one rules file.
+- A finding's location is a file (with a line), a folder or the whole repo (no line); evidence is always required.
+- Findings (severity, location, evidence, fix) are stored in the task's `## Findings` section; the reviewer validates each one (`confirmed` or `unverified`) before the task is done. Report only: no fix task is created.
 - Shown in `status`, `task show`, the trace, the sidebar, notifications, metrics and cost; checked by `doctor` and `lint`; bounded by a timeout and the retry limit; covered by the smoke test.
 
 ### Monorepo

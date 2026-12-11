@@ -10,8 +10,6 @@ import {
   ROOT,
   CONTROL,
   WITH_GARDENER,
-  listTasks,
-  appendLog,
   git,
   gitOk,
   baseBranch,
@@ -26,7 +24,9 @@ import {
   repoOf,
   worktreeOf,
   portablePath,
+  taskStore,
 } from '../lib.ts';
+import type { TaskStore } from '@software-factory/core';
 import { rulesLines, provenanceLine, provenanceTrailers } from './rules.ts';
 import { installTrailerHook } from './trailerhook.ts';
 import { checkProvenance } from './builder.ts';
@@ -125,7 +125,12 @@ export async function prepareResolver(
 }
 
 /** Starts a resolver for a task whose branch conflicts with the base: the git steps, then the spawn. */
-export async function startResolver(task: Task, cfg: Config, files: string[]): Promise<void> {
+export async function startResolver(
+  task: Task,
+  cfg: Config,
+  files: string[],
+  store: TaskStore = taskStore,
+): Promise<void> {
   const { worktree, base, tip, inc } = await prepareResolver(task, cfg);
   const repo = repoOf(task) as string;
   event('resolver_started', task.name, { files, round: Number(task.fm.conflict_round) || 0 });
@@ -142,7 +147,7 @@ export async function startResolver(task: Task, cfg: Config, files: string[]): P
     meta: { tip },
     onError: (e: Error) => {
       // spawn errors arrive from an event callback: the abort is the one blocking step left here
-      void abortMerge(worktree).then(() => appendLog(task.file, `resolver failed to start: ${e.message}`));
+      void abortMerge(worktree).then(() => store.appendLog(task.file, `resolver failed to start: ${e.message}`));
     },
   });
 }
@@ -179,15 +184,15 @@ export async function resolverOutcome(
 }
 
 /** Publishes a resolved task's branch to its PR and drops the approved label until the new tip is approved. */
-export async function publishResolved(t: Task, cfg: Config): Promise<void> {
+export async function publishResolved(t: Task, cfg: Config, store: TaskStore = taskStore): Promise<void> {
   const branch = t.fm.branch as string | undefined;
   const repo = repoOf(t);
   if (!(t.fm.pr && repo && branch)) return;
   try {
     await pushBranch(repo, branch);
-    appendLog(t.file, `pushed ${branch} to PR ${t.fm.pr}`);
+    store.appendLog(t.file, `pushed ${branch} to PR ${t.fm.pr}`);
   } catch (e: any) {
-    appendLog(t.file, `could not push ${branch}: ${String(e.message).split('\n')[0]}`);
+    store.appendLog(t.file, `could not push ${branch}: ${String(e.message).split('\n')[0]}`);
   }
   await setApprovedLabel(repo, String(t.fm.pr), cfg.merge.pr_label, false);
 }
@@ -195,8 +200,8 @@ export async function publishResolved(t: Task, cfg: Config): Promise<void> {
 export const resolving = (name: string): boolean => !!readRecord(KIND, name);
 
 // Resolvers that finished (or ran too long): check the outcome and clean up.
-export async function collectResolvers(cfg: Config, say: Say, act: Act): Promise<void> {
-  const byName = new Map(listTasks(WITH_GARDENER).map((t) => [t.name, t]));
+export async function collectResolvers(cfg: Config, say: Say, act: Act, store: TaskStore = taskStore): Promise<void> {
+  const byName = new Map(store.list(WITH_GARDENER).map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
     const t = byName.get(name);
@@ -220,7 +225,7 @@ export async function collectResolvers(cfg: Config, say: Say, act: Act): Promise
     if (limit)
       act(() => {
         const until = holdForLimit(limit);
-        appendLog(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
+        store.appendLog(t.file, `resolver hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
     const { inProgress, newTip, resolved } = await resolverOutcome(t, cfg, rec.tip, timedOut);
     if (!act.dry) {
@@ -228,18 +233,18 @@ export async function collectResolvers(cfg: Config, say: Say, act: Act): Promise
       endRun(KIND, name, rec, { resolved, timed_out: timedOut });
       if (resolved && t.fm.status === 'todo') {
         // merged before a rework builder: no review, no push; the builder starts next and its push carries the merge
-        appendLog(
+        store.appendLog(
           t.file,
           `base branch merged at ${String(newTip).slice(0, 7)} by the resolver; the rework builder starts next`,
         );
       } else if (resolved) {
-        appendLog(t.file, `conflicts resolved at ${String(newTip).slice(0, 7)}; the new tip gets a new review`);
+        store.appendLog(t.file, `conflicts resolved at ${String(newTip).slice(0, 7)}; the new tip gets a new review`);
         // a task with a PR: publish the resolved branch and drop the approved label until the new tip is approved
         await publishResolved(t, cfg);
       } else {
         const repo = repoOf(t);
         if (inProgress && repo) await abortMerge(worktreeOf(t, cfg));
-        appendLog(
+        store.appendLog(
           t.file,
           `resolver ${timedOut ? `stopped after ${cfg.resolver.max_minutes} min` : 'ended without finishing the merge'} (log: ${portablePath(rec.log)}); the merge is aborted and will be retried`,
         );

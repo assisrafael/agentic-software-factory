@@ -106,6 +106,15 @@ try {
     `---\nstatus: todo\nrepo: ${target}\naudit: security\ndepends_on: []\ntouches: []\nupdated: 2026-01-01 00:00\n---\n\n# Audit\n\n## Goal\nAudit the target.\n\n## Log\n\n`,
   );
 
+  const lensAudits = ['architecture', 'devops'].map((lens, i) => {
+    const file = path.join(proj, 'tasks', `SMK-001${i + 1}-audit-${lens}.md`);
+    fs.writeFileSync(
+      file,
+      `---\nstatus: todo\nrepo: ${target}\naudit: ${lens}\ndepends_on: []\ntouches: []\nupdated: 2026-01-01 00:00\n---\n\n# Audit ${lens}\n\n## Goal\nAudit the target (${lens}).\n\n## Log\n\n`,
+    );
+    return { lens, file };
+  });
+
   // the fake agent: commits a file in its cwd (the worktree) and reports through sf-builder
   const fake = path.join(ws, 'fake-claude.mjs');
   fs.writeFileSync(
@@ -118,10 +127,24 @@ process.stdin.on('data', (d) => (prompt += d));
 process.stdin.on('end', async () => {
   const sh = (cmd, ...a) => execFileSync(cmd, a); // sf-* are on PATH, bound by FACTORY_*
   const done = () => console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }));
+  const lensTask = /^SMK-001\\d-audit-/.test(process.env.FACTORY_TASK || '');
+  if (/validate the findings/.test(prompt) && lensTask) {
+    // architecture and devops: three findings (file with line, folder, whole repo), all confirmed
+    for (const n of ['1', '2', '3']) sh('sf-reviewer', 'validate', '--finding', n, '--state', 'confirmed', '--reason', 'smoke confirmed ' + n);
+    return done();
+  }
   if (/validate the findings/.test(prompt)) {
     // the fake reviewer: confirms the first finding, cannot verify the second
     sh('sf-reviewer', 'validate', '--finding', '1', '--state', 'confirmed', '--reason', 'smoke confirmed');
     sh('sf-reviewer', 'validate', '--finding', '2', '--state', 'unverified', '--reason', 'smoke unverified');
+    return done();
+  }
+  if (/sf-auditor result/.test(prompt) && lensTask) {
+    // one finding per kind of location: file with line, folder, whole repo
+    sh('sf-auditor', 'finding', '--severity', 'high', '--file', 'README.md', '--line', '1', '--evidence', 'smoke file', '--fix', 'fix file');
+    sh('sf-auditor', 'finding', '--severity', 'medium', '--file', 'src/', '--evidence', 'smoke folder', '--fix', 'fix folder');
+    sh('sf-auditor', 'finding', '--severity', 'low', '--file', '.', '--evidence', 'smoke repo', '--fix', 'fix repo');
+    sh('sf-auditor', 'result', '--summary', 'fake audit done');
     return done();
   }
   if (/sf-auditor result/.test(prompt)) {
@@ -202,6 +225,21 @@ process.stdin.on('end', async () => {
   check(git(target, 'rev-parse', 'main') === mainHead, 'the target main is unchanged');
   check(git(target, 'status', '--porcelain') === '', 'the target working tree is clean');
   check(status() === 'review', 'the builder task still sits in review');
+
+  // the architecture and devops audits: three findings each, validated, done
+  for (const { lens, file } of lensAudits) {
+    const st = () => fs.readFileSync(file, 'utf8').match(/^status: (.*)$/m)?.[1];
+    for (let i = 0; i < 150 && st() !== 'done'; i++) {
+      await sleep(200);
+      run('once');
+    }
+    const t = fs.readFileSync(file, 'utf8');
+    check(st() === 'done', `${lens} audit task reached done (is ${st()})`);
+    check(/README\.md:1/.test(t), `${lens}: a finding with a file and line`);
+    check(/src\/ \(folder\)/.test(t), `${lens}: a finding on a folder`);
+    check(/whole repo/.test(t), `${lens}: a whole-repo finding`);
+    check((t.match(/validation: confirmed/g) || []).length === 3 && !/validation: pending/.test(t), `${lens}: all findings validated`);
+  }
 
   // ---- recovery scenarios: the engine's three self-healing rules, with the fake agent and a fake `gh` ----
   const taskFile = (name) => path.join(proj, 'tasks', `${name}.md`);

@@ -409,7 +409,11 @@ else process.exit(1);
   const forIssue = () => ghCalls().filter((c) => c.startsWith('api') && /issues\/41(\/|\s|$)/.test(c));
   const comments = () => forIssue().filter((c) => /-X POST repos\/smoke\/target\/issues\/41\/comments/.test(c));
   const linkComments = () =>
-    ghCalls().filter((c) => /-X POST repos\/smoke\/target\/issues\/44\/comments.*Pull request: https:\/\/github\.com\/smoke\/target\/pull\/9/.test(c));
+    ghCalls().filter((c) =>
+      /-X POST repos\/smoke\/target\/issues\/44\/comments.*Pull request: https:\/\/github\.com\/smoke\/target\/pull\/9/.test(
+        c,
+      ),
+    );
   check(
     await until(() => comments().length >= 1 && linkComments().length >= 1, 150),
     `tracker write-back: a result comment and a link comment were posted (${comments().length}, ${linkComments().length})`,
@@ -432,7 +436,10 @@ else process.exit(1);
     'tracker write-back: the issue was never closed',
   );
   const { prText } = await import(path.resolve(here, '..', 'src', 'agents', 'publish.ts'));
-  const pr = prText({ name: 'GH-41', file: imported, fm: { issue: 'https://github.com/smoke/target/issues/41' } }, target);
+  const pr = prText(
+    { name: 'GH-41', file: imported, fm: { issue: 'https://github.com/smoke/target/issues/41' } },
+    target,
+  );
   check(
     /^Fixes https:\/\/github\.com\/smoke\/target\/issues\/41$/m.test(pr.body),
     'tracker write-back: the pull request body carries the Fixes line',

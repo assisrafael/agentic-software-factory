@@ -33,6 +33,7 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     backoff_minutes: 10,
     breaker_failures: 3,
     breaker_minutes: 30,
+    sync_base_before_rework: true,
     ci_heal: { enabled: true, mode: 'propose', daily_limit: 3, max_reruns: 2 },
   },
   merge: {
@@ -96,7 +97,13 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null, weekly_usage_guard_pct: null },
   status_line: { disk_warn_mb: 51200, disk_alert_mb: 20480, usage_7d_pct: 70 },
-  retention: { logs_days: 30, events_max_mb: 20 },
+  retention: {
+    logs_days: 30,
+    events_max_mb: 20,
+    tmp_sweep: true,
+    tmp_sweep_hours: 2,
+    tmp_sweep_patterns: ['sf-*', 'core-tasks-*', 'journal-*'],
+  },
   reviewer: {
     enabled: true,
     max_parallel_reviewers: 2,

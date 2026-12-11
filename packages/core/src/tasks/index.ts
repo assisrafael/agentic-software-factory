@@ -10,6 +10,8 @@ export {
 } from './frontmatter.ts';
 export { appendLog, appendLogOnce, configureTaskWriter, createTaskFile, setFields, updateTask } from './write.ts';
 export type { TaskChange, TaskOp, TextChange } from './write.ts';
+export { fileTaskStore } from './store.ts';
+export type { TaskStore } from './store.ts';
 export {
   depRefs,
   findTask,

@@ -124,3 +124,17 @@ test('an unknown lens is refused with a clear reason', async () => {
   assert.throws(() => auditorRulesLines('performance'), /unknown audit lens "performance"/);
   assert.throws(() => auditorRulesLines('../x'), /unknown audit lens/);
 });
+
+test('the architecture and devops lenses are registered, have a rules file and load into the auditor prompt', async () => {
+  const { AUDIT_LENSES, auditorRulesLines, unknownLensReason } = await import('../src/agents/rules.ts');
+  for (const lens of ['architecture', 'devops']) {
+    assert.ok(AUDIT_LENSES.includes(lens as never), lens);
+    assert.ok(fs.existsSync(path.join(ROOT, 'rules', 'lenses', `${lens}.md`)), lens);
+    assert.equal(unknownLensReason(lens), null);
+    assert.ok(
+      auditorRulesLines(lens)
+        .join('\n')
+        .includes(path.join(ROOT, 'rules', 'lenses', `${lens}.md`)),
+    );
+  }
+});

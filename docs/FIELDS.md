@@ -55,6 +55,7 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `ci_rerun_sha` | task | string |  | dispatcher | merge | The tip whose failed CI jobs were already rerun once. |
 | `ci_rerun_at` | task | number |  | dispatcher | merge | Epoch milliseconds of that rerun. |
 | `ci_heal_reruns` | task | number |  | dispatcher | merge | Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them. |
+| `rework_sync_tries` | task | number |  | dispatcher | pass | Resolver runs started to merge the base branch before a rework builder (not a round counter). |
 | `ci_format_free` | task | number |  | dispatcher | merge | Format-only CI rework rounds already given for free (the first one does not count as a CI round). |
 | `ci_signature` | task | string |  | dispatcher | ci-heal | On a fix task filed for red CI: the failure signature key it fixes (one open fix task per signature). |
 | `ci_heal_manual` | task | boolean |  | dispatcher | merge | On a fix task whose pull request changes engine or core source: merge mode is manual. |

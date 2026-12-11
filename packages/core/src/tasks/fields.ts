@@ -452,6 +452,14 @@ export const FIELDS: readonly FieldSpec[] = [
     description: 'Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them.',
   },
   {
+    name: 'rework_sync_tries',
+    scope: T,
+    type: 'number',
+    owner: 'dispatcher',
+    writtenBy: 'pass',
+    description: 'Resolver runs started to merge the base branch before a rework builder (not a round counter).',
+  },
+  {
     name: 'ci_format_free',
     scope: T,
     type: 'number',

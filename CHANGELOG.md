@@ -26,6 +26,7 @@ First release of the `sf` plugin and the monorepo that publishes it.
 - Format-only CI failures (formatter diff only) get one free rework round with the diff, not counted in `ci.max_rounds`.
 - `doctor` warns when a repo has a Rust project and `cargo` or `rustfmt` is missing.
 - Warnings about an unreadable event archive are written once per file.
+- Before a rework builder starts, the base branch is merged into the task's branch (locally, no push), so CI runs once on the final tree; a conflict goes to the resolver first and counts no round. Turn off with `recovery.sync_base_before_rework: false`.
 - Optional weekly usage guard (`budget.weekly_usage_guard_pct`, default off) holds new medium and low priority agents while weekly plan usage is at or above it.
 
 ### Ideas
@@ -37,8 +38,9 @@ First release of the `sf` plugin and the monorepo that publishes it.
 
 ### Auditor
 
-- Audit tasks: `audit: <lens>` on a task with a repo runs a read-only **auditor** (new role, `sf-auditor` command, `auditor:` settings) instead of a builder. The `security` lens ships; a lens is one rules file.
-- Findings (severity, file and line, evidence, fix) are stored in the task's `## Findings` section; the reviewer validates each one (`confirmed` or `unverified`) before the task is done. Report only: no fix task is created.
+- Audit tasks: `audit: <lens>` on a task with a repo runs a read-only **auditor** (new role, `sf-auditor` command, `auditor:` settings) instead of a builder. The `security`, `architecture` and `devops` lenses ship; a lens is one rules file.
+- A finding's location is a file (with a line), a folder or the whole repo (no line); evidence is always required.
+- Findings (severity, location, evidence, fix) are stored in the task's `## Findings` section; the reviewer validates each one (`confirmed` or `unverified`) before the task is done. Report only: no fix task is created.
 - Shown in `status`, `task show`, the trace, the sidebar, notifications, metrics and cost; checked by `doctor` and `lint`; bounded by a timeout and the retry limit; covered by the smoke test.
 
 ### Monorepo

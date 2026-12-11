@@ -18,7 +18,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p packages/sf/tsconfig.json && tsc -p packages/core/tsconfig.json && tsc -p packages/meta/tsconfig.json",
-    "test": "node --test \"packages/*/src/**/*.test.ts\" \"packages/*/test/**/*.test.ts\"",
+    "test": "node scripts/test.mjs",
     "build": "node packages/sf/build.mjs && node packages/meta/build.mjs",
     "lint": "oxlint --type-aware packages/*/src packages/*/test packages/sf/hooks packages/sf/build.mjs packages/meta/build.mjs",
     "format": "oxfmt --write packages/*/src packages/*/test packages/sf/hooks packages/sf/build.mjs packages/meta/build.mjs",

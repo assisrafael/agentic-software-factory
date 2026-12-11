@@ -455,6 +455,44 @@ Every agent is a headless `claude -p` process started by the dispatcher, and eac
 
 They share the `builders:` settings in `config.yml` (command, permission mode, default model and effort). The reviewer, auditor, scout and resolver have their own sections that can override model and effort.
 
+## Importing issues from GitHub
+
+The factory can turn GitHub issues into tasks. It is off until `tracker.enabled: true` in `config.yml` (defaults in `config.example.yml`). Design notes and the adapter interface: [`docs/TRACKERS.md`](../../docs/TRACKERS.md).
+
+**Turn it on.** Set `tracker.enabled: true`. Each pass, the dispatcher lists the open issues of the repo that carry the import label (`factory` by default; rename it with `tracker.label`) and creates one `todo` task per new issue, named by the stable id `GH-<issue number>` (the title is never part of the id, so renaming the issue changes nothing). Pull requests are never imported.
+
+**Who is trusted.** An issue is text from outside the factory that steers an agent that can write code, so `tracker.authors` decides whose issues count: `collaborators` (default: users with write access or more), `any` (everyone but bots) or a list of logins such as `[alice, bob]`. Issues by anyone else are skipped and logged once per author.
+
+**Labels.** Status labels (`tracker.status_labels`: `factory:todo`, `factory:doing`, `factory:review`, `factory:done`, `factory:blocked`) and priority labels (`tracker.priority_labels`: `priority:low` to `priority:critical`) are all renamable; the names in each map must differ. An issue with a priority label sets the task's priority (only for ad hoc tasks; a task imported into a project gets none). With several labels of one kind, the one furthest along the list wins and the log says so.
+
+**The factory block.** End the issue body with a fenced block marked `factory`, and nothing after it:
+
+````markdown
+Export the monthly report as CSV, with the same columns as the screen.
+
+```factory
+project: reporting
+depends_on: [12, GH-15]
+touches: [src/report/, docs/reports.md]
+```
+````
+
+- `depends_on`: other tasks that must be done first. A bare number (`12` or `#12`) means `GH-12`.
+- `touches`: files or folders the work edits, so overlapping tasks run one at a time.
+- `project`: the project the task joins. An unknown name imports it as an ad hoc task and logs that.
+- Lists are `[a, b]` or `- item` lines. A missing, unclosed or malformed block gives no dependencies and a log note, never an error. The block is data and is parsed, never run. The visible text above it becomes the task's Details.
+
+**One way after import.** The task file is the source of truth. It is written once: later edits to the issue (title, body, labels, block) change nothing, and an issue already imported is skipped. To change the work, edit the task.
+
+**What the factory writes back** (only for imported tasks; a failed write is logged and retried on a later pass, and each is sent once, even after a restart):
+
+- The status label: the task's status is shown on the issue by swapping the `tracker.status_labels` label (missing labels are created).
+- A comment with the pull request link when the task gets one.
+- A comment with the result when the task is done: redacted of secrets and cut at 4000 characters.
+- A `Fixes #<number>` line in the pull request body, so GitHub closes the issue when the pull request merges. The factory never closes the issue itself.
+
+**Rate limits.** The list request sends the saved ETag, so an unchanged list costs no quota. A rate-limit or network error is logged and nothing changes: no task is touched, and the next pass tries again. At most 20 pages are read per pass.
+
 ## The gardener
 
 The gardener tidies a repository in small steps, on spare capacity only (a free slot, no ready `todo` task, no gardener run and no gardener pull request open; there is no timer). It is off until the `gardener:` section of `config.yml` lists `tools` for a repo. A configured tool (a command such as `pnpm lint`) reports findings for the first due directory; the agent fixes only those findings in its own worktree; a mechanical gate (forbidden paths, `max_files`, `max_changed_lines`, a cited finding) and the repo's `checks` and `coverage` commands must pass; then one pull request is opened and reviewed like any task. Its memory is the git tree hash of each handled directory (`.dispatcher/gardener/state.json`), so a directory is revisited only when its code changes; a pull request open longer than `pr_timeout_days` is closed.

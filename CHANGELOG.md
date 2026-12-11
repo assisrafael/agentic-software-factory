@@ -19,6 +19,10 @@ First release of the `sf` plugin and the monorepo that publishes it.
 
 - Factory folder sync: `control_sync` (`off` | `commit` | `push`) keeps the factory folder's own git history; `status` and the sidebar show the last sync time, and a conflict or failed push appears under NEEDS YOU.
 
+### Issue import
+
+- Issues carrying the `factory` label become `todo` tasks (`GH-<number>`) when `tracker.enabled: true`: only trusted authors (`tracker.authors`), a fenced `factory` block for `project`, `depends_on` and `touches`, and no rewrite after import. The factory mirrors the task status as an issue label, comments the pull request link and the result, and puts `Fixes #n` in the pull request body. Reads use an ETag, so an unchanged list costs no quota. See "Importing issues from GitHub" in `packages/sf/README.md` and [`docs/TRACKERS.md`](docs/TRACKERS.md).
+
 ### Gardener
 
 - A gardener agent tidies one directory at a time on spare capacity: tools (`gardener.tools`: per-repo commands such as a linter, spell checker or dead-code finder) report findings, the agent fixes only those in small capped steps, a mechanical gate and the repo's own checks (`gardener.checks`, `gardener.coverage`) must pass, and one pull request is opened for review. Its memory is a per-directory tree hash; a pull request left open past `gardener.pr_timeout_days` is closed. Shown in `dispatch status` and the sidebar; `doctor` checks its settings. See [`docs/GARDENER.md`](docs/GARDENER.md).

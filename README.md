@@ -8,7 +8,7 @@ Reports on the factory's own delivery, cost, quality and review live in [`packag
 
 ## Install
 
-Requires Node.js 22.18 or newer (`engines.node`): the plugin runs the committed `dist/*.mjs` bundles (built by `packages/sf/build.mjs`), and the repo's scripts and tests run `.ts` sources through Node's built-in type stripping, which is on by default from 22.18. CI runs the tests and the smoke test on 22.18 and on the current release.
+Requires Node.js 22.18 or newer (`engines.node`): the plugin runs the `dist/*.mjs` bundles (CI-built, shipped on the `release` branch) (built by `packages/sf/build.mjs`), and the repo's scripts and tests run `.ts` sources through Node's built-in type stripping, which is on by default from 22.18. CI runs the tests and the smoke test on 22.18 and on the current release.
 
 From GitHub, on Claude Code 2.1.275 or later:
 
@@ -63,7 +63,7 @@ Run the commands from inside a *factory folder* (a folder with `config.yml` and 
 
 | Path | What it is |
 |---|---|
-| `packages/sf/` | The plugin: rules (`README.md`, `CLAUDE.md`), `config.example.yml`, the engine (TypeScript in `src/`, built and committed in `dist/`; dispatcher and its scout, builder, reviewer, resolver and planner agents), `commands/`, and the sidebar mod in `hooks/` and `types/`. |
+| `packages/sf/` | The plugin: rules (`README.md`, `CLAUDE.md`), `config.example.yml`, the engine (TypeScript in `src/`, built into `dist/`, not committed; dispatcher and its scout, builder, reviewer, resolver and planner agents), `commands/`, and the sidebar mod in `hooks/` and `types/`. |
 | `examples/factory/` | The sample factory: `config.yml`, `projects/`, `tasks/`, and `.dispatcher/` (runtime state, gitignored). Holds the sample-app projects and a few ad hoc tasks. |
 | `packages/core/` | `@software-factory/core`: the internal library (config, task files, repos, locations) bundled into the plugin's `dist/`; see its `README.md`. |
 | `packages/docs/` | The documentation site (VitePress), generated from these READMEs, the commands and the config template; see its `README.md`. |
@@ -89,9 +89,9 @@ The dispatcher finds the factory folder as `$FACTORY_CONTROL`, else the current 
 
 Read `packages/sf/README.md` for the rules, file formats and commands.
 
-## Git hooks
+## Building `dist/` (not committed)
 
-`pnpm install` points `core.hooksPath` at the tracked `.githooks/` (worktrees share it). A commit or a merge that touches a build input (`packages/*/src/**`, `packages/sf/build.mjs`, `package.json`, `pnpm-lock.yaml`, `packages/sf/dist/**`) runs `pnpm build` and adds `packages/sf/dist` to it, so `dist/` is never stale; other commits exit at once. A failing build aborts the commit or merge, and a missing `node_modules` triggers `pnpm install --frozen-lockfile` first. For a clean merge, `pre-merge-commit` rebuilds and `post-merge` folds the result into the merge commit. `git commit --no-verify` skips them; CI `build:check` and the required `checks` status remain the backstop.
+`packages/*/dist/` is gitignored: CI builds it and the `release` branch ships it, so two PRs that change `src/` never conflict on `dist/` or `dist/.src-hash`. After `pnpm install`, run `pnpm build` once in a checkout to get a runnable `dist/` (it also writes the local `dist/.src-hash` stamp). The dispatcher rebuilds by itself after `main` moves: its self-update compares the sources with the local stamp, runs `pnpm build` and restarts. There are no git hooks.
 
 ## License
 

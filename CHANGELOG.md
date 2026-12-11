@@ -19,6 +19,10 @@ First release of the `sf` plugin and the monorepo that publishes it.
 
 - Factory folder sync: `control_sync` (`off` | `commit` | `push`) keeps the factory folder's own git history; `status` and the sidebar show the last sync time, and a conflict or failed push appears under NEEDS YOU.
 
+### Gardener
+
+- A gardener agent tidies one directory at a time on spare capacity: tools (`gardener.tools`: spelling, unused imports, dead code) report findings, the agent fixes only those in small capped steps, a mechanical gate and the repo's own checks (`gardener.checks`, `gardener.coverage`) must pass, and one pull request is opened for review. Its memory is a per-directory tree hash; a pull request left open past `gardener.pr_timeout_days` is closed. Shown in `dispatch status` and the sidebar; `doctor` checks its settings. See [`docs/GARDENER.md`](docs/GARDENER.md).
+
 ### Self-healing recoveries
 
 - A task stuck in `review` on a rejected tip with no agent is sent back to `todo` as a counted rework round.

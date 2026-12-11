@@ -131,6 +131,22 @@ export const FIELDS: readonly FieldSpec[] = [
     description: 'Gardener records only: hash of the directory the clean-up covers, to tell when it changed.',
   },
   {
+    name: 'issue',
+    scope: T,
+    type: 'string',
+    owner: 'dispatcher',
+    writtenBy: 'tracker import',
+    description: 'URL of the GitHub issue an imported task came from (https://github.com/<owner>/<repo>/issues/<n>).',
+  },
+  {
+    name: 'project',
+    scope: T,
+    type: 'string',
+    owner: 'dispatcher',
+    writtenBy: 'tracker import',
+    description: 'Name of the project an imported task belongs to (a folder under `projects/`).',
+  },
+  {
     name: 'check',
     scope: T,
     type: 'string',

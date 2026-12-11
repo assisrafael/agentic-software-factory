@@ -155,6 +155,12 @@ process.stdin.on('end', async () => {
     return done();
   }
   const me = process.env.FACTORY_TASK;
+  if (/^GH-/.test(me || '')) {
+    // an imported issue has no repo: the result alone completes it
+    execFileSync('sf-builder', ['result', '--summary', 'done: the imported issue was built by the fake agent']);
+    fs.writeFileSync(${JSON.stringify(path.join(ws, 'imported-ran'))}, me);
+    return done();
+  }
   if (me === 'SMK-0003-frozen') await new Promise((r) => setTimeout(r, 4000)); // a builder that outlives the frozen-box gap
   if (me === 'SMK-0005-format') {
     // rework after a format-only CI failure: the task file must hold the formatter diff the engine wrote
@@ -247,6 +253,7 @@ process.stdin.on('end', async () => {
   // ---- recovery scenarios: the engine's three self-healing rules, with the fake agent and a fake `gh` ----
   const taskFile = (name) => path.join(proj, 'tasks', `${name}.md`);
   const field = (name, key) => fs.readFileSync(taskFile(name), 'utf8').match(new RegExp(`^${key}: (.*)$`, 'm'))?.[1];
+  const field_of = (file, key) => fs.readFileSync(file, 'utf8').match(new RegExp(`^${key}: (.*)$`, 'm'))?.[1];
   const until = async (cond, tries = 300) => {
     for (let i = 0; i < tries && !cond(); i++) {
       await sleep(200);
@@ -336,6 +343,14 @@ else if (key === 'run view' && a.includes('--log-failed'))
   out('fmt\\tcheck\\t2026-01-01T00:00:00Z Diff in src/main.rs:1:\\nfmt\\tcheck\\t2026-01-01T00:00:00Z -fn main(){}\\nfmt\\tcheck\\t2026-01-01T00:00:00Z +fn main() {}\\n');
 else if (key === 'run view' && a.includes('attempt')) out({ attempt: 1 });
 else if (key === 'run view') out({ jobs: [] });
+else if (a[0] === 'api' && /\\/collaborators\\/[^/]+\\/permission/.test(a[1])) out(/alice/.test(a[1]) ? 'write' : 'read');
+else if (a[0] === 'api' && /\\/issues\\?/.test(a.join(' '))) {
+  const issue = (number, login, title, body) => ({ number, title, body, labels: [{ name: 'factory' }], state: 'open', html_url: 'https://github.com/smoke/target/issues/' + number, user: { login } });
+  out('HTTP/2.0 200 OK\\nEtag: "smoke-1"\\n\\n' + JSON.stringify([
+    issue(41, 'alice', 'Imported issue', 'Please build this.'),
+    issue(42, 'mallory', 'Untrusted issue', 'Should be ignored.'),
+  ]));
+}
 else if (key === 'run list' || key === 'pr list') out([]);
 else if (key === 'pr diff') out('src/main.rs\\n');
 else if (['label create', 'pr edit', 'pr ready', 'pr comment'].includes(key)) out('');
@@ -365,6 +380,24 @@ else process.exit(1);
   check(
     await until(() => fs.existsSync(path.join(ws, 'format-diff-seen')), 50),
     'format CI: the builder was started with the formatter diff in its task file',
+  );
+
+  // 3b. the tracker import: a fake gh lists a labelled issue by a collaborator and one by an outsider; only the
+  //     first becomes a task, and it is built like any other task
+  fs.writeFileSync(cfgFile, fs.readFileSync(cfgFile, 'utf8') + '\ntracker:\n  enabled: true\n');
+  const imported = path.join(factory, 'tasks', 'GH-41.md');
+  check(
+    await until(() => fs.existsSync(imported) && field_of(imported, 'status') === 'done', 150),
+    `tracker import: the labelled issue became a task and reached done (is ${fs.existsSync(imported) ? field_of(imported, 'status') : 'missing'})`,
+  );
+  check(fs.existsSync(path.join(ws, 'imported-ran')), 'tracker import: the fake agent built the imported task');
+  check(
+    /^issue: https:\/\/github\.com\/smoke\/target\/issues\/41$/m.test(fs.readFileSync(imported, 'utf8')),
+    'tracker import: the task records its issue',
+  );
+  check(
+    fs.globSync('**/GH-42*.md', { cwd: factory }).length === 0,
+    'tracker import: no task file exists anywhere for the untrusted issue',
   );
 
   // 4. control sync: the factory folder is a git repo whose origin holds a diverged commit; the conflict is

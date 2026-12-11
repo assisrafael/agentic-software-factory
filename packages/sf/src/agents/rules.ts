@@ -12,7 +12,7 @@ export const RULE_ROLES = ['scout', 'builder', 'reviewer', 'resolver', 'planner'
 export type RuleRole = (typeof RULE_ROLES)[number];
 
 /** The audit lenses that have a rules file in `rules/lenses/`. */
-export const AUDIT_LENSES = ['security', 'architecture'] as const;
+export const AUDIT_LENSES = ['security', 'architecture', 'devops'] as const;
 
 /** Why a lens cannot be audited, or null when it can. */
 export function unknownLensReason(lens: string): string | null {

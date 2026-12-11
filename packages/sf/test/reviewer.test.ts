@@ -163,3 +163,78 @@ test('cases left alone: new commits, waiting review, approved, blocked, live age
   cases.slice(1).forEach((c, i) => assert.equal(fs.readFileSync(c.file, 'utf8'), before[i + 1], `case ${i + 1}`));
   assert.match(fs.readFileSync(cases[0].file, 'utf8'), /status: todo/);
 });
+
+// start order: with one free reviewer slot the higher-priority task gets it, whatever its filename
+const { startReviews } = await import('../src/agents/reviewer.ts');
+const { execFileSync } = await import('node:child_process');
+const repoDir = path.join(control, 'repo');
+fs.mkdirSync(repoDir);
+const g = (...a: string[]) => execFileSync('git', a, { cwd: repoDir, stdio: 'pipe' });
+g('init', '-q', '-b', 'main');
+g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
+g('branch', 'b1');
+// priority is a project setting: the task's project decides
+const mkProject = (dir: string, id: string, priority: string) => {
+  fs.mkdirSync(path.join(control, 'projects', dir, 'tasks'), { recursive: true });
+  fs.writeFileSync(
+    path.join(control, 'projects', dir, 'project.md'),
+    `---\nstatus: active\nname: ${id}\nid: ${id}\npriority: ${priority}\n---\n\n# ${id}\n`,
+  );
+};
+mkProject('lo', 'LO', 'medium');
+mkProject('hi', 'HI', 'high');
+const reviewTask = (dir: string, name: string) => {
+  fs.writeFileSync(
+    path.join(control, 'projects', dir, 'tasks', `${name}.md`),
+    `---\nstatus: review\nrepo: ${repoDir}\nbranch: b1\n---\n\n# T\n\n## Log\n`,
+  );
+};
+const startOrder = async () => {
+  for (const f of fs.readdirSync(tasks)) if (f.startsWith('P-')) fs.rmSync(path.join(tasks, f));
+  const lines: string[] = [];
+  await startReviews(
+    {
+      ...DEFAULTS,
+      reviewer: { ...DEFAULTS.reviewer, max_parallel_reviewers: 1 },
+    } as any,
+    (m) => lines.push(m),
+    (fn) => void fn(),
+    true,
+    { left: 5 },
+  );
+  return lines;
+};
+
+test('one free reviewer slot goes to the higher-priority task, not the first filename', async () => {
+  reviewTask('lo', 'Q-0001-low');
+  reviewTask('hi', 'Q-0002-high');
+  const lines = await startOrder();
+  assert.ok(
+    lines.some((l) => l.startsWith('Q-0002-high: would start reviewer')),
+    lines.join('\n'),
+  );
+  assert.ok(
+    lines.some((l) => l.startsWith('Q-0001-low') && l.includes('no free reviewer slot')),
+    lines.join('\n'),
+  );
+});
+
+test('equal priority keeps the filename order', async () => {
+  fs.rmSync(path.join(control, 'projects', 'hi', 'tasks', 'Q-0002-high.md'));
+  reviewTask('lo', 'Q-0002-same');
+  const lines = await startOrder();
+  assert.ok(
+    lines.some((l) => l.startsWith('Q-0001-low: would start reviewer')),
+    lines.join('\n'),
+  );
+  assert.ok(
+    lines.some((l) => l.startsWith('Q-0002-same') && l.includes('no free reviewer slot')),
+    lines.join('\n'),
+  );
+});
+
+test('byPriority orders for resolver starts too: high first, ties keep order', () => {
+  const mk = (name: string, priority?: string) => ({ name, fm: priority ? { priority } : {} }) as any; // no project: fm.priority
+  const out = lib.byPriority([mk('a'), mk('b', 'high'), mk('c'), mk('d', 'critical')]).map((t: any) => t.name);
+  assert.deepEqual(out, ['d', 'b', 'a', 'c']);
+});

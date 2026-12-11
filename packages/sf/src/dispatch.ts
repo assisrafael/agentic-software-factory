@@ -63,6 +63,7 @@ import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
 import { AUDIT_LENSES } from './agents/rules.ts';
 import { cloneRepo, HEARTBEAT_FRESH_S } from '@software-factory/core';
 import { createUpdater, realDeps, confirmRestart, restartFailure } from './selfupdate.ts';
+import { updatePlugin, realDeps as pluginDeps } from './plugin-update.ts';
 
 // ---------------------------------------------------------------- lock + commands
 
@@ -600,6 +601,25 @@ async function main(): Promise<void> {
       process.exit(2);
     }
     const r = await restartDispatcher(waitS * 1000);
+    (r.ok ? console.log : console.error)(r.message);
+    process.exit(r.ok ? 0 : 1);
+  }
+  if (cmd === 'update-plugin') {
+    const wi = process.argv.indexOf('--wait');
+    const waitS = wi > 0 ? Number(process.argv[wi + 1]) : 300;
+    if (!Number.isFinite(waitS) || waitS < 0) {
+      console.error('usage: dispatch.mjs update-plugin [--dry-run] [--wait <seconds>]');
+      process.exit(2);
+    }
+    const r = await updatePlugin(
+      pluginDeps({
+        pluginRoot: ROOT,
+        liveAgents,
+        running: () => lockHolder() !== null,
+        paused: () => loadConfig().dispatcher.paused === true,
+      }),
+      { dryRun: process.argv.includes('--dry-run'), waitSeconds: waitS, pluginRoot: ROOT, node: process.execPath },
+    );
     (r.ok ? console.log : console.error)(r.message);
     process.exit(r.ok ? 0 : 1);
   }

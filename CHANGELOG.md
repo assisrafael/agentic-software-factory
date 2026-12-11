@@ -7,6 +7,7 @@ First release of the `sf` plugin and the monorepo that publishes it.
 ### Plugin (`packages/sf`)
 
 - Installable from the repo's marketplace: `/plugin install sf --marketplace assisrafael/agentic-software-factory`; the sidebar mod ships inside the plugin.
+- `/sf:plugin:update` (`dispatch.mjs update-plugin`): reinstalls the plugin from the marketplace's current commit with the dispatcher paused and no agent running, then restarts it; `claude plugin update` alone does not refresh a copy whose version string is unchanged.
 - Commands `/sf:<scope>:<action>`: `factory:init`, `factory:migrate`, `project:*` (new, plan, approve, pause, resume, done, cancel), `task:*` (add, cancel, done, resolve), `dispatcher:*` (start, stop, pause, resume, restart), `doctor` and `status`.
 - Engine and agents (scout, planner, builder, reviewer, resolver) in TypeScript, bundled by esbuild into dependency-free `dist/*.mjs` (committed).
 - Dispatcher: event-driven wake-ups, 1-minute poll default, overlap serialization with per-task and per-project override, merge conflict resolution on approved PRs in every merge mode, CI and PR signals, do-not-merge guard, human tasks (`assignee: human`, `check:`), handling of human PR feedback.

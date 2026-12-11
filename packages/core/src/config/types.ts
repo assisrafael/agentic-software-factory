@@ -109,6 +109,7 @@ export interface Config {
     run_tests: boolean;
     on_ambiguity: string;
     max_task_hours: number;
+    max_parallel_builders: Nullable<number>;
     claude_command: string;
     model: Nullable<string>;
     effort: Nullable<string>;

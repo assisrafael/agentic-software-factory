@@ -240,3 +240,13 @@ test('control_sync: defaults, overrides, invalid values warn', () => {
       k,
     );
 });
+
+test('loadConfig: workers.max_parallel_builders defaults to null and a bad value warns', () => {
+  assert.equal(loadConfig(write('workers:\n  run_tests: true\n')).workers.max_parallel_builders, null);
+  assert.equal(loadConfig(write('workers:\n  max_parallel_builders: 2\n')).workers.max_parallel_builders, 2);
+  for (const bad of ['0', 'lots', '1.5']) {
+    const cfg = loadConfig(write(`workers:\n  max_parallel_builders: ${bad}\n`));
+    assert.equal(cfg.workers.max_parallel_builders, null);
+    assert.ok(cfg.warnings?.some((w) => w.includes('workers.max_parallel_builders')));
+  }
+});

@@ -19,6 +19,7 @@ import {
   startPoint,
   isAlive,
   readRecord,
+  listRecords,
   repoOf,
   WORKSPACE,
   portablePath,
@@ -51,6 +52,12 @@ import type { RunClass } from './run.ts';
 type Say = (msg: string) => void;
 type Act = (fn: () => void) => void;
 type TaskWithResume = Task & { resuming?: boolean };
+
+export const liveBuilders = (): number =>
+  listRecords('builders').filter((n) => {
+    const r = readRecord('builders', n);
+    return r && isAlive(r);
+  }).length;
 
 export const readBuilder = (name: string) => readRecord('builders', name);
 

@@ -486,6 +486,16 @@ else process.exit(1);
     /ERROR: factory folder not synced .*conflicts/.test(st.stdout),
     `control sync: status shows the conflict (${st.stdout.slice(0, 200)})`,
   );
+
+  // 5. the gardener flow with a fake tool, a fake gardener agent and a fake pull request step (own process: the
+  //    factory folder is read when the engine modules load)
+  const garden = spawnSync(process.execPath, [path.join(here, 'smoke-gardener.mjs')], {
+    env: { ...process.env, FACTORY_CONTROL: undefined, FACTORY_WORKSPACE: undefined },
+    encoding: 'utf8',
+    timeout: 120e3,
+  });
+  process.stdout.write(garden.stdout);
+  check(garden.status === 0, `gardener flow with fakes exits 0 (got ${garden.status}: ${garden.stderr.slice(-300)})`);
 } catch (e) {
   check(false, e instanceof Error ? e.message : String(e));
 } finally {

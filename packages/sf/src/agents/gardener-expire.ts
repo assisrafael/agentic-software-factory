@@ -6,7 +6,8 @@
 import path from 'node:path';
 import type { Config, TaskStore } from '@software-factory/core';
 import { run, event, ts, taskStore } from '../lib.ts';
-import { loadState, saveState, treeHash } from '../gardener-state.ts';
+import { treeHash } from '../gardener-state.ts';
+import { markDirectoryDone } from '../gardener-done.ts';
 
 export interface OpenGardenerPr {
   /** The gardener record's file. */
@@ -67,11 +68,7 @@ export async function expireGardenerPrs(o: ExpireOptions): Promise<ExpireResult>
       const comment = `The gardener closed this pull request: it was still open after ${days} days. The directory ${p.directory} is marked as handled and will be proposed again only after it changes.`;
       await (o.close ?? ghClose)(p, comment);
       const h = (await (o.hash ?? treeHash)(p.repo, p.directory)) ?? p.dirHash ?? null;
-      if (h) {
-        const state = loadState(o.gardenerDir);
-        state.hashes[p.directory] = h;
-        saveState(o.gardenerDir, state);
-      }
+      markDirectoryDone(o.gardenerDir, p.directory, h);
       store.update(p.file, [
         { set: { status: 'cancelled', updated: ts() } },
         { log: `gardener pull request closed after ${days} days without a decision` },

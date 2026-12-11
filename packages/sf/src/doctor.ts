@@ -69,6 +69,8 @@ const GARDENER_KEYS = [
   'pr_timeout_days',
   'tools',
   'forbidden_paths',
+  'checks',
+  'coverage',
 ];
 const GARDENER_CAPS = ['max_tokens', 'max_files', 'max_changed_lines', 'pr_timeout_days'];
 
@@ -99,7 +101,7 @@ export function readGardenerSection(
     if (indent <= 2 || sub === null) {
       sub = null;
       keys.set(key, parseScalar(value));
-      if (value === '' && (key === 'tools' || key === 'forbidden_paths')) {
+      if (value === '' && (key === 'tools' || key === 'forbidden_paths' || key === 'checks' || key === 'coverage')) {
         sub = key;
         maps[key] ??= new Map();
       }

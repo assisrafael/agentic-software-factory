@@ -121,6 +121,10 @@ export interface Config {
     pr_timeout_days: number;
     tools: Record<string, string[]>;
     forbidden_paths: Record<string, string[]>;
+    /** Per repo, commands (build, tests, lint) that must pass on a gardener change before it is published. */
+    checks: Record<string, string[]>;
+    /** Per repo, a command that prints per-file coverage as JSON ({"file": percent}); remaining files must not drop. */
+    coverage: Record<string, string[]>;
   };
   workers: {
     run_tests: boolean;

@@ -56,6 +56,8 @@ gardener:
   max_changed_lines: 150        # ... and at most this many changed lines
   pr_timeout_days: 7            # a gardener pull request still open after this many days is closed
   tools:                        # per repo (folder name under .repos/), the commands the gardener runs, one flow list per repo indented 4, e.g. `    my-repo: [pnpm lint, pnpm test]`; none = the gardener runs nothing
+  checks:                       # per repo, commands that must pass on a gardener change before its pull request is opened (build, tests, lint), e.g. `    my-repo: [pnpm build, pnpm test, pnpm lint]`; none = no check
+  coverage:                     # per repo, one command that prints per-file coverage as one JSON object {"file": percent}; coverage of the files that remain must not drop
   forbidden_paths:              # per repo, globs the gardener never changes, same shape, e.g. `    my-repo: ['.github/**']`
 
 scheduler:

@@ -10,11 +10,7 @@ import {
   STATE,
   ts,
   WITH_GARDENER,
-  listTasks,
   runnable,
-  setFields,
-  appendLog,
-  appendLogOnce,
   git,
   gitOk,
   baseBranch,
@@ -25,6 +21,7 @@ import {
   mergeModeOf,
   blockedDetail,
   setCmdTask,
+  taskStore,
 } from './lib.ts';
 import { gateFixPr } from './merge-ci.ts';
 import { heavyGit } from './merge-conflicts.ts';
@@ -63,7 +60,7 @@ export function pruneReleases(): void {
   const all = loadReleases();
   const names = Object.keys(all);
   if (!names.length) return;
-  const tasks = new Map(listTasks(WITH_GARDENER).map((t) => [t.name, t]));
+  const tasks = new Map(taskStore.list(WITH_GARDENER).map((t) => [t.name, t]));
   let changed = false;
   for (const n of names) {
     const t = tasks.get(n);
@@ -82,7 +79,7 @@ export function pruneReleases(): void {
 /** `task merge <task>`: queue an approved task whose PR is held for a human so the merge pass lands it. Never calls
  *  `gh pr merge` itself. Refuses a task without a PR, not approved at its tip, not held, or with a live agent. */
 export async function releaseTask(ref: string | undefined, cfg: Config): Promise<string> {
-  const t = listTasks(WITH_GARDENER).find((x) => x.name === ref);
+  const t = taskStore.list(WITH_GARDENER).find((x) => x.name === ref);
   if (!t) throw new Error(`no task "${ref}"`);
   const { branch, pr } = t.fm as Record<string, string | undefined>;
   const repo = repoOf(t);
@@ -100,7 +97,7 @@ export async function releaseTask(ref: string | undefined, cfg: Config): Promise
   if (!manual && !hits.length) throw new Error(`${t.name} is not held: the dispatcher merges it by itself`);
   if (isReleased(t.name)) return `${t.name}: already released; the dispatcher lands it on its next pass`;
   saveReleases({ ...loadReleases(), [t.name]: { at: ts() } });
-  appendLog(
+  taskStore.appendLog(
     t.file,
     `merge released by a person (${manual ? 'merge: manual' : `protected path(s) ${logNames(hits)}`}); the dispatcher lands it on its next pass`,
   );
@@ -110,14 +107,14 @@ export async function releaseTask(ref: string | undefined, cfg: Config): Promise
 // Tell the log who heads each repo's queue and who waits, once per task (appendLogOnce skips a repeat of the last line).
 function announceQueues(q: Queues, say: Say, act: Act): void {
   if (act.dry) return;
-  const tasks = new Map(listTasks(WITH_GARDENER).map((t) => [t.name, t]));
+  const tasks = new Map(taskStore.list(WITH_GARDENER).map((t) => [t.name, t]));
   for (const order of q.byRepo.values()) {
     order.forEach((n, i) => {
       const t = tasks.get(n);
       if (!t) return;
       const msg = i === 0 ? `head of the landing queue (${order.length} approved)` : `queued behind ${order[0]}`;
       if (order.length === 1) return;
-      appendLogOnce(t.file, msg);
+      taskStore.appendLogOnce(t.file, msg);
     });
   }
 }
@@ -134,16 +131,19 @@ async function releaseHold(t: Task, cfg: Config, repo: string, say: Say): Promis
   const err = t.fm.pr ? await setApprovedLabel(repo, t.fm.pr as string, label, false) : '';
   if (err) {
     say(`${t.name}: could not remove the ${label} label: ${err}`);
-    appendLogOnce(t.file, `could not remove the ${label} label from the PR (retried on a later pass): ${err}`);
+    taskStore.appendLogOnce(
+      t.file,
+      `could not remove the ${label} label from the PR (retried on a later pass): ${err}`,
+    );
     return;
   }
-  setFields(t.file, { human_merge: '', human_hold: '', updated: ts() });
+  taskStore.setFields(t.file, { human_merge: '', human_hold: '', updated: ts() });
 }
 
 // A task that is no longer an approved, open review (merged by hand, cancelled, sent back to rework) loses its label.
 async function dropStaleHolds(cfg: Config, say: Say, act: Act): Promise<void> {
   if (act.dry) return;
-  for (const t of listTasks(WITH_GARDENER)) {
+  for (const t of taskStore.list(WITH_GARDENER)) {
     if (!t.fm.human_hold && !t.fm.human_merge) continue;
     if (t.fm.status === 'review' && t.fm.review_verdict === 'approved') continue;
     const repo = repoOf(t);
@@ -182,10 +182,10 @@ async function holdForHuman(
   if (wasHold === why && String(t.fm.human_merge ?? '') === (hits.length ? list : '')) return true;
   const err = t.fm.pr ? await setApprovedLabel(repo, t.fm.pr as string, label, true) : '';
   // a failed label call leaves human_hold unset, so the next pass tries again
-  setFields(t.file, { human_merge: hits.length ? list : '', human_hold: err ? '' : why, updated: ts() });
+  taskStore.setFields(t.file, { human_merge: hits.length ? list : '', human_hold: err ? '' : why, updated: ts() });
   const note = `${manual ? 'merge: manual' : ''}${manual && hits.length ? '; ' : ''}${hits.length ? `touches protected path(s) ${list}` : ''}; not merged by the dispatcher, a person must merge it${label && t.fm.pr ? ` (PR ${err ? 'not labeled' : 'labeled'} ${label}${err ? `: ${err}` : ''})` : ''}`;
-  if (err) appendLogOnce(t.file, note);
-  else appendLog(t.file, note);
+  if (err) taskStore.appendLogOnce(t.file, note);
+  else taskStore.appendLog(t.file, note);
   return true;
 }
 
@@ -196,7 +196,7 @@ export async function mergeApproved(cfg: Config, say: Say, act: Act, budget: Bud
   const handled = await prSignals(cfg, say, act, budget, queues);
   if (cfg.dispatcher.paused) return;
   await dropStaleHolds(cfg, say, act);
-  for (const t of listTasks(WITH_GARDENER)) {
+  for (const t of taskStore.list(WITH_GARDENER)) {
     setCmdTask(t.name);
     if (handled.has(t.name)) continue;
     if (queues.isWaiting(t)) continue;
@@ -240,13 +240,13 @@ export async function mergeApproved(cfg: Config, say: Say, act: Act, budget: Bud
       say(`${t.name}: merge failed ${t.fm.merge_attempts} times -> blocked`);
       act(() => {
         const why = `could not fast-forward ${base} after ${t.fm.merge_attempts} attempts; needs a human`;
-        setFields(t.file, {
+        taskStore.setFields(t.file, {
           status: 'blocked',
           blocked_reason: 'merge_attempts',
           blocked_detail: blockedDetail(why),
           updated: ts(),
         });
-        appendLog(t.file, why);
+        taskStore.appendLog(t.file, why);
       });
       continue;
     }
@@ -280,15 +280,15 @@ export async function mergeApproved(cfg: Config, say: Say, act: Act, budget: Bud
         await heavyGit(cfg, repo, 'merge', '--ff-only', branch);
       } catch (e) {
         const n = num(t.fm.merge_attempts) + 1;
-        setFields(t.file, { merge_attempts: n, updated: ts() });
-        appendLog(
+        taskStore.setFields(t.file, { merge_attempts: n, updated: ts() });
+        taskStore.appendLog(
           t.file,
           `${t.fm.pr ? 'merging the PR' : `fast-forward of ${base}`} failed (${String(errMessage(e)).split('\n')[0]}; attempt ${n} of ${cfg.merge.max_attempts}); will sync again`,
         );
         say(`${t.name}: fast-forward failed (attempt ${n})`);
         continue;
       }
-      appendLog(
+      taskStore.appendLog(
         t.file,
         `merged ${branch} into ${base} (${base} was ${before.slice(0, 7)}, now ${(await git(repo, 'rev-parse', base)).slice(0, 7)})`,
       );
@@ -296,7 +296,7 @@ export async function mergeApproved(cfg: Config, say: Say, act: Act, budget: Bud
       await finish(t, cfg, `${branch} merged into ${base} by the dispatcher`, 'merged_by_dispatcher');
     } catch (e) {
       say(`${t.name}: merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
-      appendLogOnce(t.file, `merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
+      taskStore.appendLogOnce(t.file, `merge step failed: ${String(errMessage(e)).split('\n')[0]}`);
     }
   }
 }

@@ -7,9 +7,6 @@ import { carryApproval } from './queue.ts';
 import type { Budget, Say, Task } from './lib.ts';
 import {
   ts,
-  setFields,
-  appendLog,
-  appendLogOnce,
   git,
   gitOk,
   run,
@@ -21,6 +18,7 @@ import {
   event,
   repoOf,
   worktreeOf,
+  taskStore,
 } from './lib.ts';
 import fs from 'node:fs';
 import { abortMerge } from './agents/resolver.ts';
@@ -50,7 +48,7 @@ export async function landPr(t: Task, cfg: Config, repo: string, branch: string,
   await gh('pr', 'merge', String(t.fm.pr), `--${cfg.merge.pr_method}`);
   const err = await syncBaseFromRemote(repo, cfg);
   const before = `PR ${t.fm.pr} (${label || 'no label'}) merged into ${base} on GitHub`;
-  appendLog(t.file, err ? `${before}; the local ${base} could not be updated: ${err}` : before);
+  taskStore.appendLog(t.file, err ? `${before}; the local ${base} could not be updated: ${err}` : before);
   await finish(t, cfg, `PR merged by the dispatcher`, 'merged_by_dispatcher');
 }
 
@@ -87,7 +85,7 @@ export async function syncBranch(
     const failed = await autoResolveGenerated(t, cfg, target, files);
     if (failed) {
       if (failed !== 'not only generated files')
-        appendLog(
+        taskStore.appendLog(
           t.file,
           `merge conflict only in generated files (${logNames(files)}) could not be resolved automatically: ${failed}; handing it to a resolver`,
         );
@@ -113,9 +111,9 @@ export async function syncBranch(
     pushNote = pushed ? ` and pushed ${branch} to PR ${pr}` : ` (the push to PR ${pr} failed; it is retried)`;
   }
   if (carry) {
-    setFields(t.file, { reviewed_sha: tip, updated: ts() });
+    taskStore.setFields(t.file, { reviewed_sha: tip, updated: ts() });
     carryApproval(t.name, tip);
-    appendLog(
+    taskStore.appendLog(
       t.file,
       `merged ${target}${autoNote ? '' : ' cleanly'}${pushNote}; ${autoNote}no file changed on both sides, so the approval carries over`,
     );
@@ -131,8 +129,8 @@ export async function syncBranch(
     const err = await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
     if (err) labelNote = ` (could not remove the ${cfg.merge.pr_label} label: ${err})`;
   }
-  setFields(t.file, { updated: ts() });
-  appendLog(
+  taskStore.setFields(t.file, { updated: ts() });
+  taskStore.appendLog(
     t.file,
     `merged ${target}${autoNote ? '' : ' cleanly'}${pushNote}; ${autoNote}${detail}, so the new tip gets a new review${labelNote}`,
   );
@@ -163,10 +161,10 @@ export async function syncPr(t: Task, cfg: Config, why: string, say: Say, budget
     const target = (await gitOk(worktree, 'rev-parse', '--verify', `refs/remotes/origin/${base}`))
       ? `origin/${base}`
       : base;
-    appendLog(t.file, `PR ${pr} is ${why} (GitHub says so); merging ${target} into the branch`);
+    taskStore.appendLog(t.file, `PR ${pr} is ${why} (GitHub says so); merging ${target} into the branch`);
     await syncBranch(t, cfg, target, `PR ${pr} ${why}`, say, budget);
   } catch (e) {
     say(`${t.name}: PR pass failed: ${String(errMessage(e)).split('\n')[0]}`);
-    appendLogOnce(t.file, `PR pass failed: ${String(errMessage(e)).split('\n')[0]}`);
+    taskStore.appendLogOnce(t.file, `PR pass failed: ${String(errMessage(e)).split('\n')[0]}`);
   }
 }

@@ -10,9 +10,6 @@ import { runHeavy, setHeavyCap } from './lanes.ts';
 import {
   ts,
   WITH_GARDENER,
-  listTasks,
-  setFields,
-  appendLog,
   git,
   gitOk,
   run,
@@ -23,6 +20,7 @@ import {
   repoOf,
   worktreeOf,
   blockedDetail,
+  taskStore,
 } from './lib.ts';
 import { errMessage, errStderr, num, names, live } from './merge-util.ts';
 
@@ -38,13 +36,13 @@ export async function resolveConflict(t: Task, cfg: Config, files: string[], say
     await git(worktree, 'merge', '--abort');
     say(`${t.name}: merge conflict after ${n} resolver round(s) -> blocked`);
     const why = `merging the base branch conflicted in ${list}, and the conflict limit (merge.max_conflict_rounds) is reached; needs a human`;
-    setFields(t.file, {
+    taskStore.setFields(t.file, {
       status: 'blocked',
       blocked_reason: 'conflict_limit',
       blocked_detail: blockedDetail(why),
       updated: ts(),
     });
-    appendLog(t.file, why);
+    taskStore.appendLog(t.file, why);
     return;
   }
   if (budget.left <= 0) {
@@ -55,8 +53,8 @@ export async function resolveConflict(t: Task, cfg: Config, files: string[], say
   budget.left--;
   say(`${t.name}: merge conflict in ${list} -> resolver (round ${n + 1})`);
   event('conflict', t.name, { round: n + 1, files });
-  setFields(t.file, { conflict_round: n + 1, updated: ts() });
-  appendLog(
+  taskStore.setFields(t.file, { conflict_round: n + 1, updated: ts() });
+  taskStore.appendLog(
     t.file,
     `merging the base branch conflicted in ${list}; started a resolver (round ${n + 1} of ${cfg.merge.max_conflict_rounds})`,
   );
@@ -69,7 +67,7 @@ export async function resolveConflict(t: Task, cfg: Config, files: string[], say
 }
 
 export async function resolveNow(ref: string | undefined, cfg: Config): Promise<string> {
-  const tasks = listTasks(WITH_GARDENER);
+  const tasks = taskStore.list(WITH_GARDENER);
   const t = tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`));
   if (!t) throw new Error(`no task "${ref}"`);
   const { branch, pr } = t.fm as Record<string, string | undefined>;
@@ -103,8 +101,8 @@ export async function resolveNow(ref: string | undefined, cfg: Config): Promise<
       throw new Error(`merging ${target} failed without conflicts; see git in <worktree>`);
     }
     const n = num(t.fm.conflict_round) + 1;
-    setFields(t.file, { conflict_round: n, updated: ts() });
-    appendLog(
+    taskStore.setFields(t.file, { conflict_round: n, updated: ts() });
+    taskStore.appendLog(
       t.file,
       `resolve requested by hand: merging ${target} conflicted in ${logNames(files)}; started a resolver (round ${n})`,
     );
@@ -119,7 +117,7 @@ export async function resolveNow(ref: string | undefined, cfg: Config): Promise<
   }
   const after = await git(worktree, 'rev-parse', 'HEAD');
   if (after === before) return `${t.name}: already up to date with ${target}; nothing to resolve`;
-  appendLog(
+  taskStore.appendLog(
     t.file,
     `resolve requested by hand: merged ${target} cleanly into the branch (${after.slice(0, 7)}); the new tip gets a new review`,
   );
@@ -128,7 +126,10 @@ export async function resolveNow(ref: string | undefined, cfg: Config): Promise<
     await pushBranch(worktree, branch);
     await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
     pushed = `pushed to PR ${pr}`;
-    appendLog(t.file, `pushed ${branch}; the ${cfg.merge.pr_label} label is off until the new tip is approved`);
+    taskStore.appendLog(
+      t.file,
+      `pushed ${branch}; the ${cfg.merge.pr_label} label is off until the new tip is approved`,
+    );
   }
   return `${t.name}: merged ${target} cleanly (${after.slice(0, 7)}), ${pushed}; the new tip gets a new review`;
 }

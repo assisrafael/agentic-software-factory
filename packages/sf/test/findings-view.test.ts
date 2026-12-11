@@ -98,3 +98,16 @@ test('an audit result is the findings summary, then the auditor text', () => {
   assert.match(t, /looked at everything/);
   assert.match(t, /status: review/);
 });
+
+test('findingLocation reads a file, a folder and the whole repo', async () => {
+  const { findingLocation, formatFinding } = await import('../src/findings-view.ts');
+  assert.equal(findingLocation({ file: 'a.ts', line: 3 }), 'a.ts:3');
+  assert.equal(findingLocation({ file: 'a.ts' }), 'a.ts');
+  assert.equal(findingLocation({ file: 'src/lib/' }), 'src/lib/ (folder)');
+  assert.equal(findingLocation({ file: '.' }), 'whole repo');
+  const v = { state: 'pending' as const };
+  assert.match(
+    formatFinding({ severity: 'low', file: '.', evidence: 'e', fix: 'f', validation: v })[0] ?? '',
+    /whole repo/,
+  );
+});

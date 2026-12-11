@@ -15,10 +15,14 @@ import {
   tokenCount,
   until,
   usageLine,
+  STATUS_DEFAULTS,
   boxLine,
-  statusLine,
+  statusParts,
+  partsText,
+  colourParts,
+  TONE_COLOR,
 } from './shared.ts';
-import type { TabCtx } from './shared.ts';
+import type { Part, TabCtx } from './shared.ts';
 import type { DetailView, DispatcherView, TaskViewState, ViewProject, ViewRow } from '../types';
 
 // A right sidebar that mirrors dist/watch.mjs. All data and actions come from
@@ -124,10 +128,11 @@ const noItem: TaskViewState = {
   actionNotice: '',
   trace: '',
   traceOpen: false,
+  showTimeline: false,
   showAllTimeline: false,
 };
 // Change the tag when TaskViewState's fields change.
-const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-7' });
+const taskView = atom({ plugin: 'sf', key: 'taskView' } as const, noItem, { shape: 'task-view-8' });
 
 // The line of a Node error worth showing (`Error [ERR_X]: message`), not the first line of the stack.
 const headline = (err: string) => {
@@ -173,16 +178,28 @@ const noneText = () =>
 // The factory line in the host status line (any sidebar tab), cleared with no reading. The reading is also stored for
 // watch.mjs (`view usage`), which has no session of its own.
 let lastUsage = '';
+// The parts the coloured StatusLine render draws; the plain `$.ui.status` text stays the fallback.
+let lastParts: Part[] = [];
 // The terminal width, when the mod's runtime exposes one; no limit otherwise.
 const width = () => (typeof process !== 'undefined' && process.stdout?.columns) || Infinity;
 async function showUsage($: EngineInterface, v: DispatcherView) {
   const now = Date.now();
   // With a factory reading: the whole line (task bar first), shortened to the terminal width. Without one: only
   // plan usage, the hold marker and the machine load, so the line clears when there is nothing to show.
-  const text =
-    v.state === 'ok'
-      ? statusLine(v, now, width())
-      : [usageLine(v.limits, v.usageHold ?? '', now), boxLine(v.box)].filter(Boolean).join(' · ');
+  let parts: Part[];
+  if (v.state === 'ok') parts = statusParts(v, now, width());
+  else {
+    const th = { ...STATUS_DEFAULTS, ...v.statusLine };
+    const sub = [
+      usageLine(v.limits, v.usageHold ?? '', now, th.usage7dPct),
+      boxLine(v.box, th).replace(/\u001b\[[0-9;]*m/g, ''),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    parts = sub ? [{ text: sub, tone: 'plain' }] : [];
+  }
+  lastParts = parts;
+  const text = partsText(parts);
   $.ui.status(text || undefined);
   const stored = JSON.stringify(v.limits);
   if (stored === lastUsage) return;
@@ -196,7 +213,29 @@ async function showUsage($: EngineInterface, v: DispatcherView) {
 
 // A poll can outlive its module (a reload, a test's end): reading state then is refused. Nobody awaits a
 // refresh for its result, so that refusal ends the poll quietly instead of becoming an unhandled rejection.
-const poll = ($: EngineInterface) => pollOnce($).catch(() => undefined);
+// One poll at a time: while a `view.mjs json` run is going, a tick or a click does not start another (a slow run,
+// 350-550 MB on a big factory, otherwise piles up behind the 5 s interval). A request that arrives meanwhile is
+// coalesced into one more run after the current one, so a click's poll still reads state from after the click.
+let inFlight: Promise<void> | null = null;
+let again = false;
+const poll = ($: EngineInterface): Promise<void> => {
+  if (inFlight) {
+    again = true;
+    return inFlight;
+  }
+  const run: Promise<void> = (async () => {
+    try {
+      do {
+        again = false;
+        await pollOnce($).catch(() => undefined);
+      } while (again);
+    } finally {
+      inFlight = null;
+    }
+  })();
+  inFlight = run;
+  return run;
+};
 async function pollOnce($: EngineInterface) {
   const keep = await read($, view);
   let next: DispatcherView = {
@@ -536,14 +575,11 @@ async function mergeHeld($: EngineInterface, task: string) {
 // Whether the sidebar is open: set when the mod opens it, cleared when it closes (by the toggle or by the person).
 let paneOpen = false;
 
-// Hide the sidebar from its title row; the toggle command opens it again.
-async function hidePane($: EngineInterface) {
-  paneOpen = false;
-  await $.ui.close({ id: PANE });
-}
-
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
+    // A headless session (`claude -p`, as the dispatcher starts its agents) has no sidebar or status line to
+    // draw: it would only run `view.mjs json` every few seconds for nobody. Skip the whole mod there.
+    if (e.isInteractive === false) return next(e);
     await $.command.register({
       name: 'sf-dispatcher-sidebar',
       description: 'Open the software factory sidebar, or close it when it is open',
@@ -585,6 +621,22 @@ export const register: Register = (on) => {
     if (e.id === PANE) paneOpen = false;
     if (e.id === OVERLAY) await update($, taskView, () => noItem);
     return next(e);
+  });
+
+  // The status line in colour (terminal only). Same data as the plain text; a colourless viewport, or no reading,
+  // keeps the host's own drawing of the plain string.
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    if (!colourParts(e.viewport, lastParts)) return next(e);
+    const { Box, Text } = $.ui.resolve(e);
+    return (
+      <Box>
+        {lastParts.map((p, i) => (
+          <Text key={i} color={TONE_COLOR[p.tone]} dimColor={p.tone === 'dim'} wrap="truncate-end">
+            {(i === 0 ? '' : (p.sep ?? ' · ')) + p.text}
+          </Text>
+        ))}
+      </Box>
+    );
   });
 
   on('ui.render', { component: 'Pane', requestId: OVERLAY }, async ($, e) => {
@@ -629,6 +681,8 @@ export const register: Register = (on) => {
             <Button key="close" label="✕" plain onPress={() => closeItem($)} />
           </Box>
         </Box>
+        <Text dimColor>{'─'.repeat(cols)}</Text>
+        <Text> </Text>
         {chip !== '' && <Text dimColor>{fit(chip, cols - 2)}</Text>}
         {t.gone && (
           <Text color={colorOf('waiting')}>
@@ -794,8 +848,16 @@ export const register: Register = (on) => {
           <Box flexDirection="column">
             <Text> </Text>
             <Box flexDirection="row" gap={2}>
-              <Text bold>Timeline</Text>
-              {d.timeline.some((x) => x.minor) && (
+              <Text bold>Timeline ({d.timeline.filter((x) => !x.minor).length})</Text>
+              <Button
+                key="timeline-toggle"
+                plain
+                label={t.showTimeline ? 'hide' : 'show'}
+                onPress={() =>
+                  update($, taskView, (s) => ({ ...s, showTimeline: !s.showTimeline, showAllTimeline: false }))
+                }
+              />
+              {t.showTimeline && d.timeline.some((x) => x.minor) && (
                 <Button
                   key="timeline-all"
                   plain
@@ -804,13 +866,14 @@ export const register: Register = (on) => {
                 />
               )}
             </Box>
-            {d.timeline
-              .filter((x) => t.showAllTimeline || !x.minor)
-              .map((e, i) => (
-                <Text key={i} dimColor={e.source === 'event'}>
-                  {clockOf(e.at)} {e.text}
-                </Text>
-              ))}
+            {t.showTimeline &&
+              d.timeline
+                .filter((x) => t.showAllTimeline || !x.minor)
+                .map((e, i) => (
+                  <Text key={i} dimColor={e.source === 'event'}>
+                    {clockOf(e.at)} {e.text}
+                  </Text>
+                ))}
           </Box>
         )}
         {d?.kind === 'task' && d.records && d.records.length > 0 && (
@@ -870,29 +933,29 @@ export const register: Register = (on) => {
       setView: (fn) => update($, view, fn),
       projectAction: (action, id) => sidebarProjectAction($, action, id),
     };
+    // Header row: status text left, dispatcher buttons right; the factory name is shortened first.
+    const state = v.paused ? 'paused' : v.running ? 'running' : 'stopped';
+    const hb = v.heartbeatAge >= 0 ? `hb ${v.heartbeatAge}s` : '';
+    const btnW = v.running ? (v.paused ? 6 : 5) + 1 + (v.confirm === 'x' ? 12 : 4) + 8 : 5 + 4;
+    const room = cols - btnW - 1;
+    const fixed = `● ${state}`.length + 1;
+    const fullName = FACTORY.split('/').filter(Boolean).pop() ?? 'factory';
+    const showHb = hb !== '' && room - fixed - hb.length - 1 >= 4;
+    const headName = fit(fullName, Math.max(1, room - fixed - (showHb ? hb.length + 1 : 0)));
     const tab = TABS.some(([t]) => t === v.tab) ? v.tab : 'overview';
 
     return (
       <Box flexDirection="column">
         <Box>
-          <Box flexGrow={1}>
+          <Box flexGrow={1} flexShrink={1}>
             <Text>
-              <Text bold>{FACTORY.split('/').filter(Boolean).pop() ?? 'factory'} </Text>
-              <Text color={dot}>● {v.paused ? 'paused' : v.running ? 'running' : 'stopped'}</Text>
-              {v.heartbeatAge >= 0 && <Text dimColor> hb {v.heartbeatAge}s</Text>}
+              <Text bold>{headName} </Text>
+              <Text color={dot}>● {state}</Text>
+              {showHb && <Text dimColor> {hb}</Text>}
             </Text>
           </Box>
-          <Button key="hide" label="[ hide ]" plain onPress={() => hidePane($)} />
-        </Box>
-        {v.notice !== '' && <Text color={colorOf('waiting')}>{fit(v.notice, cols)}</Text>}
-        {v.stale !== '' && (
-          <Text color={colorOf('waiting')} dimColor>
-            {fit(`stale: ${v.stale}`, cols)}
-          </Text>
-        )}
-        <Box>
           {v.running ? (
-            <Box>
+            <Box flexShrink={0}>
               <Button
                 key="pause"
                 label={v.paused ? 'Resume' : 'Pause'}
@@ -901,7 +964,7 @@ export const register: Register = (on) => {
               <Text> </Text>
               <Button
                 key="stop"
-                label={v.confirm === 'x' ? 'Stop the dispatcher? Click to confirm' : 'Stop'}
+                label={v.confirm === 'x' ? 'Confirm stop' : 'Stop'}
                 onPress={() =>
                   v.confirm === 'x'
                     ? act($, 'stop')
@@ -911,9 +974,17 @@ export const register: Register = (on) => {
               />
             </Box>
           ) : (
-            <Button key="start" label="Start" onPress={() => act($, 'start')} />
+            <Box flexShrink={0}>
+              <Button key="start" label="Start" onPress={() => act($, 'start')} />
+            </Box>
           )}
         </Box>
+        {v.notice !== '' && <Text color={colorOf('waiting')}>{fit(v.notice, cols)}</Text>}
+        {v.stale !== '' && (
+          <Text color={colorOf('waiting')} dimColor>
+            {fit(`stale: ${v.stale}`, cols)}
+          </Text>
+        )}
         <Box>
           {TABS.map(([t, label]) => (
             <Box key={`tab-box:${t}`}>

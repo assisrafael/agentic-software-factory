@@ -86,6 +86,7 @@ var DEFAULTS = {
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null },
+  status_line: { disk_warn_mb: 51200, disk_alert_mb: 20480, usage_7d_pct: 70 },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
@@ -218,6 +219,13 @@ function loadConfig(configFile) {
     if (typeof n !== "number" || !Number.isInteger(n) || n < 1) {
       cfg.warnings.push(`config: dispatcher.${k} must be a whole number of 1 or more; using ${DEFAULTS.dispatcher[k]}`);
       cfg.dispatcher[k] = DEFAULTS.dispatcher[k];
+    }
+  }
+  for (const k of ["disk_warn_mb", "disk_alert_mb", "usage_7d_pct"]) {
+    const n = cfg.status_line[k];
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) {
+      cfg.warnings.push(`config: status_line.${k} must be a number of 0 or more; using ${DEFAULTS.status_line[k]}`);
+      cfg.status_line[k] = DEFAULTS.status_line[k];
     }
   }
   const heal = cfg.recovery.ci_heal;
@@ -675,6 +683,14 @@ var FIELDS = [
     description: "Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them."
   },
   {
+    name: "ci_format_free",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Format-only CI rework rounds already given for free (the first one does not count as a CI round)."
+  },
+  {
     name: "ci_signature",
     scope: T,
     type: "string",
@@ -775,6 +791,7 @@ var EVENT_SPECS = {
   ci_heal_fix_refused: "A fix task's pull request was refused by the diff scan or the path limits (`refusals`).",
   ci_heal_waiting: "A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.",
   ci_heal_retry: "A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).",
+  ci_format_round: "A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`).",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
   review_started: "A reviewer started (`round`, `sha`).",

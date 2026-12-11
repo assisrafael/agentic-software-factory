@@ -27,8 +27,8 @@ pub mod stream;
 pub mod watch;
 
 pub use board::{
-    cards, group, is_limited, limit_cards, short_title, waiting_on, BoardData, Card, CardColumn,
-    Column, Filter, Order, CARD_TITLE_MAX, COLUMN_LIMIT,
+    cards, group, is_limited, limit_cards, short_id, short_title, split_chips, waiting_on,
+    BoardData, Card, CardColumn, Column, Filter, Order, CARD_TITLE_MAX, CHIP_LIMIT, COLUMN_LIMIT,
 };
 pub use client::{Client, ConnectionSettings, SUPPORTED_API_VERSION};
 pub use connection::{
@@ -48,12 +48,13 @@ pub use error::ClientError;
 pub use folder::{read_folder, FolderData, Section, Unreadable};
 pub use forms::{
     action_label, actions_for, confirm_project_action, confirm_task_action, project_action_label,
-    project_actions_for, Confirmation, Pending, PendingAction, ProjectForm, TaskForm,
+    project_actions_for, task_action_block, Confirmation, Pending, PendingAction, ProjectForm,
+    TaskForm,
 };
 pub use graph_view::{focus_choices, GraphEdgeView, GraphNodeView, GraphView, Viewport};
 pub use ideas::{group_ideas, read_ideas, Idea, IdeaGroup, IdeaStatus, IdeaTable};
 pub use layout::{layout, EdgeRoute, Layout, LayoutConfig, LayoutError, NodePlacement};
-pub use log_view::{new_lines, LogView, MAX_LINES};
+pub use log_view::{new_lines, parse_line, LogLevel, LogLine, LogView, MAX_LINES};
 pub use models::*;
 pub use offline::{control_banner, validate_folder, Snapshot};
 pub use pairing::{

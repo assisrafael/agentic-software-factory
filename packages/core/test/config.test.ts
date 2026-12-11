@@ -140,3 +140,21 @@ test('auditor: defaults, overrides, null falls back', () => {
   ).auditor;
   assert.deepEqual(o, { model: 'sonnet', effort: 'low', max_minutes: 5, max_parallel_auditors: 3 });
 });
+
+test('status_line: defaults, a configured value, and an invalid one falling back with a warning', () => {
+  assert.deepEqual(loadConfig('/nonexistent/config.yml').status_line, {
+    disk_warn_mb: 51200,
+    disk_alert_mb: 20480,
+    usage_7d_pct: 70,
+  });
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-sl-'));
+  const f = path.join(d, 'config.yml');
+  fs.writeFileSync(f, 'status_line:\n  disk_warn_mb: 1000\n  disk_alert_mb: lots\n  usage_7d_pct: -5\n');
+  const cfg = loadConfig(f);
+  assert.equal(cfg.status_line.disk_warn_mb, 1000);
+  assert.equal(cfg.status_line.disk_alert_mb, 20480);
+  assert.equal(cfg.status_line.usage_7d_pct, 70);
+  assert.equal(cfg.warnings?.filter((w) => w.includes('status_line.')).length, 2);
+  fs.writeFileSync(f, 'dispatcher:\n  paused: true\n');
+  assert.equal(loadConfig(f).status_line.usage_7d_pct, 70);
+});

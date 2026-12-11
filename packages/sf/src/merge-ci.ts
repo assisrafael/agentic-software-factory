@@ -154,7 +154,8 @@ export async function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say
     return;
   }
   const heal = cfg.recovery.ci_heal;
-  if (heal.enabled && (num(t.fm.ci_heal_reruns) < heal.max_reruns || heal.daily_limit > 0)) {
+  let format: string | null = null;
+  if (heal.enabled) {
     let ev: RedEvidence | null = null;
     try {
       ev = await readEvidence(repo, pr, await baseBranch(repo, cfg), ci.failed, cfg);
@@ -162,21 +163,26 @@ export async function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say
       /* unreadable: counts as real */
     }
     const c = classifyOrReal(ci, ev);
-    if (healsFree(cfg, t, c) && (await rerunFailed(repo, ci.failed))) {
-      recordHeal(t, cfg, ci, c, pr, say);
-      return;
-    }
-    if (healWithFixTask(cfg, t, c, ev, ci.failed, pr, say)) {
-      const lerr = await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-      if (lerr) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${lerr}`);
-      return;
+    if (c.verdict === 'format') format = c.diff ?? null;
+    if (num(t.fm.ci_heal_reruns) < heal.max_reruns || heal.daily_limit > 0) {
+      if (healsFree(cfg, t, c) && (await rerunFailed(repo, ci.failed))) {
+        recordHeal(t, cfg, ci, c, pr, say);
+        return;
+      }
+      if (healWithFixTask(cfg, t, c, ev, ci.failed, pr, say)) {
+        const lerr = await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+        if (lerr) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${lerr}`);
+        return;
+      }
     }
   }
+  // The first format-only failure of a task is a free round: it goes back with the formatter diff and no CI round counted.
+  const freeFormat = format !== null && num(t.fm.ci_format_free) < 1;
   const round = num(t.fm.ci_round);
   const err = await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
   if (err) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
   const names = ci.failed.map((f) => f.name).join(', ');
-  if (round >= cfg.ci.max_rounds) {
+  if (round >= cfg.ci.max_rounds && !freeFormat) {
     say(`${t.name}: CI red on PR ${pr} after ${round} CI round(s) -> blocked`);
     const why = `CI is red on PR ${pr} (${names}), but the limit (ci.max_rounds = ${cfg.ci.max_rounds}) is reached; needs a human`;
     setFields(t.file, {
@@ -190,19 +196,26 @@ export async function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say
     await logVerdict(t, ci, async () => readEvidence(repo, pr, await baseBranch(repo, cfg), ci.failed, cfg));
     return;
   }
-  appendReview(t.file, await ciEntry(repo, pr, ci, nextReviewRound(t)));
-  say(`${t.name}: CI red on PR ${pr} -> todo (CI round ${round + 1})`);
-  event('sent_back', t.name, { reason: 'ci', round: round + 1 });
+  appendReview(t.file, await ciEntry(repo, pr, ci, nextReviewRound(t), format ?? undefined));
+  say(
+    `${t.name}: CI red on PR ${pr} -> todo (CI round ${freeFormat ? round : round + 1}${freeFormat ? ', free format round' : ''})`,
+  );
+  const next = freeFormat ? round : round + 1;
+  event('sent_back', t.name, { reason: 'ci', round: next });
+  if (format !== null) event('ci_format_round', t.name, { free: freeFormat ? 1 : 0, round: next });
   setFields(t.file, {
     status: 'todo',
     review_verdict: 'sent_back',
-    ci_round: round + 1,
+    ci_round: next,
+    ...(freeFormat ? { ci_format_free: num(t.fm.ci_format_free) + 1 } : {}),
     rework_reason: 'ci',
     ci_state: 'red',
     updated: ts(),
   });
   appendLog(
     t.file,
-    `CI is red on PR ${pr} (${names}); sent back for CI round ${round + 1} of ${cfg.ci.max_rounds}, no review`,
+    freeFormat
+      ? `CI is red on PR ${pr} (${names}) only for formatting; sent back with the formatter diff as a free round, CI round stays ${round} of ${cfg.ci.max_rounds}, no review`
+      : `CI is red on PR ${pr} (${names}); sent back for CI round ${round + 1} of ${cfg.ci.max_rounds}, no review`,
   );
 }

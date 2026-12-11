@@ -251,6 +251,7 @@ var DEFAULTS = {
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null },
+  status_line: { disk_warn_mb: 51200, disk_alert_mb: 20480, usage_7d_pct: 70 },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
@@ -339,10 +340,12 @@ import path2 from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
 var projectsDir = (ctx) => path2.join(ctx.control, "projects");
 var tasksDir = (ctx) => path2.join(ctx.control, "tasks");
+var gardenerDir = (ctx) => path2.join(ctx.control, "gardener");
 var mdFiles = (dir) => fs2.existsSync(dir) ? fs2.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
 function listProjects(ctx) {
   const root = projectsDir(ctx);
@@ -368,7 +371,7 @@ function listProjects(ctx) {
   }
   return out;
 }
-function readTask(full, project = null) {
+function readTask(full, project = null, source = "adhoc") {
   const text = fs2.readFileSync(full, "utf8");
   const file = path2.basename(full);
   return {
@@ -376,17 +379,26 @@ function readTask(full, project = null) {
     file: full,
     fm: parseFrontmatter(text),
     title: (text.match(/^# (.+)$/m) || [])[1] || file,
-    project
+    project,
+    source: project ? "project" : source
   };
 }
-function listTasks(ctx) {
+function listTasks(ctx, opts = {}) {
+  const want = new Set(opts.sources ?? DEFAULT_TASK_SOURCES);
   const tasks = [];
-  for (const p of listProjects(ctx)) {
-    const dir = path2.join(p.dir, "tasks");
-    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p));
+  if (want.has("project"))
+    for (const p of listProjects(ctx)) {
+      const dir = path2.join(p.dir, "tasks");
+      for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p));
+    }
+  if (want.has("adhoc")) {
+    const adhoc = tasksDir(ctx);
+    for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null, "adhoc"));
   }
-  const adhoc = tasksDir(ctx);
-  for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null));
+  if (want.has("gardener")) {
+    const dir = gardenerDir(ctx);
+    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), null, "gardener"));
+  }
   return tasks;
 }
 
@@ -784,6 +796,14 @@ var FIELDS = [
     description: "Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them."
   },
   {
+    name: "ci_format_free",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Format-only CI rework rounds already given for free (the first one does not count as a CI round)."
+  },
+  {
     name: "ci_signature",
     scope: T,
     type: "string",
@@ -884,6 +904,7 @@ var EVENT_SPECS = {
   ci_heal_fix_refused: "A fix task's pull request was refused by the diff scan or the path limits (`refusals`).",
   ci_heal_waiting: "A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.",
   ci_heal_retry: "A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).",
+  ci_format_round: "A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`).",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
   review_started: "A reviewer started (`round`, `sha`).",

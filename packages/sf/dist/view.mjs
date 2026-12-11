@@ -85,6 +85,7 @@ var DEFAULTS = {
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null },
+  status_line: { disk_warn_mb: 51200, disk_alert_mb: 20480, usage_7d_pct: 70 },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
@@ -217,6 +218,13 @@ function loadConfig(configFile) {
     if (typeof n !== "number" || !Number.isInteger(n) || n < 1) {
       cfg.warnings.push(`config: dispatcher.${k3} must be a whole number of 1 or more; using ${DEFAULTS.dispatcher[k3]}`);
       cfg.dispatcher[k3] = DEFAULTS.dispatcher[k3];
+    }
+  }
+  for (const k3 of ["disk_warn_mb", "disk_alert_mb", "usage_7d_pct"]) {
+    const n = cfg.status_line[k3];
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) {
+      cfg.warnings.push(`config: status_line.${k3} must be a number of 0 or more; using ${DEFAULTS.status_line[k3]}`);
+      cfg.status_line[k3] = DEFAULTS.status_line[k3];
     }
   }
   const heal = cfg.recovery.ci_heal;
@@ -512,10 +520,12 @@ import path2 from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
 var projectsDir = (ctx2) => path2.join(ctx2.control, "projects");
 var tasksDir = (ctx2) => path2.join(ctx2.control, "tasks");
+var gardenerDir = (ctx2) => path2.join(ctx2.control, "gardener");
 var mdFiles = (dir) => fs3.existsSync(dir) ? fs3.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
 function listProjects(ctx2) {
   const root = projectsDir(ctx2);
@@ -541,7 +551,7 @@ function listProjects(ctx2) {
   }
   return out;
 }
-function readTask(full, project = null) {
+function readTask(full, project = null, source = "adhoc") {
   const text = fs3.readFileSync(full, "utf8");
   const file = path2.basename(full);
   return {
@@ -549,17 +559,26 @@ function readTask(full, project = null) {
     file: full,
     fm: parseFrontmatter(text),
     title: (text.match(/^# (.+)$/m) || [])[1] || file,
-    project
+    project,
+    source: project ? "project" : source
   };
 }
-function listTasks(ctx2) {
+function listTasks(ctx2, opts2 = {}) {
+  const want = new Set(opts2.sources ?? DEFAULT_TASK_SOURCES);
   const tasks = [];
-  for (const p of listProjects(ctx2)) {
-    const dir = path2.join(p.dir, "tasks");
-    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p));
+  if (want.has("project"))
+    for (const p of listProjects(ctx2)) {
+      const dir = path2.join(p.dir, "tasks");
+      for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p));
+    }
+  if (want.has("adhoc")) {
+    const adhoc = tasksDir(ctx2);
+    for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null, "adhoc"));
   }
-  const adhoc = tasksDir(ctx2);
-  for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null));
+  if (want.has("gardener")) {
+    const dir = gardenerDir(ctx2);
+    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), null, "gardener"));
+  }
   return tasks;
 }
 var depRefs = (t) => {
@@ -567,7 +586,7 @@ var depRefs = (t) => {
   return (Array.isArray(d) ? d : d ? [d] : []).map(String);
 };
 var resolveDep = (tasks, ref) => tasks.find((x) => x.name === ref) ?? tasks.find((x) => x.name.startsWith(`${ref}-`)) ?? null;
-var findTask = (ctx2, ref) => resolveDep(listTasks(ctx2), String(ref).replace(/\.md$/, ""));
+var findTask = (ctx2, ref, opts2 = {}) => resolveDep(listTasks(ctx2, opts2), String(ref).replace(/\.md$/, ""));
 
 // packages/core/src/tasks/fields.ts
 var T = ["task"];
@@ -963,6 +982,14 @@ var FIELDS = [
     description: "Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them."
   },
   {
+    name: "ci_format_free",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Format-only CI rework rounds already given for free (the first one does not count as a CI round)."
+  },
+  {
     name: "ci_signature",
     scope: T,
     type: "string",
@@ -1064,6 +1091,7 @@ var EVENT_SPECS = {
   ci_heal_fix_refused: "A fix task's pull request was refused by the diff scan or the path limits (`refusals`).",
   ci_heal_waiting: "A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.",
   ci_heal_retry: "A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).",
+  ci_format_round: "A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`).",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
   review_started: "A reviewer started (`round`, `sha`).",
@@ -2175,7 +2203,12 @@ function auditNote(file, lens) {
   const pending = f.counts.byState.pending ?? 0;
   return `audit ${l}: ${f.counts.total} finding${f.counts.total === 1 ? "" : "s"}${pending ? ` (${pending} pending)` : ""}`;
 }
-var where = (f) => f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+function findingLocation(f) {
+  if (f.file === ".") return "whole repo";
+  if (f.file.endsWith("/")) return `${f.file} (folder)`;
+  return f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+}
+var where = findingLocation;
 function formatFinding(f, indent = "  ") {
   const v = f.validation;
   return [
@@ -2302,6 +2335,8 @@ function validateEntry(e) {
   }
   if (o.type === "audit_finding" && /[`\r\n]/.test(String(o.file)))
     return "file must not contain a backtick or a line break";
+  if (o.type === "audit_finding" && o.line !== void 0 && (o.file === "." || /\/$/.test(String(o.file))))
+    return "line is only allowed with a file, not with a folder or the whole repo (.)";
   return null;
 }
 var oneLine3 = (s) => s.replace(/\s+/g, " ").trim();
@@ -3709,15 +3744,14 @@ function readEventLines() {
   const skipped = [];
   for (const f of archives()) {
     try {
-      lines.push(
-        ...zlib.gunzipSync(fs23.readFileSync(path19.join(STATE, f))).toString("utf8").split("\n").filter(Boolean)
-      );
+      const text = zlib.gunzipSync(fs23.readFileSync(path19.join(STATE, f))).toString("utf8");
+      for (const l of text.split("\n")) if (l) lines.push(l);
     } catch {
       skipped.push(f);
     }
   }
   try {
-    lines.push(...fs23.readFileSync(EVENTS, "utf8").split("\n").filter(Boolean));
+    for (const l of fs23.readFileSync(EVENTS, "utf8").split("\n")) if (l) lines.push(l);
   } catch {
   }
   return { lines, skipped };
@@ -4140,6 +4174,7 @@ exec "${process.execPath}" "${path23.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
   return dir;
 }
 var AGENT_SETTING_SOURCES = "user";
+var AGENT_SETTINGS = JSON.stringify({ enabledPlugins: { "sf@software-factory": false } });
 function claudeArgs({
   kind,
   cfg,
@@ -4157,6 +4192,8 @@ function claudeArgs({
     cfg.workers.permission_mode,
     "--setting-sources",
     AGENT_SETTING_SOURCES,
+    "--settings",
+    AGENT_SETTINGS,
     "--strict-mcp-config"
     // no MCP servers from the branch's `.mcp.json`
   ];
@@ -4809,7 +4846,14 @@ function reviewAlert(task, verdict) {
 }
 var ALERT_TTL_MS = 36e5;
 var movedOn = (status) => status === "done" || status === "cancelled" || status === "merged";
-var CI_HEAL_EVENTS = ["ci_verdict", "ci_heal_rerun", "ci_heal_fix_filed", "ci_heal_waiting", "ci_heal_retry"];
+var CI_HEAL_EVENTS = [
+  "ci_verdict",
+  "ci_heal_rerun",
+  "ci_heal_fix_filed",
+  "ci_heal_waiting",
+  "ci_heal_retry",
+  "ci_format_round"
+];
 function ciHealLine(e) {
   const task = shortId(String(e.task));
   const sig2 = e.signature ? ` (${clean2(String(e.signature))})` : "";
@@ -4824,6 +4868,8 @@ function ciHealLine(e) {
       return `${task} waits on CI fix task ${clean2(String(e.fix))}${sig2}`;
     case "ci_heal_retry":
       return `${task} retried once after CI fix task ${clean2(String(e.fix))} was done${sig2}`;
+    case "ci_format_round":
+      return `CI is red on ${task} only for formatting: sent back with the formatter diff, ${Number(e.free) ? "free round" : "counted round"} ${Number(e.round) || 1}`;
     default:
       return null;
   }
@@ -5485,6 +5531,11 @@ function buildView(now = Date.now()) {
     usageLimits: readUsage(now),
     usageHold: usageHold ? hhmm(usageHold.until) : "",
     box: readBox(cfg.dispatcher.min_free_mb ?? 0),
+    statusLine: {
+      diskWarnMb: cfg.status_line.disk_warn_mb,
+      diskAlertMb: cfg.status_line.disk_alert_mb,
+      usage7dPct: cfg.status_line.usage_7d_pct
+    },
     running,
     paused,
     heartbeatAge,
@@ -5979,7 +6030,7 @@ function auditOf2(file) {
     counts: formatCounts(f.counts),
     findings: f.runs.flatMap((r) => r.findings).slice(0, 50).map((x) => ({
       severity: x.severity,
-      where: clean2(x.line !== void 0 ? `${x.file}:${x.line}` : x.file),
+      where: clean2(findingLocation(x)),
       evidence: clean2(x.evidence).slice(0, 300),
       fix: clean2(x.fix).slice(0, 300),
       validation: clean2(

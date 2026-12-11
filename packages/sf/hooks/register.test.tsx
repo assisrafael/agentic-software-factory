@@ -1,5 +1,14 @@
 import { expect, test } from 'claude-code/testing';
-import { overviewRooms, sectionParts, statusLine, taskBar } from './shared.ts';
+import {
+  boxLine,
+  colourParts,
+  overviewRooms,
+  partsText,
+  sectionParts,
+  statusLine,
+  statusParts,
+  taskBar,
+} from './shared.ts';
 
 const OVERLAY = {
   plugin: 'sf',
@@ -33,6 +42,8 @@ const DETAIL = {
 const VIEW: Record<string, unknown> = {
   state: 'ok',
   running: true,
+  heartbeatAge: 5,
+  at: Date.now() + 3_600_000, // never older than the stale-reading threshold
   paused: false,
   counts: { total: 1, doing: 0, review: 1, blocked: 0, todo: 0, done: 0, cancelled: 0 },
   agents: { total: 0, builders: 0, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
@@ -94,6 +105,8 @@ let ANSWER = ''; // when set, project-action answers with it instead of the refu
 let usageLimits: { kind: string; percentUsed: number; resetsAt: string }[] = [];
 
 // The engine's side of the mod: env lookups, view.mjs answers, panes.
+// A test's look at every process the mod runs; it may delay the answer.
+let runSpy: ((argv: string[]) => Promise<void> | void) | null = null;
 const filled: string[] = [];
 function engine(
   on: (name: string, fn: (...a: never[]) => unknown) => void,
@@ -104,8 +117,9 @@ function engine(
 ) {
   const o = on as (name: string, fn: (...a: any[]) => unknown) => void;
   usageLimits = [];
-  o('process.run', (_: unknown, e: { argv: string[] }) => {
+  o('process.run', async (_: unknown, e: { argv: string[] }) => {
     const a = e.argv;
+    await runSpy?.(a);
     if (a[0] === 'printenv')
       return { value: { exitCode: 0, stdout: a[1] === 'FACTORY_CONTROL' ? '/f' : '/p', stderr: '' } };
     if (a[0] === 'tail') return { value: { exitCode: 0, stdout: eventsText, stderr: '' } };
@@ -197,6 +211,29 @@ test('a click on a task row opens the overlay with the fetched content, the X cl
   await side.unmount();
 });
 
+for (const kind of ['task', 'project'])
+  test(`the ${kind} overlay draws a dim line and an empty line under the title row`, async ($, on) => {
+    const D = {
+      ...DETAIL,
+      kind,
+      name: kind === 'project' ? 'Open' : DETAIL.name,
+    };
+    engine(on, () => D, []);
+    await start($);
+    const side = await $.ui.mount(SIDEBAR);
+    await side.press({
+      key: kind === 'project' ? 'project:OPEN' : 'task:SF-0001-x',
+    });
+    const ui = await $.ui.mount(OVERLAY);
+    const line = await ui.find({ type: 'Text', text: /^─+$/ });
+    expect(line).toBeDefined();
+    expect(line.text.length).toBeLessThanOrEqual(OVERLAY.props.bodyColumns ?? 46);
+    expect(line.props.dimColor).toBe(true);
+    expect(await ui.find({ type: 'Text', text: /^ $/ })).toBeDefined();
+    await ui.unmount();
+    await side.unmount();
+  });
+
 test('Overview: the task bar, the percent-done bar and the agents line are gone', async ($, on) => {
   const counts = { total: 3, doing: 0, review: 1, blocked: 0, todo: 1, done: 1, cancelled: 4 };
   engine(on, () => DETAIL, [], [], { ...VIEW, counts });
@@ -228,15 +265,15 @@ test('Overview: no grid of squares and no closed-projects action', async ($, on)
   await side.unmount();
 });
 
-test('[ hide ] in the title row closes the sidebar', async ($, on) => {
+test('the header row has no [ hide ] button', async ($, on) => {
   const opened: string[] = [];
   const closed: string[] = [];
   engine(on, () => DETAIL, opened, closed);
   await start($);
   const side = await $.ui.mount(SIDEBAR);
   expect(await side.find({ type: 'Text', text: /running/ })).toBeDefined();
-  await side.press({ key: 'hide' });
-  expect(closed).toContain('dispatcher-status');
+  expect(await side.find({ key: 'hide' })).toBeUndefined();
+  expect(closed).toEqual([]);
   await side.unmount();
 });
 
@@ -251,7 +288,9 @@ test('the overlay renders the task timeline, oldest first', async ($, on) => {
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'task:SF-0001-x' });
   const ui = await $.ui.mount(OVERLAY);
-  expect(await ui.find({ type: 'Text', text: 'Timeline' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Timeline (2)' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /builder started/ })).toBeUndefined();
+  await ui.press({ key: 'timeline-toggle' });
   expect(await ui.find({ type: 'Text', text: /2026-12-05 21:00 builder started \(round 1\)/ })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /2026-12-05 21:01 dispatcher started builder/ })).toBeDefined();
   await ui.unmount();
@@ -330,10 +369,15 @@ test('the overlay shows a header chip, labelled facts, a problem line and hides 
   expect(
     await ui.find({ type: 'Text', text: /^Review failed: .*latest review failed \(round 1 approved earlier\)$/ }),
   ).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: 'Timeline (1)' })).toBeDefined();
+  expect(await ui.find({ type: 'Text', text: /status doing -> review/ })).toBeUndefined();
+  await ui.press({ key: 'timeline-toggle' });
   expect(await ui.find({ type: 'Text', text: /status doing -> review/ })).toBeDefined();
   expect(await ui.find({ type: 'Text', text: /rev-parse failed/ })).toBeUndefined();
   await ui.press({ key: 'timeline-all' });
   expect(await ui.find({ type: 'Text', text: /rev-parse failed/ })).toBeDefined();
+  await ui.press({ key: 'timeline-toggle' });
+  expect(await ui.find({ type: 'Text', text: /status doing -> review/ })).toBeUndefined();
   await ui.unmount();
   await side.unmount();
 });
@@ -437,7 +481,7 @@ test('plan-usage reset countdowns switch to days from 24 hours', async ($, on) =
   const at = (ms: number) => new Date(Date.now() + ms).toISOString();
   const limits = [
     { kind: 'five_hour', percentUsed: 10, resetsAt: at(4 * H + 52 * 60_000 + 30_000) },
-    { kind: 'seven_day', percentUsed: 20, resetsAt: at(24 * H + 30_000) },
+    { kind: 'seven_day', percentUsed: 80, resetsAt: at(24 * H + 30_000) },
   ];
   usageLimits = limits;
   statuses.length = 0;
@@ -453,7 +497,7 @@ test('plan usage is the status line: both windows, a hold marker, cleared with n
   const at = (ms: number) => new Date(Date.now() + ms).toISOString();
   const limits = [
     { kind: 'five_hour', percentUsed: 62, resetsAt: at(80 * 60_000 + 30_000) },
-    { kind: 'seven_day', percentUsed: 38, resetsAt: at(72 * H + 30_000) },
+    { kind: 'seven_day', percentUsed: 80, resetsAt: at(72 * H + 30_000) },
   ];
   engine(on, () => DETAIL, [], [], { ...VIEW, usageHold: '14:05 UTC' });
   usageLimits = limits;
@@ -462,7 +506,7 @@ test('plan usage is the status line: both windows, a hold marker, cleared with n
   const side = await $.ui.mount(SIDEBAR);
   const last = statuses[statuses.length - 1];
   expect(last).toContain('5h ███░░ 62% ↻1h20m');
-  expect(last).toContain('7d ██░░░ 38% ↻3d0h');
+  expect(last).toContain('7d ████░ 80% ↻3d0h');
   expect(last).toContain('⏸ usage hold until 14:05 UTC');
   expect(await side.find({ type: 'Text', text: /↻1h20m/ })).toBeUndefined();
   await side.unmount();
@@ -506,24 +550,23 @@ async function boxStatus(
   return last;
 }
 
-test('the status line shows box memory and CPU, plain while healthy', async ($, on) => {
+test('the status line leaves memory and CPU out while they are healthy', async ($, on) => {
   const last = await boxStatus($, on, BOX(820, 1.2));
-  expect(last).toContain('mem 0.8/2.9 GB');
-  expect(last).toContain('cpu 1.2/3');
+  expect(last).not.toContain('mem');
+  expect(last).not.toContain('cpu');
   expect(last).not.toContain('\u001b');
 });
 
 test('the status line stays plain text, with the figures, when memory is low or CPU is over', async ($, on) => {
-  const last = await boxStatus($, on, BOX(2800, 4));
+  const last = await boxStatus($, on, BOX(2800, 4)); // 170 MB free < 256
   expect(last).toContain('mem 2.7/2.9 GB');
   expect(last).toContain('cpu 4/3');
   expect(last).not.toContain('\u001b');
 });
 
-test('an unreadable box leaves the figures out of the status line', async ($, on) => {
+test('an unreadable box shows ? for each gauge in the status line', async ($, on) => {
   const last = await boxStatus($, on, null);
-  expect(last).not.toContain('mem');
-  expect(last).not.toContain('cpu');
+  expect(last).toContain('mem ? · cpu ? · disk ?');
 });
 
 test('log lines show [time-or-date task-id] with short PR links and a task button', async ($, on) => {
@@ -600,7 +643,7 @@ test('the first click on Stop asks to confirm and does not stop; the second stop
   const side = await $.ui.mount(SIDEBAR);
   await side.press({ key: 'stop' });
   expect(actions).toEqual([]);
-  expect(await labels(side)).toContain('Stop the dispatcher? Click to confirm');
+  expect(await labels(side)).toContain('Confirm stop');
   await side.press({ key: 'stop' });
   expect(actions).toEqual(['stop']);
   await side.unmount();
@@ -1029,24 +1072,20 @@ const ITEMS = [
   },
 ];
 
-test('attention: grouped per action, entry click opens the task, badge counts folded and unfolded', async ($, on) => {
+test('attention: one flat list, entry click opens the task, badge counts folded and unfolded', async ($, on) => {
   const opened: string[] = [];
   const v = { ...VIEW, attention: ITEMS.map((i) => i.text), attentionItems: ITEMS };
   engine(on, () => DETAIL, opened, [], v);
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  // folded: the first three entries, grouped; the badge still counts all four
+  // folded: the first three entries; the badge still counts all four
   expect(await side.find({ type: 'Text', text: /^Needs you ─+ 4$/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /^merge \(1\)/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /^review \(1\)/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /^close \(1\)/ })).toBeDefined();
   expect(await labels(side)).toContain('+1 more');
   expect(await labels(side)).not.toContain('show less');
   for (const b of await side.findAll({ type: 'Button' })) expect(b.props.hotkey).toBeUndefined();
   await side.press({ key: 'attention' });
   expect(await labels(side)).toContain('show less');
   expect(await side.find({ type: 'Text', text: /^Needs you ─+ 4$/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /^merge \(2\)/ })).toBeDefined();
   await side.press({ key: 'attn:task:SF-0003-z:SF-0003-z approved, held for you: merge it by hand' });
   expect(opened).toContain('task-view');
   await side.unmount();
@@ -1127,7 +1166,7 @@ test('section header keeps the count at every supported width', () => {
   }
 });
 
-test('Next (merged into Attention): the first attention item with its command, a button for a held PR, and the empty line', async ($, on) => {
+test('Needs you: one flat list ordered by action, no Next block, no group labels, header counts all', async ($, on) => {
   const item = (action: string, target: string, text: string) => ({
     text,
     action,
@@ -1138,43 +1177,27 @@ test('Next (merged into Attention): the first attention item with its command, a
     prNumber: '',
     title: text,
   });
-  const blocked = [item('unblock', 'SF-0009-b', 'SF-0009-b blocked (CI): x'), item('merge', 'SF-0003-z', 'held')];
-  const opened: string[] = [];
-  engine(on, () => DETAIL, opened, [], { ...VIEW, attention: blocked.map((i) => i.text), attentionItems: blocked });
-  filled.length = 0;
-  await start($);
-  const side = await $.ui.mount(SIDEBAR);
-  expect(await side.find({ type: 'Text', text: /^Needs you ─+ 2$/ })).toBeDefined();
-  expect(await side.find({ type: 'Text', text: /^Next ─+$/ })).toBeUndefined();
-  expect(await side.find({ type: 'Text', text: /SF-0009-b blocked/ })).toBeDefined(); // the Next row's title
-  await side.press({ key: 'next-command' });
-  expect(filled).toEqual(['/sf:task:retry SF-0009-b']);
-  await side.unmount();
-});
-
-test('Next: a held PR shows the button that opens it', async ($, on) => {
-  const held = [
-    {
-      text: 'SF-0003-z approved, held for you',
-      action: 'merge',
-      kind: 'task',
-      target: 'SF-0003-z',
-      pr: '',
-      id: 'SF-0003',
-      prNumber: '',
-      title: 'approved, held for you',
-    },
+  const items = [
+    item('unblock', 'SF-0009-b', 'SF-0009-b blocked (CI): x'),
+    item('do', 'SF-0005-d', 'SF-0005-d do'),
+    item('merge', 'SF-0003-z', 'SF-0003-z held'),
+    item('review', 'SF-0004-r', 'SF-0004-r review'),
   ];
-  const opened: string[] = [];
-  engine(on, () => DETAIL, opened, [], { ...VIEW, attention: [held[0]!.text], attentionItems: held });
+  engine(on, () => DETAIL, [], [], { ...VIEW, attention: items.map((i) => i.text), attentionItems: items });
   await start($);
   const side = await $.ui.mount(SIDEBAR);
-  await side.press({ key: 'next-open' });
-  expect(opened).toContain('task-view');
+  expect(await side.find({ type: 'Text', text: /^Needs you ─+ 4$/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /^Next/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /^(merge|review|do|unblock) \(\d+\)$/ })).toBeUndefined();
+  expect(await side.find({ type: 'Text', text: /SF-0003-z held/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /SF-0004-r review/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /SF-0005-d do/ })).toBeDefined();
+  expect(await side.find({ type: 'Text', text: /SF-0009-b blocked/ })).toBeUndefined(); // 4th: behind "+1 more"
+  expect(await side.find({ type: 'Button', text: /\+1 more/ })).toBeDefined();
   await side.unmount();
 });
 
-test('Next: with nothing needing the person it says so', async ($, on) => {
+test('Needs you: with nothing needing the person it says so', async ($, on) => {
   engine(on, () => DETAIL, [], [], { ...VIEW, attention: [], attentionItems: [] });
   await start($);
   const side = await $.ui.mount(SIDEBAR);
@@ -1199,9 +1222,14 @@ test('status line: the bar has one symbol per stage and marks blocked', () => {
   for (const s of ['█', '▓', '▒', '░', '✗']) expect(bar).toContain(s);
 });
 
+const ALERT_VIEW = {
+  ...(SL_VIEW as object),
+  box: { memUsedMb: 2700, memTotalMb: 2900, load: 4, cpus: 3, minFreeMb: 256, diskFreeMb: 19 * 1024 },
+} as never;
+
 test('status line: bar, done/total, agents, usage, then memory/CPU, in that order', () => {
-  const t = statusLine(SL_VIEW, 0);
-  const at = ['3/10', 'agents 2/3', '5h', 'mem 0.8/2.8 GB', 'cpu 1.2/3'].map((s) => t.indexOf(s));
+  const t = statusLine(ALERT_VIEW, 0);
+  const at = ['3/10', 'agents 2/3', '5h', 'mem 2.6/2.8 GB', 'cpu 4/3', 'disk 19G'].map((s) => t.indexOf(s));
   expect(at.every((i) => i >= 0)).toBe(true);
   expect([...at].sort((a, b) => a - b)).toEqual(at);
   expect(t.indexOf('█')).toBeLessThan(at[0]);
@@ -1219,24 +1247,153 @@ test('status line: no tasks leaves no bar and keeps the rest', () => {
   );
   expect(t).toMatch(/^0\/0 · agents 2\/3/);
   expect(t.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
-  expect(t).toContain('cpu 1.2/3');
+  expect(t).not.toContain('cpu');
 });
 
-test('status line: a narrow width shrinks the bar to a few cells, then to numbers, keeping usage and machine', () => {
-  const full = statusLine(SL_VIEW, 0);
-  const short = statusLine(SL_VIEW, 0, full.length - 1);
+test('status line: a narrow width drops the bar, then 5h, then the alert gauges', () => {
+  const v = slv({
+    ...(ALERT_VIEW as object),
+    limits: [
+      { kind: 'five_hour', percentUsed: 62, resetsAt: '' },
+      { kind: 'seven_day', percentUsed: 81, resetsAt: '' },
+    ],
+  });
+  const len = (t: string) => Array.from(t).length;
+  const full = statusLine(v, 0);
+  expect(full).toContain('7d');
+  expect(full.split(' · ')[0].match(/[█▓▒░✗]/g)?.length).toBe(20);
+  // bar 5 cells: everything else stays
+  const short = statusLine(v, 0, len(full) - 1);
   expect(short.split(' · ')[0].match(/[█▓▒░✗]/g)?.length).toBe(5);
-  const none = statusLine(SL_VIEW, 0, 20);
-  expect(none.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
-  expect(none.startsWith('3/10 · agents 2/3')).toBe(true);
-  for (const t of [short, none]) expect(t).toContain('5h');
-  for (const t of [short, none]) expect(t).toContain('cpu 1.2/3');
+  for (const k of ['5h', '7d', 'mem', 'cpu 4/3', 'disk 19G']) expect(short).toContain(k);
+  // bar gone, the rest stays
+  const noBar = statusLine(v, 0, len(short) - 1);
+  expect(noBar.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
+  for (const k of ['5h', '7d', 'mem', 'cpu 4/3', 'disk 19G']) expect(noBar).toContain(k);
+  // 5h gone, gauges stay
+  const no5h = statusLine(v, 0, len(noBar) - 1);
+  expect(no5h).not.toContain('5h');
+  for (const k of ['7d', 'mem', 'cpu 4/3', 'disk 19G']) expect(no5h).toContain(k);
+  // gauges gone
+  const bare = statusLine(v, 0, len(no5h) - 1);
+  expect(bare).toBe('3/10 · agents 2/3 · ◆ 1 blocked');
+  // narrower than the never-dropped parts: printed in full anyway
+  expect(statusLine(v, 0, 3)).toBe(bare);
+});
+
+test('status line: narrow with no alerts drops the bar then 5h; the hold marker, attention and state stay', () => {
+  const v = slv({
+    usageHold: '14:05 UTC',
+    paused: true,
+    running: true,
+    heldPrs: [held(false)],
+    box: { memUsedMb: 800, memTotalMb: 2900, load: 1.2, cpus: 3, minFreeMb: 256, diskFreeMb: 90000 },
+  });
+  const full = statusLine(v, 0);
+  expect(full).not.toMatch(/mem|cpu|disk/);
+  const short = statusLine(v, 0, Array.from(full).length - 1);
+  expect(short.split(' · ')[0].match(/[█▓▒░✗]/g)?.length).toBe(5);
+  const noBar = statusLine(v, 0, Array.from(short).length - 1);
+  expect(noBar.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
+  expect(noBar).toContain('5h');
+  const no5h = statusLine(v, 0, Array.from(noBar).length - 1);
+  expect(no5h).not.toContain('5h');
+  expect(no5h).toContain('⏸ usage hold until 14:05 UTC');
+  const t = statusLine(v, 0, 1);
+  expect(t).toBe('3/10 · agents 2/3 · ◆ 1 blocked · 1 to merge · ⏸ paused · ⏸ usage hold until 14:05 UTC');
+});
+
+test('status line: width counts characters, so ◆ is one', () => {
+  const v = slv({
+    heldPrs: [],
+    box: { memUsedMb: 800, memTotalMb: 2900, load: 1, cpus: 3, minFreeMb: 256, diskFreeMb: 90000 },
+  });
+  const bare = '3/10 · agents 2/3 · ◆ 1 blocked';
+  expect(bare.length).toBe(Array.from(bare).length); // ◆ is a single UTF-16 unit; a byte count would differ
+  expect(statusLine(v, 0, Array.from(bare).length + 100)).toContain('5h');
+  const t = statusLine(v, 0, Array.from(bare).length + Array.from(' · 5h ███░░ 62%').length);
+  expect(t).toBe('3/10 · agents 2/3 · ◆ 1 blocked · 5h ███░░ 62%');
 });
 
 test('status line: the usage hold marker still shows', () => {
   expect(statusLine({ ...(SL_VIEW as object), usageHold: '14:05 UTC' } as never, 0)).toContain(
     '⏸ usage hold until 14:05 UTC',
   );
+});
+
+const slv = (over: Record<string, unknown>) => ({ ...(SL_VIEW as object), ...over }) as never;
+const held = (queued: boolean) => ({ task: 'T1', queued });
+const doItem = { action: 'do', text: 'x' };
+
+test('status line: no attention segment and no state when everything is 0 or healthy', () => {
+  const t = statusLine(
+    slv({
+      counts: { total: 4, doing: 1, review: 0, blocked: 0, todo: 2, done: 1, cancelled: 0 },
+      running: true,
+      paused: false,
+      heldPrs: [held(true)],
+      attentionItems: [{ action: 'unblock', text: 'y' }],
+    }),
+    0,
+  );
+  expect(t).not.toMatch(/◆|to merge|human step|paused|stopped/);
+});
+
+test('status line: each attention part alone and all together', () => {
+  const zero = { total: 4, doing: 1, review: 0, blocked: 0, todo: 2, done: 1, cancelled: 0 };
+  expect(statusLine(slv({ counts: { ...zero, blocked: 2 } }), 0)).toContain('agents 2/3 · ◆ 2 blocked · 5h');
+  expect(statusLine(slv({ counts: zero, heldPrs: [held(false), held(true)] }), 0)).toContain(
+    'agents 2/3 · 1 to merge · 5h',
+  );
+  expect(statusLine(slv({ counts: zero, attentionItems: [doItem] }), 0)).toContain('agents 2/3 · 1 human step · 5h');
+  expect(statusLine(slv({ counts: zero, attentionItems: [doItem, doItem] }), 0)).toContain('2 human steps');
+  expect(
+    statusLine(
+      slv({
+        counts: { ...zero, blocked: 2 },
+        heldPrs: [held(false)],
+        attentionItems: [doItem, { action: 'unblock', text: 'z' }],
+      }),
+      0,
+    ),
+  ).toContain('agents 2/3 · ◆ 2 blocked · 1 to merge · 1 human step · 5h');
+});
+
+test('status line: paused, stopped and running', () => {
+  const zero = { total: 4, doing: 1, review: 0, blocked: 0, todo: 2, done: 1, cancelled: 0 };
+  expect(statusLine(slv({ counts: zero, running: true, paused: true }), 0)).toContain('agents 2/3 · ⏸ paused · 5h');
+  expect(statusLine(slv({ counts: zero, running: false, paused: false }), 0)).toContain('agents 2/3 · ⏹ stopped · 5h');
+  expect(statusLine(slv({ counts: zero, running: true, paused: false }), 0)).not.toMatch(/⏸ paused|⏹/);
+});
+
+test('status line: dispatcher heartbeat states', () => {
+  const t = (heartbeatAge: number, paused = false) => statusLine(slv({ heartbeatAge, paused, running: false }), 0);
+  expect(t(-1)).toContain('⏹ stopped');
+  expect(t(90)).not.toMatch(/⏹|⚠|⏸/);
+  expect(t(91)).toContain('⚠ dispatcher stale 1m31s');
+  expect(t(130)).toContain('⚠ dispatcher stale 2m10s');
+  expect(t(10, true)).toContain('⏸ paused');
+  expect(t(0)).not.toMatch(/⏹|⚠|⏸/);
+});
+
+test('status line: stale reading', () => {
+  const t = (over: object) => statusLine(slv({ at: 100_000, ...over }), 100_000 + 30_000);
+  expect(t({ stale: '' })).not.toContain('⚠ stale');
+  expect(statusLine(slv({ at: 100_000 }), 130_001)).toMatch(/^⚠ stale · /);
+  expect(t({ stale: 'gh failed' })).toMatch(/^⚠ stale · /);
+});
+
+test('status line: stale markers survive a narrow width', () => {
+  const t = statusLine(slv({ at: 0, stale: 'x', heartbeatAge: 200, running: false }), 1000, 10);
+  expect(t).toContain('⚠ stale');
+  expect(t).toContain('⚠ dispatcher stale 3m20s');
+});
+
+test('status line: the attention segment and state marker survive a narrow width', () => {
+  const v = slv({ running: false, heldPrs: [held(false)], attentionItems: [doItem] });
+  const t = statusLine(v, 0, 20);
+  expect(t).toContain('◆ 1 blocked · 1 to merge · 1 human step · ⏹ stopped');
+  expect(t.split(' · ')[0]).not.toMatch(/[█▓▒░✗]/);
 });
 
 const row = (name: string, status: string, over: Record<string, unknown> = {}) => ({
@@ -1553,4 +1710,221 @@ test('overview height: Needs you and Alerts shrink the lists by their height', (
   const both = overviewRooms(60, 14 + 9 + 4, 20, true);
   expect(plain.taskRows + plain.logLines - (both.taskRows + both.logLines)).toBe(13);
   expect(both.logLines).toBeGreaterThanOrEqual(4);
+});
+
+const seven = (pct: number) => ({ kind: 'seven_day', percentUsed: pct, resetsAt: '' });
+const five = { kind: 'five_hour', percentUsed: 5, resetsAt: '' };
+const okBox = { memUsedMb: 800, memTotalMb: 2900, load: 1, cpus: 3, minFreeMb: 256, diskFreeMb: 80 * 1024 };
+
+test('status line: each gauge shows only on the alert side of its threshold', () => {
+  const t = (box: object) => statusLine(slv({ box: { ...okBox, ...box } }), 0);
+  // mem: free = 2900 - used, shown below minFreeMb (256)
+  expect(t({ memUsedMb: 2900 - 257 })).not.toContain('mem');
+  expect(t({ memUsedMb: 2900 - 256 })).not.toContain('mem');
+  expect(t({ memUsedMb: 2900 - 255 })).toContain('mem 2.6/2.8 GB');
+  // cpu: load above the cpus
+  expect(t({ load: 3 })).not.toContain('cpu');
+  expect(t({ load: 3.1 })).toContain('cpu 3.1/3');
+  // disk: below 50G by default
+  expect(t({ diskFreeMb: 50 * 1024 })).not.toContain('disk');
+  expect(t({ diskFreeMb: 50 * 1024 - 1 })).toContain('disk 49G');
+  expect(t({ diskFreeMb: null })).toContain('disk ?');
+  expect(statusLine(slv({ box: okBox }), 0)).not.toMatch(/mem|cpu|disk/);
+});
+
+test('status line: the 7d usage shows only above its threshold, the 5h usage always', () => {
+  const t = (limits: object[], over: object = {}) => statusLine(slv({ limits, ...over }), 0);
+  expect(t([five, seven(70)])).toMatch(/5h/);
+  expect(t([five, seven(70)])).not.toContain('7d');
+  expect(t([five, seven(71)])).toContain('7d');
+  expect(t([five, seven(10)], { usageHold: '14:05 UTC' })).toContain('5h');
+  expect(t([five, seven(10)], { usageHold: '14:05 UTC' })).toContain('⏸ usage hold until 14:05 UTC');
+});
+
+test('status line: thresholds come from the view; missing ones fall back to the defaults', () => {
+  const st = { diskWarnMb: 1000, diskAlertMb: 500, usage7dPct: 10 };
+  const lim = [five, seven(40)];
+  expect(statusLine(slv({ limits: lim, statusLine: st, box: { ...okBox, diskFreeMb: 999 } }), 0)).toMatch(
+    /7d.*disk 999MB/,
+  );
+  expect(statusLine(slv({ limits: lim, statusLine: st, box: { ...okBox, diskFreeMb: 1000 } }), 0)).not.toContain(
+    'disk',
+  );
+  expect(statusLine(slv({ limits: lim, statusLine: { ...st, usage7dPct: 40 } }), 0)).not.toContain('7d');
+  // a partial or absent section uses the defaults for the rest
+  expect(statusLine(slv({ limits: lim, statusLine: { diskWarnMb: 1000 } }), 0)).not.toContain('7d');
+  expect(statusLine(slv({ limits: [five, seven(71)], statusLine: {} }), 0)).toContain('7d');
+});
+
+test('status line: the disk gauge is red-toned below the alert threshold', () => {
+  const box = (d: number) => boxLine({ ...okBox, diskFreeMb: d });
+  expect(box(20 * 1024)).toBe('\u001b[33mdisk 20G\u001b[0m');
+  expect(box(20 * 1024 - 1)).toBe('\u001b[31mdisk 19G\u001b[0m');
+  expect(boxLine({ ...okBox, diskFreeMb: 800 }, { diskWarnMb: 1000, diskAlertMb: 900 })).toBe(
+    '\u001b[31mdisk 800MB\u001b[0m',
+  );
+});
+
+test('status line: with no factory reading the same alert rules apply with the default thresholds', async ($, on) => {
+  const stale = { ...VIEW, state: 'none', box: { ...okBox, diskFreeMb: 10 * 1024 }, limits: [five, seven(50)] };
+  engine(on, () => DETAIL, [], [], stale as never);
+  usageLimits = [five, seven(50)];
+  statuses.length = 0;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const last = statuses[statuses.length - 1] ?? '';
+  await side.unmount();
+  expect(last).toContain('5h');
+  expect(last).not.toContain('7d');
+  expect(last).toContain('disk 10G');
+  expect(last).not.toContain('mem');
+});
+
+test('status line: an unreadable value prints ?, a real 0 prints 0', () => {
+  const zero = { total: 0, doing: 0, review: 0, blocked: 0, todo: 0, done: 0, cancelled: 0 };
+  const box = { memUsedMb: 800, memTotalMb: 2900, load: 1, cpus: 3, minFreeMb: 256, diskFreeMb: 90 * 1024 };
+  // 0 stays 0
+  const z = statusLine(
+    slv({
+      counts: zero,
+      agents: { total: 0 },
+      maxAgents: 0,
+      limits: [{ kind: 'five_hour', percentUsed: 0, resetsAt: '' }],
+      box,
+    }),
+    0,
+  );
+  expect(z).toContain('0/0 · agents 0/0 · 5h ░░░░░ 0%');
+  expect(z).not.toContain('?');
+  // counts, agents and slots
+  const c = statusLine(
+    slv({ counts: { ...zero, done: null, total: Number.NaN }, agents: { total: undefined }, maxAgents: null }),
+    0,
+  );
+  expect(c).toContain('?/? · agents ?/?');
+  // usage windows: null, NaN and a missing five-hour window
+  expect(statusLine(slv({ limits: [{ kind: 'five_hour', percentUsed: null, resetsAt: '' }] }), 0)).toContain('5h ?');
+  expect(statusLine(slv({ limits: [{ kind: 'five_hour', percentUsed: Number.NaN, resetsAt: '' }] }), 0)).toContain(
+    '5h ?',
+  );
+  expect(statusLine(slv({ limits: [{ kind: 'seven_day', percentUsed: 10, resetsAt: '' }] }), 0)).toContain('5h ?');
+  const sd = statusLine(
+    slv({
+      limits: [
+        { kind: 'five_hour', percentUsed: 5, resetsAt: '' },
+        { kind: 'seven_day', percentUsed: null, resetsAt: '' },
+      ],
+    }),
+    0,
+  );
+  expect(sd).toContain('7d ?');
+  // gauges
+  expect(statusLine(slv({ box: { ...box, memUsedMb: null } }), 0)).toContain('mem ?');
+  expect(statusLine(slv({ box: { ...box, memTotalMb: 0 } }), 0)).toContain('mem ?');
+  expect(statusLine(slv({ box: { ...box, load: Number.NaN } }), 0)).toContain('cpu ?');
+  expect(statusLine(slv({ box: { ...box, cpus: null } }), 0)).toContain('cpu ?');
+  expect(statusLine(slv({ box: { ...box, diskFreeMb: null } }), 0)).toContain('disk ?');
+  expect(statusLine(slv({ box: { ...box, diskFreeMb: undefined } }), 0)).toContain('disk ?');
+  expect(statusLine(slv({ box: { ...box, diskFreeMb: Number.NaN } }), 0)).toContain('disk ?');
+  expect(statusLine(slv({ box: null }), 0)).toContain('mem ? · cpu ? · disk ?');
+  // a real 0 free disk is an alert, not a ?
+  expect(statusLine(slv({ box: { ...box, diskFreeMb: 0 } }), 0)).toContain('disk 0MB');
+  expect(boxLine({ ...box, diskFreeMb: null })).toContain('disk ?');
+  expect(statusLine(slv({ box }), 0)).not.toContain('?');
+});
+
+// --- the coloured status line ---
+const STATUS_LINE = {
+  plugin: 'sf',
+  component: 'StatusLine',
+  surface: 'terminal',
+  props: { text: 'x', columns: 200 },
+} as const;
+const toneView = {
+  ...VIEW,
+  counts: { total: 6, doing: 1, review: 1, blocked: 1, todo: 1, done: 2, cancelled: 0 },
+  agents: { total: 2, builders: 2, reviewers: 0, scouts: 0, resolvers: 0, planners: 0 },
+  maxAgents: 3,
+  paused: true,
+  limits: [{ kind: 'five_hour', percentUsed: 95, resetsAt: '' }],
+  box: { memUsedMb: 2500, memTotalMb: 2900, load: 1, cpus: 3, minFreeMb: 1536, diskFreeMb: 30_000 },
+};
+const colourOf = async (ui: any, text: RegExp) => (await ui.find({ type: 'Text', text }))?.props.color;
+
+test('statusParts: joined text equals the plain string, bar cells carry the stage tone', () => {
+  const v = toneView as never;
+  const parts = statusParts(v, 0, 200);
+  expect(partsText(parts)).toBe(statusLine(v, 0, 200));
+  const tone = (t: string) => parts.find((p) => p.text.includes(t))?.tone;
+  expect(tone('▓')).toBe('working');
+  expect(tone('▒')).toBe('working');
+  expect(tone('✗')).toBe('attention');
+  expect(tone('░')).toBe('dim');
+  expect(tone('agents')).toBe('working');
+  expect(tone('◆ 1 blocked')).toBe('attention');
+  expect(tone('paused')).toBe('attention');
+  expect(tone('5h')).toBe('alert');
+  expect(tone('mem')).toBe('alert');
+});
+
+test('statusParts: usage 70-89% is yellow, healthy usage blue, an idle agent count plain', () => {
+  const lim = (p: number) =>
+    ({ ...(SL_VIEW as object), limits: [{ kind: 'five_hour', percentUsed: p, resetsAt: '' }] }) as never;
+  expect(statusParts(lim(75), 0).find((p) => p.text.startsWith('5h'))?.tone).toBe('warn');
+  expect(statusParts(lim(20), 0).find((p) => p.text.startsWith('5h'))?.tone).toBe('working');
+  const idle = { ...(SL_VIEW as object), agents: { total: 0 } } as never;
+  expect(statusParts(idle, 0).find((p) => p.text.startsWith('agents'))?.tone).toBe('plain');
+});
+
+test('the StatusLine render draws each part in its tone; a colourless viewport keeps the plain text', async ($, on) => {
+  engine(on, () => DETAIL, [], [], toneView);
+  usageLimits = toneView.limits;
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  const ui = await $.ui.mount(STATUS_LINE);
+  expect(await colourOf(ui, /agents 2\/3/)).toBe('blue');
+  expect(await colourOf(ui, /blocked/)).toBe('magenta');
+  expect(await colourOf(ui, /5h/)).toBe('red');
+  await ui.unmount();
+  await side.unmount();
+});
+
+test('a colourless viewport, or no parts, gets no coloured drawing (the plain string stays)', () => {
+  const parts = statusParts(toneView as never, 0, 200);
+  expect(colourParts({ isColorless: true }, parts)).toBeNull();
+  expect(colourParts({}, parts)).toBe(parts);
+  expect(colourParts(undefined, parts)).toBe(parts);
+  expect(colourParts({}, [])).toBeNull();
+});
+
+test('a headless session (claude -p) opens no sidebar and never runs view.mjs', async ($, on) => {
+  const opened: string[] = [];
+  const ran: string[][] = [];
+  engine(on, () => DETAIL, opened);
+  runSpy = (a) => void ran.push(a);
+  await $.session.start({ cwd: '/f', surface: 'terminal', isInteractive: false });
+  runSpy = null;
+  expect(opened).toEqual([]);
+  expect(ran).toEqual([]);
+});
+
+test('polls never overlap: a poll asked for during a running one waits and runs once more', async ($, on) => {
+  engine(on, () => DETAIL, []);
+  let active = 0;
+  let peak = 0;
+  let runs = 0;
+  runSpy = async (a) => {
+    if (!a.includes('json')) return;
+    runs++;
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise((r) => setTimeout(r, 50));
+    active--;
+  };
+  await start($);
+  await repoll($); // the start's poll may still be running: this one is coalesced behind it
+  await new Promise((r) => setTimeout(r, 250)); // the toggle's poll is not awaited
+  runSpy = null;
+  expect(peak).toBe(1);
+  expect(runs).toBeGreaterThan(1);
 });

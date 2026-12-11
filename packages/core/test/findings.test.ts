@@ -49,3 +49,15 @@ test('a task with no findings section has no findings', () => {
   assert.deepEqual(parseFindings('# T\n\n## Review\n\n### Round 1 (d) - approved\n'), []);
   assert.deepEqual(parseFindings(''), []);
 });
+
+test('a folder and the whole repo read back as written, next to a file with a line', async () => {
+  const { renderFindingsRun, parseFindings } = await import('../src/tasks/findings.ts');
+  const v = { state: 'pending' as const };
+  const findings = [
+    { severity: 'high', file: 'a.ts', line: 3, evidence: 'e', fix: 'f', validation: v },
+    { severity: 'low', file: 'src/lib/', evidence: 'e', fix: 'f', validation: v },
+    { severity: 'low', file: '.', evidence: 'e', fix: 'f', validation: v },
+  ] as const;
+  const md = `## Findings\n${renderFindingsRun({ run: 1, date: '2026-12-08', findings: [...findings] })}\n`;
+  assert.deepEqual(parseFindings(md)[0]?.findings, findings);
+});

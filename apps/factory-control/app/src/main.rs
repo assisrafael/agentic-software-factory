@@ -108,6 +108,8 @@ struct AppShell {
     /// The tasks and projects the person opened, for the back action.
     nav: Navigator,
     detail: pages::detail::Data,
+    /// Whether the Log panel of the detail page is open (it starts collapsed).
+    detail_log_open: bool,
     graph: pages::graph::Data,
     graph_source: Option<(
         factory_control_core::Graph,
@@ -198,6 +200,7 @@ impl AppShell {
             board_text,
             nav: Navigator::default(),
             detail: pages::detail::Data::Loading,
+            detail_log_open: false,
             graph: pages::graph::Data::Loading,
             graph_source: None,
             graph_focus: None,
@@ -654,6 +657,16 @@ impl AppShell {
         .detach();
     }
 
+    /// Cancel on a form: drops the typed values and goes back to the dashboard.
+    fn close_forms(&mut self, cx: &mut Context<Self>) {
+        self.new_task = None;
+        self.new_task_message = None;
+        self.new_project = None;
+        self.new_project_message = None;
+        self.page = Page::Dashboard;
+        cx.notify();
+    }
+
     /// Opens an empty add-task form.
     fn open_new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.new_task = Some(pages::forms::Inputs::new(window, cx));
@@ -1061,7 +1074,12 @@ impl AppShell {
                 }
                 let fresh = new_lines(&this.log_seen, &now).to_vec();
                 this.log_seen = now;
+                let first = !this.log.is_loaded();
+                this.log.mark_loaded();
                 if fresh.is_empty() {
+                    if first {
+                        cx.notify();
+                    }
                     return;
                 }
                 for line in fresh {
@@ -1180,6 +1198,7 @@ impl AppShell {
     /// Opens a task or project from a list page.
     fn open_link(&mut self, link: Link, cx: &mut Context<Self>) {
         self.action_notice = None;
+        self.detail_log_open = false;
         self.nav.open_from(self.page, link.clone());
         self.page = Page::Detail;
         self.load_detail(link, cx);
@@ -1187,12 +1206,14 @@ impl AppShell {
 
     /// Follows a dependency link on the detail page.
     fn follow_link(&mut self, link: Link, cx: &mut Context<Self>) {
+        self.detail_log_open = false;
         self.nav.follow(link.clone());
         self.load_detail(link, cx);
     }
 
     /// Goes back to the previous task or project, or to the page before.
     fn go_back(&mut self, cx: &mut Context<Self>) {
+        self.detail_log_open = false;
         match self.nav.back() {
             Back::Link(link) => self.load_detail(link, cx),
             Back::Page(page) => {
@@ -1200,6 +1221,11 @@ impl AppShell {
                 cx.notify();
             }
         }
+    }
+
+    fn toggle_detail_log(&mut self, cx: &mut Context<Self>) {
+        self.detail_log_open = !self.detail_log_open;
+        cx.notify();
     }
 
     fn load_detail(&mut self, link: Link, cx: &mut Context<Self>) {
@@ -1377,7 +1403,7 @@ impl AppShell {
         let connected = self.connected();
         match self.page {
             Page::Dashboard => {
-                pages::dashboard::render(&self.dashboard, cx, Self::open_link).into_any_element()
+                pages::dashboard::render(mode, &self.dashboard, cx, Self::open_link).into_any_element()
             }
             Page::Board => {
                 let text = self.board_text.read(cx).value().to_string();
@@ -1404,9 +1430,13 @@ impl AppShell {
                 &self.action_notice,
                 connected,
                 Self::ask_action,
+                mode,
+                self.detail_log_open,
+                Self::toggle_detail_log,
             )
             .into_any_element(),
             Page::Graph => pages::graph::render(
+                mode,
                 &self.graph,
                 &self.graph_focus,
                 self.viewport,
@@ -1426,6 +1456,7 @@ impl AppShell {
             .into_any_element(),
             Page::NewTask => match &self.new_task {
                 Some(inputs) => pages::forms::render(
+                    mode,
                     inputs,
                     &self.new_task_message,
                     self.new_task_busy,
@@ -1433,12 +1464,14 @@ impl AppShell {
                     cx,
                     Self::submit_new_task,
                     |this, cx| this.start_with_claude(SessionFlow::Task, cx),
+                    |this, cx| this.close_forms(cx),
                 )
                 .into_any_element(),
                 None => div().into_any_element(),
             },
             Page::NewProject => match &self.new_project {
                 Some(inputs) => pages::forms::render_project(
+                    mode,
                     inputs,
                     &self.new_project_message,
                     self.new_project_busy,
@@ -1446,11 +1479,14 @@ impl AppShell {
                     cx,
                     Self::submit_new_project,
                     |this, cx| this.start_with_claude(SessionFlow::Project, cx),
+                    |this, cx| this.close_forms(cx),
                 )
                 .into_any_element(),
                 None => div().into_any_element(),
             },
             Page::Chat => pages::chat::render(
+                mode,
+                self.chat_busy,
                 &self.chat,
                 &self.chat_chosen,
                 &self.chat_questions,
@@ -1520,6 +1556,7 @@ impl AppShell {
             Page::Log => {
                 let text = self.log_text.read(cx).value().to_string();
                 pages::log::render(
+                    mode,
                     &self.log,
                     &self.log_text,
                     &text,
@@ -1527,6 +1564,14 @@ impl AppShell {
                     cx,
                     |this, cx| {
                         this.log.toggle_pause();
+                        cx.notify();
+                    },
+                    |this, cx| {
+                        this.log.toggle_follow();
+                        if this.log.follows() {
+                            let max = this.log_scroll.max_offset();
+                            this.log_scroll.set_offset(point(px(0.), -max.y));
+                        }
                         cx.notify();
                     },
                 )
@@ -1703,6 +1748,8 @@ impl AppShell {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
+                    .flex()
+                    .flex_col()
                     .child(self.render_page(mode, cx)),
             );
         div()
@@ -1713,6 +1760,7 @@ impl AppShell {
             .child(status_bar)
             .children(match &self.pending {
                 Some(p) => Some(widgets::confirm::render(
+                    mode,
                     &p.confirmation,
                     cx,
                     Self::run_pending,
@@ -1721,7 +1769,13 @@ impl AppShell {
                 None => None,
             })
             .children(self.stop_confirm.as_ref().map(|c| {
-                widgets::confirm::render(c, cx, Self::control_stop, Self::control_dismiss_stop)
+                widgets::confirm::render(
+                    mode,
+                    c,
+                    cx,
+                    Self::control_stop,
+                    Self::control_dismiss_stop,
+                )
             }))
     }
 }

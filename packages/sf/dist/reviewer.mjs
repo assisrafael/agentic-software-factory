@@ -90,6 +90,7 @@ var DEFAULTS = {
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null },
+  status_line: { disk_warn_mb: 51200, disk_alert_mb: 20480, usage_7d_pct: 70 },
   retention: { logs_days: 30, events_max_mb: 20 },
   reviewer: {
     enabled: true,
@@ -222,6 +223,13 @@ function loadConfig(configFile) {
     if (typeof n !== "number" || !Number.isInteger(n) || n < 1) {
       cfg.warnings.push(`config: dispatcher.${k} must be a whole number of 1 or more; using ${DEFAULTS.dispatcher[k]}`);
       cfg.dispatcher[k] = DEFAULTS.dispatcher[k];
+    }
+  }
+  for (const k of ["disk_warn_mb", "disk_alert_mb", "usage_7d_pct"]) {
+    const n = cfg.status_line[k];
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) {
+      cfg.warnings.push(`config: status_line.${k} must be a number of 0 or more; using ${DEFAULTS.status_line[k]}`);
+      cfg.status_line[k] = DEFAULTS.status_line[k];
     }
   }
   const heal = cfg.recovery.ci_heal;
@@ -495,10 +503,12 @@ import path2 from "node:path";
 // packages/core/src/tasks/types.ts
 var PRIORITIES = ["low", "medium", "high", "critical"];
 var PROJECT_STATUSES = ["draft", "planning", "active", "paused", "done", "cancelled"];
+var DEFAULT_TASK_SOURCES = ["project", "adhoc"];
 
 // packages/core/src/tasks/files.ts
 var projectsDir = (ctx2) => path2.join(ctx2.control, "projects");
 var tasksDir = (ctx2) => path2.join(ctx2.control, "tasks");
+var gardenerDir = (ctx2) => path2.join(ctx2.control, "gardener");
 var mdFiles = (dir) => fs3.existsSync(dir) ? fs3.readdirSync(dir).filter((x) => x.endsWith(".md")).sort() : [];
 function listProjects(ctx2) {
   const root = projectsDir(ctx2);
@@ -524,7 +534,7 @@ function listProjects(ctx2) {
   }
   return out;
 }
-function readTask(full, project = null) {
+function readTask(full, project = null, source = "adhoc") {
   const text = fs3.readFileSync(full, "utf8");
   const file = path2.basename(full);
   return {
@@ -532,17 +542,26 @@ function readTask(full, project = null) {
     file: full,
     fm: parseFrontmatter(text),
     title: (text.match(/^# (.+)$/m) || [])[1] || file,
-    project
+    project,
+    source: project ? "project" : source
   };
 }
-function listTasks(ctx2) {
+function listTasks(ctx2, opts2 = {}) {
+  const want = new Set(opts2.sources ?? DEFAULT_TASK_SOURCES);
   const tasks = [];
-  for (const p of listProjects(ctx2)) {
-    const dir = path2.join(p.dir, "tasks");
-    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p));
+  if (want.has("project"))
+    for (const p of listProjects(ctx2)) {
+      const dir = path2.join(p.dir, "tasks");
+      for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), p));
+    }
+  if (want.has("adhoc")) {
+    const adhoc = tasksDir(ctx2);
+    for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null, "adhoc"));
   }
-  const adhoc = tasksDir(ctx2);
-  for (const f of mdFiles(adhoc)) tasks.push(readTask(path2.join(adhoc, f), null));
+  if (want.has("gardener")) {
+    const dir = gardenerDir(ctx2);
+    for (const f of mdFiles(dir)) tasks.push(readTask(path2.join(dir, f), null, "gardener"));
+  }
   return tasks;
 }
 var runnable = (t) => !t.project || t.project.status === "active";
@@ -941,6 +960,14 @@ var FIELDS = [
     description: "Free re-runs (infra or flaky verdict) done at this tip; `recovery.ci_heal.max_reruns` caps them."
   },
   {
+    name: "ci_format_free",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "merge",
+    description: "Format-only CI rework rounds already given for free (the first one does not count as a CI round)."
+  },
+  {
     name: "ci_signature",
     scope: T,
     type: "string",
@@ -1041,6 +1068,7 @@ var EVENT_SPECS = {
   ci_heal_fix_refused: "A fix task's pull request was refused by the diff scan or the path limits (`refusals`).",
   ci_heal_waiting: "A red PR was blocked on the fix task for its failure (`signature`, `fix`) without counting a CI round.",
   ci_heal_retry: "A task waiting on a finished fix task was put back to todo once (`signature`, `fix`).",
+  ci_format_round: "A red PR failing only on formatting was sent back with the formatter diff (`free` 1 for the free first round, `round`).",
   builder_started: "A builder started (`round`, `reason`).",
   scout_started: "A scout started.",
   review_started: "A reviewer started (`round`, `sha`).",
@@ -1410,7 +1438,12 @@ function formatCounts(c) {
   const states = STATE_ORDER.filter((k) => c.byState[k]).map((k) => `${c.byState[k]} ${k === "pending" ? "pending validation" : k}`).join(", ");
   return `${c.total} finding${c.total === 1 ? "" : "s"}: ${part(c.bySeverity, SEVERITY_ORDER)}; ${states}`;
 }
-var where = (f) => f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+function findingLocation(f) {
+  if (f.file === ".") return "whole repo";
+  if (f.file.endsWith("/")) return `${f.file} (folder)`;
+  return f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+}
+var where = findingLocation;
 function findingsSummary(run2, lens) {
   const l = run2?.lens ?? lens;
   const head = `Audit${l ? ` (${l})` : ""}: ${formatCounts(countFindings(run2?.findings ?? []))}.`;
@@ -1528,6 +1561,8 @@ function validateEntry(e) {
   }
   if (o.type === "audit_finding" && /[`\r\n]/.test(String(o.file)))
     return "file must not contain a backtick or a line break";
+  if (o.type === "audit_finding" && o.line !== void 0 && (o.file === "." || /\/$/.test(String(o.file))))
+    return "line is only allowed with a file, not with a folder or the whole repo (.)";
   return null;
 }
 var oneLine2 = (s) => s.replace(/\s+/g, " ").trim();
@@ -2455,6 +2490,7 @@ exec "${process.execPath}" "${path13.join(ROOT, "dist", `sf-${r}.mjs`)}" "$@"
   return dir;
 }
 var AGENT_SETTING_SOURCES = "user";
+var AGENT_SETTINGS = JSON.stringify({ enabledPlugins: { "sf@software-factory": false } });
 function claudeArgs({
   kind,
   cfg,
@@ -2472,6 +2508,8 @@ function claudeArgs({
     cfg.workers.permission_mode,
     "--setting-sources",
     AGENT_SETTING_SOURCES,
+    "--settings",
+    AGENT_SETTINGS,
     "--strict-mcp-config"
     // no MCP servers from the branch's `.mcp.json`
   ];
@@ -2900,7 +2938,7 @@ function pendingFindings(text) {
     for (const f of r.findings) {
       n++;
       if (f.validation.state !== "pending") continue;
-      const loc = f.line !== void 0 ? `${f.file}:${f.line}` : f.file;
+      const loc = findingLocation(f);
       out.push({ n, line: `${n}. ${f.severity} \`${loc}\`
    evidence: ${f.evidence}
    suggested fix: ${f.fix}` });
@@ -2984,7 +3022,10 @@ async function startReviewer(task, cfg) {
   }
   setFields2(task.file, { review_verdict: "pending", updated: ts() });
   appendLog2(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
-  event("review_started", task.name, { round: nextReviewRound(task), sha: tip });
+  event("review_started", task.name, {
+    round: nextReviewRound(task),
+    sha: tip
+  });
   const ciPassed = cfg.reviewer.run_checks === "when_no_ci" ? await passedChecks(task, tip) : null;
   spawnClaude({
     kind: KIND,
@@ -2998,10 +3039,63 @@ async function startReviewer(task, cfg) {
     logName: `${task.name}.review.log`,
     meta: { sha: tip, round: nextReviewRound(task) },
     onError: (e) => {
-      setFields2(task.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts() });
+      setFields2(task.file, {
+        review_verdict: "failed",
+        reviewed_sha: tip,
+        updated: ts()
+      });
       appendLog2(task.file, `reviewer failed to start: ${e.message}`);
     }
   });
+}
+async function recoverRejectedReviews(cfg, say, act, tipOf = (repo, branch) => git(repo, "rev-parse", branch)) {
+  for (const t of listTasks2()) {
+    if (t.fm.status !== "review" || t.fm.review_verdict !== "changes_requested" || !t.fm.reviewed_sha) continue;
+    if (!t.fm.repo || !t.fm.branch || !runnable(t)) continue;
+    if (readRecord(KIND, t.name) || readRecord("builders", t.name) || readRecord("resolvers", t.name)) continue;
+    if (taskAgentAlive(t.name)) continue;
+    const repo = repoOf(t);
+    const branch = String(t.fm.branch);
+    let tip;
+    try {
+      if (!await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+      tip = await tipOf(repo, branch);
+    } catch {
+      continue;
+    }
+    if (tip !== t.fm.reviewed_sha) continue;
+    const round = num(t.fm.rework_round);
+    const limit = cfg.reviewer.max_rework_rounds;
+    if (reviewOutcome("changes_requested", false, round, limit) === "blocked") {
+      say(`${t.name}: rejected review never sent back, rework limit reached -> blocked`);
+      act(() => {
+        const why = `review still requests changes after ${round} rework round(s); see ## Review, needs a human`;
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "rework_limit",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+        appendLog2(t.file, why);
+      });
+      continue;
+    }
+    say(`${t.name}: rejected review at the branch tip, nobody working on it -> todo (rework round ${round + 1})`);
+    act(() => {
+      event("sent_back", t.name, { reason: "review", round: round + 1 });
+      setFields2(t.file, {
+        status: "todo",
+        review_verdict: "sent_back",
+        rework_round: round + 1,
+        rework_reason: "review",
+        updated: ts()
+      });
+      appendLog2(
+        t.file,
+        `recovered: the last review requested changes on ${tip.slice(0, 7)} and no agent was working on it; sent back for rework round ${round + 1} of ${limit}`
+      );
+    });
+  }
 }
 async function collectReviews(cfg, say, act) {
   const byName = new Map(listTasks2().map((t) => [t.name, t]));
@@ -3026,7 +3120,12 @@ async function collectReviews(cfg, say, act) {
     act(() => consolidateTaskJournal(name, say));
     t = listTasks2().find((x) => x.name === name) ?? t;
     const cur = t;
-    act(() => endRun(KIND, name, rec, { verdict: String(cur.fm.review_verdict ?? ""), timed_out: timedOut }));
+    act(
+      () => endRun(KIND, name, rec, {
+        verdict: String(cur.fm.review_verdict ?? ""),
+        timed_out: timedOut
+      })
+    );
     if (t.fm.status !== "review") continue;
     const findingsMode = rec.mode === "findings";
     if (findingsMode) {
@@ -3035,7 +3134,12 @@ async function collectReviews(cfg, say, act) {
       if (!hasPendingFindings(text)) {
         say(`${name}: every finding validated -> done`);
         act(() => {
-          setFields2(t.file, { status: "done", done_via: "delivered", review_verdict: "approved", updated: ts() });
+          setFields2(t.file, {
+            status: "done",
+            done_via: "delivered",
+            review_verdict: "approved",
+            updated: ts()
+          });
           appendLog2(t.file, "every finding validated");
         });
         continue;
@@ -3061,7 +3165,11 @@ async function collectReviews(cfg, say, act) {
       );
       act(() => {
         breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
-        setFields2(t.file, { review_retries: r, review_verdict: "", updated: ts() });
+        setFields2(t.file, {
+          review_retries: r,
+          review_verdict: "",
+          updated: ts()
+        });
         appendLog2(
           t.file,
           `reviewer ended on a ${cls.kind} failure (${cls.message}); reviewed again, retry ${r} of ${cfg.recovery.max_retries}`
@@ -3127,7 +3235,11 @@ async function collectReviews(cfg, say, act) {
     } else {
       say(`${name}: reviewer ${timedOut ? "timed out" : "ended without a verdict"}; leaving in review`);
       act(() => {
-        setFields2(t.file, { review_verdict: "failed", reviewed_sha: rec.sha, updated: ts() });
+        setFields2(t.file, {
+          review_verdict: "failed",
+          reviewed_sha: rec.sha,
+          updated: ts()
+        });
         appendLog2(
           t.file,
           `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : findingsMode ? "left findings pending" : "ended without a verdict"} (log: ${portablePath(rec.log)}); not retrying, you decide`
@@ -3202,7 +3314,11 @@ async function startReviews(cfg, say, act, dry, budget) {
       try {
         await startReviewer(t, cfg);
       } catch (e) {
-        setFields2(t.file, { review_verdict: "failed", reviewed_sha: tip, updated: ts() });
+        setFields2(t.file, {
+          review_verdict: "failed",
+          reviewed_sha: tip,
+          updated: ts()
+        });
         appendLog2(t.file, `dispatcher could not start the reviewer: ${e.message}`);
         say(`${t.name}: could not start reviewer (${e.message})`);
       }
@@ -3216,6 +3332,7 @@ export {
   findingsReviewPrompt,
   passedChecks,
   pendingFindings,
+  recoverRejectedReviews,
   reviewOutcome,
   reviewPrompt,
   startReviews

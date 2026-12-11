@@ -916,6 +916,14 @@ var FIELDS = [
     description: "Automatic builder retries after a transient failure; reset when the task reaches review."
   },
   {
+    name: "publish_failures",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "builder",
+    description: "Consecutive passes in which publishing the branch (push, PR create or edit) failed; at `recovery.max_retries` the task blocks as `publish_failed`. Reset to 0 on success."
+  },
+  {
     name: "nudged",
     scope: T,
     type: "boolean",

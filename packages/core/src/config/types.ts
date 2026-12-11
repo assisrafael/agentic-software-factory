@@ -72,7 +72,14 @@ export interface Config {
   /** Housekeeping of `.dispatcher/`: logs of finished tasks older than `logs_days` are removed; `events.jsonl` over `events_max_mb` is archived. */
   /** The sidebar status line: gauges show only in alert. Free disk below `disk_warn_mb` (red below `disk_alert_mb`), 7-day plan usage above `usage_7d_pct`. */
   status_line: { disk_warn_mb: number; disk_alert_mb: number; usage_7d_pct: number };
-  retention: { logs_days: number; events_max_mb: number };
+  retention: {
+    logs_days: number;
+    events_max_mb: number;
+    /** Sweep stale `sf-*`-style entries of the temp dir (see `sweepTmp`). */
+    tmp_sweep: boolean;
+    tmp_sweep_hours: number;
+    tmp_sweep_patterns: string[];
+  };
   human: { check_timeout_seconds: number; check_allow: string[] };
   planner: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number };
   resolver: { model: Nullable<string>; effort: Nullable<string>; max_minutes: number };

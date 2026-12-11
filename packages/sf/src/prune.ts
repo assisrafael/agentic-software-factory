@@ -3,6 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import zlib from 'node:zlib';
 import { WITH_GARDENER, EVENTS, JOURNAL, LOGS, SNAPSHOTS, STATE, listTasks, repoOf, worktreeOf } from './lib.ts';
 import { baseBranchSync, gitSync } from './cli-sync.ts';
@@ -166,7 +167,7 @@ export function pruneIfDue(cfg: Config, now = Date.now()): string[] {
     /* never ran */
   }
   if (now - last < DAY_MS) return [];
-  const out = [...prune(cfg, { now }), ...gc(cfg, { now })];
+  const out = [...prune(cfg, { now }), ...gc(cfg, { now }), ...sweepTmp(cfg, { now })];
   fs.mkdirSync(STATE, { recursive: true });
   fs.writeFileSync(STAMP(), String(now));
   fs.utimesSync(STAMP(), new Date(now), new Date(now));
@@ -320,4 +321,114 @@ export function gc(cfg: Config, { dryRun = false, now = Date.now() } = {}): stri
   const maxMb = Number(cfg.retention.events_max_mb);
   for (const f of ['dispatcher.log', 'sidebar.log']) rotateLog(path.join(STATE, f), maxMb, dryRun, now, out);
   return out;
+}
+
+const globRe = (g: string): RegExp => new RegExp(`^${g.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/\*/g, '.*')}$`);
+
+/** Newest modification time (ms) of `p` and of everything inside it. Uses lstat: a symlink is never followed. */
+function newestMtime(p: string): number {
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(p);
+  } catch {
+    return 0;
+  }
+  let newest = st.mtimeMs;
+  if (!st.isDirectory()) return newest;
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(p);
+  } catch {
+    return Number.POSITIVE_INFINITY; // unreadable: treat as busy
+  }
+  for (const n of names) newest = Math.max(newest, newestMtime(path.join(p, n)));
+  return newest;
+}
+
+/** Paths some live process has as its cwd, root or an open file, read from /proc (a link the user cannot read is skipped). */
+function heldPaths(): string[] {
+  const held: string[] = [];
+  let pids: string[] = [];
+  try {
+    pids = fs.readdirSync('/proc').filter((f) => /^\d+$/.test(f));
+  } catch {
+    return held;
+  }
+  for (const pid of pids) {
+    for (const l of ['cwd', 'root']) {
+      try {
+        held.push(fs.readlinkSync(`/proc/${pid}/${l}`));
+      } catch {
+        /* gone or not ours */
+      }
+    }
+    try {
+      for (const fd of fs.readdirSync(`/proc/${pid}/fd`)) {
+        try {
+          held.push(fs.readlinkSync(`/proc/${pid}/fd/${fd}`));
+        } catch {
+          /* closed meanwhile */
+        }
+      }
+    } catch {
+      /* not ours */
+    }
+  }
+  return held;
+}
+
+/**
+ * Removes stale top-level entries of the temp dir that killed test and tool runs leave behind: owned by this user,
+ * named like `retention.tmp_sweep_patterns`, nothing inside modified for `tmp_sweep_hours`, and not held open (cwd or
+ * a file descriptor) by a live process. Symlinks are never followed or removed; `claude-*` is never touched.
+ * Off when `retention.tmp_sweep` is false. `dryRun` only reports.
+ */
+export function sweepTmp(
+  cfg: Config,
+  { dryRun = false, now = Date.now(), dir = os.tmpdir() }: { dryRun?: boolean; now?: number; dir?: string } = {},
+): string[] {
+  const r = cfg.retention;
+  if (!r.tmp_sweep) return [];
+  const hours = Number(r.tmp_sweep_hours);
+  if (!Number.isFinite(hours) || hours < 0) return [];
+  const pats = r.tmp_sweep_patterns.filter((g) => !g.startsWith('claude-')).map(globRe);
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const uid = process.getuid?.();
+  const cands: string[] = [];
+  for (const n of names) {
+    if (!pats.some((re) => re.test(n))) continue;
+    const p = path.join(dir, n);
+    try {
+      const st = fs.lstatSync(p);
+      if (st.isSymbolicLink() || (uid !== undefined && st.uid !== uid)) continue;
+      if (now - newestMtime(p) <= hours * 3600e3) continue;
+      cands.push(p);
+    } catch {
+      /* vanished meanwhile */
+    }
+  }
+  if (!cands.length) return [];
+  const held = heldPaths();
+  const removed: string[] = [];
+  for (const p of cands) {
+    if (held.some((h) => h === p || h.startsWith(`${p}/`))) continue;
+    if (!dryRun) {
+      try {
+        fs.rmSync(p, { recursive: true, force: true });
+      } catch {
+        continue;
+      }
+    }
+    removed.push(p);
+  }
+  if (!removed.length) return [];
+  return [
+    ...removed.map((p) => `${dryRun ? 'would remove' : 'removed'} stale temp entry ${p}`),
+    `${dryRun ? 'would remove' : 'removed'} ${removed.length} stale temp entr${removed.length === 1 ? 'y' : 'ies'} from ${dir}`,
+  ];
 }

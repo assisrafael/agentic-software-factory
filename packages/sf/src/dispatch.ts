@@ -26,13 +26,13 @@ import {
   loadConfig,
   migrateState,
   ts,
-  listTasks,
   isAlive,
   readRecord,
   agentsReady,
   AGENT_KINDS,
   liveAgents,
   logOnce,
+  taskStore,
 } from './lib.ts';
 import { pass } from './pass.ts';
 import { readControlSync, controlSyncLine } from './control-sync.ts';
@@ -148,7 +148,8 @@ const cfgStamp = () => {
   }
 };
 const stillOpen = () =>
-  listProjects().some(isPlanning) || listTasks().some((t) => ['todo', 'doing', 'review'].includes(String(t.fm.status)));
+  listProjects().some(isPlanning) ||
+  taskStore.list().some((t) => ['todo', 'doing', 'review'].includes(String(t.fm.status)));
 
 // Ask the dispatcher to stop: the stop file (also honored from another container) and, on this host, SIGTERM.
 function requestStop(h: LockInfo): string {

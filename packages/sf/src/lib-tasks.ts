@@ -12,9 +12,10 @@ import {
   appendLogOnce as coreAppendLogOnce,
   updateTask as coreUpdateTask,
   createTaskFile as coreCreateTaskFile,
+  readTask as coreReadTask,
   TASK_SOURCES,
 } from '@software-factory/core';
-import type { Project, Scalar, Task, TaskReadOptions } from '@software-factory/core';
+import type { Project, Scalar, Task, TaskReadOptions, TaskStore } from '@software-factory/core';
 import { priorityOf } from '@software-factory/core';
 import { CONTROL, STATE, event, errMessage } from './lib-config.ts';
 import type { Say } from './lib-config.ts';
@@ -151,6 +152,18 @@ export const updateTask: typeof coreUpdateTask = (file, change) => {
   refreshSnapshot(file);
 };
 export const createTaskFile = coreCreateTaskFile;
+
+/** The engine's task store: the same operations as the helpers above (so the snapshot shadow and status events apply). */
+export const taskStore: TaskStore = {
+  list: listTasks,
+  read: coreReadTask,
+  find: (ref, opts) => findTask(ref, opts),
+  setFields,
+  appendLog,
+  appendLogOnce,
+  update: updateTask,
+  create: createTaskFile,
+};
 
 // Tasks by name. Callers that handle many tasks build it once instead of parsing every task file per task.
 export const taskMap = (tasks: Task[] = listTasks(WITH_GARDENER)): Map<string, Task> =>

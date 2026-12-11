@@ -2,7 +2,7 @@
 // files, the dependency graph, the configuration limits and the event history (archives first, then events.jsonl).
 // Read-only: it writes nothing and changes no scheduling. Printing and the sidebar are separate.
 
-import { depRefs, listProjects, listTasks, mergeModeOf, resolveDep, loadConfig } from './lib.ts';
+import { depRefs, listProjects, mergeModeOf, resolveDep, loadConfig, taskStore } from './lib.ts';
 import type { Task } from './lib.ts';
 import { readEventLines } from './prune.ts';
 import { isHuman } from './human.ts';
@@ -65,7 +65,7 @@ export function gatherEstimateInput(
   cfg: Config = loadConfig(),
   now: number = Date.now(),
   lines: string[] = readEventLines().lines,
-  all: Task[] = listTasks(),
+  all: Task[] = taskStore.list(),
 ): EstimateInput {
   const projects = listProjects();
 

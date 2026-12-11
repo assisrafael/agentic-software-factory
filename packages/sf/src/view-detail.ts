@@ -13,6 +13,7 @@ import {
   depRefs,
   resolveDep,
   loadConfig,
+  taskStore,
 } from './lib.ts';
 import type { Task, Project } from './lib.ts';
 import { readFootprints, blockedBySync } from './overlap.ts';
@@ -339,7 +340,7 @@ const plainName = (q: unknown): q is string =>
 // One task by full name or unique prefix (an id such as SF-0042), only among the tasks listTasks knows.
 export function taskDetail(query: unknown): Detail {
   if (!plainName(query)) return { error: `not a task name: "${clean(query)}"` };
-  const tasks = listTasks(WITH_GARDENER);
+  const tasks = taskStore.list(WITH_GARDENER);
   const q = query.toLowerCase();
   let hits = tasks.filter((t: Task) => t.name.toLowerCase() === q);
   if (!hits.length) hits = tasks.filter((t: Task) => t.name.toLowerCase().startsWith(q));

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { fieldSpec } from '@software-factory/core';
-import { ROOT, CONTROL, CONFIG_FILE, STATE, listProjects, listTasks, loadConfig, findTask, updateTask } from './lib.ts';
+import { ROOT, CONTROL, CONFIG_FILE, STATE, listProjects, loadConfig, taskStore } from './lib.ts';
 import type { Task, Project } from './lib.ts';
 import {
   retryTask,
@@ -42,7 +42,7 @@ export function setPaused(paused: boolean): string {
 
 // `done <task>`: the sidebar's DONE button. Same function as `dispatch task done`, plus the NEEDS YOU condition.
 export function markDone(ref: string | undefined): string {
-  const tasks = listTasks();
+  const tasks = taskStore.list();
   const t = tasks.find((x: Task) => x.name === ref);
   if (!t) return `no task "${clean(ref ?? '')}"`;
   try {
@@ -58,7 +58,7 @@ export function markDone(ref: string | undefined): string {
 // live-agent refusal, and answers with a message (a refusal is a message too).
 export async function taskAction(action: string | undefined, ref: string | undefined): Promise<string> {
   if (!OVERLAY_ACTIONS.includes(action as never)) return `unknown task action "${clean(action ?? '')}"`;
-  const t = findTask(String(ref));
+  const t = taskStore.find(String(ref));
   if (!t) return `no task "${clean(ref ?? '')}"`;
   try {
     const live = liveOf(t);
@@ -207,7 +207,7 @@ export function setField(
   const v = typeof value === 'string' ? value.trim() : '';
   try {
     if (kind === 'task') {
-      const t = findTask(String(ref));
+      const t = taskStore.find(String(ref));
       if (!t) return `no task "${clean(ref ?? '')}"`;
       const live = liveOf(t);
       if (live.length) return `${t.name} has a live agent (${live.join(', ')}); wait for it or stop it first`;
@@ -222,7 +222,7 @@ export function setField(
       const spec = fieldSpec(field as string);
       if (!spec?.scope.includes('project')) return `unknown project field "${field}"`;
       if (!spec.values?.includes(v)) return `${field} is one of ${spec.values?.join(', ')} (got "${clean(v)}")`;
-      updateTask(p.file, [{ set: { [field as string]: v } }, { history: `${field}: ${v}` }]);
+      taskStore.update(p.file, [{ set: { [field as string]: v } }, { history: `${field}: ${v}` }]);
       return `${p.name}: set ${field}`;
     }
     return `unknown kind "${clean(kind ?? '')}"`;

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
 // packages/sf/src/dispatch.ts
-import fs60 from "node:fs";
+import fs61 from "node:fs";
 import { spawn as spawn4 } from "node:child_process";
-import os2 from "node:os";
-import path44 from "node:path";
+import os3 from "node:os";
+import path45 from "node:path";
 
 // packages/core/src/config/defaults.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -2282,9 +2282,9 @@ function simulateScenario(tasks, timing, limits) {
   }
   if (last) {
     out.finishMs = last.doneAt;
-    const path45 = [];
-    for (let n = last.t.name; n && !path45.includes(n); n = finishedBy.get(n) ?? null) path45.unshift(n);
-    out.criticalPath = path45;
+    const path46 = [];
+    for (let n = last.t.name; n && !path46.includes(n); n = finishedBy.get(n) ?? null) path46.unshift(n);
+    out.criticalPath = path46;
   }
   return out;
 }
@@ -11964,11 +11964,11 @@ function formatEta(e) {
     out.push("## Projects", "");
     for (const p of e.projects) out.push(...projectLines(p), "");
     out.push("## Critical path", "");
-    for (const [label, path45] of [
+    for (const [label, path46] of [
       ["Optimistic", e.criticalPath?.optimistic ?? []],
       ["Pessimistic", e.criticalPath?.pessimistic ?? []]
     ])
-      out.push(`- ${label}: ${path45.length ? path45.join(" -> ") : "none"}`);
+      out.push(`- ${label}: ${path46.length ? path46.join(" -> ") : "none"}`);
     out.push("");
     if (e.unscheduled.length) out.push("## Never scheduled", "", ...e.unscheduled.map((t) => `- ${t}`), "");
   }
@@ -12293,6 +12293,11 @@ var COMMANDS = [
   { name: "start", usage: "start", doc: "start the dispatcher detached; returns at once" },
   { name: "stop", usage: "stop", doc: "stop the dispatcher" },
   { name: "restart", usage: "restart [--wait <s>]", doc: "stop, wait, start, confirm by heartbeat" },
+  {
+    name: "update-plugin",
+    usage: "update-plugin [--dry-run] [--wait <s>]",
+    doc: "replace the installed plugin with the marketplace commit (pause, reinstall, restart)"
+  },
   { name: "init", usage: "init [folder] [--repo <url>]...", doc: "scaffold a factory folder" },
   {
     name: "migrate",
@@ -12443,39 +12448,172 @@ function memTotalMb() {
   }
 }
 
+// packages/sf/src/plugin-update.ts
+import fs60 from "node:fs";
+import os2 from "node:os";
+import path44 from "node:path";
+import { spawnSync as spawnSync2 } from "node:child_process";
+var short = (sha) => sha ? sha.slice(0, 7) : "unknown";
+async function updatePlugin(deps, o) {
+  const inst = deps.installed();
+  if (!inst) {
+    return { ok: false, message: `this plugin (${o.pluginRoot}) is not in installed_plugins.json: nothing to update` };
+  }
+  const marketplace = inst.id.split("@")[1];
+  if (!marketplace) return { ok: false, message: `cannot read the marketplace from the plugin id "${inst.id}"` };
+  const dispatch = path44.join(o.pluginRoot, "dist", "dispatch.mjs");
+  const view = path44.join(o.pluginRoot, "dist", "view.mjs");
+  const wasRunning = deps.running();
+  const wasPaused = deps.paused();
+  const steps = [
+    `claude plugin marketplace update ${marketplace}`,
+    ...wasPaused ? [] : [`pause the dispatcher (${view} pause)`],
+    `wait up to ${o.waitSeconds}s for ${deps.liveAgents()} running agent(s) to finish`,
+    `claude plugin uninstall ${inst.id}`,
+    `claude plugin install ${inst.id}`,
+    `check the installed commit equals the marketplace's`,
+    ...wasRunning && !wasPaused ? [`restart the dispatcher, then resume it`] : []
+  ];
+  if (o.dryRun) {
+    return {
+      ok: true,
+      message: `installed ${short(inst.sha)}; would run:
+${steps.map((s, i) => `  ${i + 1}. ${s}`).join("\n")}`
+    };
+  }
+  const upd = deps.sh("claude", ["plugin", "marketplace", "update", marketplace]);
+  if (!upd.ok) return { ok: false, message: `marketplace update failed: ${upd.out}` };
+  const head = deps.marketplaceHead(marketplace);
+  if (!head) return { ok: false, message: `cannot read the commit of the ${marketplace} marketplace clone` };
+  if (inst.sha === head) return { ok: true, message: `already at ${short(head)}: nothing to update` };
+  if (!wasPaused) {
+    const p = deps.sh(o.node, [view, "pause"]);
+    if (!p.ok) return { ok: false, message: `could not pause the dispatcher: ${p.out}` };
+  }
+  const giveBack = () => {
+    if (!wasPaused) deps.sh(o.node, [view, "resume"]);
+  };
+  const deadline = Date.now() + o.waitSeconds * 1e3;
+  let live4 = deps.liveAgents();
+  while (live4 > 0 && Date.now() < deadline) {
+    deps.log(`waiting for ${live4} running agent(s) to finish`);
+    await deps.sleep(5e3);
+    live4 = deps.liveAgents();
+  }
+  if (live4 > 0) {
+    giveBack();
+    return {
+      ok: false,
+      message: `${live4} agent(s) still running after ${o.waitSeconds}s: nothing was removed${wasPaused ? "" : " and the dispatcher is resumed"}`
+    };
+  }
+  const un = deps.sh("claude", ["plugin", "uninstall", inst.id]);
+  if (!un.ok) {
+    giveBack();
+    return { ok: false, message: `uninstall failed, nothing changed: ${un.out}` };
+  }
+  const ins = deps.sh("claude", ["plugin", "install", inst.id]);
+  if (!ins.ok) {
+    return {
+      ok: false,
+      message: `INSTALL FAILED after the uninstall: ${ins.out}. The dispatcher is left paused. Run: claude plugin install ${inst.id}`
+    };
+  }
+  const now = deps.installed();
+  if (!now || now.sha !== head) {
+    return {
+      ok: false,
+      message: `installed ${short(now?.sha ?? null)} but the marketplace is at ${short(head)}; the dispatcher is left paused`
+    };
+  }
+  if (wasRunning && !wasPaused) {
+    const r = deps.sh(o.node, [dispatch, "restart"]);
+    if (!r.ok)
+      return { ok: false, message: `updated to ${short(head)}, but the restart failed: ${r.out}; left paused` };
+    deps.sh(o.node, [view, "resume"]);
+  } else if (!wasPaused) {
+    deps.sh(o.node, [view, "resume"]);
+  }
+  return {
+    ok: true,
+    message: `updated ${short(inst.sha)} -> ${short(head)}${wasRunning ? "; dispatcher restarted" : ""}`
+  };
+}
+function readJson(file) {
+  try {
+    return JSON.parse(fs60.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+function realDeps3(opts2) {
+  const dir = path44.join(process.env.CLAUDE_CONFIG_DIR || path44.join(os2.homedir(), ".claude"), "plugins");
+  return {
+    installed() {
+      const plugins = readJson(path44.join(dir, "installed_plugins.json"))?.plugins ?? {};
+      for (const [id, entries] of Object.entries(plugins)) {
+        const e = (Array.isArray(entries) ? entries : []).find(
+          (x) => path44.resolve(String(x?.installPath ?? "")) === path44.resolve(opts2.pluginRoot)
+        );
+        if (e) return { id, sha: typeof e.gitCommitSha === "string" ? e.gitCommitSha : null };
+      }
+      return null;
+    },
+    marketplaceHead(name) {
+      const loc = readJson(path44.join(dir, "known_marketplaces.json"))?.[name]?.installLocation;
+      if (typeof loc !== "string") return null;
+      try {
+        return gitSync(loc, "rev-parse", "HEAD") || null;
+      } catch {
+        return null;
+      }
+    },
+    liveAgents: opts2.liveAgents,
+    running: opts2.running,
+    paused: opts2.paused,
+    sh(cmd, args) {
+      const r = spawnSync2(cmd, args, { encoding: "utf8", timeout: 5 * 6e4 });
+      const text2 = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim();
+      return { ok: r.status === 0, out: text2.split("\n").pop() ?? "" };
+    },
+    sleep: (ms2) => new Promise((r) => setTimeout(r, ms2)),
+    log: (s) => console.log(s)
+  };
+}
+
 // packages/sf/src/idle.ts
 var exitWhenIdle = (cfg, open) => cfg.dispatcher.exit_when_idle === true && !open();
 
 // packages/sf/src/dispatch.ts
-var STOP = path44.join(STATE, "stop");
-var RESTART_FILE = path44.join(STATE, "restart.json");
+var STOP = path45.join(STATE, "stop");
+var RESTART_FILE = path45.join(STATE, "restart.json");
 var errCode = (e) => e?.code;
 var errMessage6 = (e) => e instanceof Error ? e.message : String(e);
 function lockHolder() {
   let l;
   try {
-    l = JSON.parse(fs60.readFileSync(LOCK, "utf8"));
+    l = JSON.parse(fs61.readFileSync(LOCK, "utf8"));
   } catch {
     return null;
   }
-  if (l.host === os2.hostname()) return isAlive(l.pid) ? l : null;
+  if (l.host === os3.hostname()) return isAlive(l.pid) ? l : null;
   let hb = NaN;
   try {
-    hb = Number(fs60.readFileSync(BEAT, "utf8"));
+    hb = Number(fs61.readFileSync(BEAT, "utf8"));
   } catch {
   }
   return !Number.isNaN(hb) && Date.now() / 1e3 - hb < HEARTBEAT_FRESH_S ? l : null;
 }
 function acquireLock() {
-  fs60.mkdirSync(STATE, { recursive: true });
+  fs61.mkdirSync(STATE, { recursive: true });
   const mine = JSON.stringify({
     pid: process.pid,
     started: Date.now(),
-    host: os2.hostname()
+    host: os3.hostname()
   });
   for (let tries = 0; ; tries++) {
     try {
-      fs60.writeFileSync(LOCK, mine, { flag: "wx" });
+      fs61.writeFileSync(LOCK, mine, { flag: "wx" });
       break;
     } catch (e) {
       if (errCode(e) !== "EEXIST" || tries > 2) throw e;
@@ -12484,17 +12622,17 @@ function acquireLock() {
         console.error(`dispatcher already running (pid ${h.pid}, since ${new Date(h.started).toISOString()})`);
         process.exit(1);
       }
-      fs60.rmSync(LOCK, { force: true });
+      fs61.rmSync(LOCK, { force: true });
     }
   }
-  fs60.rmSync(STOP, { force: true });
+  fs61.rmSync(STOP, { force: true });
   beat();
   const release = () => {
     try {
-      const l = JSON.parse(fs60.readFileSync(LOCK, "utf8"));
+      const l = JSON.parse(fs61.readFileSync(LOCK, "utf8"));
       if (l.pid === process.pid) {
-        fs60.unlinkSync(LOCK);
-        fs60.rmSync(BEAT, { force: true });
+        fs61.unlinkSync(LOCK);
+        fs61.rmSync(BEAT, { force: true });
       }
     } catch {
     }
@@ -12506,26 +12644,26 @@ var beat = writeBeat;
 var log = (s) => console.log(`[${ts()}] ${s}`);
 var cfgStamp = () => {
   try {
-    return fs60.statSync(CONFIG_FILE).mtimeMs;
+    return fs61.statSync(CONFIG_FILE).mtimeMs;
   } catch {
     return 0;
   }
 };
 var stillOpen = () => listProjects2().some(isPlanning) || listTasks2().some((t) => ["todo", "doing", "review"].includes(String(t.fm.status)));
 function requestStop(h) {
-  fs60.mkdirSync(STATE, { recursive: true });
-  fs60.writeFileSync(STOP, String(Date.now()));
-  if (h.host === os2.hostname()) {
+  fs61.mkdirSync(STATE, { recursive: true });
+  fs61.writeFileSync(STOP, String(Date.now()));
+  if (h.host === os3.hostname()) {
     try {
       process.kill(h.pid, "SIGTERM");
     } catch {
     }
   }
-  return `stop requested for the dispatcher (pid ${h.pid}${h.host === os2.hostname() ? "" : `, in container ${h.host}`}); running agents keep going unless their container exits`;
+  return `stop requested for the dispatcher (pid ${h.pid}${h.host === os3.hostname() ? "" : `, in container ${h.host}`}); running agents keep going unless their container exits`;
 }
 function startDetached() {
-  fs60.mkdirSync(STATE, { recursive: true });
-  const out = fs60.openSync(path44.join(STATE, "dispatcher.log"), "a");
+  fs61.mkdirSync(STATE, { recursive: true });
+  const out = fs61.openSync(path45.join(STATE, "dispatcher.log"), "a");
   const child = spawn4(process.execPath, [...process.execArgv, process.argv[1], "run"], {
     cwd: process.cwd(),
     env: process.env,
@@ -12533,7 +12671,7 @@ function startDetached() {
     stdio: ["ignore", out, out]
   });
   child.unref();
-  fs60.closeSync(out);
+  fs61.closeSync(out);
   return child.pid;
 }
 var sleepMs2 = (ms2) => new Promise((r) => setTimeout(r, ms2));
@@ -12557,7 +12695,7 @@ async function restartDispatcher(waitMs) {
     const h = lockHolder();
     let beatOk = false;
     try {
-      beatOk = Date.now() / 1e3 - Number(fs60.readFileSync(BEAT, "utf8")) < HEARTBEAT_FRESH_S;
+      beatOk = Date.now() / 1e3 - Number(fs61.readFileSync(BEAT, "utf8")) < HEARTBEAT_FRESH_S;
     } catch {
     }
     if (h && h.pid === pid && beatOk)
@@ -12570,7 +12708,7 @@ async function restartDispatcher(waitMs) {
   }
   return {
     ok: false,
-    message: `dispatcher did not start (pid ${pid}); see ${path44.join(STATE, "dispatcher.log")}`
+    message: `dispatcher did not start (pid ${pid}); see ${path45.join(STATE, "dispatcher.log")}`
   };
 }
 async function main() {
@@ -12582,7 +12720,7 @@ async function main() {
       console.log(h ? `dispatcher running (pid ${h.pid})` : "dispatcher not running");
       const pe = readPassError();
       if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
-      const rf = restartFailure(RESTART_FILE, path44.join(STATE, "dispatcher.log"), h !== null);
+      const rf = restartFailure(RESTART_FILE, path45.join(STATE, "dispatcher.log"), h !== null);
       if (rf) console.log(`ERROR: ${rf.join("\n  ")}`);
     }
     const args = process.argv.slice(3);
@@ -12662,7 +12800,7 @@ async function main() {
       configError,
       maxParallelWorkers: cfg?.dispatcher.max_parallel_workers,
       memTotalMb: memTotalMb(),
-      cpus: os2.cpus().length || null,
+      cpus: os3.cpus().length || null,
       auditor: cfg?.auditor,
       protectedPaths: cfg?.merge?.protected_paths,
       requiredChecks: cfg?.ci?.required_checks,
@@ -12674,13 +12812,13 @@ async function main() {
       dispatcher: {
         running: h !== null,
         pid: h?.pid,
-        lockFile: fs60.existsSync(LOCK),
+        lockFile: fs61.existsSync(LOCK),
         passError: (() => {
           const pe = readPassError();
           return pe ? passErrorLine(pe) : null;
         })(),
-        restartFailure: restartFailure(RESTART_FILE, path44.join(STATE, "dispatcher.log"), h !== null),
-        restartFile: fs60.existsSync(RESTART_FILE)
+        restartFailure: restartFailure(RESTART_FILE, path45.join(STATE, "dispatcher.log"), h !== null),
+        restartFile: fs61.existsSync(RESTART_FILE)
       }
     });
     console.log(
@@ -12819,7 +12957,7 @@ async function main() {
         return;
       }
       if (sub === "add") {
-        console.log(taskAdd(process.argv.slice(4), CONTROL, () => fs60.readFileSync(0, "utf8")));
+        console.log(taskAdd(process.argv.slice(4), CONTROL, () => fs61.readFileSync(0, "utf8")));
         return;
       }
       if (sub === "set") {
@@ -12953,6 +13091,25 @@ async function main() {
     (r.ok ? console.log : console.error)(r.message);
     process.exit(r.ok ? 0 : 1);
   }
+  if (cmd === "update-plugin") {
+    const wi = process.argv.indexOf("--wait");
+    const waitS = wi > 0 ? Number(process.argv[wi + 1]) : 300;
+    if (!Number.isFinite(waitS) || waitS < 0) {
+      console.error("usage: dispatch.mjs update-plugin [--dry-run] [--wait <seconds>]");
+      process.exit(2);
+    }
+    const r = await updatePlugin(
+      realDeps3({
+        pluginRoot: ROOT,
+        liveAgents,
+        running: () => lockHolder() !== null,
+        paused: () => loadConfig2().dispatcher.paused === true
+      }),
+      { dryRun: process.argv.includes("--dry-run"), waitSeconds: waitS, pluginRoot: ROOT, node: process.execPath }
+    );
+    (r.ok ? console.log : console.error)(r.message);
+    process.exit(r.ok ? 0 : 1);
+  }
   const problem = formatProblem(CONTROL);
   if (problem) {
     console.error(problem);
@@ -12978,8 +13135,8 @@ async function main() {
         realDeps({
           pluginRoot: ROOT,
           liveAgents,
-          releaseLock: () => fs60.rmSync(LOCK, { force: true }),
-          logFile: path44.join(STATE, "dispatcher.log"),
+          releaseLock: () => fs61.rmSync(LOCK, { force: true }),
+          logFile: path45.join(STATE, "dispatcher.log"),
           restartFile: RESTART_FILE,
           log
         })
@@ -12995,7 +13152,7 @@ async function main() {
     let cfg = loadConfig2();
     if (updater && (await updater.step()).hold) cfg = { ...cfg, dispatcher: { ...cfg.dispatcher, paused: true } };
     const o = await guardedPass(
-      () => pass(cfg, false, { shouldStop: () => fs60.existsSync(STOP) }),
+      () => pass(cfg, false, { shouldStop: () => fs61.existsSync(STOP) }),
       failures,
       cfg.dispatcher.max_pass_failures,
       log
@@ -13012,8 +13169,8 @@ async function main() {
     }
     if (o.stop) process.exit(1);
     if (cmd === "once") break;
-    if (fs60.existsSync(STOP)) {
-      fs60.rmSync(STOP, { force: true });
+    if (fs61.existsSync(STOP)) {
+      fs61.rmSync(STOP, { force: true });
       log("stop requested; exiting");
       break;
     }
@@ -13023,12 +13180,12 @@ async function main() {
     }
     const stamp = cfgStamp();
     const end = Date.now() + Math.max(1, cfg.dispatcher.poll_interval_minutes) * 6e4;
-    fs60.mkdirSync(STATE, { recursive: true });
-    for (const k4 of AGENT_KINDS) fs60.mkdirSync(path44.join(STATE, k4), { recursive: true });
+    fs61.mkdirSync(STATE, { recursive: true });
+    for (const k4 of AGENT_KINDS) fs61.mkdirSync(path45.join(STATE, k4), { recursive: true });
     await sleepUntil(end, {
       beat,
-      shouldWake: () => agentsReady() || fs60.existsSync(STOP) || cfgStamp() !== stamp,
-      watch: [STATE, path44.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k4) => path44.join(STATE, k4))]
+      shouldWake: () => agentsReady() || fs61.existsSync(STOP) || cfgStamp() !== stamp,
+      watch: [STATE, path45.dirname(CONFIG_FILE), ...AGENT_KINDS.map((k4) => path45.join(STATE, k4))]
     });
   }
 }

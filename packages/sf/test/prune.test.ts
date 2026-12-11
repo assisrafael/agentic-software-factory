@@ -64,6 +64,7 @@ test('events.jsonl rotates and metrics still totals the archive', () => {
 
 test('pruneIfDue runs once a day', () => {
   const cfg = loadConfig();
+  cfg.retention.tmp_sweep = false; // the fake clock below would make every real /tmp entry look old
   const now = Date.now();
   pruneIfDue(cfg, now);
   old('P-0001-done.log');

@@ -81,6 +81,9 @@ status_line:
 retention:
   logs_days: 30                 # `dispatch prune` (run by the dispatcher once a day) removes .dispatcher/logs files of done or cancelled tasks older than this many days; live tasks' logs stay
   events_max_mb: 20             # events.jsonl above this size is archived to events-<date>.jsonl.gz (metrics and the token budget read the archives too); `dispatch gc` rotates dispatcher.log and sidebar.log past the same size to <name>-<date>.log.gz
+  tmp_sweep: true               # the daily prune also deletes stale top-level entries of the temp dir (/tmp) that killed test and tool runs leave behind; owned by this user, not held open by a live process, symlinks never followed, claude-* never touched; `dispatch sweep-tmp --dry-run` lists what would go
+  tmp_sweep_hours: 2            # an entry is stale when nothing inside it changed for more than this many hours
+  tmp_sweep_patterns: [sf-*, core-tasks-*, journal-*]  # names (with * wildcards) the sweep may delete; a flow list on one line
 
 human:
   check_allow: [gh api, gh repo view, gh run list, git ls-remote, "test ", "[ ", curl -fsS, dig, nslookup]  # a flow list on one line (a block list is not read). A `check:` runs without a shell: words and simple quotes only, no `; & | < > ( ) { } $ * ? ~ \\ ! #` or newline, no pipes; it must start with one of these commands and use only its read-only flags, or be a committed `./script`; anything else is not run and the task waits for /sf:task:done

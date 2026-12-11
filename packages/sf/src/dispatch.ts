@@ -54,7 +54,7 @@ import { showTask, formatShow, taskLogs, formatLogs } from './taskshow.ts';
 import { statusRows, formatRow, summarize } from './status.ts';
 import { COMMANDS, usageLine } from './commands.ts';
 import { lint, hasErrors, formatFindings } from './lint.ts';
-import { gc, prune, pruneIfDue } from './prune.ts';
+import { gc, prune, pruneIfDue, sweepTmp } from './prune.ts';
 import { DEFAULT_PORT, connectionFile, removeExpired, writePairing } from './pairing.ts';
 import { initFactory } from './init.ts';
 import { currentGraph, graphDot, graphSummary } from './graph.ts';
@@ -385,6 +385,16 @@ async function main(): Promise<void> {
     removeExpired();
     const p = writePairing({ port });
     console.log(`wrote ${connectionFile()} (valid until ${p.expires_at})`);
+    return;
+  }
+  if (cmd === 'sweep-tmp') {
+    const args = process.argv.slice(3);
+    if (args.some((a) => a !== '--dry-run')) {
+      console.error('usage: dispatch.mjs sweep-tmp [--dry-run]');
+      process.exit(2);
+    }
+    const out = sweepTmp(loadConfig(), { dryRun: args.includes('--dry-run') });
+    console.log(out.length ? out.join('\n') : 'no stale temp entries');
     return;
   }
   if (cmd === 'gc') {

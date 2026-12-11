@@ -10,6 +10,7 @@ Reflection documents about the software factory. They describe what the factory 
 | [KNOWLEDGE-GRAPH.md](KNOWLEDGE-GRAPH.md) | What linked data does the factory hold, where, and how could it be queried? |
 | [IDEAS.md](IDEAS.md) | What are ideas, how do I use them, and what does the factory do with them? |
 | [AUDITOR.md](AUDITOR.md) | How do audit tasks, lenses, findings and auditor settings fit together? |
+| [GARDENER.md](GARDENER.md) | How does the gardener find, fix and propose small clean-ups, and how do I set it up and review it? |
 | [GUARDRAILS.md](GUARDRAILS.md) | What governance and compliance controls exist, and what is missing? |
 | [FACTORY-CONTROL-API.md](FACTORY-CONTROL-API.md) | How do I run the control server, and what do its routes, streams and errors look like? |
 

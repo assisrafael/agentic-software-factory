@@ -55,3 +55,9 @@ test('every broken rule is reported', () => {
   const r = gateChange({ ...ok, changes: [{ file: 'package.json', lines: 200 }], message: '' });
   assert.equal(reasons(r).length, 3);
 });
+
+test('citing a.ts:1 does not count as citing a.ts:12', async () => {
+  const { citesFinding } = await import('../src/agents/gardener-gate.ts');
+  assert.equal(citesFinding('fix a.ts:12', [{ file: 'a.ts', line: 1 }]), false);
+  assert.equal(citesFinding('fix a.ts:1.', [{ file: 'a.ts', line: 1 }]), true);
+});

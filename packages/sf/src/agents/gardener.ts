@@ -100,7 +100,7 @@ export async function claudeAgent({ prompt, cwd, cfg }: { prompt: string; cwd: s
 /** Per-file changed lines between `base` and HEAD (binary files count as 0 lines), and the commit messages. */
 async function changes(wt: string, base: string): Promise<{ changes: FileChange[]; message: string }> {
   const out: FileChange[] = [];
-  for (const l of (await git(wt, 'diff', '--numstat', `${base}..HEAD`)).split('\n').filter(Boolean)) {
+  for (const l of (await git(wt, 'diff', '--numstat', '--no-renames', `${base}..HEAD`)).split('\n').filter(Boolean)) {
     const [a, d, ...f] = l.split('\t');
     out.push({ file: f.join('\t'), lines: (Number(a) || 0) + (Number(d) || 0) });
   }

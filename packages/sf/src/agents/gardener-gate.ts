@@ -48,7 +48,7 @@ export interface FileChange {
 
 export interface GateInput {
   changes: FileChange[];
-  /** The commit messages (or pull request text) of the change. */
+  /** The commit messages  of the change. */
   message: string;
   /** The findings the run was given; the change must cite at least one (its file, or file:line). */
   findings: { file: string; line: number }[];
@@ -60,7 +60,15 @@ export type GateResult = { ok: true } | { ok: false; reasons: string[] };
 
 /** True when the text names a finding: its `file:line`, or (for a finding without a line) its file. */
 export function citesFinding(message: string, findings: { file: string; line: number }[]): boolean {
-  return findings.some((f) => message.includes(f.line > 0 ? `${f.file}:${f.line}` : f.file));
+  return findings.some((f) => {
+    const ref = f.line > 0 ? `${f.file}:${f.line}` : f.file;
+    let i = message.indexOf(ref);
+    while (i >= 0) {
+      if (!/\d/.test(message[i + ref.length] ?? '')) return true;
+      i = message.indexOf(ref, i + 1);
+    }
+    return false;
+  });
 }
 
 export function gateChange(i: GateInput): GateResult {

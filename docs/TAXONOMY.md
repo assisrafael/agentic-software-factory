@@ -79,7 +79,7 @@ Values the engine reads or writes. Anything outside these lists is free text.
 | `auditor_timeout` | The auditor ran past `auditor.max_minutes` |
 | `auditor_failed` | The auditor kept failing for a transient reason until `recovery.max_retries` was used up |
 | `no_commits` | The branch has no commits, or a rework added none |
-| `branch_gone` | The branch no longer exists and was not merged |
+| `branch_gone` | The branch no longer exists and was not merged, or a task in review has no local branch and origin does not have it either. Recovery: a branch only on origin is fetched automatically before review; otherwise recover the commits by hand (or `task retry` after restoring the branch) |
 | `pr_closed` | The PR was closed without merging |
 | `conflict_limit` | `merge.max_conflict_rounds` reached |
 | `merge_attempts` | `merge.max_attempts` reached |

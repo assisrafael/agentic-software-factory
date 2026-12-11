@@ -4,6 +4,10 @@
 
 A pool of tasks written in markdown and implemented by background agents. This folder is self-contained: every rule lives here, and nothing depends on external agent memory or plugins.
 
+## Install
+
+Users install the plugin from the `release` branch, which CI builds from `main` (sources plus a current `dist/`): `/plugin marketplace add assisrafael/agentic-software-factory`, then `/plugin install sf@software-factory`. Details in [`docs/release.md`](../../docs/release.md).
+
 ## Layout
 
 - `ideas/` holds ideas, one `.md` file each (see "Ideas" below); the dispatcher ignores it.
@@ -438,6 +442,7 @@ Every agent is a headless `claude -p` process started by the dispatcher, and eac
 - **builder**: implements one task in its own worktree and branch.
 - **reviewer**: reviews a branch read-only, or validates the findings of an audit task.
 - **auditor** ([rules](rules/auditor.md)): audits a repository read-only through one lens and records findings, see "Audit tasks and the auditor".
+- **gardener** ([rules](rules/gardener.md)): fixes what a tool found in one directory, in small capped steps, and reports through `sf-gardener` (`log`, `assumption`, `decision`, `result`, `blocked`).
 - **resolver**: finishes a conflicting merge of the base branch into a task branch.
 
 They share the `builders:` settings in `config.yml` (command, permission mode, default model and effort). The reviewer, auditor, scout and resolver have their own sections that can override model and effort.

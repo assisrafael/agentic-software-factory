@@ -23,7 +23,7 @@ claude plugin marketplace add .
 claude plugin install sf@software-factory
 ```
 
-The root marketplace (`.claude-plugin/marketplace.json`) lists `sf` with source `./packages/sf`, so only that folder reaches the install cache.
+The root marketplace (`.claude-plugin/marketplace.json`) lists `sf` with a `git-subdir` source pinned to the `release` branch (path `packages/sf`), so the plugin is installed from the CI-built `release` branch and only that folder reaches the install cache. See [`docs/release.md`](docs/release.md).
 
 The plugin gives you:
 

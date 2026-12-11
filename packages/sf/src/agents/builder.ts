@@ -10,9 +10,7 @@ import {
   CONTROL,
   CONFIG_FILE,
   ts,
-  setFields,
-  appendLog,
-  appendLogOnce,
+  taskStore,
   git,
   gitOk,
   baseBranch,
@@ -26,6 +24,7 @@ import {
   blockedDetail,
   setCmdTask,
 } from '../lib.ts';
+import type { TaskStore } from '@software-factory/core';
 import { rulesLines, provenanceLine, provenanceTrailers } from './rules.ts';
 import { fixBranchProvenance } from './provenance.ts';
 import { publishTask } from './publish.ts';
@@ -146,7 +145,7 @@ export function timeoutDecision(rec: object, cfg: Config, t: Task): 'retry' | 'b
   return overlapsGap(rec) && retriesLeft(cfg, t) ? 'retry' : 'blocked';
 }
 
-export async function startBuilder(task: TaskWithResume, cfg: Config): Promise<void> {
+export async function startBuilder(task: TaskWithResume, cfg: Config, store: TaskStore = taskStore()): Promise<void> {
   const name = task.name;
   const resuming = !!task.fm.resume;
   const fields: Record<string, string | number> = {
@@ -193,9 +192,9 @@ export async function startBuilder(task: TaskWithResume, cfg: Config): Promise<v
     task.fm = { ...task.fm, ...fields }; // for the prompt
   }
   task.resuming = resuming;
-  setFields(task.file, fields);
-  if (warn) appendLog(task.file, `dispatcher: ${warn}`);
-  appendLog(task.file, `dispatcher ${resuming ? 'resumed' : 'started'} builder${wt ? ' in <worktree>' : ''}`);
+  store.setFields(task.file, fields);
+  if (warn) store.appendLog(task.file, `dispatcher: ${warn}`);
+  store.appendLog(task.file, `dispatcher ${resuming ? 'resumed' : 'started'} builder${wt ? ' in <worktree>' : ''}`);
 
   spawnClaude({
     kind: 'builders',
@@ -210,30 +209,30 @@ export async function startBuilder(task: TaskWithResume, cfg: Config): Promise<v
     ...(repo ? { env: { FACTORY_PR_SUMMARY: '1' } } : {}),
     onError: (e: Error) => {
       const why = `builder failed to start: ${e.message}`;
-      setFields(task.file, {
+      store.setFields(task.file, {
         status: 'blocked',
         blocked_reason: 'start_failed',
         blocked_detail: blockedDetail(why),
         updated: ts(),
       });
-      appendLog(task.file, why);
+      store.appendLog(task.file, why);
     },
   });
 }
 
-export async function checkProvenance(t: Task, cfg: Config): Promise<boolean> {
+export async function checkProvenance(t: Task, cfg: Config, store: TaskStore = taskStore()): Promise<boolean> {
   const { branch, base_sha: base } = t.fm as Record<string, string | undefined>;
   const dir = repoOf(t);
   if (!dir || !branch || !base) return true;
   try {
     const r = await fixBranchProvenance(dir, branch, base, t.name, await baseBranch(dir, cfg));
     if (r.rewritten.length)
-      appendLog(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(', ')} (message only)`);
+      store.appendLog(t.file, `dispatcher fixed the provenance trailers of ${r.rewritten.join(', ')} (message only)`);
     if (r.pushedBad.length) {
       const why = `commits ${r.pushedBad.join(', ')} are already pushed and lack a valid Factory-Task trailer in the last block; the dispatcher does not rewrite published commits, a person must fix them`;
-      appendLogOnce(t.file, why);
+      store.appendLogOnce(t.file, why);
       if (t.fm.status !== 'done' && t.fm.status !== 'blocked')
-        setFields(t.file, {
+        store.setFields(t.file, {
           status: 'blocked',
           blocked_reason: 'needs_human',
           blocked_detail: blockedDetail(why),
@@ -242,12 +241,18 @@ export async function checkProvenance(t: Task, cfg: Config): Promise<boolean> {
       return false;
     }
   } catch (e) {
-    appendLogOnce(t.file, `provenance check failed: ${String((e as Error).message).split('\n')[0]}`);
+    store.appendLogOnce(t.file, `provenance check failed: ${String((e as Error).message).split('\n')[0]}`);
   }
   return true;
 }
 
-export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act: Act): Promise<void> {
+export async function collectBuilders(
+  tasks: Task[],
+  cfg: Config,
+  say: Say,
+  act: Act,
+  store: TaskStore = taskStore(),
+): Promise<void> {
   for (const t of tasks) {
     if (t.fm.audit) continue; // an audit task is the auditor's (agents/auditor.ts)
     setCmdTask(t.name);
@@ -261,8 +266,8 @@ export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act:
           pending = (async () => {
             if ((await checkProvenance(t, cfg)) && t.fm.status === 'review' && !(await publishTask(t, cfg))) return;
             endRun('builders', t.name, w0, { outcome: t.fm.status });
-            if (Number(t.fm.retries) > 0 && t.fm.status === 'review') setFields(t.file, { retries: 0 });
-            if (t.fm.nudged && t.fm.status === 'review') setFields(t.file, { nudged: '' });
+            if (Number(t.fm.retries) > 0 && t.fm.status === 'review') store.setFields(t.file, { retries: 0 });
+            if (t.fm.nudged && t.fm.status === 'review') store.setFields(t.file, { nudged: '' });
           })();
         });
         await pending;
@@ -283,13 +288,13 @@ export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act:
             if (timeoutDecision(w, cfg, t) === 'retry') {
               const n = (Number(t.fm.retries) || 0) + 1;
               breakerFailure(cfg, 'timeout overlapping a frozen-box gap');
-              setFields(t.file, {
+              store.setFields(t.file, {
                 status: 'todo',
                 retries: n,
                 retry_after: Date.now() + backoffMs(cfg, n),
                 updated: ts(),
               });
-              appendLog(
+              store.appendLog(
                 t.file,
                 `builder timed out (${cfg.workers.max_task_hours}h) while the box was frozen; back to todo, retry ${n} of ${cfg.recovery.max_retries}`,
               );
@@ -297,13 +302,13 @@ export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act:
               return;
             }
             const why = `builder stopped after exceeding max_task_hours (${cfg.workers.max_task_hours}h)`;
-            setFields(t.file, {
+            store.setFields(t.file, {
               status: 'blocked',
               blocked_reason: 'builder_timeout',
               blocked_detail: blockedDetail(why),
               updated: ts(),
             });
-            appendLog(t.file, why);
+            store.appendLog(t.file, why);
             endRun('builders', t.name, w, { outcome: 'timeout' });
           });
         }
@@ -314,8 +319,8 @@ export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act:
         say(`${t.name}: builder hit the usage limit -> todo, retried after the reset`);
         act(() => {
           const until = holdForLimit(limit);
-          setFields(t.file, { status: 'todo', updated: ts() });
-          appendLog(
+          store.setFields(t.file, { status: 'todo', updated: ts() });
+          store.appendLog(
             t.file,
             `builder hit the usage limit (${limit}); back to todo, new agents wait until ${hhmm(until)}`,
           );
@@ -329,8 +334,13 @@ export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act:
         say(`${t.name}: builder ended on a ${cls.kind} failure -> todo, retry ${n} of ${cfg.recovery.max_retries}`);
         act(() => {
           breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
-          setFields(t.file, { status: 'todo', retries: n, retry_after: Date.now() + backoffMs(cfg, n), updated: ts() });
-          appendLog(
+          store.setFields(t.file, {
+            status: 'todo',
+            retries: n,
+            retry_after: Date.now() + backoffMs(cfg, n),
+            updated: ts(),
+          });
+          store.appendLog(
             t.file,
             `builder ended on a ${cls.kind} failure (${cls.message}); back to todo, retry ${n} of ${cfg.recovery.max_retries}`,
           );
@@ -343,8 +353,8 @@ export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act:
         // ended ok but reported neither `result` nor `blocked`: resume the same session once with a nudge
         say(`${t.name}: builder ended without reporting -> resumed once with a nudge`);
         act(() => {
-          setFields(t.file, { nudged: true, updated: ts() });
-          appendLog(t.file, 'builder ended ok without calling `sf-builder result` or `blocked`; resumed it once');
+          store.setFields(t.file, { nudged: true, updated: ts() });
+          store.appendLog(t.file, 'builder ended ok without calling `sf-builder result` or `blocked`; resumed it once');
           endRun('builders', t.name, w, { outcome: 'no_result_resumed' });
           spawnClaude({
             kind: 'builders',
@@ -363,13 +373,13 @@ export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act:
             resumeSession: session,
             onError: (e: Error) => {
               const why = `builder failed to resume: ${e.message}`;
-              setFields(t.file, {
+              store.setFields(t.file, {
                 status: 'blocked',
                 blocked_reason: 'start_failed',
                 blocked_detail: blockedDetail(why),
                 updated: ts(),
               });
-              appendLog(t.file, why);
+              store.appendLog(t.file, why);
             },
           });
         });
@@ -381,13 +391,13 @@ export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act:
       act(() => {
         breakerFailure(cfg, `${t.name}: ${cls.kind}: ${cls.message || 'no message'}`);
         const why = `builder exited without setting a final status (${cls.kind}: ${cls.message || 'no message'}; log: ${portablePath(w.log)})`;
-        setFields(t.file, {
+        store.setFields(t.file, {
           status: 'blocked',
           blocked_reason: 'builder_failed',
           blocked_detail: blockedDetail(why),
           updated: ts(),
         });
-        appendLog(t.file, why);
+        store.appendLog(t.file, why);
         endRun('builders', t.name, w, { outcome: 'no_result' });
       });
     } else {
@@ -397,8 +407,8 @@ export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act:
       if (age > cfg.dispatcher.stale_doing_hours * 3600e3) {
         say(`${t.name}: stale doing with no builder -> todo`);
         act(() => {
-          setFields(t.file, { status: 'todo', updated: ts() });
-          appendLog(t.file, 'no builder found for a stale doing task, back to todo');
+          store.setFields(t.file, { status: 'todo', updated: ts() });
+          store.appendLog(t.file, 'no builder found for a stale doing task, back to todo');
         });
       }
     }
@@ -410,7 +420,13 @@ export async function collectBuilders(tasks: Task[], cfg: Config, say: Say, act:
 // because the dispatcher could not start it (repo or `claude` not reachable yet). Each goes
 // back to work by itself, within `recovery.max_retries` and after a backoff. A task a person
 // touched after the failure is left alone.
-export async function recoverFailures(tasks: Task[], cfg: Config, say: Say, act: Act): Promise<void> {
+export async function recoverFailures(
+  tasks: Task[],
+  cfg: Config,
+  say: Say,
+  act: Act,
+  store: TaskStore = taskStore(),
+): Promise<void> {
   if (!cfg.recovery.enabled) return;
   const ranAt = (file: string): number => {
     try {
@@ -439,8 +455,8 @@ export async function recoverFailures(tasks: Task[], cfg: Config, say: Say, act:
       if (cls.kind === 'limit' && untouched(t, ranAt(out))) {
         say(`${t.name}: was blocked by the usage limit -> todo`);
         act(() => {
-          setFields(t.file, { status: 'todo', updated: ts() });
-          appendLog(t.file, `blocked only by the usage limit (${cls.message}); back to todo automatically`);
+          store.setFields(t.file, { status: 'todo', updated: ts() });
+          store.appendLog(t.file, `blocked only by the usage limit (${cls.message}); back to todo automatically`);
         });
       } else if (
         (retryable(cls) && untouched(t, ranAt(out))) ||
@@ -450,8 +466,13 @@ export async function recoverFailures(tasks: Task[], cfg: Config, say: Say, act:
         const why = startFailure ? 'could not start' : `${cls.kind} failure`;
         say(`${t.name}: blocked by a ${why} -> todo, retry ${n} of ${cfg.recovery.max_retries}`);
         act(() => {
-          setFields(t.file, { status: 'todo', retries: n, retry_after: Date.now() + backoffMs(cfg, n), updated: ts() });
-          appendLog(
+          store.setFields(t.file, {
+            status: 'todo',
+            retries: n,
+            retry_after: Date.now() + backoffMs(cfg, n),
+            updated: ts(),
+          });
+          store.appendLog(
             t.file,
             `blocked by a ${why}; back to todo automatically, retry ${n} of ${cfg.recovery.max_retries}`,
           );
@@ -469,13 +490,16 @@ export async function recoverFailures(tasks: Task[], cfg: Config, say: Say, act:
         continue;
       say(`${t.name}: review failed on a ${cls.kind} failure -> reviewed again`);
       act(() => {
-        setFields(t.file, {
+        store.setFields(t.file, {
           review_verdict: '',
           reviewed_sha: '',
           ...(cls.kind === 'limit' ? {} : { review_retries: r }),
           updated: ts(),
         });
-        appendLog(t.file, `review failed on a ${cls.kind} failure (${cls.message}); reviewed again automatically`);
+        store.appendLog(
+          t.file,
+          `review failed on a ${cls.kind} failure (${cls.message}); reviewed again automatically`,
+        );
       });
     }
   }

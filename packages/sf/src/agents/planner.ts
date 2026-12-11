@@ -12,8 +12,7 @@ import {
   WORKSPACE,
   CONTROL,
   ts,
-  setFields,
-  updateTask,
+  taskStore,
   isAlive,
   taskAgentAlive,
   readRecord,
@@ -21,9 +20,9 @@ import {
   listRecords,
   event,
   listProjects,
-  readTask,
   portablePath,
 } from '../lib.ts';
+import type { TaskStore } from '@software-factory/core';
 import { ranMs } from '../lib-procs.ts';
 import type { AgentRecord, Project } from '../lib.ts';
 import type { Config } from '@software-factory/core';
@@ -66,8 +65,8 @@ export const SHARED_FILES = [
 ];
 const SHARED_FILES_RULE = `every task that edits one of these files MUST list it in \`touches\`: ${SHARED_FILES.join('; ')}. Without \`touches\` the dispatcher cannot tell that tasks collide and they merge-conflict.`;
 
-function history(p: Project, line: string): void {
-  updateTask(p.file, [{ history: line }]);
+function history(p: Project, line: string, store: TaskStore): void {
+  store.update(p.file, [{ history: line }]);
 }
 
 export function plannerPrompt(p: Project, existing: string[]): string {
@@ -124,11 +123,11 @@ export const plannerAddDirs = (p: Project, exists?: (f: string) => boolean): str
 export const badTaskFiles = (p: Project, fresh: string[], statusOf: (f: string) => string): string[] =>
   fresh.filter((f) => !TASK_RE(p.id).test(f) || statusOf(f) !== 'todo');
 
-export function startPlanner(p: Project, cfg: Config): void {
+export function startPlanner(p: Project, cfg: Config, store: TaskStore = taskStore()): void {
   if (taskAgentAlive(p.name)) throw new Error('another agent of this project is still running');
   fs.mkdirSync(tasksDir(p), { recursive: true });
   const before = taskFiles(p);
-  history(p, 'planner started');
+  history(p, 'planner started', store);
   event('planner_started', p.name, {});
   spawnClaude({
     kind: KIND,
@@ -144,19 +143,24 @@ export function startPlanner(p: Project, cfg: Config): void {
     addDirs: plannerAddDirs(p),
     logName: `${p.name}.planner.log`,
     meta: { before },
-    onError: (e: Error) => revert(p, `planner failed to start: ${e.message}`),
+    onError: (e: Error) => revert(p, `planner failed to start: ${e.message}`, store),
   });
 }
 
 // Back to draft: a status `planning` returns to `draft`, a `change: planning` to `change: draft`.
-function revert(p: Project, why: string): void {
-  if (p.status === 'planning') setFields(p.file, { status: 'draft' });
-  else setFields(p.file, { change: 'draft' });
-  history(p, `planning failed: ${why}; fix the plan and run \`project approve ${p.id}\` again`);
+function revert(p: Project, why: string, store: TaskStore): void {
+  if (p.status === 'planning') store.setFields(p.file, { status: 'draft' });
+  else store.setFields(p.file, { change: 'draft' });
+  history(p, `planning failed: ${why}; fix the plan and run \`project approve ${p.id}\` again`, store);
 }
 
 // Planners that finished (or ran too long): check what they wrote.
-export function collectPlanners(cfg: Config, say: (msg: string) => void, act: (fn: () => void) => void): void {
+export function collectPlanners(
+  cfg: Config,
+  say: (msg: string) => void,
+  act: (fn: () => void) => void,
+  store: TaskStore = taskStore(),
+): void {
   const byName = new Map(listProjects().map((p) => [p.name, p]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name) as Rec | null;
@@ -183,12 +187,12 @@ export function collectPlanners(cfg: Config, say: (msg: string) => void, act: (f
       act(() => {
         const until = holdForLimit(limit);
         endRun(KIND, name, rec, { limit: true });
-        history(p, `planner hit the usage limit (${limit}); it starts again at ${hhmm(until)}`);
+        history(p, `planner hit the usage limit (${limit}); it starts again at ${hhmm(until)}`, store);
       });
       continue;
     }
     const fresh = taskFiles(p).filter((f) => !(rec.before || []).includes(f));
-    const bad = badTaskFiles(p, fresh, (f) => String(readTask(path.join(tasksDir(p), f), p).fm.status));
+    const bad = badTaskFiles(p, fresh, (f) => String(store.read(path.join(tasksDir(p), f), p).fm.status));
     act(() => endRun(KIND, name, rec, { timed_out: timedOut, tasks: fresh.length }));
     if (timedOut || !fresh.length || bad.length) {
       const why = timedOut
@@ -197,15 +201,16 @@ export function collectPlanners(cfg: Config, say: (msg: string) => void, act: (f
           ? 'wrote no task files'
           : `bad task file(s): ${bad.join(', ')}`;
       say(`${name}: planning failed (${why}) -> back to draft`);
-      act(() => revert(p, `${why} (log: ${portablePath(rec.log)})`));
+      act(() => revert(p, `${why} (log: ${portablePath(rec.log)})`, store));
       continue;
     }
     say(`${name}: planner wrote ${fresh.length} task(s) -> paused for your review`);
     act(() => {
-      setFields(p.file, p.fm.change ? { status: 'paused', change: '' } : { status: 'paused' });
+      store.setFields(p.file, p.fm.change ? { status: 'paused', change: '' } : { status: 'paused' });
       history(
         p,
         `planner wrote ${fresh.length} task(s) (${fresh[0]!.replace(/\.md$/, '')} .. ${fresh[fresh.length - 1]!.replace(/\.md$/, '')}); project paused: inspect the tasks, then \`project resume ${p.id}\``,
+        store,
       );
     });
   }

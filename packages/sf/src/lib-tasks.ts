@@ -13,8 +13,9 @@ import {
   updateTask as coreUpdateTask,
   createTaskFile as coreCreateTaskFile,
   TASK_SOURCES,
+  fileTaskStore,
 } from '@software-factory/core';
-import type { Project, Scalar, Task, TaskReadOptions } from '@software-factory/core';
+import type { Project, Scalar, Task, TaskReadOptions, TaskStore } from '@software-factory/core';
 import { priorityOf } from '@software-factory/core';
 import { CONTROL, STATE, event, errMessage } from './lib-config.ts';
 import type { Say } from './lib-config.ts';
@@ -151,6 +152,15 @@ export const updateTask: typeof coreUpdateTask = (file, change) => {
   refreshSnapshot(file);
 };
 export const createTaskFile = coreCreateTaskFile;
+
+/** The task store the agent code uses: the file store with this module's writes, so each write refreshes the agent snapshot. */
+export const taskStore = (): TaskStore => ({
+  ...fileTaskStore(ctx),
+  setFields,
+  appendLog,
+  appendLogOnce,
+  update: updateTask,
+});
 
 // Tasks by name. Callers that handle many tasks build it once instead of parsing every task file per task.
 export const taskMap = (tasks: Task[] = listTasks(WITH_GARDENER)): Map<string, Task> =>

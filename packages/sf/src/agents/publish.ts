@@ -4,19 +4,8 @@
 import fs from 'node:fs';
 import { redact } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
-import {
-  run,
-  gitOk,
-  pushBranch,
-  baseBranch,
-  repoOf,
-  worktreeOf,
-  setFields,
-  appendLog,
-  appendLogOnce,
-  blockedDetail,
-  ts,
-} from '../lib.ts';
+import { run, gitOk, pushBranch, baseBranch, repoOf, worktreeOf, blockedDetail, ts, taskStore } from '../lib.ts';
+import type { TaskStore } from '@software-factory/core';
 import type { Task } from '../lib.ts';
 import { parseSummary } from '../pr-summary.ts';
 import type { ParsedSummary } from '../pr-summary.ts';
@@ -66,10 +55,10 @@ export function prText(t: Task, repo: string): { title: string; body: string } {
   return { title, body: redact(body) };
 }
 
-export async function beforePush(t: Task, cfg: Config, dir: string): Promise<void> {
+export async function beforePush(t: Task, cfg: Config, dir: string, store: TaskStore = taskStore()): Promise<void> {
   const { failures, committed } = await runFixups(t, cfg, dir);
-  if (committed) appendLog(t.file, 'dispatcher committed the fixups changes as `chore: fixups`');
-  for (const f of failures) appendLogOnce(t.file, `fixup failed (pushing anyway): ${f}`);
+  if (committed) store.appendLog(t.file, 'dispatcher committed the fixups changes as `chore: fixups`');
+  for (const f of failures) store.appendLogOnce(t.file, `fixup failed (pushing anyway): ${f}`);
 }
 
 export async function verifyPr(repo: string, pr: string, branch: string, base: string): Promise<string | null> {
@@ -87,7 +76,7 @@ export async function verifyPr(repo: string, pr: string, branch: string, base: s
   return null;
 }
 
-export async function publishTask(t: Task, cfg: Config): Promise<boolean> {
+export async function publishTask(t: Task, cfg: Config, store: TaskStore = taskStore()): Promise<boolean> {
   const repo = repoOf(t);
   const branch = String(t.fm.branch ?? '');
   if (!repo || !branch || !cfg.git.open_pr) return true;
@@ -114,7 +103,7 @@ export async function publishTask(t: Task, cfg: Config): Promise<boolean> {
     if (pr) {
       const bad = await verifyPr(repo, pr, branch, base);
       if (bad) {
-        appendLogOnce(t.file, `dispatcher refused to use ${bad}`);
+        store.appendLogOnce(t.file, `dispatcher refused to use ${bad}`);
         return true; // not retryable: a person has to look
       }
       step = 'gh pr edit';
@@ -140,34 +129,34 @@ export async function publishTask(t: Task, cfg: Config): Promise<boolean> {
         .pop() as string;
       const bad = await verifyPr(repo, pr, branch, base);
       if (bad) {
-        appendLogOnce(t.file, `dispatcher created ${pr} but refused to record it: ${bad}`);
+        store.appendLogOnce(t.file, `dispatcher created ${pr} but refused to record it: ${bad}`);
         return true;
       }
     }
-    if (Number(t.fm.publish_failures) > 0) setFields(t.file, { publish_failures: 0 });
+    if (Number(t.fm.publish_failures) > 0) store.setFields(t.file, { publish_failures: 0 });
     if (String(t.fm.pr ?? '') !== pr) {
-      setFields(t.file, { pr, updated: ts() });
-      appendLog(t.file, `dispatcher pushed ${branch} and recorded the pull request ${pr}`);
+      store.setFields(t.file, { pr, updated: ts() });
+      store.appendLog(t.file, `dispatcher pushed ${branch} and recorded the pull request ${pr}`);
     }
     return true;
   } catch (e) {
     const n = (Number(t.fm.publish_failures) || 0) + 1;
     const err = firstLine(e);
     // the same error is logged once per task (appendLogOnce), not once per pass
-    appendLogOnce(t.file, `dispatcher could not publish ${branch}: \`${step}\` failed (will retry): ${err}`);
+    store.appendLogOnce(t.file, `dispatcher could not publish ${branch}: \`${step}\` failed (will retry): ${err}`);
     if (n >= cfg.recovery.max_retries) {
       const why = `publishing ${branch} failed ${n} times; \`${step}\` keeps failing: ${err}`;
-      setFields(t.file, {
+      store.setFields(t.file, {
         status: 'blocked',
         blocked_reason: 'publish_failed',
         blocked_detail: blockedDetail(why),
         publish_failures: 0,
         updated: ts(),
       });
-      appendLog(t.file, why);
+      store.appendLog(t.file, why);
       return true; // the task is blocked now; the finished builder's record can go
     }
-    setFields(t.file, { publish_failures: n });
+    store.setFields(t.file, { publish_failures: n });
     return false;
   }
 }

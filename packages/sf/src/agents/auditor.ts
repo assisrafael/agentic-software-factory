@@ -10,8 +10,7 @@ import {
   CONTROL,
   CONFIG_FILE,
   ts,
-  setFields,
-  appendLog,
+  taskStore,
   git,
   gitOk,
   baseBranch,
@@ -24,10 +23,10 @@ import {
   portablePath,
   blockedDetail,
   setCmdTask,
-  listTasks,
   event,
   consolidateTaskJournal,
 } from '../lib.ts';
+import type { TaskStore } from '@software-factory/core';
 import { auditorRulesLines, unknownLensReason } from './rules.ts';
 import {
   spawnClaude,
@@ -83,7 +82,7 @@ export function auditorPrompt(task: Task, cfg: Config, wt: string): string {
   ].join('\n');
 }
 
-export async function startAuditor(task: Task, cfg: Config): Promise<void> {
+export async function startAuditor(task: Task, cfg: Config, store: TaskStore = taskStore()): Promise<void> {
   const name = task.name;
   const lens = String(task.fm.audit);
   const repo = repoOf(task);
@@ -99,19 +98,19 @@ export async function startAuditor(task: Task, cfg: Config): Promise<void> {
     fs.mkdirSync(path.dirname(wt), { recursive: true });
     await git(repo, 'worktree', 'add', '--detach', wt, sp.ref);
   }
-  setFields(task.file, { status: 'doing', started: ts(), updated: ts() });
-  if (warn) appendLog(task.file, `dispatcher: ${warn}`);
+  store.setFields(task.file, { status: 'doing', started: ts(), updated: ts() });
+  if (warn) store.appendLog(task.file, `dispatcher: ${warn}`);
   if (bad) {
-    setFields(task.file, {
+    store.setFields(task.file, {
       status: 'blocked',
       blocked_reason: 'needs_human',
       blocked_detail: blockedDetail(bad),
       updated: ts(),
     });
-    appendLog(task.file, bad);
+    store.appendLog(task.file, bad);
     return;
   }
-  appendLog(task.file, `dispatcher started ${lens} auditor in <worktree>`);
+  store.appendLog(task.file, `dispatcher started ${lens} auditor in <worktree>`);
   spawnClaude({
     kind: KIND,
     name,
@@ -125,32 +124,35 @@ export async function startAuditor(task: Task, cfg: Config): Promise<void> {
     meta: { lens },
     onError: (e: Error) => {
       const why = `auditor failed to start: ${e.message}`;
-      setFields(task.file, {
+      store.setFields(task.file, {
         status: 'blocked',
         blocked_reason: 'start_failed',
         blocked_detail: blockedDetail(why),
         updated: ts(),
       });
-      appendLog(task.file, why);
+      store.appendLog(task.file, why);
     },
   });
 }
 
 // Removes the audit worktree once its run is over, so the repository is as it was (a worktree that holds changes
 // is kept and named, never discarded).
-export async function releaseWorktree(t: Task, cfg: Config): Promise<void> {
+export async function releaseWorktree(t: Task, cfg: Config, store: TaskStore = taskStore()): Promise<void> {
   const repo = repoOf(t);
   const wt = worktreeOf(t, cfg);
   if (!repo || !fs.existsSync(wt)) return;
   try {
     const dirty = (await git(wt, 'status', '--porcelain')).trim();
     if (dirty) {
-      appendLog(t.file, 'auditor left changes in its worktree <worktree>; kept for a person to look at');
+      store.appendLog(t.file, 'auditor left changes in its worktree <worktree>; kept for a person to look at');
       return;
     }
     await git(repo, 'worktree', 'remove', wt);
   } catch (e) {
-    appendLog(t.file, `could not remove the audit worktree <worktree>: ${String((e as Error).message).split('\n')[0]}`);
+    store.appendLog(
+      t.file,
+      `could not remove the audit worktree <worktree>: ${String((e as Error).message).split('\n')[0]}`,
+    );
   }
 }
 
@@ -165,7 +167,13 @@ export function auditorExitDecision(cls: RunClass, cfg: Config, t: Task): 'retry
  * (within `recovery.max_retries`) or blocks the task. A live auditor past `auditor.max_minutes` is stopped and blocks it.
  * The run record is on disk, so after a dispatcher restart a live auditor is simply tracked again and a dead one collected.
  */
-export async function collectAuditors(tasks: Task[], cfg: Config, say: Say, act: Act): Promise<void> {
+export async function collectAuditors(
+  tasks: Task[],
+  cfg: Config,
+  say: Say,
+  act: Act,
+  store: TaskStore = taskStore(),
+): Promise<void> {
   for (const t0 of tasks) {
     const rec = readAuditor(t0.name);
     if (!rec) continue;
@@ -184,7 +192,7 @@ export async function collectAuditors(tasks: Task[], cfg: Config, say: Say, act:
     setCmdTask(t0.name);
     // apply what the run reported before it ended, then read the task again
     act(() => consolidateTaskJournal(t0.name, say));
-    const t = listTasks().find((x) => x.name === t0.name) ?? t0;
+    const t = store.list().find((x) => x.name === t0.name) ?? t0;
     const noResult = t.fm.status === 'doing';
     let outcome: string = noResult ? 'no_result' : String(t.fm.status);
     if (noResult) {
@@ -197,21 +205,21 @@ export async function collectAuditors(tasks: Task[], cfg: Config, say: Say, act:
           event('auditor_timeout', t.name, {
             minutes: cfg.auditor.max_minutes,
           });
-          setFields(t.file, {
+          store.setFields(t.file, {
             status: 'blocked',
             blocked_reason: 'auditor_timeout',
             blocked_detail: blockedDetail(why),
             updated: ts(),
           });
-          appendLog(t.file, why);
+          store.appendLog(t.file, why);
         });
         outcome = 'timeout';
       } else if (limit) {
         say(`${t.name}: auditor hit the usage limit -> todo, audited again after the reset`);
         act(() => {
           const until = holdForLimit(limit);
-          setFields(t.file, { status: 'todo', updated: ts() });
-          appendLog(
+          store.setFields(t.file, { status: 'todo', updated: ts() });
+          store.appendLog(
             t.file,
             `auditor hit the usage limit (${limit}); back to todo, new agents wait until ${hhmm(until)}`,
           );
@@ -223,13 +231,13 @@ export async function collectAuditors(tasks: Task[], cfg: Config, say: Say, act:
         act(() => {
           breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
           event('auditor_retry', t.name, { kind: cls.kind, retry: n });
-          setFields(t.file, {
+          store.setFields(t.file, {
             status: 'todo',
             retries: n,
             retry_after: Date.now() + backoffMs(cfg, n),
             updated: ts(),
           });
-          appendLog(
+          store.appendLog(
             t.file,
             `auditor ended on a ${cls.kind} failure (${cls.message}); back to todo, retry ${n} of ${cfg.recovery.max_retries}`,
           );
@@ -243,20 +251,20 @@ export async function collectAuditors(tasks: Task[], cfg: Config, say: Say, act:
         say(`${t.name}: auditor exited without finishing -> blocked`);
         act(() => {
           if (retryable(cls))
-            setFields(t.file, {
+            store.setFields(t.file, {
               status: 'blocked',
               blocked_reason: 'auditor_failed',
               blocked_detail: blockedDetail(why),
               updated: ts(),
             });
           else
-            setFields(t.file, {
+            store.setFields(t.file, {
               status: 'blocked',
               blocked_reason: 'needs_human',
               blocked_detail: blockedDetail(why),
               updated: ts(),
             });
-          appendLog(t.file, why);
+          store.appendLog(t.file, why);
         });
       }
     }

@@ -2,7 +2,7 @@
 
 ## The `release` branch
 
-Users install the plugin from the `release` branch, not from `main`. The marketplace (`.claude-plugin/marketplace.json`) pins the `sf` plugin to it with a `git-subdir` source (`url` `assisrafael/agentic-software-factory`, `path` `packages/sf`, `ref` `release`).
+Users install the plugin from the `release` branch, not from `main`. The marketplace (`.claude-plugin/marketplace.json`) pins the `sf` plugin to it with a `git-subdir` source (`url` `https://github.com/assisrafael/agentic-software-factory.git`, the full URL: the `owner/repo` shorthand is not expanded for `git-subdir`, `path` `packages/sf`, `ref` `release`).
 
 The `publish release branch` job in `.github/workflows/ci.yml` runs on every push to `main`, only after the `checks` job is green. It runs `pnpm build` and `pnpm run install-test`, then makes one orphan commit holding the sources and the built `dist/` and force-pushes it to `release`. Nothing is pushed before the build and the install test pass, so a failed job leaves `main` and the existing `release` unchanged. If `main` has moved on while the job ran, it skips the push and the newer run publishes. `dist/` is gitignored on `main` (the job force-adds it to the release commit), so PRs never carry build output. Never commit to `release` by hand: the next publish replaces it.
 

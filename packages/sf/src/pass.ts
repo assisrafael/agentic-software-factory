@@ -55,6 +55,7 @@ import { syncControl } from './control-sync.ts';
 import { CONTROL } from './lib-config.ts';
 import { importIssues } from './tracker/import.ts';
 import { mirrorStatuses } from './tracker/mirror.ts';
+import { postIssueComments } from './tracker/comments.ts';
 import { enforceTokenBudgets } from './projects.ts';
 import { readUsage } from './view-format.ts';
 import { weeklyGuardUsage, heldByGuard, guardChange } from './usage-guard.ts';
@@ -118,6 +119,8 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
     tasks = taskStore.list();
     // 0c. the status of imported tasks shows on their issue as a label (only when it changed)
     await mirrorStatuses(cfg, { cwd: CONTROL, tasks, say, dry });
+    // 0d. the pull request link and the result are posted once on the issue
+    await postIssueComments(cfg, { cwd: CONTROL, tasks, say, dry });
   }
 
   // 1. builders that ended (or ran too long)

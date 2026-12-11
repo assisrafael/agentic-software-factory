@@ -12,5 +12,6 @@ Reflection documents about the software factory. They describe what the factory 
 | [AUDITOR.md](AUDITOR.md) | How do audit tasks, lenses, findings and auditor settings fit together? |
 | [GUARDRAILS.md](GUARDRAILS.md) | What governance and compliance controls exist, and what is missing? |
 | [FACTORY-CONTROL-API.md](FACTORY-CONTROL-API.md) | How do I run the control server, and what do its routes, streams and errors look like? |
+| [TRACKERS.md](TRACKERS.md) | How does a tracker adapter plug in, and how would Jira map (design only)? |
 
 Status of each gap list: written 2026-12-02, a starting point, not decisions. A gap becomes real work as a task in the control repository's factory.

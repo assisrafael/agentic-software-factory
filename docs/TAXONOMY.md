@@ -87,6 +87,7 @@ Values the engine reads or writes. Anything outside these lists is free text.
 | `ci_limit` | `ci.max_rounds` reached |
 | `repo_unusable` | The task's repo is missing or unusable |
 | `start_failed` | The builder could not be started |
+| `publish_failed` | Pushing the branch or creating or updating its PR failed `recovery.max_retries` passes in a row; the reason names the failing command |
 | `needs_human` | The builder reported `blocked` itself, or the provenance check found pushed commits without a valid `Factory-Task` trailer (a person must fix them) |
 
 ## Task phases

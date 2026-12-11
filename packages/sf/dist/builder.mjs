@@ -926,6 +926,14 @@ var FIELDS = [
     description: "Automatic builder retries after a transient failure; reset when the task reaches review."
   },
   {
+    name: "publish_failures",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "builder",
+    description: "Consecutive passes in which publishing the branch (push, PR create or edit) failed; at `recovery.max_retries` the task blocks as `publish_failed`. Reset to 0 on success."
+  },
+  {
     name: "nudged",
     scope: T,
     type: "boolean",
@@ -2523,7 +2531,7 @@ async function publishTask(t, cfg) {
   if (!repo || !branch || !cfg.git.open_pr) return true;
   const wt = worktreeOf(t, cfg);
   const dir = fs13.existsSync(wt) ? wt : repo;
-  let step = "push";
+  let step = "git push";
   try {
     if (!await gitOk(dir, "rev-parse", "--verify", `refs/heads/${branch}`))
       throw new Error(`no local branch ${branch}`);
@@ -2532,7 +2540,7 @@ async function publishTask(t, cfg) {
     const base = await baseBranch(repo, cfg);
     const gh = async (...a) => (await run("gh", a, { cwd: repo, long: true })).trim();
     const { title, body } = prText(t, repo);
-    step = "pull request";
+    step = "gh pr view";
     let pr = t.fm.pr ? String(t.fm.pr) : "";
     if (!pr) {
       try {
@@ -2546,8 +2554,10 @@ async function publishTask(t, cfg) {
         appendLogOnce2(t.file, `dispatcher refused to use ${bad}`);
         return true;
       }
+      step = "gh pr edit";
       await gh("pr", "edit", pr, "--title", title, "--body", body);
     } else {
+      step = "gh pr create";
       pr = (await gh(
         "pr",
         "create",
@@ -2567,13 +2577,29 @@ async function publishTask(t, cfg) {
         return true;
       }
     }
+    if (Number(t.fm.publish_failures) > 0) setFields2(t.file, { publish_failures: 0 });
     if (String(t.fm.pr ?? "") !== pr) {
       setFields2(t.file, { pr, updated: ts() });
       appendLog2(t.file, `dispatcher pushed ${branch} and recorded the pull request ${pr}`);
     }
     return true;
   } catch (e) {
-    appendLogOnce2(t.file, `dispatcher could not ${step} for ${branch} (will retry): ${firstLine(e)}`);
+    const n = (Number(t.fm.publish_failures) || 0) + 1;
+    const err = firstLine(e);
+    appendLogOnce2(t.file, `dispatcher could not publish ${branch}: \`${step}\` failed (will retry): ${err}`);
+    if (n >= cfg.recovery.max_retries) {
+      const why = `publishing ${branch} failed ${n} times; \`${step}\` keeps failing: ${err}`;
+      setFields2(t.file, {
+        status: "blocked",
+        blocked_reason: "publish_failed",
+        blocked_detail: blockedDetail(why),
+        publish_failures: 0,
+        updated: ts()
+      });
+      appendLog2(t.file, why);
+      return true;
+    }
+    setFields2(t.file, { publish_failures: n });
     return false;
   }
 }

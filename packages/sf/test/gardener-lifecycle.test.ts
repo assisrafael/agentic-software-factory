@@ -150,3 +150,15 @@ test('a live run on the same directory is not started again', async () => {
   assert.equal(r.kind, 'running');
   assert.equal(ran, false);
 });
+
+test('a live record with this very process is also running, not recovered', async () => {
+  const stateDir = path.join(root, 'state3');
+  const dir = path.join(stateDir, 'gardener-runs');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'repo-src.json'),
+    JSON.stringify({ name: 'g-self', repo, directory: 'src', pid: process.pid, started: 1 }),
+  );
+  const r = await runManagedGardener({ ...common, cfg: cfg(), name: 'g-dup2', stateDir, agent: async () => 'x' });
+  assert.equal(r.kind, 'running');
+});

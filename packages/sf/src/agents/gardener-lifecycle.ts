@@ -93,7 +93,7 @@ export async function runManagedGardener(m: ManagedRun): Promise<LifecycleOutcom
     /* no record: a fresh start */
   }
   if (old) {
-    if (old.pid !== me && isAlive(old.pid)) return { kind: 'running', pid: old.pid };
+    if (isAlive(old.pid)) return { kind: 'running', pid: old.pid };
     const wt = path.resolve(m.workspace ?? WORKSPACE, cfg.git.worktree_dir, old.name);
     await gitOk(m.repo, 'worktree', 'remove', '--force', wt);
     await gitOk(m.repo, 'branch', '-D', `${cfg.git.branch_prefix}${old.name}`);

@@ -427,3 +427,25 @@ test('gardener tools: a tool that cannot be run is a warning', async () => {
     [],
   );
 });
+
+test('control sync: warnings for a missing author, repo or origin; silent when off', async () => {
+  const { checkControlSync } = await import('../src/doctor.ts');
+  const base = {
+    mode: 'commit',
+    authorName: null,
+    authorEmail: null,
+    isRepo: true,
+    hasOrigin: true,
+    gitIdentity: true,
+  };
+  assert.equal(checkControlSync({ ...base, mode: 'off', isRepo: false })[0]?.level, 'ok');
+  assert.equal(checkControlSync(base)[0]?.level, 'ok');
+  const noId = checkControlSync({ ...base, gitIdentity: false });
+  assert.match(noId[0]?.message ?? '', /no author/);
+  assert.equal(checkControlSync({ ...base, gitIdentity: false, authorName: 'a', authorEmail: 'a@b' })[0]?.level, 'ok');
+  assert.match(
+    checkControlSync({ ...base, isRepo: false, hasOrigin: false })[0]?.message ?? '',
+    /not a git repository/,
+  );
+  assert.match(checkControlSync({ ...base, hasOrigin: false })[0]?.message ?? '', /no `origin`/);
+});

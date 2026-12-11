@@ -115,6 +115,13 @@ ci:
 quality:
   gating_workflows: [CI]       # the quality report flags a merged PR for red CI only when one of these workflows is red; other red workflows are shown as information
 
+control_sync:
+  mode: off                     # off | commit | push: keep the factory folder's own git history. off = nothing; commit = commit the listed paths every interval; push = commit and push to origin
+  interval_minutes: 10          # whole minutes between syncs (1 or more)
+  paths: [tasks/, projects/, ideas/]  # what is synced; config.yml is not included unless listed
+  author_name: null             # commit author name; null = git's own identity
+  author_email: null            # commit author email; null = git's own identity
+
 # Commands the engine runs per repo, declared here and never guessed. The key is the repo's folder name under
 # `.repos/`, or "." for the workspace itself (the repo of a task's `repo:`). Default: none, nothing is run.
 # Run through `sh -c`, killed after 10x dispatcher.command_timeout_seconds. Example:

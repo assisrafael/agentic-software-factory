@@ -10,3 +10,5 @@ node_modules/
 .pnpm-store/
 # Rust build output of the factory control app
 apps/factory-control/target/
+# Built output (CI builds it; the release branch ships it)
+packages/*/dist/**

@@ -1,3 +1,3 @@
-# Every package's esbuild bundle (dist/) is committed (the marketplace installs from git) but is not reviewed by hand:
+# Every package's esbuild bundle (dist/) is gitignored on main (CI builds it into the `release` branch) and is never reviewed by hand:
 # GitHub collapses its diff in pull requests and leaves it out of the language statistics.
 **/dist/** linguist-generated=true

@@ -55,11 +55,12 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      # dist/ is not committed; tests and the smoke test run the built commands
+      - name: Build
+        run: pnpm build
+
       - name: Test
         run: pnpm test
-
-      - name: Dist is up to date
-        run: pnpm build:check
 
       # The Claude Code CLI is published on npm, so it installs in CI without credentials;
       # `plugin validate` only reads manifests and needs no login.
@@ -107,6 +108,10 @@ jobs:
 
       - name: Install
         run: pnpm install --frozen-lockfile
+
+      # dist/ is not committed; tests and the smoke test run the built commands
+      - name: Build
+        run: pnpm build
 
       - name: Test
         run: pnpm test

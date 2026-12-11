@@ -138,7 +138,7 @@ test('open_pr false pushes nothing; a failed push is a logged retryable failure;
   const bad2 = mk();
   sh(repo, 'remote', 'set-url', 'origin', path.join(root, 'nowhere.git'));
   assert.equal(await publishTask(bad2, cfg()), false);
-  assert.match(fs.readFileSync(bad2.file, 'utf8'), /could not push for task\/T-1 \(will retry\)/);
+  assert.match(fs.readFileSync(bad2.file, 'utf8'), /could not publish task\/T-1: `git push` failed \(will retry\)/);
   sh(repo, 'remote', 'set-url', 'origin', remote);
   assert.equal(
     await publishTask(
@@ -148,4 +148,29 @@ test('open_pr false pushes nothing; a failed push is a logged retryable failure;
     true,
   );
   assert.match(ghCalls(), /--draft/);
+});
+
+test('a publish that keeps failing logs its error once and blocks after max_retries; a success clears the count', async () => {
+  reset();
+  const max = DEFAULTS.recovery.max_retries;
+  const t = mk();
+  sh(repo, 'remote', 'set-url', 'origin', path.join(root, 'nowhere.git'));
+  for (let i = 1; i < max; i++) {
+    assert.equal(await publishTask(readTask(t.file) as any, cfg()), false);
+    assert.equal((readTask(t.file) as any).fm.status, 'review');
+  }
+  const text = fs.readFileSync(t.file, 'utf8');
+  assert.equal(text.split('`git push` failed (will retry)').length - 1, 1);
+  assert.equal(await publishTask(readTask(t.file) as any, cfg()), true);
+  const b = readTask(t.file) as any;
+  assert.equal(b.fm.status, 'blocked');
+  assert.equal(b.fm.blocked_reason, 'publish_failed');
+  assert.match(fs.readFileSync(t.file, 'utf8'), /`git push` keeps failing/);
+  // success after one failure resets the count
+  const t2 = mk();
+  assert.equal(await publishTask(readTask(t2.file) as any, cfg()), false);
+  assert.equal((readTask(t2.file) as any).fm.publish_failures, 1);
+  sh(repo, 'remote', 'set-url', 'origin', remote);
+  assert.equal(await publishTask(readTask(t2.file) as any, cfg()), true);
+  assert.equal(Number((readTask(t2.file) as any).fm.publish_failures), 0);
 });

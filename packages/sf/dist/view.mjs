@@ -83,6 +83,13 @@ var DEFAULTS = {
   },
   ci: { max_rounds: 3, required_checks: [], start_wait_minutes: 30 },
   quality: { gating_workflows: ["CI"] },
+  control_sync: {
+    mode: "off",
+    interval_minutes: 10,
+    paths: ["tasks/", "projects/", "ideas/"],
+    author_name: null,
+    author_email: null
+  },
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null, weekly_usage_guard_pct: null },
@@ -282,6 +289,30 @@ function loadConfig(configFile) {
   if (!Array.isArray(gw) || !gw.every((x) => typeof x === "string")) {
     cfg.warnings.push("config: quality.gating_workflows must be a flow list like [CI]; using the default");
     cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
+  }
+  const cs = cfg.control_sync;
+  if (!["off", "commit", "push"].includes(String(cs.mode))) {
+    cfg.warnings.push(`config: control_sync.mode is "${cs.mode}", expected off, commit or push; using off`);
+    cs.mode = "off";
+  }
+  const iv = cs.interval_minutes;
+  if (typeof iv !== "number" || !Number.isInteger(iv) || iv < 1) {
+    cfg.warnings.push(
+      `config: control_sync.interval_minutes must be a whole number of 1 or more; using ${DEFAULTS.control_sync.interval_minutes}`
+    );
+    cs.interval_minutes = DEFAULTS.control_sync.interval_minutes;
+  }
+  const cp = cs.paths;
+  if (!Array.isArray(cp) || !cp.every((x) => typeof x === "string" && x.trim() !== "")) {
+    cfg.warnings.push("config: control_sync.paths must be a flow list like [tasks/, projects/]; using the default");
+    cs.paths = [...DEFAULTS.control_sync.paths];
+  }
+  for (const k3 of ["author_name", "author_email"]) {
+    const v = cs[k3];
+    if (v != null && (typeof v !== "string" || v.trim() === "")) {
+      cfg.warnings.push(`config: control_sync.${k3} must be a non-empty text or null; using null`);
+      cs[k3] = null;
+    }
   }
   const rc2 = cfg.ci.required_checks;
   if (!Array.isArray(rc2) || !rc2.every((x) => typeof x === "string")) {
@@ -908,6 +939,14 @@ var FIELDS = [
     owner: "dispatcher",
     writtenBy: "builder",
     description: "Automatic builder retries after a transient failure; reset when the task reaches review."
+  },
+  {
+    name: "publish_failures",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "builder",
+    description: "Consecutive passes in which publishing the branch (push, PR create or edit) failed; at `recovery.max_retries` the task blocks as `publish_failed`. Reset to 0 on success."
   },
   {
     name: "nudged",

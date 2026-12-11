@@ -157,3 +157,31 @@ test('only the head is synced; a conflict starts a resolver for the head only', 
   assert.ok(!sh(path.join(root, '.worktrees', second.name), 'status', '--porcelain').includes('UU'));
   assert.ok(listTasks().length >= 2);
 });
+
+test('PRs outside the queue (manual mode) sync one at a time per repo', async () => {
+  reset();
+  const r = repo();
+  const a = task(r, { worktree: true, extra: 'merge: manual\n' });
+  const b = task(r, { worktree: true, extra: 'merge: manual\n' });
+  fs.writeFileSync(path.join(r, 'f.txt'), 'base\n');
+  sh(r, 'commit', '-qam', 'base moves');
+  sh(r, 'push', '-q', 'origin', 'main');
+  process.env.FAKE_HEAD = a.tip;
+  const said: string[] = [];
+  await mergeApproved(
+    cfg(),
+    (m: string) => said.push(m),
+    Object.assign((f: () => void) => f(), { dry: false }),
+    { left: 3 },
+  );
+  const first = readRecord('resolvers', a.name) as { pid: number } | null;
+  assert.ok(first, 'resolver for the first');
+  try {
+    process.kill(-first.pid, 'SIGTERM');
+  } catch {
+    /* gone */
+  }
+  removeRecord('resolvers', a.name);
+  assert.equal(readRecord('resolvers', b.name), null);
+  assert.ok(said.some((m) => m.includes(`${b.name}:`) && m.includes(`${a.name} is syncing`)));
+});

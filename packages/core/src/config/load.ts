@@ -122,6 +122,30 @@ export function loadConfig(configFile: string): Config {
     cfg.warnings.push('config: quality.gating_workflows must be a flow list like [CI]; using the default');
     cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
   }
+  const cs = cfg.control_sync;
+  if (!['off', 'commit', 'push'].includes(String(cs.mode))) {
+    cfg.warnings.push(`config: control_sync.mode is "${cs.mode}", expected off, commit or push; using off`);
+    cs.mode = 'off';
+  }
+  const iv = cs.interval_minutes as unknown;
+  if (typeof iv !== 'number' || !Number.isInteger(iv) || iv < 1) {
+    cfg.warnings.push(
+      `config: control_sync.interval_minutes must be a whole number of 1 or more; using ${DEFAULTS.control_sync.interval_minutes}`,
+    );
+    cs.interval_minutes = DEFAULTS.control_sync.interval_minutes;
+  }
+  const cp = cs.paths as unknown;
+  if (!Array.isArray(cp) || !cp.every((x) => typeof x === 'string' && x.trim() !== '')) {
+    cfg.warnings.push('config: control_sync.paths must be a flow list like [tasks/, projects/]; using the default');
+    cs.paths = [...DEFAULTS.control_sync.paths];
+  }
+  for (const k of ['author_name', 'author_email'] as const) {
+    const v = cs[k] as unknown;
+    if (v != null && (typeof v !== 'string' || v.trim() === '')) {
+      cfg.warnings.push(`config: control_sync.${k} must be a non-empty text or null; using null`);
+      cs[k] = null;
+    }
+  }
   const rc2 = cfg.ci.required_checks as unknown;
   if (!Array.isArray(rc2) || !rc2.every((x) => typeof x === 'string')) {
     cfg.warnings.push('config: ci.required_checks must be a flow list like [checks]; using the default (empty)');

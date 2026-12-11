@@ -16,6 +16,8 @@ extend-exclude = [
   ".pnpm-store/",
   # test fixtures: made-up projects and recorded runtime state
   "packages/*/test/fixtures/**",
+  # recorded spell checker output that quotes deliberate misspellings
+  "packages/sf/test/gardener-entries.test.ts",
   # dispatcher-owned task logs that quote a typo or paste truncated CI output
   "examples/factory/projects/factory-hardening/tasks/FHD-0012-*.md",
   "examples/factory/projects/guardrails/tasks/GOV-0010-*.md",

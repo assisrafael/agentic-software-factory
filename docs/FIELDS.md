@@ -36,6 +36,7 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `done_via` | task | string |  | dispatcher | finish, journal, human tasks | Why the task is `done`: `merged_by_dispatcher`, `merged_by_person`, `delivered`, `check_passed` or `done_by_hand` (see docs/TAXONOMY.md). |
 | `blocked_dep` | task | string |  | dispatcher | pass | The cancelled dependency that blocked the task. |
 | `retries` | task | number |  | dispatcher | builder | Automatic builder retries after a transient failure; reset when the task reaches review. |
+| `publish_failures` | task | number |  | dispatcher | builder | Consecutive passes in which publishing the branch (push, PR create or edit) failed; at `recovery.max_retries` the task blocks as `publish_failed`. Reset to 0 on success. |
 | `nudged` | task | boolean |  | dispatcher | builder | The builder ended ok without reporting `result` or `blocked` and was resumed once with a nudge; a second such exit blocks. Cleared when the task reaches review. |
 | `retry_after` | task | number |  | dispatcher | builder | Epoch milliseconds before which a retry does not start (backoff). |
 | `review_retries` | task | number |  | dispatcher | reviewer | Automatic re-reviews after a transient reviewer failure. |

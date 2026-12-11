@@ -88,6 +88,13 @@ var DEFAULTS = {
   },
   ci: { max_rounds: 3, required_checks: [], start_wait_minutes: 30 },
   quality: { gating_workflows: ["CI"] },
+  control_sync: {
+    mode: "off",
+    interval_minutes: 10,
+    paths: ["tasks/", "projects/", "ideas/"],
+    author_name: null,
+    author_email: null
+  },
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null, weekly_usage_guard_pct: null },
@@ -288,6 +295,30 @@ function loadConfig(configFile) {
     cfg.warnings.push("config: quality.gating_workflows must be a flow list like [CI]; using the default");
     cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
   }
+  const cs = cfg.control_sync;
+  if (!["off", "commit", "push"].includes(String(cs.mode))) {
+    cfg.warnings.push(`config: control_sync.mode is "${cs.mode}", expected off, commit or push; using off`);
+    cs.mode = "off";
+  }
+  const iv = cs.interval_minutes;
+  if (typeof iv !== "number" || !Number.isInteger(iv) || iv < 1) {
+    cfg.warnings.push(
+      `config: control_sync.interval_minutes must be a whole number of 1 or more; using ${DEFAULTS.control_sync.interval_minutes}`
+    );
+    cs.interval_minutes = DEFAULTS.control_sync.interval_minutes;
+  }
+  const cp = cs.paths;
+  if (!Array.isArray(cp) || !cp.every((x) => typeof x === "string" && x.trim() !== "")) {
+    cfg.warnings.push("config: control_sync.paths must be a flow list like [tasks/, projects/]; using the default");
+    cs.paths = [...DEFAULTS.control_sync.paths];
+  }
+  for (const k of ["author_name", "author_email"]) {
+    const v = cs[k];
+    if (v != null && (typeof v !== "string" || v.trim() === "")) {
+      cfg.warnings.push(`config: control_sync.${k} must be a non-empty text or null; using null`);
+      cs[k] = null;
+    }
+  }
   const rc2 = cfg.ci.required_checks;
   if (!Array.isArray(rc2) || !rc2.every((x) => typeof x === "string")) {
     cfg.warnings.push("config: ci.required_checks must be a flow list like [checks]; using the default (empty)");
@@ -413,6 +444,17 @@ ${line}
   return `${text.slice(0, idx)}${section}
 ${line}
 ${text.slice(end)}`;
+}
+function appendLogOnceText(text, msg) {
+  const idx = text.indexOf("\n## Log");
+  if (idx !== -1) {
+    const next = text.indexOf("\n## ", idx + 1);
+    const lines = text.slice(idx, next === -1 ? text.length : next).split("\n").filter((l) => l.startsWith("- "));
+    const last = lines[lines.length - 1];
+    if (last !== void 0 && last.replace(/^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "- ") === `- ${redact(msg)}`)
+      return text;
+  }
+  return appendLogText(text, msg);
 }
 function appendHistoryText(text, line) {
   let out = `${text.trimEnd()}
@@ -547,6 +589,9 @@ function setFields(file, fields) {
 }
 function appendLog(file, msg) {
   updateTask(file, [{ log: msg }]);
+}
+function appendLogOnce(file, msg) {
+  updateTask(file, (text) => appendLogOnceText(text, msg));
 }
 
 // packages/core/src/tasks/files.ts
@@ -880,6 +925,14 @@ var FIELDS = [
     owner: "dispatcher",
     writtenBy: "builder",
     description: "Automatic builder retries after a transient failure; reset when the task reaches review."
+  },
+  {
+    name: "publish_failures",
+    scope: T,
+    type: "number",
+    owner: "dispatcher",
+    writtenBy: "builder",
+    description: "Consecutive passes in which publishing the branch (push, PR create or edit) failed; at `recovery.max_retries` the task blocks as `publish_failed`. Reset to 0 on success."
   },
   {
     name: "nudged",
@@ -2043,6 +2096,10 @@ function setFields2(file, fields) {
 }
 function appendLog2(file, msg) {
   appendLog(file, msg);
+  refreshSnapshot(file);
+}
+function appendLogOnce2(file, msg) {
+  appendLogOnce(file, msg);
   refreshSnapshot(file);
 }
 var taskMap = (tasks = listTasks2(WITH_GARDENER)) => new Map(tasks.map((t) => [t.name, t]));
@@ -3275,6 +3332,47 @@ async function collectReviews(cfg, say, act) {
     }
   }
 }
+function skipLog(t, act, why) {
+  act(() => appendLogOnce2(t.file, why));
+}
+async function ensureBranch(t, repo, branch, cfg, say, act) {
+  try {
+    await git(repo, "fetch", "origin", `${branch}:${branch}`);
+    const wt = worktreeOf(t, cfg);
+    if (!fs16.existsSync(wt)) {
+      await git(repo, "worktree", "prune");
+      await git(repo, "worktree", "add", wt, branch);
+    }
+    say(`${t.name}: fetched branch ${branch} from origin`);
+    act(() => appendLogOnce2(t.file, `branch ${branch} was not local; fetched it from origin`));
+    return true;
+  } catch (e) {
+    const detail = String(e.message ?? e).split("\n")[0];
+    let onOrigin;
+    try {
+      onOrigin = await git(repo, "ls-remote", "--heads", "origin", branch) !== "";
+    } catch {
+      onOrigin = void 0;
+    }
+    if (onOrigin === false) {
+      say(`${t.name}: branch ${branch} is on neither the clone nor origin -> blocked`);
+      act(() => {
+        const why = `branch ${branch} exists neither locally nor on origin`;
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "branch_gone",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+        appendLog2(t.file, why);
+      });
+    } else {
+      say(`${t.name}: could not fetch ${branch} from origin (${detail})`);
+      skipLog(t, act, `could not fetch branch ${branch} from origin (will retry): ${detail}`);
+    }
+    return false;
+  }
+}
 async function startReviews(cfg, say, act, dry, budget) {
   if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
   const live = listRecords(KIND).filter((n) => {
@@ -3308,11 +3406,22 @@ async function startReviews(cfg, say, act, dry, budget) {
     if (t.fm.status !== "review" || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
     const repo = repoOf(t);
     const branch = String(t.fm.branch);
-    if (!await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    if (!await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
+      if (dry || !await ensureBranch(t, repo, branch, cfg, say, act)) continue;
+    }
     if (readRecord(KIND, t.name) || taskAgentAlive(t.name)) continue;
-    if (readRecord("builders", t.name)) continue;
-    if (readRecord("resolvers", t.name)) continue;
-    if (t.fm.pr && t.fm.ci_state !== "green") continue;
+    if (readRecord("builders", t.name)) {
+      skipLog(t, act, "waiting for the builder's branch to be published before review");
+      continue;
+    }
+    if (readRecord("resolvers", t.name)) {
+      skipLog(t, act, "waiting for the conflict resolver to finish before review");
+      continue;
+    }
+    if (t.fm.pr && t.fm.ci_state !== "green") {
+      skipLog(t, act, `waiting for green CI before review (ci_state: ${String(t.fm.ci_state ?? "unset")})`);
+      continue;
+    }
     const tip = await git(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha === tip) {
       if (t.fm.review_verdict === "sent_back") {

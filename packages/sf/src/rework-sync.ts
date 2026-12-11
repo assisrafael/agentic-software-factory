@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { logNames } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
 import type { Say, Task } from './lib.ts';
-import { appendLog, appendLogOnce, setFields, git, gitOk, baseBranch, repoOf, worktreeOf, ts } from './lib.ts';
+import { taskStore, git, gitOk, baseBranch, repoOf, worktreeOf, ts } from './lib.ts';
 import { heavyGit, autoResolveGenerated } from './merge-conflicts.ts';
 import { abortMerge, startResolver, resolving } from './agents/resolver.ts';
 import { errMessage, num, names } from './merge-util.ts';
@@ -22,7 +22,10 @@ export async function syncBaseBeforeRework(t: Task, cfg: Config, say: Say): Prom
   try {
     return await sync(t, cfg, say);
   } catch (e) {
-    appendLogOnce(t.file, `could not merge the base branch before the rework builder: ${errMessage(e).split('\n')[0]}`);
+    taskStore.appendLogOnce(
+      t.file,
+      `could not merge the base branch before the rework builder: ${errMessage(e).split('\n')[0]}`,
+    );
     return 'go';
   }
 }
@@ -45,7 +48,7 @@ async function sync(t: Task, cfg: Config, say: Say): Promise<'go' | 'wait'> {
     (await gitOk(worktree, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')) ||
     (await git(worktree, 'status', '--porcelain', '--untracked-files=no'))
   ) {
-    appendLogOnce(
+    taskStore.appendLogOnce(
       t.file,
       'the worktree has a merge in progress or uncommitted changes; the base branch was not merged in',
     );
@@ -63,7 +66,7 @@ async function sync(t: Task, cfg: Config, say: Say): Promise<'go' | 'wait'> {
   if (await gitOk(worktree, 'merge-base', '--is-ancestor', target, 'HEAD')) return 'go';
   const tries = num(t.fm.rework_sync_tries);
   if (tries >= MAX_SYNC_RESOLVERS) {
-    appendLogOnce(
+    taskStore.appendLogOnce(
       t.file,
       `merging ${target} before the rework builder failed ${tries} times; starting the builder without it`,
     );
@@ -78,8 +81,8 @@ async function sync(t: Task, cfg: Config, say: Say): Promise<'go' | 'wait'> {
       throw new Error(`merging ${target} failed without conflicts`);
     }
     if (await autoResolveGenerated(t, cfg, target, files)) {
-      setFields(t.file, { rework_sync_tries: tries + 1, updated: ts() });
-      appendLog(
+      taskStore.setFields(t.file, { rework_sync_tries: tries + 1, updated: ts() });
+      taskStore.appendLog(
         t.file,
         `merging ${target} before the rework builder conflicted in ${logNames(files)}; started a resolver (no round counted); the builder starts after it`,
       );
@@ -94,7 +97,7 @@ async function sync(t: Task, cfg: Config, say: Say): Promise<'go' | 'wait'> {
     }
   }
   const tip = (await git(worktree, 'rev-parse', 'HEAD')).slice(0, 7);
-  appendLog(
+  taskStore.appendLog(
     t.file,
     `merged ${target} into the branch before the rework builder (${tip}); not pushed, the builder's push carries it`,
   );

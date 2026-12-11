@@ -101,7 +101,7 @@ export function gardenerPrompt(a: {
 }
 
 /** The default agent: `claude -p` in the worktree, prompt on stdin, awaited through the engine's runner. */
-async function claudeAgent({ prompt, cwd, cfg }: { prompt: string; cwd: string; cfg: Config }): Promise<string> {
+export async function claudeAgent({ prompt, cwd, cfg }: { prompt: string; cwd: string; cfg: Config }): Promise<string> {
   const g = cfg.gardener;
   const args = claudeArgs({
     kind: 'gardeners',

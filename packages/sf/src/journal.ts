@@ -11,12 +11,16 @@ import {
   parseFindings,
   redact,
   renderFindingsRun,
+  fileTaskStore,
   ts,
-  updateTask,
 } from '@software-factory/core';
+import { CONTROL } from './lib-config.ts';
 import { findingsSummary } from './findings-view.ts';
 import { nestHeadings } from './pr-summary.ts';
 import type { AuditFinding, FindingSeverity, TaskOp } from '@software-factory/core';
+
+// Applies a journal to the task file without the engine's snapshot refresh (the caller refreshes it).
+const store = fileTaskStore({ control: CONTROL });
 
 export const ROLES = ['builder', 'reviewer', 'resolver', 'planner', 'auditor', 'gardener'] as const;
 export type Role = (typeof ROLES)[number];
@@ -463,7 +467,7 @@ export function consolidateJournal(o: ConsolidateOptions): ConsolidateResult {
     ops.push({
       log: `journal: dropped ${out.dropped} entr${out.dropped === 1 ? 'y' : 'ies'} (${out.reasons.join('; ')})`,
     });
-  if (ops.length) updateTask(o.taskFile, ops);
+  if (ops.length) store.update(o.taskFile, ops);
   const tmp = `${o.offsetFile}.${process.pid}.tmp`;
   fs.mkdirSync(path.dirname(o.offsetFile), { recursive: true });
   fs.writeFileSync(tmp, String(end));

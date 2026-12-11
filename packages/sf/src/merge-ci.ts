@@ -8,25 +8,14 @@ import { breakerFailure } from './agents/run.ts';
 import { appendReview } from './feedback.ts';
 import type { Config } from '@software-factory/core';
 import type { Say, Task } from './lib.ts';
-import {
-  ts,
-  setFields,
-  appendLog,
-  appendLogOnce,
-  git,
-  setApprovedLabel,
-  event,
-  repoOf,
-  baseBranch,
-  blockedDetail,
-} from './lib.ts';
+import { ts, git, setApprovedLabel, event, repoOf, baseBranch, blockedDetail, taskStore } from './lib.ts';
 import { errMessage, num, rawChanged, protectedHits } from './merge-util.ts';
 
 // Log-only verdict on a red PR at the CI round limit: the verdict and its evidence go to a log line and an event. Nothing
 // acts on it, and a failed read gives `real`.
 function recordVerdict(t: Task, ci: Ci, ev: RedEvidence): void {
   const c: Classified = classifyRed(ev);
-  appendLog(t.file, describeVerdict(c, ci.failed));
+  taskStore.appendLog(t.file, describeVerdict(c, ci.failed));
   event('ci_verdict', t.name, {
     verdict: c.verdict,
     why: c.why,
@@ -58,8 +47,8 @@ function healsFree(cfg: Config, t: Task, c: Classified): boolean {
 }
 function recordHeal(t: Task, cfg: Config, ci: Ci, c: Classified, pr: string, say: Say): void {
   const k = num(t.fm.ci_heal_reruns) + 1;
-  setFields(t.file, { ci_heal_reruns: k, ci_rerun_at: Date.now(), updated: ts() });
-  appendLog(
+  taskStore.setFields(t.file, { ci_heal_reruns: k, ci_rerun_at: Date.now(), updated: ts() });
+  taskStore.appendLog(
     t.file,
     `CI is red on PR ${pr} (${ci.failed.map((f) => f.name).join(', ')}); verdict ${c.verdict} (${c.why}): reran the failed jobs for free (${k} of ${cfg.recovery.ci_heal.max_reruns}), no CI round counted`,
   );
@@ -78,7 +67,7 @@ const wantsFixGate = (t: Task, tip: string): boolean => !!t.fm.ci_signature && t
 export function applyFixGate(t: Task, g: { refusals: string[]; manual: boolean }, tip: string, say: Say): boolean {
   if (g.refusals.length) {
     const why = `fix task pull request refused: ${g.refusals.join('; ')}. Fix only the failure within its scope, or block and say a change outside it is needed`;
-    setFields(t.file, {
+    taskStore.setFields(t.file, {
       status: 'blocked',
       blocked_reason: 'needs_human',
       blocked_detail: blockedDetail(why),
@@ -86,14 +75,15 @@ export function applyFixGate(t: Task, g: { refusals: string[]; manual: boolean }
       ci_heal_scan_sha: tip,
       updated: ts(),
     });
-    appendLog(t.file, why);
+    taskStore.appendLog(t.file, why);
     event('ci_heal_fix_refused', t.name, { refusals: g.refusals });
     say(`${t.name}: ${why}`);
     return true;
   }
-  setFields(t.file, { ci_heal_scan_sha: tip, ci_heal_manual: g.manual, updated: ts() });
+  taskStore.setFields(t.file, { ci_heal_scan_sha: tip, ci_heal_manual: g.manual, updated: ts() });
   t.fm.ci_heal_manual = g.manual;
-  if (g.manual) appendLog(t.file, 'fix task changes engine or core source: merge mode is manual, a person merges it');
+  if (g.manual)
+    taskStore.appendLog(t.file, 'fix task changes engine or core source: merge mode is manual, a person merges it');
   return false;
 }
 
@@ -135,14 +125,14 @@ export async function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say
   if (t.fm.ci_rerun_sha !== tip) fixPrRed(t, cfg, ci);
   if (t.fm.ci_rerun_sha !== tip) {
     const n = await rerunFailed(repo, ci.failed);
-    setFields(t.file, {
+    taskStore.setFields(t.file, {
       ci_rerun_sha: tip,
       ci_rerun_at: Date.now(),
       ci_heal_reruns: 0,
       updated: ts(),
     });
     if (n) {
-      appendLog(
+      taskStore.appendLog(
         t.file,
         `CI is red on PR ${pr} (${ci.failed.map((f) => f.name).join(', ')}); reran the failed jobs once before counting it`,
       );
@@ -171,7 +161,8 @@ export async function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say
       }
       if (healWithFixTask(cfg, t, c, ev, ci.failed, pr, say)) {
         const lerr = await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-        if (lerr) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${lerr}`);
+        if (lerr)
+          taskStore.appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${lerr}`);
         return;
       }
     }
@@ -180,19 +171,19 @@ export async function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say
   const freeFormat = format !== null && num(t.fm.ci_format_free) < 1;
   const round = num(t.fm.ci_round);
   const err = await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
-  if (err) appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
+  if (err) taskStore.appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
   const names = ci.failed.map((f) => f.name).join(', ');
   if (round >= cfg.ci.max_rounds && !freeFormat) {
     say(`${t.name}: CI red on PR ${pr} after ${round} CI round(s) -> blocked`);
     const why = `CI is red on PR ${pr} (${names}), but the limit (ci.max_rounds = ${cfg.ci.max_rounds}) is reached; needs a human`;
-    setFields(t.file, {
+    taskStore.setFields(t.file, {
       status: 'blocked',
       blocked_reason: 'ci_limit',
       blocked_detail: blockedDetail(why),
       review_verdict: 'changes_requested',
       updated: ts(),
     });
-    appendLog(t.file, why);
+    taskStore.appendLog(t.file, why);
     await logVerdict(t, ci, async () => readEvidence(repo, pr, await baseBranch(repo, cfg), ci.failed, cfg));
     return;
   }
@@ -203,7 +194,7 @@ export async function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say
   const next = freeFormat ? round : round + 1;
   event('sent_back', t.name, { reason: 'ci', round: next });
   if (format !== null) event('ci_format_round', t.name, { free: freeFormat ? 1 : 0, round: next });
-  setFields(t.file, {
+  taskStore.setFields(t.file, {
     status: 'todo',
     review_verdict: 'sent_back',
     ci_round: next,
@@ -212,7 +203,7 @@ export async function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say
     ci_state: 'red',
     updated: ts(),
   });
-  appendLog(
+  taskStore.appendLog(
     t.file,
     freeFormat
       ? `CI is red on PR ${pr} (${names}) only for formatting; sent back with the formatter diff as a free round, CI round stays ${round} of ${cfg.ci.max_rounds}, no review`

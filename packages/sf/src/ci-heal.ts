@@ -3,18 +3,7 @@
 // `classifyRed` is pure (already-read evidence in, verdict out); the readers below gather the evidence through `gh`.
 
 import crypto from 'node:crypto';
-import {
-  WITH_GARDENER,
-  run,
-  CONTROL,
-  ts,
-  listTasks,
-  setFields,
-  appendLog,
-  appendLogOnce,
-  event,
-  blockedDetail,
-} from './lib.ts';
+import { WITH_GARDENER, run, CONTROL, ts, event, blockedDetail, taskStore } from './lib.ts';
 import type { Task } from './lib.ts';
 import type { Config } from '@software-factory/core';
 import { taskAdd } from './task-add.ts';
@@ -514,7 +503,7 @@ function fileFixTask(
     name = m[1] as string;
     file = m[2] as string;
   } catch (e) {
-    appendLogOnce(
+    taskStore.appendLogOnce(
       t.file,
       `could not file a fix task for CI failure ${key}: ${String((e as Error).message).split('\n')[0]}`,
     );
@@ -522,7 +511,7 @@ function fileFixTask(
   }
   const propose = cfg.recovery.ci_heal.mode !== 'auto';
   const why = `proposed by the dispatcher for CI failure ${key} (recovery.ci_heal.mode is propose); release it with task retry`;
-  setFields(file, {
+  taskStore.setFields(file, {
     ci_signature: key,
     ci_heal_filed_at: Date.now(),
     ...(propose
@@ -534,13 +523,13 @@ function fileFixTask(
       : {}),
     updated: ts(),
   });
-  if (propose) appendLog(file, why);
+  if (propose) taskStore.appendLog(file, why);
   event('ci_heal_fix_filed', name, {
     signature: key,
     for: t.name,
     mode: propose ? 'propose' : 'auto',
   });
-  return listTasks(WITH_GARDENER).find((x) => x.name === name) ?? null;
+  return taskStore.list(WITH_GARDENER).find((x) => x.name === name) ?? null;
 }
 
 /**
@@ -567,11 +556,11 @@ export function healWithFixTask(
     .split(',')
     .map((x) => x.trim());
   if (retried.includes(key)) return false; // already retried once for this signature: a real failure now
-  const tasks = listTasks(WITH_GARDENER);
+  const tasks = taskStore.list(WITH_GARDENER);
   let fix: Task | null | undefined = openFixFor(tasks, key);
   if (!fix) {
     if (filedToday(tasks) >= h.daily_limit) {
-      appendLogOnce(
+      taskStore.appendLogOnce(
         t.file,
         `CI failure ${key}: the daily limit of ${h.daily_limit} fix tasks is reached; counted as a CI round`,
       );
@@ -582,7 +571,7 @@ export function healWithFixTask(
     say(`${t.name}: filed fix task ${fix.name} for CI failure ${key}`);
   }
   const why = `blocked: CI is red on PR ${pr} for a failure shared with others (${c.verdict}, signature ${key}); waiting for ${fix.name}, then retried once`;
-  setFields(t.file, {
+  taskStore.setFields(t.file, {
     status: 'blocked',
     blocked_reason: 'dep_ci_fix',
     blocked_detail: blockedDetail(why),
@@ -591,7 +580,7 @@ export function healWithFixTask(
     ci_heal_key: key,
     updated: ts(),
   });
-  appendLog(t.file, why);
+  taskStore.appendLog(t.file, why);
   event('ci_heal_waiting', t.name, { signature: key, fix: fix.name });
   say(`${t.name}: CI red on PR ${pr} (${c.verdict}) -> waiting for ${fix.name}`);
   return true;
@@ -601,12 +590,12 @@ const RESET = ['rework_round', 'ci_round', 'conflict_round', 'merge_attempts', '
 
 /** Puts the tasks waiting on a finished fix task back to todo, once per task and signature, with the rounds reset. */
 export function releaseWaiting(say: (m: string) => void, act: (f: () => void) => void): void {
-  const tasks = listTasks(WITH_GARDENER);
+  const tasks = taskStore.list(WITH_GARDENER);
   for (const t of tasks) {
     if (t.fm.status !== 'blocked' || t.fm.blocked_reason !== 'dep_ci_fix' || !t.fm.ci_heal_fix) continue;
     const fix = tasks.find((x) => x.name === t.fm.ci_heal_fix);
     if (!fix || fix.fm.status === 'cancelled') {
-      appendLogOnce(
+      taskStore.appendLogOnce(
         t.file,
         `the fix task ${t.fm.ci_heal_fix} is gone or cancelled; needs a person (task retry --reset-rounds)`,
       );
@@ -620,7 +609,7 @@ export function releaseWaiting(say: (m: string) => void, act: (f: () => void) =>
       .filter(Boolean);
     say(`${t.name}: ${fix.name} is done -> todo (retried once for CI failure ${key})`);
     act(() => {
-      setFields(t.file, {
+      taskStore.setFields(t.file, {
         status: 'todo',
         blocked_reason: '',
         blocked_detail: '',
@@ -635,7 +624,7 @@ export function releaseWaiting(say: (m: string) => void, act: (f: () => void) =>
         ...Object.fromEntries(RESET.filter((k) => k in t.fm).map((k) => [k, 0])),
         updated: ts(),
       });
-      appendLog(t.file, `fix task ${fix.name} is done; back to todo once, rounds reset`);
+      taskStore.appendLog(t.file, `fix task ${fix.name} is done; back to todo once, rounds reset`);
       event('ci_heal_retry', t.name, { signature: key, fix: fix.name });
     });
   }

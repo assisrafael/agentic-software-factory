@@ -12,7 +12,7 @@ import {
   appendLogOnce as coreAppendLogOnce,
   updateTask as coreUpdateTask,
   createTaskFile as coreCreateTaskFile,
-  readTask as coreReadTask,
+  fileTaskStore,
   TASK_SOURCES,
 } from '@software-factory/core';
 import type { Project, Scalar, Task, TaskReadOptions, TaskStore } from '@software-factory/core';
@@ -153,10 +153,12 @@ export const updateTask: typeof coreUpdateTask = (file, change) => {
 };
 export const createTaskFile = coreCreateTaskFile;
 
-/** The engine's task store: the same operations as the helpers above (so the snapshot shadow and status events apply). */
+// The store the engine reads and writes tasks through: the file store's reads, with the engine's write wrappers
+// (status events, the blocked-reason reset and the agent snapshot refresh).
+const fileStore = fileTaskStore(ctx);
 export const taskStore: TaskStore = {
-  list: listTasks,
-  read: coreReadTask,
+  ...fileStore,
+  list: (opts) => listTasks(opts),
   find: (ref, opts) => findTask(ref, opts),
   setFields,
   appendLog,

@@ -141,6 +141,8 @@ export type DispatcherView = {
   estimate?: { all: EstimateSummary; projects: Record<string, EstimateSummary> } | null
   rows: ViewRow[]
   heldPrs: HeldPr[]
+  /** open gardener pull requests waiting for a person */
+  gardenerPrs?: { task: string; pr: string }[]
   weekly?: WeeklyView
   attention: string[]
   /** the same lines, each with the action it asks for and what opens it */

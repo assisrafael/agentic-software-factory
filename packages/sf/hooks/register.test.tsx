@@ -244,6 +244,25 @@ test('Overview: the task bar, the percent-done bar and the agents line are gone'
   await side.unmount();
 });
 
+test('Overview: an open gardener pull request shows one line with its link, none shows no line', async ($, on) => {
+  const g = [{ task: 'G00001-x', pr: 'https://github.com/o/r/pull/7' }];
+  engine(on, () => DETAIL, [], [], { ...VIEW, gardenerPrs: g });
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(
+    await side.find({ type: 'Text', text: /gardener pull request waiting: https:\/\/github.com\/o\/r\/pull\/7/ }),
+  ).toBeDefined();
+  await side.unmount();
+});
+
+test('Overview: no gardener line without an open gardener pull request', async ($, on) => {
+  engine(on, () => DETAIL, [], [], { ...VIEW, gardenerPrs: [] });
+  await start($);
+  const side = await $.ui.mount(SIDEBAR);
+  expect(await side.find({ type: 'Text', text: /gardener pull request/ })).toBeUndefined();
+  await side.unmount();
+});
+
 test('Overview: the stage counters stay', async ($, on) => {
   const counts = { total: 3, doing: 0, review: 1, blocked: 0, todo: 1, done: 1, cancelled: 4 };
   engine(on, () => DETAIL, [], [], { ...VIEW, counts });

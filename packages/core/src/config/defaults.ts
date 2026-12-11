@@ -33,6 +33,7 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     backoff_minutes: 10,
     breaker_failures: 3,
     breaker_minutes: 30,
+    sync_base_before_rework: true,
     ci_heal: { enabled: true, mode: 'propose', daily_limit: 3, max_reruns: 2 },
   },
   merge: {

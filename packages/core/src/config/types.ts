@@ -27,6 +27,8 @@ export interface Config {
     backoff_minutes: number;
     breaker_failures: number;
     breaker_minutes: number;
+    /** Merge the base branch into the branch before a rework builder starts. */
+    sync_base_before_rework: boolean;
     /** Healing of red CI: `mode` propose|auto, `daily_limit` of actions per day, `max_reruns` free re-runs per commit. */
     ci_heal: { enabled: boolean; mode: string; daily_limit: number; max_reruns: number };
   };

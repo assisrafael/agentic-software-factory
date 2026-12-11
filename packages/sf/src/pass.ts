@@ -44,6 +44,7 @@ import { collectBuilders, startBuilder, liveBuilders, recoverFailures } from './
 import { collectAuditors, isAuditTask, startAuditor, auditorSlots } from './agents/auditor.ts';
 import { collectReviews, recoverRejectedReviews, startReviews } from './agents/reviewer.ts';
 import { collectResolvers } from './agents/resolver.ts';
+import { syncBaseBeforeRework } from './rework-sync.ts';
 import { needsScout, startScout, collectScouts, liveScouts } from './agents/scout.ts';
 import { collectPlanners, planningWaiting, startPlanner } from './agents/planner.ts';
 import { isHuman, collectHumanChecks } from './human.ts';
@@ -494,6 +495,11 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
         files: await footprint(t, cfg),
         status: 'doing',
       });
+    // a rework builder starts on a branch that holds the base tip; a conflict goes to a resolver first
+    if (!dry && (await syncBaseBeforeRework(t, cfg, say)) === 'wait') {
+      say(`${t.name}: waiting for the resolver before the rework builder starts`);
+      continue;
+    }
     say(`${t.name}: ${dry ? 'would start' : 'starting'} builder`);
     act(() =>
       event('builder_started', t.name, {

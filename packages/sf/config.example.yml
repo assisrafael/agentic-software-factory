@@ -105,6 +105,7 @@ recovery:
   backoff_minutes: 10           # wait before retry n is n x this; a usage limit instead holds all new agents until the reset
   breaker_failures: 3           # this many retryable failures in a row, across tasks, with no agent run finishing fine, open the circuit breaker
   breaker_minutes: 30           # an open breaker holds all new agents this long; then one more failure reopens it, a good run resets it
+  sync_base_before_rework: true # before a rework builder starts (CI failure, review sent back, conflict), merge the base branch into the task's branch locally (a conflict goes to the resolver first); false = start the builder as is
   ci_heal:                      # red CI whose failure is infra or flaky (a CI verdict from facts, no model)
     enabled: true               # false = a red PR behaves as before: one rerun, then it counts as a CI round
     mode: propose               # propose | auto: how later healing steps act (this setting does not change the free re-runs)

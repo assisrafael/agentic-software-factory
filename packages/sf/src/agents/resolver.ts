@@ -226,7 +226,13 @@ export async function collectResolvers(cfg: Config, say: Say, act: Act): Promise
     if (!act.dry) {
       if (resolved) await checkProvenance(t, cfg);
       endRun(KIND, name, rec, { resolved, timed_out: timedOut });
-      if (resolved) {
+      if (resolved && t.fm.status === 'todo') {
+        // merged before a rework builder: no review, no push; the builder starts next and its push carries the merge
+        appendLog(
+          t.file,
+          `base branch merged at ${String(newTip).slice(0, 7)} by the resolver; the rework builder starts next`,
+        );
+      } else if (resolved) {
         appendLog(t.file, `conflicts resolved at ${String(newTip).slice(0, 7)}; the new tip gets a new review`);
         // a task with a PR: publish the resolved branch and drop the approved label until the new tip is approved
         await publishResolved(t, cfg);
@@ -241,7 +247,7 @@ export async function collectResolvers(cfg: Config, say: Say, act: Act): Promise
     }
     say(
       resolved
-        ? `${name}: conflicts resolved -> needs a new review`
+        ? `${name}: conflicts resolved -> ${t.fm.status === 'todo' ? 'rework builder next' : 'needs a new review'}`
         : `${name}: resolver did not finish the merge${timedOut ? ' (timed out)' : ''}; will retry`,
     );
   }

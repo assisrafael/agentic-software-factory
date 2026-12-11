@@ -40,6 +40,18 @@ This repo must stay portable: everything an agent needs to work here lives in it
 
 `.github/workflows/security.yml` has one `security` job with three named steps: gitleaks secret scan over the PR's commits, `pnpm audit --prod --audit-level high`, and GitHub's dependency review (pull requests only; skipped until the dependency graph is enabled and the repository variable `DEPENDENCY_GRAPH_ENABLED` is set to `true`, otherwise the action errors). Every action is pinned to a commit SHA. The job is not a required check yet: add `security` to the ruleset's required status checks to enforce it (see docs/GUARDRAILS.md gaps 7 and 8).
 
+## CI code scanning (CodeQL)
+
+CodeQL runs from three workflows, one per language, instead of GitHub's default setup (turn the default setup off in Settings > Code security, or a `CodeQL / dynamic` run keeps appearing). One workflow per language lets each have its own `paths:` filter, so a PR only waits for the scans of languages it changes (the Rust scan alone takes about 7 minutes). Each workflow also runs on push to `main` and weekly (Monday), unfiltered, so the code-scanning dashboard stays current for all three. Each uploads under its own `category` (`/language:<lang>`) and uses the default query suite.
+
+| Workflow | Language | PR paths |
+| --- | --- | --- |
+| `codeql-js.yml` | `javascript-typescript` | `**/*.ts`, `**/*.tsx`, `**/*.js`, `**/*.mjs`, `**/package.json`, `pnpm-lock.yaml`, `**/tsconfig*.json` |
+| `codeql-actions.yml` | `actions` | `.github/workflows/**`, `.github/actions/**` |
+| `codeql-rust.yml` | `rust` | `**/*.rs`, `**/Cargo.toml`, `**/Cargo.lock` |
+
+None is a required check, so a skipped scan never blocks a PR. Add a new extension to the matching `paths:` list when the repo starts using one.
+
 ## Factory conventions
 
 - The rules, task format and commands are in `packages/sf/README.md` and `packages/sf/CLAUDE.md`.

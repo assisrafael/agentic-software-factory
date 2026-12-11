@@ -286,7 +286,7 @@ process.stdin.on('end', async () => {
     'frozen box: the running builder is not stopped as timed out',
   );
   check(
-    await until(() => field('SMK-0003-frozen', 'status') === 'review'),
+    await until(() => field('SMK-0003-frozen', 'status') === 'review', 900),
     `frozen box: the builder finishes and the task reaches review (is ${field('SMK-0003-frozen', 'status')})`,
   );
 

@@ -89,7 +89,8 @@ export function OverviewTab(ctx: TabCtx) {
     (projs.length > 0 ? 5 + projs.length + 1 : 1) + // Projects header, table frame, rows
     attnLines +
     v.notes.length +
-    (v.attention.length > 0 || v.notes.length > 0 ? 1 : 0) +
+    ((v.gardenerPrs ?? []).length > 0 ? 1 : 0) +
+    (v.attention.length > 0 || v.notes.length > 0 || (v.gardenerPrs ?? []).length > 0 ? 1 : 0) +
     (v.alerts.length > 0 ? v.alerts.length + 3 : 0) + // header, Clear, blank
     v.heldPrs.reduce((n, hp) => n + 4 + (v.mergeNotice[hp.task] ? 1 : 0), v.heldPrs.length > 0 ? 2 : 0);
   const { taskRows: room, logLines: logRoom } = overviewRooms(
@@ -131,7 +132,10 @@ export function OverviewTab(ctx: TabCtx) {
       {v.notes.map((n) => (
         <Text dimColor>{fit(`~ ${n}`, cols)}</Text>
       ))}
-      {(v.attention.length > 0 || v.notes.length > 0) && <Text> </Text>}
+      {(v.gardenerPrs ?? []).length > 0 && (
+        <Text key="gardener-pr">{fit(`~ gardener pull request waiting: ${(v.gardenerPrs ?? [])[0]?.pr}`, cols)}</Text>
+      )}
+      {(v.attention.length > 0 || v.notes.length > 0 || (v.gardenerPrs ?? []).length > 0) && <Text> </Text>}
       {v.alerts.length > 0 && (
         <Box flexDirection="column">
           {sectionHeader(ui, cols, 'Alerts', v.alerts.length, 'red')}

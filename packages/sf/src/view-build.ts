@@ -32,6 +32,7 @@ import { restartFailure } from './selfupdate.ts';
 import { isHuman, CHECK_RESULTS, NOT_ALLOWED } from './human.ts';
 import { clean, short, age, readText, readTail, readUsage, recordsOf, LOG } from './view-format.ts';
 import { ciHealAlerts, parseEvents } from './view-notify.ts';
+import { openGardenerPrs } from './view-gardener.ts';
 import { auditNote } from './findings-view.ts';
 import { readBox } from './mem.ts';
 import { weeklySummary, windowStart } from './view-weekly.ts';
@@ -522,6 +523,7 @@ export function buildView(now = Date.now()) {
     estimate,
     rows,
     heldPrs,
+    gardenerPrs: openGardenerPrs(tasks).map((g) => ({ task: g.task, pr: clean(g.pr) })),
     weekly: weeklySummary(
       events,
       new Map([

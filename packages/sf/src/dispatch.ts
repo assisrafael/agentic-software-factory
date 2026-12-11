@@ -33,6 +33,7 @@ import {
   liveAgents,
   logOnce,
   taskStore,
+  WITH_GARDENER,
 } from './lib.ts';
 import { pass } from './pass.ts';
 import { readControlSync, controlSyncLine } from './control-sync.ts';
@@ -52,6 +53,7 @@ import { costReport } from './cost.ts';
 import { etaReport } from './eta.ts';
 import { showTask, formatShow, taskLogs, formatLogs } from './taskshow.ts';
 import { statusRows, formatRow, summarize } from './status.ts';
+import { gardenerStatus, formatGardener } from './gardener-status.ts';
 import { COMMANDS, usageLine } from './commands.ts';
 import { lint, hasErrors, formatFindings } from './lint.ts';
 import { gc, prune, pruneIfDue, sweepTmp } from './prune.ts';
@@ -249,15 +251,30 @@ async function main(): Promise<void> {
       process.exit(2);
     }
     const rows = statusRows({ open: args.includes('--open'), project });
+    const gs = gardenerStatus({
+      cfg: loadConfig(),
+      tasks: taskStore.list(WITH_GARDENER),
+      gardenerDir: path.join(STATE, 'gardener'),
+    });
     if (args.includes('--json'))
       console.log(
-        JSON.stringify({ dispatcher: h ? { pid: h.pid } : null, tasks: rows, ideas: ideaCounts(CONTROL) }, null, 2),
+        JSON.stringify(
+          {
+            dispatcher: h ? { pid: h.pid } : null,
+            tasks: rows,
+            ideas: ideaCounts(CONTROL),
+            ...(gs ? { gardener: gs } : {}),
+          },
+          null,
+          2,
+        ),
       );
     else {
       if (args.includes('--summary')) console.log(summarize(rows));
       else for (const r of rows) console.log(formatRow(r));
       const il = ideaCountsLine(ideaCounts(CONTROL));
       if (il) console.log(il);
+      if (gs) console.log(formatGardener(gs));
     }
     return;
   }

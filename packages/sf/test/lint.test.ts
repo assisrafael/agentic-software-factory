@@ -130,3 +130,16 @@ test('lint flags unknown and invalid gardener keys, and stays quiet without the 
   assert.match(f.map((x) => x.message).join('\n'), /max_files must be a whole number above zero/);
   assert.match(f.map((x) => x.message).join('\n'), /unknown key gardener.bogus/);
 });
+
+test('lint accepts the architecture and devops lenses of the plugin and refuses an unknown one', async () => {
+  const { ROOT } = await import('../src/lib.ts');
+  project('lens', 'id: LENS\nstatus: active');
+  task('lens', 'LENS-0001-arch', 'status: todo\nrepo: .\naudit: architecture');
+  task('lens', 'LENS-0002-ops', 'status: todo\nrepo: .\naudit: devops');
+  task('lens', 'LENS-0003-nope', 'status: todo\nrepo: .\naudit: nonsense');
+  const f = lint({ control }, ROOT).filter((x) => x.where.startsWith('LENS-'));
+  const msgs = (w: string) => f.filter((x) => x.where === w).map((x) => x.message);
+  assert.deepEqual(msgs('LENS-0001-arch'), []);
+  assert.deepEqual(msgs('LENS-0002-ops'), []);
+  assert.ok(msgs('LENS-0003-nope').some((m) => /lens "nonsense" has no rules file/.test(m)));
+});

@@ -313,6 +313,7 @@ async function main(): Promise<void> {
       auditor: cfg?.auditor,
       protectedPaths: cfg?.merge?.protected_paths,
       requiredChecks: cfg?.ci?.required_checks,
+      controlSync: cfg?.control_sync,
       auditLenses: AUDIT_LENSES,
       pluginRoot: ROOT,
       control: CONTROL,

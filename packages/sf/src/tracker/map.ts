@@ -31,6 +31,8 @@ function pick<T extends string>(
 }
 
 export interface FactoryBlock {
+  /** The project the task belongs to, when the block names one. */
+  project: string | null;
   depends_on: string[];
   touches: string[];
   notes: string[];
@@ -59,6 +61,7 @@ function flowList(v: string): string[] | null {
  */
 export function parseFactoryBlock(body: string): FactoryBlock {
   const empty = (note?: string): FactoryBlock => ({
+    project: null,
     depends_on: [],
     touches: [],
     notes: note ? [note] : [],
@@ -77,7 +80,7 @@ export function parseFactoryBlock(body: string): FactoryBlock {
   if (close <= open || lines[close]!.trim() !== fence[0]!.repeat(fence.length)) {
     return empty('factory block is not closed at the end of the body; no dependencies');
   }
-  const out: FactoryBlock = { depends_on: [], touches: [], notes: [] };
+  const out: FactoryBlock = { project: null, depends_on: [], touches: [], notes: [] };
   let key: 'depends_on' | 'touches' | null = null;
   for (const raw of lines.slice(open + 1, close)) {
     const line = raw.trim();
@@ -85,6 +88,11 @@ export function parseFactoryBlock(body: string): FactoryBlock {
     const kv = line.match(/^([A-Za-z_]+)\s*:\s*(.*)$/);
     if (kv) {
       const k = kv[1]!;
+      if (k === 'project') {
+        key = null;
+        out.project = kv[2]!.trim().replace(/^["']|["']$/g, '') || null;
+        continue;
+      }
       if (k !== 'depends_on' && k !== 'touches') {
         key = null;
         out.notes.push(`factory block: unknown key ${k}; ignoring it`);
@@ -117,6 +125,7 @@ export function mapItem(item: TrackerItem, s: MapSettings): MappedTask {
     title: item.title.trim(),
     priority: pick<TrackerPriority>(item.labels, TRACKER_PRIORITIES, s.priority_labels, 'priority', notes),
     status: pick<TrackerStatus>(item.labels, TRACKER_STATUSES, s.status_labels, 'status', notes),
+    project: block.project,
     depends_on: [...new Set(block.depends_on.map(dep))],
     touches: [...new Set(block.touches)],
     notes,

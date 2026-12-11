@@ -53,6 +53,7 @@ import { writeMetricsFile } from './metrics.ts';
 import { writeGraphFile } from './graph.ts';
 import { syncControl } from './control-sync.ts';
 import { CONTROL } from './lib-config.ts';
+import { importIssues } from './tracker/import.ts';
 import { enforceTokenBudgets } from './projects.ts';
 import { readUsage } from './view-format.ts';
 import { weeklyGuardUsage, heldByGuard, guardChange } from './usage-guard.ts';
@@ -109,6 +110,12 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   act(() => unlockIdleTasks());
   act(() => consolidateJournals(say));
   tasks = taskStore.list();
+
+  // 0b. labelled issues become task files (once each; never rewritten)
+  if (cfg.tracker.enabled) {
+    await importIssues(cfg, { control: CONTROL, cwd: CONTROL, store: taskStore, say, dry });
+    tasks = taskStore.list();
+  }
 
   // 1. builders that ended (or ran too long)
   await collectBuilders(tasks, cfg, say, act);

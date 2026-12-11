@@ -33,6 +33,7 @@ const PROJECT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const TASK_NAME = /^([A-Z]{2,6})-(\d{4})-[a-z0-9]+(-[a-z0-9]+)*$/;
 const GARDENER_NAME = /^G\d{5}-[a-z0-9]+(-[a-z0-9]+)*$/;
 const AD_HOC_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const ISSUE_URL = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/\d+$/;
 const PR_URL = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/;
 
 function distance(a: string, b: string): number {
@@ -144,6 +145,18 @@ export function lint(ctx: FactoryContext, root: string = ROOT): Finding[] {
         where,
         `pr "${t.fm.pr}" is not a GitHub pull request URL (https://github.com/<owner>/<repo>/pull/<n>)`,
       );
+    if (t.fm.issue !== undefined && t.fm.issue !== null && t.fm.issue !== '' && !ISSUE_URL.test(String(t.fm.issue)))
+      add(
+        'error',
+        where,
+        `issue "${t.fm.issue}" is not a GitHub issue URL (https://github.com/<owner>/<repo>/issues/<n>)`,
+      );
+    if (t.fm.project !== undefined && t.fm.project !== null && t.fm.project !== '') {
+      if (typeof t.fm.project !== 'string' || !PROJECT_NAME.test(t.fm.project))
+        add('error', where, `project "${t.fm.project}" must be a project folder name (lowercase kebab-case)`);
+      else if (!projects.some((p) => p.name === t.fm.project))
+        add('error', where, `project "${t.fm.project}" names no project`);
+    }
     if (t.fm.assignee === 'human' && t.fm.repo) add('error', where, 'a human task has no repo');
     if (t.fm.audit !== undefined && t.fm.audit !== null && t.fm.audit !== '') {
       const lens = String(t.fm.audit);

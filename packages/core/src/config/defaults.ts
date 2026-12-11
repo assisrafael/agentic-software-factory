@@ -58,6 +58,24 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     pr_method: 'squash',
   },
   feedback: { authors: 'collaborators' },
+  tracker: {
+    enabled: false,
+    label: 'factory',
+    authors: 'collaborators',
+    status_labels: {
+      todo: 'factory:todo',
+      doing: 'factory:doing',
+      review: 'factory:review',
+      done: 'factory:done',
+      blocked: 'factory:blocked',
+    },
+    priority_labels: {
+      low: 'priority:low',
+      medium: 'priority:medium',
+      high: 'priority:high',
+      critical: 'priority:critical',
+    },
+  },
   human: {
     check_timeout_seconds: 20,
     check_allow: [

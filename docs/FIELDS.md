@@ -17,6 +17,8 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `audit` | task | string |  | human | person or planner | Marks the task as an audit and names its lens, one lowercase word such as `security`. Needs a `repo`; never a human task. |
 | `category` | task | string |  | agent | gardener | Gardener records only: the clean-up category the record belongs to. |
 | `dir_hash` | task | string |  | agent | gardener | Gardener records only: hash of the directory the clean-up covers, to tell when it changed. |
+| `issue` | task | string |  | dispatcher | tracker import | URL of the GitHub issue an imported task came from (`https://github.com/<owner>/<repo>/issues/<n>`). |
+| `project` | task | string |  | dispatcher | tracker import | Name of the project an imported task belongs to (a folder under `projects/`). |
 | `check` | task | string |  | human | person or planner | Human tasks only: a shell command whose exit 0 completes the task. |
 | `merge` | task, project | enum | `auto`, `manual` | human | person | Overrides `merge.mode` for the task or project. |
 | `overlap` | task, project | enum | `serialize`, `off` | human | person | Overrides `scheduler.overlap` for the task or project. |

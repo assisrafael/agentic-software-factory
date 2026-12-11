@@ -15,6 +15,7 @@ const task = (proj: string, name: string, fm: string) =>
 
 project('good', 'id: GOOD\nstatus: active\npriority: medium');
 task('good', 'GOOD-0001-ok', 'status: todo\ndepends_on: []');
+task('good', 'GOOD-0009-imported', 'status: todo\nissue: https://github.com/acme/app/issues/12\nproject: good');
 task('good', 'GOOD-0002-fine', 'status: todo\ndepends_on: [GOOD-0001]');
 
 project('bad', 'id: BAD\nstatus: weird\npriority: urgent');
@@ -25,6 +26,7 @@ task('bad', 'BAD-0002-b', 'status: todo\ndepends_on: [BAD-0001]\npr: http://exam
 task('bad', 'BAD-0003-c', 'status: todo\ndepends-on: [BAD-0001]\nmystery: 1');
 task('bad', 'GOOD-0003-wrong-folder', 'status: todo');
 task('bad', 'BAD-0001-twin', 'status: todo');
+task('bad', 'BAD-0004-d', 'status: todo\nissue: http://example.com/1\nproject: nowhere');
 task('bad', 'Badname', 'status: todo');
 
 const findings = lint({ control });
@@ -46,6 +48,12 @@ test('errors', () => {
   has('error', 'BAD-0001-a', /"BAD-0099" names no task/);
   has('error', 'BAD-0001-a', /dependency cycle: BAD-0001-a -> BAD-0002-b -> BAD-0001-a/);
   has('error', 'BAD-0002-b', /pr "http:\/\/example.com\/x"/);
+  has('error', 'BAD-0004-d', /issue "http:\/\/example.com\/1"/);
+  has('error', 'BAD-0004-d', /project "nowhere" names no project/);
+  assert.deepEqual(
+    findings.filter((f) => f.where === 'GOOD-0009-imported' && f.level === 'error'),
+    [],
+  );
   has('error', 'BAD-0002-b', /human task has no repo/);
   has('error', 'GOOD-0003-wrong-folder', /wrong folder/);
   has('error', 'BAD-0001-twin', /task id BAD-0001 is also used by/);

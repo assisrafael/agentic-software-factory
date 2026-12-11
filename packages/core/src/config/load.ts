@@ -186,6 +186,60 @@ export function loadConfig(configFile: string): Config {
       }
     }
   }
+  const tr = cfg.tracker;
+  if (typeof (tr.enabled as unknown) !== 'boolean') {
+    cfg.warnings.push('config: tracker.enabled must be true or false; using false');
+    tr.enabled = false;
+  }
+  if (typeof (tr.label as unknown) !== 'string' || tr.label.trim() === '') {
+    cfg.warnings.push(`config: tracker.label must be a non-empty text; using "${DEFAULTS.tracker.label}"`);
+    tr.label = DEFAULTS.tracker.label;
+  }
+  const au = tr.authors as unknown;
+  if (
+    !(typeof au === 'string' && au.trim() !== '') &&
+    !(Array.isArray(au) && au.every((x) => typeof x === 'string' && x.trim() !== ''))
+  ) {
+    cfg.warnings.push(
+      'config: tracker.authors must be collaborators, any or a flow list of logins; using collaborators',
+    );
+    tr.authors = 'collaborators';
+  }
+  for (const sec of ['status_labels', 'priority_labels'] as const) {
+    const map = tr[sec] as unknown as Record<string, unknown>;
+    const def = DEFAULTS.tracker[sec] as Record<string, string>;
+    if (map === null || typeof map !== 'object' || Array.isArray(map)) {
+      cfg.warnings.push(`config: tracker.${sec} must be a map of name to label; using the defaults`);
+      (tr as Record<string, unknown>)[sec] = { ...def };
+      continue;
+    }
+    for (const k of Object.keys(map))
+      if (!(k in def)) {
+        cfg.warnings.push(
+          `config: unknown key tracker.${sec}.${k} (expected ${Object.keys(def).join(', ')}); ignoring it`,
+        );
+        delete map[k];
+      }
+    for (const [k, d] of Object.entries(def)) {
+      const v = map[k];
+      if (typeof v !== 'string' || v.trim() === '') {
+        cfg.warnings.push(`config: tracker.${sec}.${k} must be a non-empty label; using "${d}"`);
+        map[k] = d;
+      }
+    }
+  }
+  for (const k of Object.keys(tr))
+    if (!(k in DEFAULTS.tracker)) {
+      cfg.warnings.push(`config: unknown key tracker.${k}; ignoring it`);
+      delete (tr as Record<string, unknown>)[k];
+    }
+  {
+    const labels = [tr.label, ...Object.values(tr.status_labels), ...Object.values(tr.priority_labels)];
+    if (new Set(labels).size !== labels.length)
+      cfg.warnings.push(
+        'config: tracker labels (label, status_labels, priority_labels) must all differ from each other',
+      );
+  }
   for (const k of ['max_tokens', 'max_files', 'max_changed_lines', 'pr_timeout_days'] as const) {
     const n = cfg.gardener[k] as unknown;
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) {

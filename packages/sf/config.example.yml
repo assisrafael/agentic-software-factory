@@ -147,6 +147,23 @@ fixups: {}
 feedback:
   authors: collaborators        # whose PR reviews and comments become must-fix work for a builder: collaborators = users with write access or more on the repo | any = everyone not a bot | a list of logins, e.g. [alice, bob]; anyone else is ignored and logged once
 
+# Importing issues from a tracker (GitHub issues) as tasks. Off unless `enabled: true`.
+tracker:
+  enabled: false                # true = issues carrying the import label are imported as tasks
+  label: factory                # the label that marks an issue for import
+  authors: collaborators        # whose issues are imported: collaborators = users with write access or more on the repo | any = everyone not a bot | a list of logins, e.g. [alice, bob]; anyone else is ignored
+  status_labels:                # the label that shows (and sets) a task's status on its issue; all labels must differ
+    todo: factory:todo
+    doing: factory:doing
+    review: factory:review
+    done: factory:done
+    blocked: factory:blocked
+  priority_labels:              # the label that sets an imported task's priority
+    low: priority:low
+    medium: priority:medium
+    high: priority:high
+    critical: priority:critical
+
 merge:
   mode: auto                    # auto = the dispatcher lands approved branches itself; manual = you merge
   rereview: overlap             # after syncing the base into a branch: overlap = re-review only if a file changed on both sides, always, never

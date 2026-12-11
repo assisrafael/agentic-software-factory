@@ -11,3 +11,5 @@ Look for weaknesses an attacker could use. Check each area and record only what 
 - **Data exposure and cryptography**: sensitive data sent or stored in clear, home-made or weak cryptography, disabled TLS verification, verbose errors that leak internals.
 
 Rank each finding by impact and how easy it is to exploit.
+
+CI setup quality (missing jobs, tooling, test setup) belongs to the devops lens; only CI as an attack surface is recorded here.

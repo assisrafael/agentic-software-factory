@@ -55,7 +55,7 @@ export function prText(t: Task, repo: string): { title: string; body: string } {
   return { title, body: redact(body) };
 }
 
-export async function beforePush(t: Task, cfg: Config, dir: string, store: TaskStore = taskStore()): Promise<void> {
+export async function beforePush(t: Task, cfg: Config, dir: string, store: TaskStore = taskStore): Promise<void> {
   const { failures, committed } = await runFixups(t, cfg, dir);
   if (committed) store.appendLog(t.file, 'dispatcher committed the fixups changes as `chore: fixups`');
   for (const f of failures) store.appendLogOnce(t.file, `fixup failed (pushing anyway): ${f}`);
@@ -76,7 +76,7 @@ export async function verifyPr(repo: string, pr: string, branch: string, base: s
   return null;
 }
 
-export async function publishTask(t: Task, cfg: Config, store: TaskStore = taskStore()): Promise<boolean> {
+export async function publishTask(t: Task, cfg: Config, store: TaskStore = taskStore): Promise<boolean> {
   const repo = repoOf(t);
   const branch = String(t.fm.branch ?? '');
   if (!repo || !branch || !cfg.git.open_pr) return true;

@@ -82,7 +82,7 @@ export function auditorPrompt(task: Task, cfg: Config, wt: string): string {
   ].join('\n');
 }
 
-export async function startAuditor(task: Task, cfg: Config, store: TaskStore = taskStore()): Promise<void> {
+export async function startAuditor(task: Task, cfg: Config, store: TaskStore = taskStore): Promise<void> {
   const name = task.name;
   const lens = String(task.fm.audit);
   const repo = repoOf(task);
@@ -137,7 +137,7 @@ export async function startAuditor(task: Task, cfg: Config, store: TaskStore = t
 
 // Removes the audit worktree once its run is over, so the repository is as it was (a worktree that holds changes
 // is kept and named, never discarded).
-export async function releaseWorktree(t: Task, cfg: Config, store: TaskStore = taskStore()): Promise<void> {
+export async function releaseWorktree(t: Task, cfg: Config, store: TaskStore = taskStore): Promise<void> {
   const repo = repoOf(t);
   const wt = worktreeOf(t, cfg);
   if (!repo || !fs.existsSync(wt)) return;
@@ -172,7 +172,7 @@ export async function collectAuditors(
   cfg: Config,
   say: Say,
   act: Act,
-  store: TaskStore = taskStore(),
+  store: TaskStore = taskStore,
 ): Promise<void> {
   for (const t0 of tasks) {
     const rec = readAuditor(t0.name);

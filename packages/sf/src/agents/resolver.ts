@@ -129,7 +129,7 @@ export async function startResolver(
   task: Task,
   cfg: Config,
   files: string[],
-  store: TaskStore = taskStore(),
+  store: TaskStore = taskStore,
 ): Promise<void> {
   const { worktree, base, tip, inc } = await prepareResolver(task, cfg);
   const repo = repoOf(task) as string;
@@ -184,7 +184,7 @@ export async function resolverOutcome(
 }
 
 /** Publishes a resolved task's branch to its PR and drops the approved label until the new tip is approved. */
-export async function publishResolved(t: Task, cfg: Config, store: TaskStore = taskStore()): Promise<void> {
+export async function publishResolved(t: Task, cfg: Config, store: TaskStore = taskStore): Promise<void> {
   const branch = t.fm.branch as string | undefined;
   const repo = repoOf(t);
   if (!(t.fm.pr && repo && branch)) return;
@@ -200,7 +200,7 @@ export async function publishResolved(t: Task, cfg: Config, store: TaskStore = t
 export const resolving = (name: string): boolean => !!readRecord(KIND, name);
 
 // Resolvers that finished (or ran too long): check the outcome and clean up.
-export async function collectResolvers(cfg: Config, say: Say, act: Act, store: TaskStore = taskStore()): Promise<void> {
+export async function collectResolvers(cfg: Config, say: Say, act: Act, store: TaskStore = taskStore): Promise<void> {
   const byName = new Map(store.list(WITH_GARDENER).map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);

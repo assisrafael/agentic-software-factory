@@ -233,7 +233,7 @@ export async function recoverRejectedReviews(
   say: Say,
   act: Act,
   tipOf: (repo: string, branch: string) => Promise<string> = (repo, branch) => git(repo, 'rev-parse', branch),
-  store: TaskStore = taskStore(),
+  store: TaskStore = taskStore,
 ): Promise<void> {
   for (const t of store.list(WITH_GARDENER)) {
     if (t.fm.status !== 'review' || t.fm.review_verdict !== 'changes_requested' || !t.fm.reviewed_sha) continue;
@@ -285,7 +285,7 @@ export async function recoverRejectedReviews(
   }
 }
 
-export async function collectReviews(cfg: Config, say: Say, act: Act, store: TaskStore = taskStore()): Promise<void> {
+export async function collectReviews(cfg: Config, say: Say, act: Act, store: TaskStore = taskStore): Promise<void> {
   const byName = new Map(store.list(WITH_GARDENER).map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
@@ -512,7 +512,7 @@ export async function startReviews(
   act: Act,
   dry: boolean,
   budget: { left: number },
-  store: TaskStore = taskStore(),
+  store: TaskStore = taskStore,
 ): Promise<void> {
   if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
   const live = listRecords(KIND).filter((n) => {

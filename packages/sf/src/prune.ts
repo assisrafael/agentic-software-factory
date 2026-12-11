@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import zlib from 'node:zlib';
-import { WITH_GARDENER, EVENTS, JOURNAL, LOGS, SNAPSHOTS, STATE, listTasks, repoOf, worktreeOf } from './lib.ts';
+import { WITH_GARDENER, EVENTS, JOURNAL, LOGS, SNAPSHOTS, STATE, repoOf, worktreeOf, taskStore } from './lib.ts';
 import { baseBranchSync, gitSync } from './cli-sync.ts';
 import type { Config } from '@software-factory/core';
 
@@ -85,7 +85,8 @@ export function prune(cfg: Config, { dryRun = false, now = Date.now() } = {}): s
   const out: string[] = [];
   const days = Number(cfg.retention.logs_days);
   const maxMb = Number(cfg.retention.events_max_mb);
-  const finished = listTasks(WITH_GARDENER)
+  const finished = taskStore
+    .list(WITH_GARDENER)
     .filter((t) => t.fm.status === 'done' || t.fm.status === 'cancelled')
     .map((t) => t.name);
   let files: string[] = [];
@@ -210,7 +211,7 @@ const rotateLog = (file: string, maxMb: number, dryRun: boolean, now: number, ou
 export function gc(cfg: Config, { dryRun = false, now = Date.now() } = {}): string[] {
   const out: string[] = [];
   const say = (verb: string, what: string) => out.push(`${dryRun ? `would ${verb}` : (PAST[verb] ?? verb)} ${what}`);
-  const tasks = listTasks(WITH_GARDENER);
+  const tasks = taskStore.list(WITH_GARDENER);
   const isFinished = (s: unknown) => s === 'done' || s === 'cancelled';
   const finished = tasks.filter((t) => isFinished(t.fm.status));
   const live = new Set(tasks.filter((t) => !isFinished(t.fm.status)).map((t) => t.name));

@@ -123,7 +123,7 @@ export const plannerAddDirs = (p: Project, exists?: (f: string) => boolean): str
 export const badTaskFiles = (p: Project, fresh: string[], statusOf: (f: string) => string): string[] =>
   fresh.filter((f) => !TASK_RE(p.id).test(f) || statusOf(f) !== 'todo');
 
-export function startPlanner(p: Project, cfg: Config, store: TaskStore = taskStore()): void {
+export function startPlanner(p: Project, cfg: Config, store: TaskStore = taskStore): void {
   if (taskAgentAlive(p.name)) throw new Error('another agent of this project is still running');
   fs.mkdirSync(tasksDir(p), { recursive: true });
   const before = taskFiles(p);
@@ -159,7 +159,7 @@ export function collectPlanners(
   cfg: Config,
   say: (msg: string) => void,
   act: (fn: () => void) => void,
-  store: TaskStore = taskStore(),
+  store: TaskStore = taskStore,
 ): void {
   const byName = new Map(listProjects().map((p) => [p.name, p]));
   for (const name of listRecords(KIND)) {

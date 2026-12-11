@@ -71,7 +71,7 @@ function scoutPrompt(task: Task): string {
   ].join('\n');
 }
 
-export function startScout(task: Task, cfg: Config, store: TaskStore = taskStore()): void {
+export function startScout(task: Task, cfg: Config, store: TaskStore = taskStore): void {
   store.appendLog(task.file, 'dispatcher started a scout to guess which files this task touches');
   event('scout_started', task.name, {});
   spawnClaude({
@@ -125,7 +125,7 @@ export function collectScouts(
   cfg: Config,
   say: (msg: string) => void,
   act: (fn: () => void) => void,
-  store: TaskStore = taskStore(),
+  store: TaskStore = taskStore,
 ): void {
   const byName = new Map(store.list().map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {

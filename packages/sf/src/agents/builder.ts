@@ -145,7 +145,7 @@ export function timeoutDecision(rec: object, cfg: Config, t: Task): 'retry' | 'b
   return overlapsGap(rec) && retriesLeft(cfg, t) ? 'retry' : 'blocked';
 }
 
-export async function startBuilder(task: TaskWithResume, cfg: Config, store: TaskStore = taskStore()): Promise<void> {
+export async function startBuilder(task: TaskWithResume, cfg: Config, store: TaskStore = taskStore): Promise<void> {
   const name = task.name;
   const resuming = !!task.fm.resume;
   const fields: Record<string, string | number> = {
@@ -220,7 +220,7 @@ export async function startBuilder(task: TaskWithResume, cfg: Config, store: Tas
   });
 }
 
-export async function checkProvenance(t: Task, cfg: Config, store: TaskStore = taskStore()): Promise<boolean> {
+export async function checkProvenance(t: Task, cfg: Config, store: TaskStore = taskStore): Promise<boolean> {
   const { branch, base_sha: base } = t.fm as Record<string, string | undefined>;
   const dir = repoOf(t);
   if (!dir || !branch || !base) return true;
@@ -251,7 +251,7 @@ export async function collectBuilders(
   cfg: Config,
   say: Say,
   act: Act,
-  store: TaskStore = taskStore(),
+  store: TaskStore = taskStore,
 ): Promise<void> {
   for (const t of tasks) {
     if (t.fm.audit) continue; // an audit task is the auditor's (agents/auditor.ts)
@@ -425,7 +425,7 @@ export async function recoverFailures(
   cfg: Config,
   say: Say,
   act: Act,
-  store: TaskStore = taskStore(),
+  store: TaskStore = taskStore,
 ): Promise<void> {
   if (!cfg.recovery.enabled) return;
   const ranAt = (file: string): number => {

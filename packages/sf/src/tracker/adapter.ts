@@ -31,6 +31,8 @@ export interface MappedTask {
   title: string;
   priority: TrackerPriority | null;
   status: TrackerStatus | null;
+  /** Project named in the item's factory block, if any. */
+  project: string | null;
   depends_on: string[];
   touches: string[];
   /** Notes about things that were ignored or malformed; the caller logs them. */

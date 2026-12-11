@@ -330,6 +330,7 @@ process.stdin.on('end', async () => {
     fakeGh,
     `#!${process.execPath}
 const a = process.argv.slice(2);
+require('node:fs').appendFileSync(${JSON.stringify(path.join(ws, 'gh-calls.log'))}, a.join(' ').replace(/\\n/g, ' ') + '\\n');
 const out = (v) => process.stdout.write(typeof v === 'string' ? v : JSON.stringify(v));
 const tip = () => require('node:child_process').execFileSync('git', ['rev-parse', 'task/SMK-0005-format'], { encoding: 'utf8' }).trim();
 const red = () => tip() === ${JSON.stringify(fmtTip)};
@@ -351,6 +352,7 @@ else if (a[0] === 'api' && /\\/issues\\?/.test(a.join(' '))) {
     issue(42, 'mallory', 'Untrusted issue', 'Should be ignored.'),
   ]));
 }
+else if (a[0] === 'api' && /^(POST|DELETE)$/.test(a[a.indexOf('-X') + 1] || '')) out('');
 else if (key === 'run list' || key === 'pr list') out([]);
 else if (key === 'pr diff') out('src/main.rs\\n');
 else if (['label create', 'pr edit', 'pr ready', 'pr comment'].includes(key)) out('');
@@ -362,7 +364,7 @@ else process.exit(1);
   // the failed jobs were already re-run once at this tip, so the next red result is read for what it is
   newTask(
     'SMK-0005-format',
-    `status: review\nrepo: ${target}\nbranch: task/SMK-0005-format\npr: https://github.com/smoke/target/pull/9\ndepends_on: []\ntouches: []\nreview_verdict: approved\nreviewed_sha: ${fmtTip}\nci_rerun_sha: ${fmtTip}\nci_rerun_at: 0\nci_round: 0\n`,
+    `status: review\nrepo: ${target}\nbranch: task/SMK-0005-format\npr: https://github.com/smoke/target/pull/9\nissue: https://github.com/smoke/target/issues/44\ndepends_on: []\ntouches: []\nreview_verdict: approved\nreviewed_sha: ${fmtTip}\nci_rerun_sha: ${fmtTip}\nci_rerun_at: 0\nci_round: 0\n`,
     'Format only',
   );
   check(
@@ -398,6 +400,49 @@ else process.exit(1);
   check(
     fs.globSync('**/GH-42*.md', { cwd: factory }).length === 0,
     'tracker import: no task file exists anywhere for the untrusted issue',
+  );
+
+  // 3c. the write-back: the fake gh recorded the label swap and the two comments on issue 41, never a close, and
+  //     the pull request body of a task with that issue carries the Fixes line
+  const logFile = path.join(ws, 'gh-calls.log');
+  const ghCalls = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean) : []);
+  const forIssue = () => ghCalls().filter((c) => c.startsWith('api') && /issues\/41(\/|\s|$)/.test(c));
+  const comments = () => forIssue().filter((c) => /-X POST repos\/smoke\/target\/issues\/41\/comments/.test(c));
+  const linkComments = () =>
+    ghCalls().filter((c) =>
+      /-X POST repos\/smoke\/target\/issues\/44\/comments.*Pull request: https:\/\/github\.com\/smoke\/target\/pull\/9/.test(
+        c,
+      ),
+    );
+  check(
+    await until(() => comments().length >= 1 && linkComments().length >= 1, 150),
+    `tracker write-back: a result comment and a link comment were posted (${comments().length}, ${linkComments().length})`,
+  );
+  check(comments().length === 1 && linkComments().length === 1, 'tracker write-back: each comment was posted once');
+  check(
+    comments().some((c) => /the imported issue was built by the fake agent/.test(c)),
+    'tracker write-back: the result comment carries the task result',
+  );
+  check(
+    forIssue().some((c) => /-X POST repos\/smoke\/target\/issues\/41\/labels.*labels\[\]=factory:/.test(c)),
+    'tracker write-back: a status label was added to the issue',
+  );
+  check(
+    forIssue().some((c) => /-X DELETE repos\/smoke\/target\/issues\/41\/labels\/factory%3A/.test(c)),
+    'tracker write-back: the previous status label was removed',
+  );
+  check(
+    !ghCalls().some((c) => /issue close|-X PATCH|state=closed/.test(c)),
+    'tracker write-back: the issue was never closed',
+  );
+  const { prText } = await import(path.resolve(here, '..', 'src', 'agents', 'publish.ts'));
+  const pr = prText(
+    { name: 'GH-41', file: imported, fm: { issue: 'https://github.com/smoke/target/issues/41' } },
+    target,
+  );
+  check(
+    /^Fixes https:\/\/github\.com\/smoke\/target\/issues\/41$/m.test(pr.body),
+    'tracker write-back: the pull request body carries the Fixes line',
   );
 
   // 4. control sync: the factory folder is a git repo whose origin holds a diverged commit; the conflict is

@@ -49,6 +49,7 @@ You do not need to act on these:
 - **Usage limit:** new agents wait until the limit resets, and the task is not counted as failed.
 - **Temporary API errors and crashes:** the task is retried after a growing wait, up to a limit, and only then blocked for you.
 - **An agent that ends without reporting:** it is resumed once with a nudge to report.
+- **A rework that starts behind the base branch:** the base branch is merged into the branch first, so CI runs once on the final tree.
 - **Repeated failures across tasks:** a circuit breaker pauses new agents for a while and shows it under NEEDS YOU in `/sf:status`.
 
 The exact rules and settings are in the [Rules reference](/concepts/rules) (Self-healing, and Ambiguity and blocking) and the `recovery:` group of the [Config reference](/config).

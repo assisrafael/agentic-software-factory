@@ -26,6 +26,7 @@ First release of the `sf` plugin and the monorepo that publishes it.
 - Format-only CI failures (formatter diff only) get one free rework round with the diff, not counted in `ci.max_rounds`.
 - `doctor` warns when a repo has a Rust project and `cargo` or `rustfmt` is missing.
 - Warnings about an unreadable event archive are written once per file.
+- Before a rework builder starts, the base branch is merged into the task's branch (locally, no push), so CI runs once on the final tree; a conflict goes to the resolver first and counts no round. Turn off with `recovery.sync_base_before_rework: false`.
 - Optional weekly usage guard (`budget.weekly_usage_guard_pct`, default off) holds new medium and low priority agents while weekly plan usage is at or above it.
 
 ### Ideas

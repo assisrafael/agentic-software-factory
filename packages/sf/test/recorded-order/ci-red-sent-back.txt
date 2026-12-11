@@ -26,6 +26,13 @@ git -C <tmp>/r5 merge-base main task/P-0006-t
 git -C <tmp>/r5 diff --name-only <sha1> task/P-0006-t
 git -C <tmp>/.worktrees/P-0006-t status --porcelain
 git -C <tmp>/.worktrees/P-0006-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/.worktrees/P-0006-t rev-parse -q --verify MERGE_HEAD
+git -C <tmp>/.worktrees/P-0006-t status --porcelain --untracked-files=no
+git -C <tmp>/r5 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r5 rev-parse --verify refs/heads/main
+git -C <tmp>/.worktrees/P-0006-t fetch origin main
+git -C <tmp>/.worktrees/P-0006-t rev-parse --verify refs/remotes/origin/main
+git -C <tmp>/.worktrees/P-0006-t merge-base --is-ancestor origin/main HEAD
 git -C <tmp>/r5 rev-parse --git-dir
 git -C <tmp>/r5 symbolic-ref --short refs/remotes/origin/HEAD
 git -C <tmp>/r5 rev-parse --verify refs/heads/main

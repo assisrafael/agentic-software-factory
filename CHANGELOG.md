@@ -21,7 +21,7 @@ First release of the `sf` plugin and the monorepo that publishes it.
 
 ### Gardener
 
-- A gardener agent tidies one directory at a time on spare capacity: tools (`gardener.tools`: spelling, unused imports, dead code) report findings, the agent fixes only those in small capped steps, a mechanical gate and the repo's own checks (`gardener.checks`, `gardener.coverage`) must pass, and one pull request is opened for review. Its memory is a per-directory tree hash; a pull request left open past `gardener.pr_timeout_days` is closed. Shown in `dispatch status` and the sidebar; `doctor` checks its settings. See [`docs/GARDENER.md`](docs/GARDENER.md).
+- A gardener agent tidies one directory at a time on spare capacity: tools (`gardener.tools`: per-repo commands such as a linter, spell checker or dead-code finder) report findings, the agent fixes only those in small capped steps, a mechanical gate and the repo's own checks (`gardener.checks`, `gardener.coverage`) must pass, and one pull request is opened for review. Its memory is a per-directory tree hash; a pull request left open past `gardener.pr_timeout_days` is closed. Shown in `dispatch status` and the sidebar; `doctor` checks its settings. See [`docs/GARDENER.md`](docs/GARDENER.md).
 
 ### Self-healing recoveries
 

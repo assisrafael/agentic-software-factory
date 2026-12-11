@@ -6,7 +6,7 @@ The README remains the source of truth for behavior; the settings are in `packag
 
 ## When it runs
 
-There is no timer. A run starts only on spare capacity: a free agent slot, no ready `todo` task, no gardener run in progress and no gardener pull request waiting. A run that has started is never cut short by new work. It is off until `gardener.tools` lists at least one repo.
+There is no timer. A run starts only on spare capacity: a free agent slot, no ready `todo` task, no gardener run in progress and no gardener pull request waiting. A run that has started is never cut short by new work. It is off until `gardener.tools` lists at least one repo with a command.
 
 ## How a run goes
 
@@ -29,7 +29,7 @@ All under `gardener:` in `config.yml`; the defaults are in `config.example.yml`.
 | `max_files` | 5 | Most files a pull request may change (also the subset size of a large directory). |
 | `max_changed_lines` | 150 | Most changed lines in a pull request. |
 | `pr_timeout_days` | 7 | A gardener pull request still open after this many days is closed. |
-| `tools` | none | Per repo (folder under `.repos/`), the kinds of finding to look for: `spelling`, `unused-imports`, `dead-code`. A repo not listed is never touched. |
+| `tools` | none | Per repo (folder under `.repos/`), the commands the gardener runs to find things to fix (a spell checker, a linter, a dead-code finder), e.g. `pnpm lint`; the first word of each must be on `PATH` (`doctor` warns otherwise). A repo not listed is never touched. |
 | `checks` | none | Per repo, commands that must pass before the pull request is opened. |
 | `coverage` | none | Per repo, one command that prints `{"file": percent}`; coverage must not drop. |
 | `forbidden_paths` | none | Per repo, globs the gardener never changes. |
@@ -39,7 +39,7 @@ Per-repo keys take a flow list, indented under the key:
 ```yaml
 gardener:
   tools:
-    my-repo: [spelling, unused-imports]
+    my-repo: [pnpm lint, pnpm spell]
   checks:
     my-repo: [pnpm build, pnpm test, pnpm lint]
   forbidden_paths:

@@ -104,7 +104,7 @@ export function gatherEstimateInput(
     projects: estProjects,
     finished,
     limits: {
-      maxWorkers: cfg.dispatcher.max_parallel_workers,
+      maxWorkers: Math.min(cfg.dispatcher.max_parallel_workers, cfg.workers.max_parallel_builders ?? Infinity),
       maxReviewers: cfg.reviewer.max_parallel_reviewers,
       overlap: cfg.scheduler.overlap,
     },

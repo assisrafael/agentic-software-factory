@@ -122,6 +122,7 @@ var DEFAULTS = {
     run_tests: true,
     on_ambiguity: "assume",
     max_task_hours: 4,
+    max_parallel_builders: null,
     claude_command: "claude",
     model: null,
     effort: null,

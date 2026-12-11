@@ -17,6 +17,11 @@ fs.writeFileSync(
   path.join(control, 'projects/p/project.md'),
   '---\nid: P\nstatus: active\npriority: medium\n---\n# p\n',
 );
+fs.mkdirSync(path.join(control, 'projects/zz/tasks'), { recursive: true });
+fs.writeFileSync(
+  path.join(control, 'projects/zz/project.md'),
+  '---\nid: ZZ\nstatus: active\npriority: high\n---\n# zz\n',
+);
 process.env.FACTORY_CONTROL = control;
 // fake claude: stays alive briefly so the resolver record is live
 fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
@@ -51,6 +56,7 @@ function world(o: {
   taskEdit?: 'f' | 'g' | 'f-conflict';
   baseEdit?: 'none' | 'f-other' | 'f-conflict' | 'g';
   fm?: string;
+  project?: string; // the project folder: 'p' (medium, the default) or 'zz' (high, listed after 'p')
 }) {
   const n = ++seq;
   const name = `P-000${n}-t`;
@@ -78,7 +84,7 @@ function world(o: {
   if (be === 'f-conflict') fs.writeFileSync(path.join(repo, 'f.txt'), '1\n2\n3\n4\nBASE\n6\n7\n8\n9\n');
   if (be !== 'none') sh(repo, 'commit', '-qam', 'base moves');
   const tip = sh(repo, 'rev-parse', branch);
-  const file = path.join(control, 'projects/p/tasks', `${name}.md`);
+  const file = path.join(control, 'projects', o.project ?? 'p', 'tasks', `${name}.md`);
   fs.writeFileSync(
     file,
     `---\nstatus: review\nrepo: ${repo}\nbranch: ${branch}\nreview_verdict: approved\nreviewed_sha: ${tip}\n${o.fm ?? ''}\n---\n\n# t\n\n## Log\n`,
@@ -86,8 +92,10 @@ function world(o: {
   return { name, repo, wt, file, branch, tip };
 }
 const reset = () => {
-  const dir = path.join(control, 'projects/p/tasks');
-  for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f));
+  for (const d of ['p', 'zz']) {
+    const dir = path.join(control, 'projects', d, 'tasks');
+    for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f));
+  }
 };
 
 test('ff-only: a branch ahead of the base lands without a merge commit', async () => {
@@ -202,6 +210,32 @@ test('conflict: the merge stays in progress and a resolver starts; the round is 
   assert.equal(budget.left, 2, 'the resolver took a slot');
   assert.ok(sh(w.wt, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'));
   assert.equal(task(w.name).fm.status, 'review');
+});
+
+test('with one free agent slot a conflict starts the resolver of the higher-priority task first', async () => {
+  reset();
+  const low = world({ taskEdit: 'f-conflict', baseEdit: 'f-conflict' });
+  const high = world({ taskEdit: 'f-conflict', baseEdit: 'f-conflict', project: 'zz' });
+  const out = await run(cfg(), { left: 1 });
+  for (const w of [low, high]) {
+    const rec = readRecord('resolvers', w.name);
+    if (rec) {
+      try {
+        process.kill(-rec.pid, 'SIGTERM');
+      } catch {
+        /* gone */
+      }
+      removeRecord('resolvers', w.name);
+    }
+  }
+  assert.ok(
+    out.some((m) => m.startsWith(`${high.name}: merge conflict in f.txt -> resolver`)),
+    out.join('\n'),
+  );
+  assert.ok(
+    out.some((m) => m.startsWith(`${low.name}:`) && m.includes('waiting for a free agent slot')),
+    out.join('\n'),
+  );
 });
 
 test('conflict with no free agent slot aborts the merge and waits', async () => {

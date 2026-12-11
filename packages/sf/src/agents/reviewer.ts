@@ -32,6 +32,7 @@ import {
   mergeModeOf,
   blockedDetail,
   setCmdTask,
+  byPriority,
 } from '../lib.ts';
 import { parseFindings } from '@software-factory/core';
 import { isAuditTask, releaseWorktree } from './auditor.ts';
@@ -510,7 +511,7 @@ export async function startReviews(
     return r && isAlive(r);
   }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
-  for (const t of listTasks(WITH_GARDENER)) {
+  for (const t of byPriority(listTasks(WITH_GARDENER))) {
     setCmdTask(t.name);
     if (t.fm.status === 'review' && isAuditTask(t)) {
       // an audit task has no branch: a reviewer validates its pending findings; none pending (or a failed

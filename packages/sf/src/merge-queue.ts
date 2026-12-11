@@ -10,6 +10,7 @@ import {
   STATE,
   ts,
   WITH_GARDENER,
+  byPriority,
   runnable,
   git,
   gitOk,
@@ -196,7 +197,7 @@ export async function mergeApproved(cfg: Config, say: Say, act: Act, budget: Bud
   const handled = await prSignals(cfg, say, act, budget, queues);
   if (cfg.dispatcher.paused) return;
   await dropStaleHolds(cfg, say, act);
-  for (const t of taskStore.list(WITH_GARDENER)) {
+  for (const t of byPriority(taskStore.list(WITH_GARDENER))) {
     setCmdTask(t.name);
     if (handled.has(t.name)) continue;
     if (queues.isWaiting(t)) continue;

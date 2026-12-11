@@ -100,6 +100,9 @@ merge:
 # retention:
 #   logs_days: 30
 #   events_max_mb: 20
+#   tmp_sweep: true
+#   tmp_sweep_hours: 2
+#   tmp_sweep_patterns: [sf-*, core-tasks-*, journal-*]
 
 # recovery:
 #   ci_heal: {"enabled":true,"mode":"propose","daily_limit":3,"max_reruns":2}

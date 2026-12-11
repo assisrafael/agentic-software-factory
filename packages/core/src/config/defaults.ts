@@ -96,7 +96,13 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null, weekly_usage_guard_pct: null },
   status_line: { disk_warn_mb: 51200, disk_alert_mb: 20480, usage_7d_pct: 70 },
-  retention: { logs_days: 30, events_max_mb: 20 },
+  retention: {
+    logs_days: 30,
+    events_max_mb: 20,
+    tmp_sweep: true,
+    tmp_sweep_hours: 2,
+    tmp_sweep_patterns: ['sf-*', 'core-tasks-*', 'journal-*'],
+  },
   reviewer: {
     enabled: true,
     max_parallel_reviewers: 2,

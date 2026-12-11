@@ -53,6 +53,8 @@ import { readView, startViewCache, stopViewCache } from './ci.ts';
 import { inflightFootprints, writeFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
 import { writeGraphFile } from './graph.ts';
+import { syncControl } from './control-sync.ts';
+import { CONTROL } from './lib-config.ts';
 import { enforceTokenBudgets } from './projects.ts';
 import { readUsage } from './view-format.ts';
 import { weeklyGuardUsage, heldByGuard, guardChange } from './usage-guard.ts';
@@ -514,5 +516,6 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
 
   act(() => writeMetricsFile(cfg.budget.default_max_tokens, cfg.budget.default_max_usd));
   if (!dry) await writeGraphFile(cfg);
+  if (!dry && cfg.control_sync.mode !== 'off') for (const l of await syncControl(CONTROL, cfg.control_sync)) say(l);
   return report;
 }

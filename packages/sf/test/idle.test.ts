@@ -47,3 +47,32 @@ test('a pass with no open task makes no git or gh calls', async () => {
   await pass(cfg(false), false);
   assert.equal(fs.existsSync(calls), false, fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8') : '');
 });
+
+const { gardenerMayStart } = await import('../src/idle.ts');
+const idleGate = { freeSlots: 1, readyTodo: 0, runningGardeners: 0, openGardenerPrs: 0 };
+
+test('gardener: a free slot and nothing ready starts a run', () => {
+  assert.deepEqual(gardenerMayStart(idleGate), { start: true });
+});
+
+test('gardener: a ready todo task means no run', () => {
+  assert.deepEqual(gardenerMayStart({ ...idleGate, readyTodo: 1 }), { start: false, reason: 'work-ready' });
+});
+
+test('gardener: no free slot means no run', () => {
+  assert.deepEqual(gardenerMayStart({ ...idleGate, freeSlots: 0 }), { start: false, reason: 'no-slot' });
+});
+
+test('gardener: a running gardener or an open gardener PR blocks a second run', () => {
+  assert.deepEqual(gardenerMayStart({ ...idleGate, runningGardeners: 1 }), { start: false, reason: 'running' });
+  assert.deepEqual(gardenerMayStart({ ...idleGate, openGardenerPrs: 1 }), { start: false, reason: 'pr-open' });
+});
+
+test('gardener: the decision only gates a start, so work becoming ready never stops a run', () => {
+  // A running gardener is only ever answered with "do not start another"; there is no stop verdict.
+  for (const readyTodo of [0, 3]) {
+    const r = gardenerMayStart({ ...idleGate, runningGardeners: 1, readyTodo });
+    assert.equal(r.start, false);
+    assert.deepEqual(Object.keys(r).sort(), ['reason', 'start']);
+  }
+});

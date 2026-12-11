@@ -16,6 +16,7 @@ import {
   TASK_SOURCES,
 } from '@software-factory/core';
 import type { Project, Scalar, Task, TaskReadOptions, TaskStore } from '@software-factory/core';
+import { priorityOf } from '@software-factory/core';
 import { CONTROL, STATE, event, errMessage } from './lib-config.ts';
 import type { Say } from './lib-config.ts';
 import { AGENT_ROLES, readRecord, recordFile } from './lib-procs.ts';
@@ -253,4 +254,12 @@ export function restoreAgentEdits(say: Say, tasks: Task[] = listTasks(WITH_GARDE
     event('task_edit_reverted', name, { fields: changed, role: agent ?? null });
     say(`${name}: reverted a direct edit of the task file by ${by}${changed.length ? ` (${changed.join(', ')})` : ''}`);
   }
+}
+
+/** Tasks highest priority first; equal priority keeps the given (filename) order. Decides only who gets a free slot first. */
+export function byPriority<T extends Task>(tasks: T[]): T[] {
+  return tasks
+    .map((t, i) => ({ t, i }))
+    .sort((a, b) => priorityOf(b.t) - priorityOf(a.t) || a.i - b.i)
+    .map((x) => x.t);
 }

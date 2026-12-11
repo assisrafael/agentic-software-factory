@@ -1,22 +1,11 @@
 // The adapter shape for external task trackers. Signatures use neutral terms only (item, ref, status, priority),
 // so one more tracker means one more implementation and no change to the store or the sync. No network use here.
 
-export type TrackerStatus = "todo" | "doing" | "review" | "done" | "blocked";
-export type TrackerPriority = "low" | "medium" | "high" | "critical";
+export type TrackerStatus = 'todo' | 'doing' | 'review' | 'done' | 'blocked';
+export type TrackerPriority = 'low' | 'medium' | 'high' | 'critical';
 
-export const TRACKER_STATUSES: readonly TrackerStatus[] = [
-  "todo",
-  "doing",
-  "review",
-  "done",
-  "blocked",
-];
-export const TRACKER_PRIORITIES: readonly TrackerPriority[] = [
-  "low",
-  "medium",
-  "high",
-  "critical",
-];
+export const TRACKER_STATUSES: readonly TrackerStatus[] = ['todo', 'doing', 'review', 'done', 'blocked'];
+export const TRACKER_PRIORITIES: readonly TrackerPriority[] = ['low', 'medium', 'high', 'critical'];
 
 /** An item as the tracker holds it, before any mapping. */
 export interface TrackerItem {

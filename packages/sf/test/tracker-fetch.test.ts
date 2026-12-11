@@ -1,48 +1,48 @@
-import { test } from "node:test";
-import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "sf-trk-"));
-process.env.FACTORY_CONTROL = path.join(root, "factory");
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-trk-'));
+process.env.FACTORY_CONTROL = path.join(root, 'factory');
 fs.mkdirSync(process.env.FACTORY_CONTROL, { recursive: true });
-const bin = path.join(root, "bin");
+const bin = path.join(root, 'bin');
 fs.mkdirSync(bin);
-const ghLog = path.join(root, "gh.log");
-const mode = path.join(root, "mode");
+const ghLog = path.join(root, 'gh.log');
+const mode = path.join(root, 'mode');
 const issues = JSON.stringify([
   {
     number: 1,
-    title: "a",
-    body: "x",
-    labels: [{ name: "factory" }],
-    state: "open",
-    html_url: "u1",
-    user: { login: "alice" },
+    title: 'a',
+    body: 'x',
+    labels: [{ name: 'factory' }],
+    state: 'open',
+    html_url: 'u1',
+    user: { login: 'alice' },
   },
   {
     number: 2,
-    title: "b",
-    body: "x",
+    title: 'b',
+    body: 'x',
     labels: [],
-    state: "open",
-    html_url: "u2",
-    user: { login: "mallory" },
+    state: 'open',
+    html_url: 'u2',
+    user: { login: 'mallory' },
   },
   {
     number: 3,
-    title: "pr",
-    body: "x",
+    title: 'pr',
+    body: 'x',
     labels: [],
-    state: "open",
-    html_url: "u3",
-    user: { login: "alice" },
+    state: 'open',
+    html_url: 'u3',
+    user: { login: 'alice' },
     pull_request: {},
   },
 ]);
 fs.writeFileSync(
-  path.join(bin, "gh"),
+  path.join(bin, 'gh'),
   `#!/bin/sh
 echo "$@" >> ${ghLog}
 M=$(cat ${mode})
@@ -60,40 +60,40 @@ printf 'HTTP/2.0 200 OK\\nEtag: "e1"\\n\\n%s' '${issues}'
 );
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
-const { fetchLabelledIssues } = await import("../src/tracker/github-read.ts");
-const { DEFAULTS } = await import("@software-factory/core");
+const { fetchLabelledIssues } = await import('../src/tracker/github-read.ts');
+const { DEFAULTS } = await import('@software-factory/core');
 const cfg = structuredClone(DEFAULTS) as any;
-cfg.tracker.label = "factory";
-cfg.tracker.authors = "collaborators";
-const cacheFile = path.join(root, "cache.json");
+cfg.tracker.label = 'factory';
+cfg.tracker.authors = 'collaborators';
+const cacheFile = path.join(root, 'cache.json');
 const lines: string[] = [];
 const o = { cwd: root, cacheFile, log: (l: string) => lines.push(l) };
 
-test("second fetch sends the saved ETag and reuses the cache; non-collaborator logged once; PRs dropped", async () => {
-  fs.writeFileSync(mode, "ok");
+test('second fetch sends the saved ETag and reuses the cache; non-collaborator logged once; PRs dropped', async () => {
+  fs.writeFileSync(mode, 'ok');
   const a = await fetchLabelledIssues(cfg, o);
   assert.deepEqual(
     a.items.map((i) => i.key),
-    ["1"],
+    ['1'],
   );
   assert.equal(a.cached, false);
   const b = await fetchLabelledIssues(cfg, o);
   assert.equal(b.cached, true);
   assert.deepEqual(
     b.items.map((i) => i.key),
-    ["1"],
+    ['1'],
   );
-  const log = fs.readFileSync(ghLog, "utf8");
+  const log = fs.readFileSync(ghLog, 'utf8');
   assert.match(log, /If-None-Match: "e1"/);
-  assert.equal(lines.filter((l) => l.includes("mallory")).length, 1);
+  assert.equal(lines.filter((l) => l.includes('mallory')).length, 1);
 });
 
-test("a rate-limit error returns nothing, logs, and keeps the cache", async () => {
-  fs.writeFileSync(mode, "ratelimit");
-  const before = fs.readFileSync(cacheFile, "utf8");
+test('a rate-limit error returns nothing, logs, and keeps the cache', async () => {
+  fs.writeFileSync(mode, 'ratelimit');
+  const before = fs.readFileSync(cacheFile, 'utf8');
   const r = await fetchLabelledIssues(cfg, o);
   assert.equal(r.ok, false);
   assert.deepEqual(r.items, []);
   assert.ok(lines.some((l) => /fetch failed/.test(l)));
-  assert.equal(fs.readFileSync(cacheFile, "utf8"), before);
+  assert.equal(fs.readFileSync(cacheFile, 'utf8'), before);
 });

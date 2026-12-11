@@ -330,6 +330,29 @@ test('4. a task with an unusable repo is blocked', async () => {
   assert.equal(find('P-0001-a').fm.blocked_reason, 'repo_unusable');
 });
 
+test('4. a repo_unusable task returns to todo once its repo is usable, and stays blocked (no new log) while not', async () => {
+  const gone = path.join(root, 'later');
+  write('p', 'P-0001-a', `status: todo\nrepo: ${gone}`);
+  await pass(cfg(), false);
+  assert.equal(status('P-0001-a'), 'blocked');
+  await pass(cfg(), false);
+  assert.equal(status('P-0001-a'), 'blocked');
+  const logLines = (): number => (fs.readFileSync(find('P-0001-a').file, 'utf8').match(/\n- \d{4}-/g) ?? []).length;
+  const before = logLines();
+  await pass(cfg(), false);
+  assert.equal(logLines(), before);
+  fs.cpSync(repo, gone, { recursive: true });
+  const out = await dry();
+  assert.ok(has(out, /P-0001-a: its repo is usable again -> todo/), out.join('\n'));
+  await pass(
+    cfg((c) => (c.dispatcher.paused = true)),
+    false,
+  );
+  const fm = find('P-0001-a').fm;
+  assert.notEqual(fm.status, 'blocked');
+  assert.ok(!fm.blocked_reason);
+});
+
 test('4. a task waiting out a retry backoff is not started', async () => {
   write('p', 'P-0001-a', `${todo}\nretries: 1\nretry_after: ${Date.now() + 3600e3}`);
   const out = await dry();

@@ -342,6 +342,16 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       }
     }
   }
+  // A task blocked because its repo was unusable returns to todo once the repo is usable (no counter changes).
+  for (const t of tasks) {
+    if (t.fm.status !== 'blocked' || t.fm.blocked_reason !== 'repo_unusable') continue;
+    if (repoProblem(t)) continue;
+    say(`${t.name}: its repo is usable again -> todo`);
+    act(() => {
+      setFields(t.file, { status: 'todo', blocked_reason: '', blocked_detail: '', updated: ts() });
+      appendLog(t.file, 'its repo is usable again; back to todo');
+    });
+  }
   // Tasks waiting on a CI fix task go back to todo, once, when it is done.
   releaseWaiting(say, act);
   tasks = listTasks();

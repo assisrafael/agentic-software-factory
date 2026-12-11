@@ -85,7 +85,7 @@ Values the engine reads or writes. Anything outside these lists is free text.
 | `merge_attempts` | `merge.max_attempts` reached |
 | `rework_limit` | `reviewer.max_rework_rounds` reached (review or human feedback) |
 | `ci_limit` | `ci.max_rounds` reached |
-| `repo_unusable` | The task's repo is missing or unusable |
+| `repo_unusable` | The task's repo is missing or unusable; recovers by itself: the task returns to `todo` once the repo is usable |
 | `start_failed` | The builder could not be started |
 | `needs_human` | The builder reported `blocked` itself, or the provenance check found pushed commits without a valid `Factory-Task` trailer (a person must fix them) |
 

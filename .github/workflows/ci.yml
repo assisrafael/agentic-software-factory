@@ -55,6 +55,10 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      # dist/ is not committed; tests and the smoke test run the built commands
+      - name: Build
+        run: pnpm build
+
       - name: Test
         run: pnpm test
 
@@ -104,6 +108,10 @@ jobs:
 
       - name: Install
         run: pnpm install --frozen-lockfile
+
+      # dist/ is not committed; tests and the smoke test run the built commands
+      - name: Build
+        run: pnpm build
 
       - name: Test
         run: pnpm test

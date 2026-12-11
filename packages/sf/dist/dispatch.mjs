@@ -88,6 +88,13 @@ var DEFAULTS = {
   },
   ci: { max_rounds: 3, required_checks: [], start_wait_minutes: 30 },
   quality: { gating_workflows: ["CI"] },
+  control_sync: {
+    mode: "off",
+    interval_minutes: 10,
+    paths: ["tasks/", "projects/", "ideas/"],
+    author_name: null,
+    author_email: null
+  },
   setup: {},
   fixups: {},
   budget: { default_max_tokens: null, default_max_usd: null, weekly_usage_guard_pct: null },
@@ -287,6 +294,30 @@ function loadConfig(configFile) {
   if (!Array.isArray(gw) || !gw.every((x) => typeof x === "string")) {
     cfg.warnings.push("config: quality.gating_workflows must be a flow list like [CI]; using the default");
     cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
+  }
+  const cs = cfg.control_sync;
+  if (!["off", "commit", "push"].includes(String(cs.mode))) {
+    cfg.warnings.push(`config: control_sync.mode is "${cs.mode}", expected off, commit or push; using off`);
+    cs.mode = "off";
+  }
+  const iv = cs.interval_minutes;
+  if (typeof iv !== "number" || !Number.isInteger(iv) || iv < 1) {
+    cfg.warnings.push(
+      `config: control_sync.interval_minutes must be a whole number of 1 or more; using ${DEFAULTS.control_sync.interval_minutes}`
+    );
+    cs.interval_minutes = DEFAULTS.control_sync.interval_minutes;
+  }
+  const cp = cs.paths;
+  if (!Array.isArray(cp) || !cp.every((x) => typeof x === "string" && x.trim() !== "")) {
+    cfg.warnings.push("config: control_sync.paths must be a flow list like [tasks/, projects/]; using the default");
+    cs.paths = [...DEFAULTS.control_sync.paths];
+  }
+  for (const k4 of ["author_name", "author_email"]) {
+    const v = cs[k4];
+    if (v != null && (typeof v !== "string" || v.trim() === "")) {
+      cfg.warnings.push(`config: control_sync.${k4} must be a non-empty text or null; using null`);
+      cs[k4] = null;
+    }
   }
   const rc2 = cfg.ci.required_checks;
   if (!Array.isArray(rc2) || !rc2.every((x) => typeof x === "string")) {
@@ -10035,6 +10066,20 @@ function checkRequiredChecks(names2) {
     };
   return { name, level: "ok", message: `PRs wait for ${names2.join(", ")}` };
 }
+function checkControlSync(f) {
+  const name = "control sync";
+  if (f.mode === "off") return [{ name, level: "ok", message: "off" }];
+  const out = [];
+  const warn = (message) => out.push({ name, level: "warn", message: `control_sync.mode is ${f.mode}: ${message}` });
+  if (!(f.authorName && f.authorEmail) && !f.gitIdentity)
+    warn(
+      "no author (control_sync.author_name and author_email) and git has no user.name/user.email; commits would fail"
+    );
+  if (!f.isRepo) warn("the factory folder is not a git repository; run `git init` in it");
+  else if (!f.hasOrigin) warn("the factory folder has no `origin` remote; add one with `git remote add origin <url>`");
+  if (!out.length) out.push({ name, level: "ok", message: `${f.mode}` });
+  return out;
+}
 function checkLensFiles(lenses, pluginRoot) {
   return lenses.filter((l) => !fs46.existsSync(path35.join(pluginRoot, "rules", "lenses", `${l}.md`))).map((l) => ({
     name: `audit lens ${l}`,
@@ -10223,6 +10268,21 @@ function doctor(i) {
   checks.push(...checkGardenerTools(gardenerText, path35.join(i.workspace, ".repos"), i.hasTool ?? onPath));
   if (i.maxParallelWorkers != null) checks.push(checkBox(i.maxParallelWorkers, i.memTotalMb ?? null, i.cpus ?? null));
   if (i.protectedPaths) checks.push(checkProtectedPaths(i.protectedPaths));
+  if (i.controlSync && i.controlSync.mode !== "off") {
+    const g = (...a) => sh("git", ["-C", i.control, ...a]);
+    const top = g("rev-parse", "--show-toplevel");
+    const isRepo = top.status === 0 && path35.resolve(top.out.trim()) === path35.resolve(i.control);
+    checks.push(
+      ...checkControlSync({
+        mode: i.controlSync.mode,
+        authorName: i.controlSync.author_name,
+        authorEmail: i.controlSync.author_email,
+        isRepo,
+        hasOrigin: isRepo && g("remote", "get-url", "origin").status === 0,
+        gitIdentity: !!n && !!e
+      })
+    );
+  }
   if (i.requiredChecks) checks.push(checkRequiredChecks(i.requiredChecks));
   if (i.auditor) checks.push(checkAuditor(i.auditor));
   if (i.auditLenses && i.pluginRoot) checks.push(...checkLensFiles(i.auditLenses, i.pluginRoot));
@@ -12796,6 +12856,7 @@ async function main() {
       auditor: cfg?.auditor,
       protectedPaths: cfg?.merge?.protected_paths,
       requiredChecks: cfg?.ci?.required_checks,
+      controlSync: cfg?.control_sync,
       auditLenses: AUDIT_LENSES,
       pluginRoot: ROOT,
       control: CONTROL,

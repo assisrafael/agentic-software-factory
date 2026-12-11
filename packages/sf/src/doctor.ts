@@ -48,6 +48,8 @@ export interface DoctorInput {
   protectedPaths?: readonly string[];
   /** `ci.required_checks` as loaded (absent = not checked). */
   requiredChecks?: readonly string[];
+  /** The `control_sync` settings as loaded (absent = not checked). */
+  controlSync?: { mode: string; author_name: string | null; author_email: string | null };
   auditLenses?: readonly string[];
   pluginRoot?: string;
   /** Tool lookup for the repo toolchain check (default: look on PATH). */
@@ -207,6 +209,32 @@ export function checkRequiredChecks(names: readonly string[]): Check {
         'ci.required_checks is empty: a PR counts as green when any check is present, even if the expected workflows never started; list the checks the project expects (for example [checks])',
     };
   return { name, level: 'ok', message: `PRs wait for ${names.join(', ')}` };
+}
+
+export interface ControlSyncFacts {
+  mode: string;
+  authorName: string | null;
+  authorEmail: string | null;
+  isRepo: boolean;
+  hasOrigin: boolean;
+  gitIdentity: boolean;
+}
+
+/** Warns about a `control_sync` that cannot work: no commit author, or the factory folder is not a git repo or has no `origin`. Nothing when `mode` is off. */
+export function checkControlSync(f: ControlSyncFacts): Check[] {
+  const name = 'control sync';
+  if (f.mode === 'off') return [{ name, level: 'ok', message: 'off' }];
+  const out: Check[] = [];
+  const warn = (message: string) =>
+    out.push({ name, level: 'warn', message: `control_sync.mode is ${f.mode}: ${message}` });
+  if (!(f.authorName && f.authorEmail) && !f.gitIdentity)
+    warn(
+      'no author (control_sync.author_name and author_email) and git has no user.name/user.email; commits would fail',
+    );
+  if (!f.isRepo) warn('the factory folder is not a git repository; run `git init` in it');
+  else if (!f.hasOrigin) warn('the factory folder has no `origin` remote; add one with `git remote add origin <url>`');
+  if (!out.length) out.push({ name, level: 'ok', message: `${f.mode}` });
+  return out;
 }
 
 /** One warning per audit lens that has no rules file. */
@@ -442,6 +470,22 @@ export function doctor(i: DoctorInput): Check[] {
   if (i.maxParallelWorkers != null) checks.push(checkBox(i.maxParallelWorkers, i.memTotalMb ?? null, i.cpus ?? null));
 
   if (i.protectedPaths) checks.push(checkProtectedPaths(i.protectedPaths));
+  if (i.controlSync && i.controlSync.mode !== 'off') {
+    const g = (...a: string[]) => sh('git', ['-C', i.control, ...a]);
+    const top = g('rev-parse', '--show-toplevel');
+    // the folder itself must be the repo root, not a folder inside another repo
+    const isRepo = top.status === 0 && path.resolve(top.out.trim()) === path.resolve(i.control);
+    checks.push(
+      ...checkControlSync({
+        mode: i.controlSync.mode,
+        authorName: i.controlSync.author_name,
+        authorEmail: i.controlSync.author_email,
+        isRepo,
+        hasOrigin: isRepo && g('remote', 'get-url', 'origin').status === 0,
+        gitIdentity: !!n && !!e,
+      }),
+    );
+  }
   if (i.requiredChecks) checks.push(checkRequiredChecks(i.requiredChecks));
   if (i.auditor) checks.push(checkAuditor(i.auditor));
   if (i.auditLenses && i.pluginRoot) checks.push(...checkLensFiles(i.auditLenses, i.pluginRoot));

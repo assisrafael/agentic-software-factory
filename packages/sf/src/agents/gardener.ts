@@ -11,6 +11,7 @@ import { rulesLines, provenanceLine, provenanceTrailers } from './rules.ts';
 import { claudeArgs } from './run.ts';
 import { agentEnv } from './guard.ts';
 import { installTrailerHook } from './trailerhook.ts';
+import { ALWAYS_FORBIDDEN, isForbidden, gateChange, type FileChange } from './gardener-gate.ts';
 
 export interface GardenerFinding extends Finding {
   /** The tool that reported it. */
@@ -46,32 +47,7 @@ export type GardenerOutcome =
 
 const repoKey = (repo: string): string => path.basename(repo);
 
-/** Areas the gardener never changes, on top of the repo's `gardener.forbidden_paths`. */
-export const ALWAYS_FORBIDDEN = ['.github/', '.githooks/', 'package.json', 'pnpm-lock.yaml', 'dist/'];
-
-const globRe = (g: string): RegExp =>
-  new RegExp(
-    '^' +
-      g
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*\*\//g, '\u0000')
-        .replace(/\*\*/g, '\u0001')
-        .replace(/\*/g, '[^/]*')
-        .replace(/\u0000/g, '(?:.*/)?')
-        .replace(/\u0001/g, '.*') +
-      '$',
-  );
-
-/** True when `file` is under a forbidden entry (a folder prefix ending in /, a file name, or a glob). */
-export function isForbidden(file: string, extra: string[] = []): boolean {
-  return [...ALWAYS_FORBIDDEN, ...extra].some((f) =>
-    f.includes('*')
-      ? globRe(f).test(file)
-      : f.endsWith('/')
-        ? file.startsWith(f) || file.includes(`/${f}`)
-        : file === f || file.endsWith(`/${f}`),
-  );
-}
+export { ALWAYS_FORBIDDEN, isForbidden };
 
 /** The prompt of one run: role, rules, the directory, the findings and the limits. */
 export function gardenerPrompt(a: {
@@ -121,15 +97,14 @@ export async function claudeAgent({ prompt, cwd, cfg }: { prompt: string; cwd: s
   });
 }
 
-/** Files changed between `base` and HEAD, and the number of changed lines. */
-async function changes(wt: string, base: string): Promise<{ files: string[]; lines: number }> {
-  const names = (await git(wt, 'diff', '--name-only', `${base}..HEAD`)).split('\n').filter(Boolean);
-  let lines = 0;
+/** Per-file changed lines between `base` and HEAD (binary files count as 0 lines), and the commit messages. */
+async function changes(wt: string, base: string): Promise<{ changes: FileChange[]; message: string }> {
+  const out: FileChange[] = [];
   for (const l of (await git(wt, 'diff', '--numstat', `${base}..HEAD`)).split('\n').filter(Boolean)) {
-    const [a, d] = l.split('\t');
-    lines += (Number(a) || 0) + (Number(d) || 0);
+    const [a, d, ...f] = l.split('\t');
+    out.push({ file: f.join('\t'), lines: (Number(a) || 0) + (Number(d) || 0) });
   }
-  return { files: names, lines };
+  return { changes: out, message: await git(wt, 'log', '--format=%B', `${base}..HEAD`) };
 }
 
 const lastLine = (s: string): string => {
@@ -187,20 +162,19 @@ export async function runGardener(r: GardenerRun): Promise<GardenerOutcome> {
       await undo();
       return { kind: 'nothing', summary };
     }
-    const { files, lines } = await changes(wt, baseSha);
+    const { changes: ch, message } = await changes(wt, baseSha);
+    const files = ch.map((c) => c.file);
     const dir = r.directory.replace(/^\.?\/?|\/$/g, '');
     const prefix = dir ? `${dir}/` : '';
-    const bad = files.find((f) => isForbidden(f, g.forbidden_paths[repoKey(repo)] ?? []));
     const outside = files.find((f) => !f.startsWith(prefix));
-    const reason = bad
-      ? `touched a forbidden path: ${bad}`
-      : outside
-        ? `changed ${outside}, outside ${dir || '.'}`
-        : files.length > g.max_files
-          ? `changed ${files.length} files, over the limit of ${g.max_files}`
-          : lines > g.max_changed_lines
-            ? `changed ${lines} lines, over the limit of ${g.max_changed_lines}`
-            : null;
+    const gate = gateChange({
+      changes: ch,
+      message,
+      findings: r.findings,
+      limits: { maxFiles: g.max_files, maxChangedLines: g.max_changed_lines },
+      forbidden: g.forbidden_paths[repoKey(repo)] ?? [],
+    });
+    const reason = gate.ok ? (outside ? `changed ${outside}, outside ${dir || '.'}` : null) : gate.reasons.join('; ');
     if (reason) {
       await undo();
       return { kind: 'rejected', reason, summary };

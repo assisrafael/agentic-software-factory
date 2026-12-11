@@ -577,7 +577,7 @@ var sig = (st) => `${st.mtimeMs}:${st.size}`;
 function updateTask(file, change) {
   const lock = opts.lockFile ?? path.join(path.dirname(file), `.${path.basename(file)}.lock`);
   withLock(lock, () => {
-    for (let attempt = 1; ; attempt++) {
+    for (let attempt2 = 1; ; attempt2++) {
       const st = fs2.statSync(file);
       const before = fs2.readFileSync(file, "utf8");
       const after2 = apply(before, change);
@@ -592,7 +592,7 @@ function updateTask(file, change) {
       } finally {
         fs2.rmSync(tmp, { force: true });
       }
-      if (attempt >= 3) throw new Error(`${file} keeps changing while it is being updated (saved by hand?); try again`);
+      if (attempt2 >= 3) throw new Error(`${file} keeps changing while it is being updated (saved by hand?); try again`);
     }
   });
 }
@@ -1643,7 +1643,7 @@ function addTask(ctx2, projectName, input) {
   const project = listProjects(ctx2).find((p) => p.name === projectName);
   if (!project) return { ok: false, error: `no project "${projectName}"` };
   let number;
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt2 = 0; attempt2 < 5; attempt2++) {
     const r = validateNewTask(ctx2, project, input, number);
     if (!r.ok) return r;
     try {
@@ -3557,7 +3557,7 @@ async function setApprovedLabel(repo, pr, label, on = true) {
 async function setHoldState(repo, pr, label, hold, seen) {
   const errs = [];
   const gh3 = async (...a) => (await run("gh", a, { cwd: repo })).trim();
-  const attempt = async (what, f) => {
+  const attempt2 = async (what, f) => {
     try {
       await f();
     } catch (e) {
@@ -3566,10 +3566,10 @@ async function setHoldState(repo, pr, label, hold, seen) {
   };
   const isDraft = seen.isDraft === true;
   const hasLabel = !!label && !!seen.labels?.some((l) => l.name === label);
-  if (hold && !isDraft) await attempt("could not convert to draft", () => gh3("pr", "ready", String(pr), "--undo"));
-  if (!hold && isDraft) await attempt("could not mark ready", () => gh3("pr", "ready", String(pr)));
+  if (hold && !isDraft) await attempt2("could not convert to draft", () => gh3("pr", "ready", String(pr), "--undo"));
+  if (!hold && isDraft) await attempt2("could not mark ready", () => gh3("pr", "ready", String(pr)));
   if (label && hold && !hasLabel)
-    await attempt(`could not add the ${label} label`, async () => {
+    await attempt2(`could not add the ${label} label`, async () => {
       try {
         await gh3(
           "label",
@@ -3585,7 +3585,7 @@ async function setHoldState(repo, pr, label, hold, seen) {
       await gh3("pr", "edit", String(pr), "--add-label", label);
     });
   if (label && !hold && hasLabel)
-    await attempt(`could not remove the ${label} label`, () => gh3("pr", "edit", String(pr), "--remove-label", label));
+    await attempt2(`could not remove the ${label} label`, () => gh3("pr", "edit", String(pr), "--remove-label", label));
   return errs;
 }
 var gitOk = async (repo, ...args) => {
@@ -8090,10 +8090,10 @@ function* gather(pr, base, failed, prefix) {
       const raw = yield ["run", "view", f.runId, "--log-failed"];
       log2 = raw === null || !raw.trim() ? null : raw;
       const info = parse(yield ["run", "view", f.runId, "--json", "attempt"]);
-      const attempt = Number(info?.attempt) || 0;
-      if (info && attempt > 1) {
+      const attempt2 = Number(info?.attempt) || 0;
+      if (info && attempt2 > 1) {
         flipped = false;
-        for (let a = 1; a < attempt; a++) {
+        for (let a = 1; a < attempt2; a++) {
           const jobs = parse(yield ["api", `repos/{owner}/{repo}/actions/runs/${f.runId}/attempts/${a}/jobs`]);
           if (!jobs) flipped = null;
           else if ((jobs.jobs ?? []).some((j) => j.name === f.name && j.conclusion === "success")) flipped = true;
@@ -9759,16 +9759,51 @@ var SYNC_MESSAGE = "Sync factory files";
 var states = /* @__PURE__ */ new Map();
 var stateOf = (dir) => {
   let s = states.get(dir);
-  if (!s) states.set(dir, s = { last: 0, logged: /* @__PURE__ */ new Set(), conflictAt: null });
+  if (!s) states.set(dir, s = { last: 0, logged: /* @__PURE__ */ new Set(), conflictAt: null, problem: null, ok: 0, tries: 0 });
   return s;
 };
 var errText = (e) => (e instanceof Error ? e.message : String(e)).replace(/^Command failed: /, "").trim().split("\n").slice(0, 4).join(" | ");
+var controlSyncFile = (dir) => path33.join(dir, ".dispatcher", "control-sync.json");
+function readControlSync(dir) {
+  try {
+    const v = JSON.parse(fs44.readFileSync(controlSyncFile(dir), "utf8"));
+    return v && typeof v.last_attempt === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+function controlSyncLine(s) {
+  const when = s.last_ok ? `last synced ${s.last_ok.slice(0, 16).replace("T", " ")}` : "never synced yet";
+  if (s.problem) return { text: `factory folder not synced (${when}): ${s.problem}`, needsYou: true };
+  return { text: `factory folder ${when}`, needsYou: false };
+}
 async function syncControl(dir, cfg, now = Date.now()) {
+  if (cfg.mode !== "commit" && cfg.mode !== "push") return [];
+  const st = stateOf(dir);
+  const before = st.tries;
+  const out = await attempt(dir, cfg, now);
+  if (st.tries !== before) {
+    try {
+      const status = {
+        mode: cfg.mode,
+        last_ok: st.ok ? new Date(st.ok).toISOString() : null,
+        last_attempt: new Date(now).toISOString(),
+        problem: st.problem
+      };
+      fs44.mkdirSync(path33.dirname(controlSyncFile(dir)), { recursive: true });
+      fs44.writeFileSync(controlSyncFile(dir), JSON.stringify(status));
+    } catch {
+    }
+  }
+  return out;
+}
+async function attempt(dir, cfg, now) {
   const out = [];
   if (cfg.mode !== "commit" && cfg.mode !== "push") return out;
   const st = stateOf(dir);
   if (st.last && now - st.last < cfg.interval_minutes * 6e4) return out;
   const once = (msg) => {
+    st.problem = msg;
     if (!st.logged.has(msg)) {
       st.logged.add(msg);
       out.push(`control sync: ${msg}`);
@@ -9789,12 +9824,16 @@ async function syncControl(dir, cfg, now = Date.now()) {
     (f) => fs44.existsSync(path33.join(gitDir, f))
   );
   if (busy) {
+    const keep = st.problem;
     once(`skipped, ${busy} present`);
+    st.problem = keep;
     return out;
   }
   for (const f of ["rebase-merge", "rebase-apply", "MERGE_HEAD", "index.lock"])
     st.logged.delete(`skipped, ${f} present`);
   st.last = now;
+  st.tries++;
+  st.problem = null;
   try {
     const paths = cfg.paths.filter((p) => fs44.existsSync(path33.join(dir, p)));
     if (paths.length) {
@@ -9809,7 +9848,10 @@ async function syncControl(dir, cfg, now = Date.now()) {
     once(`commit failed: ${errText(e)}`);
     return out;
   }
-  if (cfg.mode !== "push") return out;
+  if (cfg.mode !== "push") {
+    st.ok = now;
+    return out;
+  }
   try {
     const branch = (await git2(["rev-parse", "--abbrev-ref", "HEAD"])).trim();
     if (branch === "HEAD") {
@@ -9822,10 +9864,16 @@ async function syncControl(dir, cfg, now = Date.now()) {
       (s) => s.trim(),
       () => null
     );
-    if (remote !== null && st.conflictAt === remote) return out;
+    if (remote !== null && st.conflictAt === remote) {
+      st.problem = `rebase onto ${ref} conflicts, local commits kept; resolve by hand`;
+      return out;
+    }
     if (remote !== null) {
       const [behind, ahead] = (await git2(["rev-list", "--left-right", "--count", `${ref}...HEAD`])).trim().split(/\s+/).map(Number);
-      if (!behind && !ahead) return out;
+      if (!behind && !ahead) {
+        st.ok = now;
+        return out;
+      }
       if (behind) {
         try {
           await git2([...id, "rebase", ref]);
@@ -9833,15 +9881,20 @@ async function syncControl(dir, cfg, now = Date.now()) {
           await git2(["rebase", "--abort"]).catch(() => void 0);
           st.conflictAt = remote;
           once(`rebase onto ${ref} failed, aborted, local commits kept: ${errText(e)}`);
+          st.problem = `rebase onto ${ref} conflicts, local commits kept; resolve by hand`;
           return out;
         }
       }
       st.conflictAt = null;
-      if (!(await git2(["rev-list", "--count", `${ref}..HEAD`])).trim().replace(/^0$/, "")) return out;
+      if (!(await git2(["rev-list", "--count", `${ref}..HEAD`])).trim().replace(/^0$/, "")) {
+        st.ok = now;
+        return out;
+      }
     }
     await git2(["push", "origin", `HEAD:refs/heads/${branch}`]);
     out.push(`control sync: pushed ${branch}`);
     st.logged.clear();
+    st.ok = now;
   } catch (e) {
     once(`push failed: ${errText(e)}`);
   }
@@ -12895,6 +12948,11 @@ async function main() {
       if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
       const rf = restartFailure(RESTART_FILE, path46.join(STATE, "dispatcher.log"), h !== null);
       if (rf) console.log(`ERROR: ${rf.join("\n  ")}`);
+      const cs = readControlSync(CONTROL);
+      if (cs) {
+        const l = controlSyncLine(cs);
+        console.log(l.needsYou ? `ERROR: ${l.text}` : l.text);
+      }
     }
     const args = process.argv.slice(3);
     const pi = args.indexOf("--project");

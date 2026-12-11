@@ -27,6 +27,7 @@ import { readEventLines, linesSince, VIEW_SKIP } from './prune.ts';
 import { isReleased } from './merge.ts';
 import { activeHold, hhmm, limitHold } from './agents/run.ts';
 import { readPassError, passErrorLine } from './passerror.ts';
+import { readControlSync, controlSyncLine } from './control-sync.ts';
 import { restartFailure } from './selfupdate.ts';
 import { isHuman, CHECK_RESULTS, NOT_ALLOWED } from './human.ts';
 import { clean, short, age, readText, readTail, readUsage, recordsOf, LOG } from './view-format.ts';
@@ -342,6 +343,12 @@ export function buildView(now = Date.now()) {
   if (hold) addAttention(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`, 'dispatcher');
   const passError = readPassError();
   if (passError) addAttention(passErrorLine(passError), 'dispatcher', '', '', true);
+  const sync = readControlSync(CONTROL);
+  if (sync) {
+    const l = controlSyncLine(sync);
+    if (l.needsYou) addAttention(clean(l.text), 'dispatcher');
+    else notes.push(l.text);
+  }
   const restartFailed = restartFailure(path.join(STATE, 'restart.json'), LOG, running, now);
   if (restartFailed) addAttention(clean(restartFailed.join(' | ')), 'dispatcher', '', '', true);
   if (paused) addAttention('dispatcher is paused (dispatcher.paused in config.yml)', 'dispatcher');

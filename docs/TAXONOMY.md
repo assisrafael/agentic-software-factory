@@ -59,7 +59,7 @@ Values the engine reads or writes. Anything outside these lists is free text.
 | Concept | What it is | Name |
 |---|---|---|
 | The tool | `packages/sf`: engine, commands, agents | "the plugin" (the code), "the dispatcher" (the running process) |
-| The factory folder | Where `config.yml`, `projects/`, `tasks/`, `rules` and `.dispatcher/` live (`examples/factory/` holds a sample) | **factory folder** (formerly also "control folder") |
+| The factory folder | Where `config.yml`, `projects/`, `tasks/`, `rules` and `.dispatcher/` live (`examples/factory/` holds a sample); can be kept in git by `control_sync` | **factory folder** (formerly also "control folder") |
 | The product repos | What the tasks change (`.repos/<name>`, or `.` for this monorepo) | "repo" |
 
 - **Monorepo:** in this repo one checkout is both the plugin (`packages/sf/`) and the factory folder (`examples/factory/`). That double role is the usual source of confusion.

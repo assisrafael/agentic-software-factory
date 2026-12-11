@@ -17,6 +17,8 @@ First release of the `sf` plugin and the monorepo that publishes it.
 - Estimate: `dispatch.mjs eta [--project <id>] [--json]` gives a time and cost range for the pending work from the history of finished tasks, with confidence (`no data yet` below 3 finished tasks), waits on people and limits listed apart, budget stops and assumptions. The sidebar shows it per project in the Projects tab and combined next to the tasks counter in the Overview tab; the view data carries it too.
 - Sidebar and status line: the status line now starts with the tasks left (`54/171 left`), then agent slots, counters, plan usage, memory and CPU, and drops the 5h usage first on a narrow terminal. The Overview tab is slimmer (Next, stage counters, status grid, projects table), and the Projects tab is a project explorer with the goal, milestones, cost, estimate, tasks by status and action buttons (Done and Cancel confirm).
 
+- Factory folder sync: `control_sync` (`off` | `commit` | `push`) keeps the factory folder's own git history; `status` and the sidebar show the last sync time, and a conflict or failed push appears under NEEDS YOU.
+
 ### Ideas
 
 - Ideas: markdown files `ideas/I00001-<slug>.md` with the sections Summary, Decisions, Leaning, Rejected, Open questions and Analysis, and the statuses `open`, `discussing`, `parked`, `promoted` and `dropped`. The dispatcher ignores them.

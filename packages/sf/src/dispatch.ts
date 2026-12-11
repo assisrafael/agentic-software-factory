@@ -35,6 +35,7 @@ import {
   logOnce,
 } from './lib.ts';
 import { pass } from './pass.ts';
+import { readControlSync, controlSyncLine } from './control-sync.ts';
 import { guardedPass, readPassError, passErrorLine } from './passerror.ts';
 import { isPlanning } from './agents/planner.ts';
 import { sleepUntil } from './wake.ts';
@@ -232,6 +233,11 @@ async function main(): Promise<void> {
       if (pe) console.log(`ERROR: ${passErrorLine(pe)}`);
       const rf = restartFailure(RESTART_FILE, path.join(STATE, 'dispatcher.log'), h !== null);
       if (rf) console.log(`ERROR: ${rf.join('\n  ')}`);
+      const cs = readControlSync(CONTROL);
+      if (cs) {
+        const l = controlSyncLine(cs);
+        console.log(l.needsYou ? `ERROR: ${l.text}` : l.text);
+      }
     }
     const args = process.argv.slice(3);
     const pi = args.indexOf('--project');

@@ -2105,9 +2105,9 @@ function simulateScenario(tasks, timing, limits) {
   }
   if (last) {
     out.finishMs = last.doneAt;
-    const path30 = [];
-    for (let n = last.t.name; n && !path30.includes(n); n = finishedBy.get(n) ?? null) path30.unshift(n);
-    out.criticalPath = path30;
+    const path31 = [];
+    for (let n = last.t.name; n && !path31.includes(n); n = finishedBy.get(n) ?? null) path31.unshift(n);
+    out.criticalPath = path31;
   }
   return out;
 }
@@ -3786,8 +3786,8 @@ function readBox(minFreeMb, dir = CONTROL) {
 }
 
 // packages/sf/src/view-build.ts
-import fs32 from "node:fs";
-import path27 from "node:path";
+import fs33 from "node:fs";
+import path28 from "node:path";
 
 // packages/sf/src/ideas.ts
 import fs22 from "node:fs";
@@ -4985,6 +4985,24 @@ function readPassError(file = ERROR_FILE) {
 }
 var passErrorLine = (e) => `dispatcher pass failed ${e.count} time${e.count === 1 ? "" : "s"} in a row (last ${e.at}): ${e.message}`;
 
+// packages/sf/src/control-sync.ts
+import fs32 from "node:fs";
+import path27 from "node:path";
+var controlSyncFile = (dir) => path27.join(dir, ".dispatcher", "control-sync.json");
+function readControlSync(dir) {
+  try {
+    const v = JSON.parse(fs32.readFileSync(controlSyncFile(dir), "utf8"));
+    return v && typeof v.last_attempt === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+function controlSyncLine(s) {
+  const when = s.last_ok ? `last synced ${s.last_ok.slice(0, 16).replace("T", " ")}` : "never synced yet";
+  if (s.problem) return { text: `factory folder not synced (${when}): ${s.problem}`, needsYou: true };
+  return { text: `factory folder ${when}`, needsYou: false };
+}
+
 // packages/sf/src/view-notify.ts
 var shortId = (name) => /^[A-Za-z][A-Za-z0-9]*-\d+/.exec(name)?.[0] ?? name;
 function reviewAlert(task, verdict) {
@@ -5328,7 +5346,7 @@ function sectionText(file, heading) {
 function metricsByTask() {
   const by = /* @__PURE__ */ new Map();
   const total = { work: 0, turns: 0, in: 0, out: 0, usd: 0 };
-  for (const l of readText(path27.join(STATE, "metrics.tsv")).split("\n")) {
+  for (const l of readText(path28.join(STATE, "metrics.tsv")).split("\n")) {
     const f = l.split("	");
     if (f.length < 7) continue;
     const m = {
@@ -5443,7 +5461,7 @@ function buildView(now = Date.now()) {
     const unmet = depRefs(t).filter((d) => resolveDep(tasks, d)?.fm.status !== "done").map(short).join(",");
     let mtime = 0;
     try {
-      mtime = fs32.statSync(t.file).mtimeMs;
+      mtime = fs33.statSync(t.file).mtimeMs;
     } catch {
     }
     const m = by.get(t.name);
@@ -5561,7 +5579,13 @@ function buildView(now = Date.now()) {
   if (hold) addAttention(`${hold.why}: no new agents until ${hhmm(hold.until ?? 0)}`, "dispatcher");
   const passError = readPassError();
   if (passError) addAttention(passErrorLine(passError), "dispatcher", "", "", true);
-  const restartFailed = restartFailure(path27.join(STATE, "restart.json"), LOG, running, now);
+  const sync = readControlSync(CONTROL);
+  if (sync) {
+    const l = controlSyncLine(sync);
+    if (l.needsYou) addAttention(clean2(l.text), "dispatcher");
+    else notes.push(l.text);
+  }
+  const restartFailed = restartFailure(path28.join(STATE, "restart.json"), LOG, running, now);
   if (restartFailed) addAttention(clean2(restartFailed.join(" | ")), "dispatcher", "", "", true);
   if (paused) addAttention("dispatcher is paused (dispatcher.paused in config.yml)", "dispatcher");
   else if (!running && active > 0) addAttention("dispatcher is not running, work is waiting", "dispatcher");
@@ -5734,16 +5758,16 @@ function buildView(now = Date.now()) {
 }
 
 // packages/sf/src/view-detail.ts
-import fs35 from "node:fs";
+import fs36 from "node:fs";
 
 // packages/sf/src/taskshow.ts
-import fs33 from "node:fs";
-import path28 from "node:path";
+import fs34 from "node:fs";
+import path29 from "node:path";
 function eventsOf2(name, file) {
   const out = [];
   let lines = [];
   try {
-    lines = fs33.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs34.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return out;
   }
@@ -5787,7 +5811,7 @@ function showTask(ref) {
   const cfg = loadConfig2();
   const fm = t.fm;
   const n = (k3) => Number(fm[k3]) || 0;
-  const text = fs33.readFileSync(t.file, "utf8");
+  const text = fs34.readFileSync(t.file, "utf8");
   const prUrl = fm.pr ? String(fm.pr) : null;
   const prStates = readPrStates();
   const ps = prStates[t.name];
@@ -5798,7 +5822,7 @@ function showTask(ref) {
     if (r && isAlive(r)) live3.push({ kind: k3.replace(/s$/, ""), pid: r.pid ?? null });
   }
   const wt = worktreeOf(t, cfg);
-  const exists = fs33.existsSync(wt);
+  const exists = fs34.existsSync(wt);
   let dirty = null;
   if (exists) {
     try {
@@ -5833,7 +5857,7 @@ var KINDS = { builder: "", review: ".review", resolve: ".resolve" };
 function finalMessage(file) {
   try {
     ensureOut(file);
-    const d = JSON.parse(fs33.readFileSync(file, "utf8"));
+    const d = JSON.parse(fs34.readFileSync(file, "utf8"));
     const o = Array.isArray(d) ? d[d.length - 1] : d;
     return {
       result: o?.result == null ? null : redact(String(o.result)),
@@ -5847,7 +5871,7 @@ function logsOf(name, opts2 = {}, dir = LOGS) {
   if (opts2.kind && !(opts2.kind in KINDS)) throw new Error("--kind must be builder, review or resolve");
   let files = [];
   try {
-    files = fs33.readdirSync(dir);
+    files = fs34.readdirSync(dir);
   } catch {
   }
   const out = [];
@@ -5858,13 +5882,13 @@ function logsOf(name, opts2 = {}, dir = LOGS) {
     if (files.includes(cur))
       out.push({
         kind,
-        file: path28.join(dir, cur),
+        file: path29.join(dir, cur),
         failed: false,
-        transcripts: transcriptsOf(path28.join(dir, cur)).map((f) => path28.basename(f)),
-        ...finalMessage(path28.join(dir, cur))
+        transcripts: transcriptsOf(path29.join(dir, cur)).map((f) => path29.basename(f)),
+        ...finalMessage(path29.join(dir, cur))
       });
     for (const f of files.filter((x) => failedRe.test(x)).sort())
-      out.push({ kind, file: path28.join(dir, f), failed: true, ...finalMessage(path28.join(dir, f)) });
+      out.push({ kind, file: path29.join(dir, f), failed: true, ...finalMessage(path29.join(dir, f)) });
   }
   return opts2.all ? out : out.filter((e) => !e.failed);
 }
@@ -5872,7 +5896,7 @@ function formatLogs(entries, failedCopies) {
   const o = [];
   for (const e of entries) {
     o.push(
-      `== ${e.kind}: ${path28.basename(e.file)}${e.failed ? " (failed copy)" : ""}${e.is_error ? " (is_error)" : ""}`
+      `== ${e.kind}: ${path29.basename(e.file)}${e.failed ? " (failed copy)" : ""}${e.is_error ? " (is_error)" : ""}`
     );
     o.push(e.result ?? "(no readable result)");
     if (e.transcripts?.length) o.push(`transcript (redacted JSONL): ${e.transcripts[e.transcripts.length - 1]}`);
@@ -5882,7 +5906,7 @@ function formatLogs(entries, failedCopies) {
     o.push("", "failed copies:");
     for (const f of failedCopies)
       o.push(
-        `  ${f.kind}: ${path28.basename(f.file)}${f.result ? ` - ${f.result.replace(/\s+/g, " ").slice(0, 120)}` : ""}`
+        `  ${f.kind}: ${path29.basename(f.file)}${f.result ? ` - ${f.result.replace(/\s+/g, " ").slice(0, 120)}` : ""}`
       );
   }
   return o.join("\n");
@@ -5897,7 +5921,7 @@ function taskLogs(ref, opts2) {
 }
 
 // packages/sf/src/trace.ts
-import fs34 from "node:fs";
+import fs35 from "node:fs";
 var section2 = (text, heading) => {
   const m = new RegExp(`^## ${heading}[ \\t]*$`, "mi").exec(text);
   if (!m) return "";
@@ -5909,7 +5933,7 @@ var bullets = (s) => s.split("\n").map((l) => /^\s*(?:[-*]|\d+\.)\s+(?:\[[ xX]\]
 function eventsOf3(name, file) {
   let lines;
   try {
-    lines = fs34.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    lines = fs35.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return [];
   }
@@ -5947,13 +5971,13 @@ function commitsOf(deps, repo, base, branch) {
   return null;
 }
 function traceTask(t, deps, repoPath = void 0) {
-  const text = fs34.readFileSync(t.file, "utf8");
+  const text = fs35.readFileSync(t.file, "utf8");
   const fm = t.fm;
   const str2 = (k3) => fm[k3] === void 0 || fm[k3] === "" ? null : String(fm[k3]);
   const missing = [];
   let project = null;
   if (t.project) {
-    const goal = section2(fs34.readFileSync(t.project.file, "utf8"), "Goal");
+    const goal = section2(fs35.readFileSync(t.project.file, "utf8"), "Goal");
     project = { id: t.project.id, title: t.project.title, goal };
     if (!goal) missing.push("project goal");
   } else missing.push("project (ad hoc task)");
@@ -6019,7 +6043,7 @@ function traceTask(t, deps, repoPath = void 0) {
     { in: 0, out: 0, usd: 0 }
   );
   if (t.project) {
-    const ptext = fs34.readFileSync(t.project.file, "utf8");
+    const ptext = fs35.readFileSync(t.project.file, "utf8");
     const line = ptext.match(/^- .*(?:status: planning|change approved).*$/m)?.[0];
     if (line) people.push(`project approved by a person (project approve): ${line.slice(2).trim()}`);
   }
@@ -6195,7 +6219,7 @@ function auditOf2(file) {
 }
 function lastReviewOf(file) {
   try {
-    const r = parseReview(fs35.readFileSync(file, "utf8")).at(-1);
+    const r = parseReview(fs36.readFileSync(file, "utf8")).at(-1);
     if (!r) return null;
     return {
       round: r.round,
@@ -6314,8 +6338,8 @@ function detail(kind, name, title, project, file) {
   let text;
   let mtime = 0;
   try {
-    text = fs35.readFileSync(file, "utf8");
-    mtime = fs35.statSync(file).mtimeMs;
+    text = fs36.readFileSync(file, "utf8");
+    mtime = fs36.statSync(file).mtimeMs;
   } catch {
     return { error: `cannot read ${kind} "${name}"` };
   }
@@ -6394,13 +6418,13 @@ function projectDetail(query) {
 }
 
 // packages/sf/src/view-actions.ts
-import fs37 from "node:fs";
-import path29 from "node:path";
+import fs38 from "node:fs";
+import path30 from "node:path";
 import { spawn as spawn3 } from "node:child_process";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/sf/src/projects.ts
-import fs36 from "node:fs";
+import fs37 from "node:fs";
 var FINISHED2 = ["done", "cancelled"];
 var errMessage3 = (e) => e instanceof Error ? e.message : String(e);
 var errStderr3 = (e) => String(e?.stderr ?? "");
@@ -6432,7 +6456,7 @@ function stopAgents(t, outcome) {
     }
     endRun(kind, t.name, rec, { outcome });
     const wt = t.fm.repo ? worktreeOf(t) : void 0;
-    if (kind === "resolvers" && wt && fs36.existsSync(wt)) {
+    if (kind === "resolvers" && wt && fs37.existsSync(wt)) {
       try {
         gitSync(wt, "merge", "--abort");
       } catch {
@@ -6465,7 +6489,7 @@ function cancelTask(ref) {
       notes.push(`could not close the PR (${String(errStderr3(e) || errMessage3(e)).split("\n")[0]})`);
     }
   }
-  if (repo && worktree && fs36.existsSync(worktree)) {
+  if (repo && worktree && fs37.existsSync(worktree)) {
     try {
       gitSync(repo, "worktree", "remove", "--force", worktree);
       notes.push("removed the worktree");
@@ -6632,7 +6656,7 @@ function cloneProjectRepos(p) {
 }
 function approveProject(ref) {
   const p = findProject(ref);
-  const body = fs36.readFileSync(p.file, "utf8");
+  const body = fs37.readFileSync(p.file, "utf8");
   if (/^## Open questions[\s\S]*?^- \[ \]/m.test(body))
     throw new Error(`${p.name} still has unchecked open questions; settle them (or tick them off) in project.md first`);
   if (p.status === "draft") {
@@ -6654,14 +6678,14 @@ var doneProject = (ref) => closeProject(ref, "done");
 var cancelProject = (ref) => closeProject(ref, "cancelled");
 
 // packages/sf/src/view-actions.ts
-var STOP = path29.join(STATE, "stop");
+var STOP = path30.join(STATE, "stop");
 function setPaused(paused) {
   const file = CONFIG_FILE;
   const src = readText(file);
   const out = src.replace(/^(\s+paused:\s*)(true|false)/m, `$1${paused}`);
   if (out === src && !new RegExp(`paused:\\s*${paused}`).test(src))
     return `could not find dispatcher.paused in ${CONFIG_FILE}`;
-  fs37.writeFileSync(file, out);
+  fs38.writeFileSync(file, out);
   return paused ? "paused: running agents finish, no new ones start" : "resumed: new agents start on the next cycle";
 }
 function markDone(ref) {
@@ -6758,22 +6782,22 @@ function addTask2(input) {
 function requestStop() {
   const v = buildView();
   if (!v.running) return "dispatcher is not running";
-  fs37.mkdirSync(STATE, { recursive: true });
-  fs37.writeFileSync(STOP, String(Date.now()));
+  fs38.mkdirSync(STATE, { recursive: true });
+  fs38.writeFileSync(STOP, String(Date.now()));
   return "stop requested (within 15 s); running agents keep going";
 }
 function startDispatcher() {
   const v = buildView();
   let lockAge = Infinity;
   try {
-    lockAge = Date.now() - fs37.statSync(path29.join(STATE, "lock")).mtimeMs;
+    lockAge = Date.now() - fs38.statSync(path30.join(STATE, "lock")).mtimeMs;
   } catch {
   }
   if (v.running || lockAge < 3e4) return "dispatcher is already running (or just started)";
-  fs37.mkdirSync(STATE, { recursive: true });
-  const out = fs37.openSync(LOG, "a");
-  const here = path29.dirname(fileURLToPath2(import.meta.url));
-  const dispatcher = [path29.join(here, "dispatch.mjs"), path29.join(here, "dispatch.ts")].find((f) => fs37.existsSync(f)) ?? path29.join(here, "dispatch.mjs");
+  fs38.mkdirSync(STATE, { recursive: true });
+  const out = fs38.openSync(LOG, "a");
+  const here = path30.dirname(fileURLToPath2(import.meta.url));
+  const dispatcher = [path30.join(here, "dispatch.mjs"), path30.join(here, "dispatch.ts")].find((f) => fs38.existsSync(f)) ?? path30.join(here, "dispatch.mjs");
   const child = spawn3(process.execPath, [dispatcher, "run"], {
     cwd: ROOT,
     detached: true,

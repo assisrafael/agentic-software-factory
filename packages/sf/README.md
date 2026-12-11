@@ -414,6 +414,12 @@ The pull request description is always `## Goal` (from the task), `## What chang
 
 At the start of every pass, and again immediately before an agent's record is removed (collected) or replaced by a new run (the final sweep of an agent that exited or was killed, while the record still names its run), the dispatcher reads each journal from its stored byte offset (`<task>.offset`), validates the complete lines again and applies them through the write module. An entry is dropped, counted (event `journal_dropped`, a Log line) and never applied when it is malformed or oversize, has an unknown type or field, comes from a run the dispatcher did not start for this task, uses a verb outside its role, or is a `verdict` for another sha than the reviewer was started on. After a dispatcher stop, journals are consolidated on the next start. Entry text is redacted by the Log and Review writers (`log`, `assumption`, `decision`, `blocked`, `finding`), and the engine redacts a `result` summary explicitly before it writes `## Result`. `gc` deletes the journals of finished tasks; they are not archived.
 
+### Factory folder sync (`control_sync`)
+
+With `control_sync.mode: commit` the dispatcher commits the listed `paths` of the factory folder (default `tasks/`, `projects/`, `ideas/`; `config.yml` only if listed) at most every `interval_minutes`, as "Sync factory files". With `mode: push` it also fetches, rebases onto `origin/<branch>` and pushes; it never forces and never autostashes. `off` (the default) does nothing. `src/control-sync.ts` does the work from the end of every pass.
+
+A rebase that conflicts is aborted, the local commit is kept and the sync is retried only once origin moves. The last attempt is written to `.dispatcher/control-sync.json`; `status` prints `factory folder last synced <time>` (the watch view and the sidebar show it as a note), and a conflict, a failed push or a failed commit shows under NEEDS YOU (and as an `ERROR:` line in `status`) with the time of the last good sync, until a later attempt goes through. `doctor` warns when the folder has no origin or no commit author. The smoke test runs a fake origin with a diverged commit and checks the conflict is reported and nothing is lost.
+
 ### Control folder guard
 
 Three layers keep an agent out of the control folder (`docs/GUARDRAILS.md` lists what each stops and what it cannot):

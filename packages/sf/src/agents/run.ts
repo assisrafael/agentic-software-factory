@@ -24,6 +24,7 @@ import {
 import type { AgentRecord, Task } from '../lib.ts';
 import { RECORD_FORMAT } from '../selfupdate.ts';
 import { agentEnv, denyRules } from './guard.ts';
+import type { Role } from '../journal.ts';
 import { agentExits } from '../wake.ts';
 import { redact } from '@software-factory/core';
 import type { Config, EventType } from '@software-factory/core';
@@ -124,7 +125,11 @@ export function claudeArgs({
   effort,
   addDirs,
   resumeSession,
-}: Pick<SpawnOptions, 'kind' | 'cfg' | 'model' | 'effort' | 'addDirs' | 'resumeSession'>): string[] {
+  role: roleOverride,
+}: Pick<SpawnOptions, 'kind' | 'cfg' | 'model' | 'effort' | 'addDirs' | 'resumeSession'> & {
+  /** The role whose limits apply, for a run that is not a journal-bound agent record (the gardener). */
+  role?: Role;
+}): string[] {
   const args: string[] = [
     '-p',
     '--output-format',
@@ -142,7 +147,7 @@ export function claudeArgs({
   for (const d of addDirs) args.push('--add-dir', d);
   if (Array.isArray(cfg.workers.allowed_tools) && cfg.workers.allowed_tools.length)
     args.push('--allowedTools', cfg.workers.allowed_tools.join(','));
-  const role = AGENT_ROLES[kind];
+  const role = roleOverride ?? AGENT_ROLES[kind];
   args.push('--disallowedTools', denyRules(CONTROL, role ?? null).join(','));
   if (model) args.push('--model', String(model));
   if (effort) args.push('--effort', String(effort));

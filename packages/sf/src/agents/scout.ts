@@ -9,17 +9,16 @@ import {
   ROOT,
   CONTROL,
   ts,
-  setFields,
-  appendLog,
+  taskStore,
   isAlive,
   readRecord,
   removeRecord,
   listRecords,
   event,
-  listTasks,
   repoOf,
   portablePath,
 } from '../lib.ts';
+import type { TaskStore } from '@software-factory/core';
 import { ranMs } from '../lib-procs.ts';
 import type { AgentRecord, Task } from '../lib.ts';
 import type { Config } from '@software-factory/core';
@@ -72,8 +71,8 @@ function scoutPrompt(task: Task): string {
   ].join('\n');
 }
 
-export function startScout(task: Task, cfg: Config): void {
-  appendLog(task.file, 'dispatcher started a scout to guess which files this task touches');
+export function startScout(task: Task, cfg: Config, store: TaskStore = taskStore): void {
+  store.appendLog(task.file, 'dispatcher started a scout to guess which files this task touches');
   event('scout_started', task.name, {});
   spawnClaude({
     kind: KIND,
@@ -86,8 +85,8 @@ export function startScout(task: Task, cfg: Config): void {
     addDirs: [ROOT, CONTROL],
     logName: `${task.name}.scout.log`,
     onError: (e: Error) => {
-      setFields(task.file, { scouted: true, updated: ts() });
-      appendLog(task.file, `scout failed to start: ${e.message}; scheduling without a footprint`);
+      store.setFields(task.file, { scouted: true, updated: ts() });
+      store.appendLog(task.file, `scout failed to start: ${e.message}; scheduling without a footprint`);
     },
   });
 }
@@ -122,8 +121,13 @@ export function answerOf(outPath: string | undefined): unknown {
 }
 
 // Scouts that finished (or ran too long): record their answer on the task.
-export function collectScouts(cfg: Config, say: (msg: string) => void, act: (fn: () => void) => void): void {
-  const byName = new Map(listTasks().map((t) => [t.name, t]));
+export function collectScouts(
+  cfg: Config,
+  say: (msg: string) => void,
+  act: (fn: () => void) => void,
+  store: TaskStore = taskStore,
+): void {
+  const byName = new Map(store.list().map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name) as Rec | null;
     const t = byName.get(name);
@@ -149,7 +153,7 @@ export function collectScouts(cfg: Config, say: (msg: string) => void, act: (fn:
       act(() => {
         const until = holdForLimit(limit);
         endRun(KIND, name, rec, { limit: true });
-        appendLog(t.file, `scout hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
+        store.appendLog(t.file, `scout hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
       continue;
     }
@@ -158,14 +162,14 @@ export function collectScouts(cfg: Config, say: (msg: string) => void, act: (fn:
     if (touches.length) {
       say(`${name}: scout guessed ${touches.join(', ')}`);
       act(() => {
-        setFields(t.file, { touches, scouted: true, updated: ts() });
-        appendLog(t.file, `scout guessed touches: ${touches.join(', ')}`);
+        store.setFields(t.file, { touches, scouted: true, updated: ts() });
+        store.appendLog(t.file, `scout guessed touches: ${touches.join(', ')}`);
       });
     } else {
       say(`${name}: scout gave no usable answer${timedOut ? ' (timed out)' : ''}; scheduling without a footprint`);
       act(() => {
-        setFields(t.file, { scouted: true, updated: ts() });
-        appendLog(
+        store.setFields(t.file, { scouted: true, updated: ts() });
+        store.appendLog(
           t.file,
           `scout ${timedOut ? 'timed out' : 'gave no usable answer'} (log: ${portablePath(rec.log)}); scheduling without a footprint`,
         );

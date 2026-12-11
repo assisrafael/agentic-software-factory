@@ -8,12 +8,9 @@ import {
   CONTROL,
   CONFIG_FILE,
   ts,
+  taskStore,
   WITH_GARDENER,
-  listTasks,
   runnable,
-  setFields,
-  appendLog,
-  appendLogOnce,
   git,
   gitOk,
   baseBranch,
@@ -34,6 +31,7 @@ import {
   setCmdTask,
   byPriority,
 } from '../lib.ts';
+import type { TaskStore } from '@software-factory/core';
 import { parseFindings } from '@software-factory/core';
 import { isAuditTask, releaseWorktree } from './auditor.ts';
 import { hasPendingFindings } from '../journal.ts';
@@ -162,7 +160,7 @@ export function findingsReviewPrompt(task: Task, cfg: Config, wt: string, text: 
   ].join('\n');
 }
 
-async function startFindingsReviewer(task: Task, cfg: Config): Promise<void> {
+async function startFindingsReviewer(task: Task, cfg: Config, store: TaskStore): Promise<void> {
   const repo = repoOf(task) as string;
   const wt = worktreeOf(task, cfg);
   if (!fs.existsSync(wt)) {
@@ -171,8 +169,8 @@ async function startFindingsReviewer(task: Task, cfg: Config): Promise<void> {
     fs.mkdirSync(path.dirname(wt), { recursive: true });
     await git(repo, 'worktree', 'add', '--detach', wt, sp.ref);
   }
-  setFields(task.file, { review_verdict: 'pending', updated: ts() });
-  appendLog(task.file, 'dispatcher started a reviewer to validate the findings');
+  store.setFields(task.file, { review_verdict: 'pending', updated: ts() });
+  store.appendLog(task.file, 'dispatcher started a reviewer to validate the findings');
   event('review_started', task.name, { round: 1, mode: 'findings' });
   spawnClaude({
     kind: KIND,
@@ -186,20 +184,20 @@ async function startFindingsReviewer(task: Task, cfg: Config): Promise<void> {
     logName: `${task.name}.review.log`,
     meta: { mode: 'findings', round: 1 },
     onError: (e: Error) => {
-      setFields(task.file, { review_verdict: 'failed', updated: ts() });
-      appendLog(task.file, `reviewer failed to start: ${e.message}`);
+      store.setFields(task.file, { review_verdict: 'failed', updated: ts() });
+      store.appendLog(task.file, `reviewer failed to start: ${e.message}`);
     },
   });
 }
 
-async function startReviewer(task: Task, cfg: Config): Promise<void> {
+async function startReviewer(task: Task, cfg: Config, store: TaskStore): Promise<void> {
   const { branch } = task.fm as { branch: string };
   const repo = repoOf(task) as string;
   const worktree = worktreeOf(task, cfg);
   if (!fs.existsSync(worktree)) throw new Error('worktree missing: <worktree>');
   const tip = await git(repo, 'rev-parse', branch);
-  setFields(task.file, { review_verdict: 'pending', updated: ts() });
-  appendLog(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
+  store.setFields(task.file, { review_verdict: 'pending', updated: ts() });
+  store.appendLog(task.file, `dispatcher started reviewer for ${tip.slice(0, 7)}`);
   event('review_started', task.name, {
     round: nextReviewRound(task),
     sha: tip,
@@ -217,12 +215,12 @@ async function startReviewer(task: Task, cfg: Config): Promise<void> {
     logName: `${task.name}.review.log`,
     meta: { sha: tip, round: nextReviewRound(task) },
     onError: (e: Error) => {
-      setFields(task.file, {
+      store.setFields(task.file, {
         review_verdict: 'failed',
         reviewed_sha: tip,
         updated: ts(),
       });
-      appendLog(task.file, `reviewer failed to start: ${e.message}`);
+      store.appendLog(task.file, `reviewer failed to start: ${e.message}`);
     },
   });
 }
@@ -235,8 +233,9 @@ export async function recoverRejectedReviews(
   say: Say,
   act: Act,
   tipOf: (repo: string, branch: string) => Promise<string> = (repo, branch) => git(repo, 'rev-parse', branch),
+  store: TaskStore = taskStore,
 ): Promise<void> {
-  for (const t of listTasks(WITH_GARDENER)) {
+  for (const t of store.list(WITH_GARDENER)) {
     if (t.fm.status !== 'review' || t.fm.review_verdict !== 'changes_requested' || !t.fm.reviewed_sha) continue;
     if (!t.fm.repo || !t.fm.branch || !runnable(t)) continue;
     if (readRecord(KIND, t.name) || readRecord('builders', t.name) || readRecord('resolvers', t.name)) continue;
@@ -257,13 +256,13 @@ export async function recoverRejectedReviews(
       say(`${t.name}: rejected review never sent back, rework limit reached -> blocked`);
       act(() => {
         const why = `review still requests changes after ${round} rework round(s); see ## Review, needs a human`;
-        setFields(t.file, {
+        store.setFields(t.file, {
           status: 'blocked',
           blocked_reason: 'rework_limit',
           blocked_detail: blockedDetail(why),
           updated: ts(),
         });
-        appendLog(t.file, why);
+        store.appendLog(t.file, why);
       });
       continue;
     }
@@ -271,14 +270,14 @@ export async function recoverRejectedReviews(
     act(() => {
       event('sent_back', t.name, { reason: 'review', round: round + 1 });
       event('review_recovered', t.name, { round: round + 1, limit, sha: tip.slice(0, 7) });
-      setFields(t.file, {
+      store.setFields(t.file, {
         status: 'todo',
         review_verdict: 'sent_back',
         rework_round: round + 1,
         rework_reason: 'review',
         updated: ts(),
       });
-      appendLog(
+      store.appendLog(
         t.file,
         `recovered: the last review requested changes on ${tip.slice(0, 7)} and no agent was working on it; sent back for rework round ${round + 1} of ${limit}`,
       );
@@ -286,8 +285,8 @@ export async function recoverRejectedReviews(
   }
 }
 
-export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<void> {
-  const byName = new Map(listTasks(WITH_GARDENER).map((t) => [t.name, t]));
+export async function collectReviews(cfg: Config, say: Say, act: Act, store: TaskStore = taskStore): Promise<void> {
+  const byName = new Map(store.list(WITH_GARDENER).map((t) => [t.name, t]));
   for (const name of listRecords(KIND)) {
     const rec = readRecord(KIND, name);
     let t = byName.get(name);
@@ -310,7 +309,7 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
     // The run has ended: apply its journal and re-read the task, or a verdict queued after this pass's sweep
     // would read as empty and the review be marked failed.
     act(() => consolidateTaskJournal(name, say));
-    t = listTasks(WITH_GARDENER).find((x) => x.name === name) ?? t;
+    t = store.list(WITH_GARDENER).find((x) => x.name === name) ?? t;
     const cur = t;
     act(() =>
       endRun(KIND, name, rec, {
@@ -326,13 +325,13 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
       if (!hasPendingFindings(text)) {
         say(`${name}: every finding validated -> done`);
         act(() => {
-          setFields(t.file, {
+          store.setFields(t.file, {
             status: 'done',
             done_via: 'delivered',
             review_verdict: 'approved',
             updated: ts(),
           });
-          appendLog(t.file, 'every finding validated');
+          store.appendLog(t.file, 'every finding validated');
         });
         continue;
       }
@@ -345,8 +344,8 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
       say(`${name}: reviewer hit the usage limit; reviewed again after the reset`);
       act(() => {
         const until = holdForLimit(limit);
-        setFields(t.file, { review_verdict: '', updated: ts() });
-        appendLog(t.file, `reviewer hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
+        store.setFields(t.file, { review_verdict: '', updated: ts() });
+        store.appendLog(t.file, `reviewer hit the usage limit (${limit}); new agents wait until ${hhmm(until)}`);
       });
       continue;
     }
@@ -363,12 +362,12 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
       );
       act(() => {
         breakerFailure(cfg, `${cls.kind}: ${cls.message}`);
-        setFields(t.file, {
+        store.setFields(t.file, {
           review_retries: r,
           review_verdict: '',
           updated: ts(),
         });
-        appendLog(
+        store.appendLog(
           t.file,
           `reviewer ended on a ${cls.kind} failure (${cls.message}); reviewed again, retry ${r} of ${cfg.recovery.max_retries}`,
         );
@@ -380,15 +379,15 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
     if (outcome === 'approved') {
       say(`${name}: review approved`);
       await inAct(act, async () => {
-        setFields(t.file, { reviewed_sha: rec.sha, updated: ts() });
-        appendLog(
+        store.setFields(t.file, { reviewed_sha: rec.sha, updated: ts() });
+        store.appendLog(
           t.file,
           `review approved (round ${round + 1}), ${mergeModeOf(t, cfg) === 'auto' ? 'merging' : 'held for your merge'}`,
         );
         // the reviewer marks the PR approved, whoever merges it later
         if (t.fm.pr && t.fm.repo) {
           const err = await setApprovedLabel(repoOf(t) as string, String(t.fm.pr), cfg.merge.pr_label, true);
-          appendLog(
+          store.appendLog(
             t.file,
             err
               ? `could not label PR ${t.fm.pr} ${cfg.merge.pr_label}: ${err}`
@@ -400,26 +399,27 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
       if (t.fm.pr && t.fm.repo)
         await inAct(act, async () => {
           const err = await setApprovedLabel(repoOf(t) as string, String(t.fm.pr), cfg.merge.pr_label, false);
-          if (err) appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`);
+          if (err)
+            store.appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`);
         });
       if (outcome === 'blocked') {
         say(`${name}: review requested changes after ${round} rework round(s) -> blocked`);
         act(() => {
           const why = `review still requests changes after ${round} rework round(s); see ## Review, needs a human`;
-          setFields(t.file, {
+          store.setFields(t.file, {
             status: 'blocked',
             blocked_reason: 'rework_limit',
             blocked_detail: blockedDetail(why),
             reviewed_sha: rec.sha,
             updated: ts(),
           });
-          appendLog(t.file, why);
+          store.appendLog(t.file, why);
         });
       } else {
         say(`${name}: review requested changes -> todo (rework round ${round + 1})`);
         act(() => {
           event('sent_back', name, { reason: 'review', round: round + 1 });
-          setFields(t.file, {
+          store.setFields(t.file, {
             status: 'todo',
             review_verdict: 'sent_back',
             reviewed_sha: rec.sha,
@@ -427,7 +427,7 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
             rework_reason: 'review',
             updated: ts(),
           });
-          appendLog(
+          store.appendLog(
             t.file,
             `review requested changes, sent back for rework round ${round + 1} of ${cfg.reviewer.max_rework_rounds}`,
           );
@@ -436,12 +436,12 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
     } else {
       say(`${name}: reviewer ${timedOut ? 'timed out' : 'ended without a verdict'}; leaving in review`);
       act(() => {
-        setFields(t.file, {
+        store.setFields(t.file, {
           review_verdict: 'failed',
           reviewed_sha: rec.sha,
           updated: ts(),
         });
-        appendLog(
+        store.appendLog(
           t.file,
           `reviewer ${timedOut ? `stopped after ${cfg.reviewer.max_review_minutes} min` : findingsMode ? 'left findings pending' : 'ended without a verdict'} (log: ${portablePath(rec.log)}); not retrying, you decide`,
         );
@@ -451,14 +451,22 @@ export async function collectReviews(cfg: Config, say: Say, act: Act): Promise<v
 }
 
 // A silent skip leaves one Log line per task and reason (appendLogOnce skips a line equal to the last one).
-function skipLog(t: Task, act: Act, why: string): void {
-  act(() => appendLogOnce(t.file, why));
+function skipLog(t: Task, act: Act, why: string, store: TaskStore): void {
+  act(() => store.appendLogOnce(t.file, why));
 }
 
 // Makes `refs/heads/<branch>` exist for a task in review. It fetches the branch from origin; when origin does not
 // have it either (proved by `ls-remote`, so a network failure is not taken for it) the task is blocked as `branch_gone`.
 // Returns whether the local branch now exists.
-async function ensureBranch(t: Task, repo: string, branch: string, cfg: Config, say: Say, act: Act): Promise<boolean> {
+async function ensureBranch(
+  t: Task,
+  repo: string,
+  branch: string,
+  cfg: Config,
+  say: Say,
+  act: Act,
+  store: TaskStore,
+): Promise<boolean> {
   try {
     await git(repo, 'fetch', 'origin', `${branch}:${branch}`);
     // the reviewer reads the branch in the task's worktree, which a clone that lacked the branch lacks too
@@ -468,7 +476,7 @@ async function ensureBranch(t: Task, repo: string, branch: string, cfg: Config, 
       await git(repo, 'worktree', 'add', wt, branch);
     }
     say(`${t.name}: fetched branch ${branch} from origin`);
-    act(() => appendLogOnce(t.file, `branch ${branch} was not local; fetched it from origin`));
+    act(() => store.appendLogOnce(t.file, `branch ${branch} was not local; fetched it from origin`));
     return true;
   } catch (e) {
     const detail = String((e as Error).message ?? e).split('\n')[0];
@@ -482,17 +490,17 @@ async function ensureBranch(t: Task, repo: string, branch: string, cfg: Config, 
       say(`${t.name}: branch ${branch} is on neither the clone nor origin -> blocked`);
       act(() => {
         const why = `branch ${branch} exists neither locally nor on origin`;
-        setFields(t.file, {
+        store.setFields(t.file, {
           status: 'blocked',
           blocked_reason: 'branch_gone',
           blocked_detail: blockedDetail(why),
           updated: ts(),
         });
-        appendLog(t.file, why);
+        store.appendLog(t.file, why);
       });
     } else {
       say(`${t.name}: could not fetch ${branch} from origin (${detail})`);
-      skipLog(t, act, `could not fetch branch ${branch} from origin (will retry): ${detail}`);
+      skipLog(t, act, `could not fetch branch ${branch} from origin (will retry): ${detail}`, store);
     }
     return false;
   }
@@ -504,6 +512,7 @@ export async function startReviews(
   act: Act,
   dry: boolean,
   budget: { left: number },
+  store: TaskStore = taskStore,
 ): Promise<void> {
   if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
   const live = listRecords(KIND).filter((n) => {
@@ -511,7 +520,7 @@ export async function startReviews(
     return r && isAlive(r);
   }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
-  for (const t of byPriority(listTasks(WITH_GARDENER))) {
+  for (const t of byPriority(store.list(WITH_GARDENER))) {
     setCmdTask(t.name);
     if (t.fm.status === 'review' && isAuditTask(t)) {
       // an audit task has no branch: a reviewer validates its pending findings; none pending (or a failed
@@ -528,10 +537,10 @@ export async function startReviews(
       say(`${t.name}: ${dry ? 'would start' : 'starting'} reviewer for the findings`);
       await inAct(act, async () => {
         try {
-          await startFindingsReviewer(t, cfg);
+          await startFindingsReviewer(t, cfg, store);
         } catch (e: any) {
-          setFields(t.file, { review_verdict: 'failed', updated: ts() });
-          appendLog(t.file, `dispatcher could not start the reviewer: ${e.message}`);
+          store.setFields(t.file, { review_verdict: 'failed', updated: ts() });
+          store.appendLog(t.file, `dispatcher could not start the reviewer: ${e.message}`);
         }
       });
       continue;
@@ -541,21 +550,21 @@ export async function startReviews(
     const branch = String(t.fm.branch);
     if (!(await gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`))) {
       // the branch may exist only on origin (a clone that never had it, a pruned local branch): fetch it
-      if (dry || !(await ensureBranch(t, repo, branch, cfg, say, act))) continue;
+      if (dry || !(await ensureBranch(t, repo, branch, cfg, say, act, store))) continue;
     }
     if (readRecord(KIND, t.name) || taskAgentAlive(t.name)) continue;
     // a finished builder's record stays until the engine has published its branch: do not review (or merge) before that
     if (readRecord('builders', t.name)) {
-      skipLog(t, act, "waiting for the builder's branch to be published before review");
+      skipLog(t, act, "waiting for the builder's branch to be published before review", store);
       continue;
     }
     if (readRecord('resolvers', t.name)) {
-      skipLog(t, act, 'waiting for the conflict resolver to finish before review');
+      skipLog(t, act, 'waiting for the conflict resolver to finish before review', store);
       continue;
     }
     // a PR is reviewed only once its CI is green; an unset `ci_state` waits too (the PR pass sets it for the current tip)
     if (t.fm.pr && t.fm.ci_state !== 'green') {
-      skipLog(t, act, `waiting for green CI before review (ci_state: ${String(t.fm.ci_state ?? 'unset')})`);
+      skipLog(t, act, `waiting for green CI before review (ci_state: ${String(t.fm.ci_state ?? 'unset')})`, store);
       continue;
     }
     const tip = await git(repo, 'rev-parse', branch);
@@ -564,13 +573,13 @@ export async function startReviews(
         say(`${t.name}: rework made no new commits -> blocked`);
         act(() => {
           const why = 'rework finished without new commits; see ## Review';
-          setFields(t.file, {
+          store.setFields(t.file, {
             status: 'blocked',
             blocked_reason: 'no_commits',
             blocked_detail: blockedDetail(why),
             updated: ts(),
           });
-          appendLog(t.file, why);
+          store.appendLog(t.file, why);
         });
       }
       continue;
@@ -584,14 +593,14 @@ export async function startReviews(
     say(`${t.name}: ${dry ? 'would start' : 'starting'} reviewer`);
     await inAct(act, async () => {
       try {
-        await startReviewer(t, cfg);
+        await startReviewer(t, cfg, store);
       } catch (e: any) {
-        setFields(t.file, {
+        store.setFields(t.file, {
           review_verdict: 'failed',
           reviewed_sha: tip,
           updated: ts(),
         });
-        appendLog(t.file, `dispatcher could not start the reviewer: ${e.message}`);
+        store.appendLog(t.file, `dispatcher could not start the reviewer: ${e.message}`);
         say(`${t.name}: could not start reviewer (${e.message})`);
       }
     });

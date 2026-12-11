@@ -1,11 +1,18 @@
 {
   "name": "software-factory",
   "description": "Claude Code plugins of the agentic software factory",
-  "owner": { "name": "software-factory" },
+  "owner": {
+    "name": "software-factory"
+  },
   "plugins": [
     {
       "name": "sf",
-      "source": "./packages/sf",
+      "source": {
+        "source": "git-subdir",
+        "url": "assisrafael/agentic-software-factory",
+        "path": "packages/sf",
+        "ref": "release"
+      },
       "description": "Software factory: plan projects, add tasks and run the task dispatcher"
     }
   ]

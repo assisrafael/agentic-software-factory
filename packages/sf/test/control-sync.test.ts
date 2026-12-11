@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 process.env.FACTORY_CONTROL = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-cs-ctl-'));
-const { syncControl, resetControlSync } = await import('../src/control-sync.ts');
+const { syncControl, resetControlSync, readControlSync, controlSyncLine } = await import('../src/control-sync.ts');
 
 const g = (cwd: string, ...a: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' }).trim();
@@ -99,7 +99,7 @@ test('a rebase conflict is aborted once, commit kept, retried only when origin m
   assert.equal(out.length, 2);
   assert.match(out[1]!, /rebase onto origin\/main failed, aborted/);
   assert.ok(!fs.existsSync(path.join(a, '.git/rebase-merge')));
-  assert.equal(g(a, 'status', '--porcelain'), '');
+  assert.equal(g(a, 'status', '--porcelain', '--', 'tasks'), '');
   assert.equal(fs.readFileSync(path.join(a, 'tasks/x.md'), 'utf8'), 'mine\n');
   assert.equal(g(a, 'log', '-1', '--format=%s'), 'Sync factory files');
   assert.deepEqual(await syncControl(a, cfg('push'), 20 * 60_000), []);
@@ -130,4 +130,39 @@ test('a failed push is logged once per distinct error', async () => {
   assert.equal(out.length, 2);
   assert.match(out[1]!, /push failed/);
   assert.deepEqual(await syncControl(a, cfg('push'), 20 * 60_000), []);
+});
+
+test('the sync state file records the last good sync, a conflict and its recovery', async () => {
+  const { a, b } = setup();
+  write(a, 'tasks/x.md', '2\n');
+  await syncControl(a, cfg('push'), Date.UTC(2026, 0, 1, 10, 0));
+  const ok = readControlSync(a)!;
+  assert.equal(ok.problem, null);
+  assert.equal(ok.last_ok, '2026-01-01T10:00:00.000Z');
+  assert.deepEqual(controlSyncLine(ok), { text: 'factory folder last synced 2026-01-01 10:00', needsYou: false });
+
+  g(b, 'pull', '-q');
+  write(b, 'tasks/x.md', 'theirs\n');
+  g(b, 'commit', '-qam', 'theirs');
+  g(b, 'push', '-q');
+  write(a, 'tasks/x.md', 'mine\n');
+  await syncControl(a, cfg('push'), Date.UTC(2026, 0, 1, 11, 0));
+  const bad = readControlSync(a)!;
+  assert.match(bad.problem!, /conflicts, local commits kept/);
+  assert.equal(bad.last_ok, '2026-01-01T10:00:00.000Z');
+  assert.equal(controlSyncLine(bad).needsYou, true);
+  // still conflicted on the next attempt (origin has not moved): the problem stays
+  await syncControl(a, cfg('push'), Date.UTC(2026, 0, 1, 12, 0));
+  assert.match(readControlSync(a)!.problem!, /conflicts/);
+  assert.equal(fs.readFileSync(path.join(a, 'tasks/x.md'), 'utf8'), 'mine\n');
+});
+
+test('a failed push is a problem in the state file; nothing is written when off', async () => {
+  const { a, origin } = setup();
+  await syncControl(a, cfg('off'));
+  assert.equal(readControlSync(a), null);
+  g(a, 'remote', 'set-url', 'origin', path.join(origin, 'missing'));
+  write(a, 'tasks/x.md', '2\n');
+  await syncControl(a, cfg('push'), 0);
+  assert.match(readControlSync(a)!.problem!, /push failed/);
 });

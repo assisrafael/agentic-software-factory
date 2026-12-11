@@ -11,6 +11,7 @@ import { rulesLines, provenanceLine, provenanceTrailers } from './rules.ts';
 import { claudeArgs } from './run.ts';
 import { agentEnv } from './guard.ts';
 import { installTrailerHook } from './trailerhook.ts';
+import { checkChange, realDeps, type CheckDeps } from './gardener-checks.ts';
 import { ALWAYS_FORBIDDEN, isForbidden, gateChange, type FileChange } from './gardener-gate.ts';
 
 export interface GardenerFinding extends Finding {
@@ -29,6 +30,8 @@ export interface GardenerRun {
   name: string;
   workspace?: string;
   /** Runs the agent in the worktree; default `claude -p`. Returns its final message. */
+  /** Test seam for the repo checks; default runs the configured commands. */
+  checkDeps?: CheckDeps;
   agent?: (input: { prompt: string; cwd: string; cfg: Config }) => Promise<string>;
 }
 
@@ -178,6 +181,25 @@ export async function runGardener(r: GardenerRun): Promise<GardenerOutcome> {
     if (reason) {
       await undo();
       return { kind: 'rejected', reason, summary };
+    }
+    const key = repoKey(repo);
+    const checks = g.checks[key] ?? [];
+    const coverage = g.coverage[key] ?? [];
+    if (checks.length || coverage.length) {
+      const kept = new Set((await git(wt, 'ls-files')).split('\n').filter(Boolean));
+      const res = await checkChange({
+        cwd: wt,
+        base: baseSha,
+        head: branch,
+        checks,
+        coverage,
+        remaining: (f) => kept.has(f),
+        deps: r.checkDeps ?? realDeps(git, wt),
+      });
+      if (!res.ok) {
+        await undo();
+        return { kind: 'rejected', reason: res.reasons.join('; '), summary };
+      }
     }
     return {
       kind: 'committed',

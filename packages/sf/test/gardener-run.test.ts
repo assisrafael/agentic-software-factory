@@ -152,3 +152,18 @@ test('a rename into a forbidden path is rejected, not hidden by rename detection
   });
   assert.equal(out.kind, 'rejected');
 });
+
+test('a change that fails a repo check is rejected and its worktree removed', async () => {
+  const c = cfg();
+  c.gardener.checks = { repo: ['pnpm test'] };
+  const out = await runGardener({
+    ...base,
+    cfg: c,
+    name: 'garden-chk',
+    checkDeps: { exec: async () => Promise.reject(new Error('tests red')), checkout: async () => {} },
+    agent: async ({ cwd }) => (commitIn(cwd, 'src/a.ts', 'used2\n'), 'x'),
+  });
+  assert.equal(out.kind, 'rejected');
+  if (out.kind === 'rejected') assert.match(out.reason, /check failed: pnpm test/);
+  assert.ok(!fs.existsSync(path.join(root, '.worktrees', 'garden-chk')));
+});

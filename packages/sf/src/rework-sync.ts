@@ -27,6 +27,15 @@ export async function syncBaseBeforeRework(t: Task, cfg: Config, say: Say): Prom
   }
 }
 
+/** A fallback committer for the merge commit when git has no identity configured (a bare CI or service account). */
+async function identity(dir: string): Promise<string[]> {
+  const set = async (k: string) => (await git(dir, 'config', '--get', k).catch(() => '')).length > 0;
+  const out: string[] = [];
+  if (!(await set('user.name'))) out.push('-c', 'user.name=software-factory');
+  if (!(await set('user.email'))) out.push('-c', 'user.email=factory@localhost');
+  return out;
+}
+
 async function sync(t: Task, cfg: Config, say: Say): Promise<'go' | 'wait'> {
   if (resolving(t.name)) return 'wait';
   const repo = repoOf(t) as string;
@@ -61,7 +70,7 @@ async function sync(t: Task, cfg: Config, say: Say): Promise<'go' | 'wait'> {
     return 'go';
   }
   try {
-    await heavyGit(cfg, worktree, 'merge', '--no-edit', target);
+    await heavyGit(cfg, worktree, ...(await identity(worktree)), 'merge', '--no-edit', target);
   } catch {
     const files = names(await git(worktree, 'diff', '--name-only', '--diff-filter=U'));
     if (!files.length) {

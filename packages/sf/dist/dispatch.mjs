@@ -3839,7 +3839,7 @@ import path21 from "node:path";
 import fs18 from "node:fs";
 import path15 from "node:path";
 var rulesFile = (control = CONTROL) => path15.join(control, "RULES.md");
-var AUDIT_LENSES = ["security"];
+var AUDIT_LENSES = ["security", "architecture"];
 function unknownLensReason(lens) {
   if (AUDIT_LENSES.includes(lens)) return null;
   return `unknown audit lens "${lens}": the known lenses are ${AUDIT_LENSES.join(", ")}`;

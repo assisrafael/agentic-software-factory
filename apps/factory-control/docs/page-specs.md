@@ -173,3 +173,59 @@ glance what is waiting, running, in review, blocked or finished, and opens a tas
 8. Typing in search and choosing a project change the cards and counts.
 9. Clicking a card opens the task page.
 10. The status colors are the same as on the other pages and readable in both modes.
+
+## Gardener panel
+
+### Purpose
+The gardener panel shows, read only, what the gardener (the clean-up helper that fixes
+small findings in the code) is doing: whether it is running, how long ago it last ran,
+and the pull request it has open. A person opens it to know whether a clean-up waits
+for them to merge.
+
+### What is shown
+- Status line: "Idle" or "Running", then "last run N days ago" ("last run today",
+  "last run 1 day ago", or "never ran" when it has not run yet).
+- Open pull request: the title of the newest gardener record that has a pull request
+  and is not finished (not done, not cancelled), with the link to the pull request.
+  When there is none: "No open pull request".
+- Records list, oldest first: for each gardener record its title, category and status tag.
+- A count line: "N directories handled".
+- Data comes from the gardener folder of the factory folder and the event log; the app
+  only reads them.
+
+### Layout
+- A section panel on the Dashboard, below the dispatcher status, with the title "Gardener".
+- Top: the status line. Below it: the open pull request line. Below it: the records
+  list, which scrolls by itself after about 8 rows. The count line sits at the bottom.
+- When the window is narrow the lines wrap; nothing is clipped.
+
+### States
+- *Loading:* a skeleton for the status line and one skeleton row.
+- *Empty:* with no records: "The gardener has not made any change yet."; the status
+  line still shows.
+- *Error:* if the folder cannot be read: an alert "Could not read the gardener" with the
+  reason in plain words and a "Try again" button; a damaged file is skipped, not an error.
+- *Normal:* the status line, the pull request line and the records. A long title is cut
+  with an ellipsis and shows in full in a tooltip.
+
+### Interactions
+- Click the pull request link: it opens in the browser.
+- Click a record: its task page opens (read only).
+- The panel refreshes when the folder changes, without a manual reload.
+- There is no button that starts, stops, edits, merges or deletes anything; the panel
+  never changes a gardener file.
+
+### Shared widgets and status colors
+- Widgets: section panel, status tag, empty state, skeleton, alert, link.
+- Status colors: "Running" uses the doing color, "Idle" the neutral color; a record's
+  status tag uses the same colors as the Board.
+
+### Checked by hand
+1. The panel is titled "Gardener" and shows "Idle - last run N days ago" with a gardener that is not running.
+2. While a gardener run is on, the line reads "Running" in the doing color.
+3. With no run ever, it reads "Idle - never ran".
+4. An open gardener pull request shows its title and a working link; with none it says "No open pull request".
+5. Records are listed oldest first with category and status tag.
+6. A long title is cut with an ellipsis and does not widen the panel.
+7. No control on the panel changes anything.
+8. Light and dark modes both read well.

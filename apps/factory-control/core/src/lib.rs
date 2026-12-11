@@ -12,6 +12,7 @@ pub mod detail;
 pub mod error;
 pub mod folder;
 pub mod forms;
+pub mod gardener;
 pub mod graph_view;
 pub mod ideas;
 pub mod layout;
@@ -51,6 +52,7 @@ pub use forms::{
     project_actions_for, task_action_block, Confirmation, Pending, PendingAction, ProjectForm,
     TaskForm,
 };
+pub use gardener::{read_gardener, GardenerRecord, GardenerStatus, GardenerView};
 pub use graph_view::{focus_choices, GraphEdgeView, GraphNodeView, GraphView, Viewport};
 pub use ideas::{group_ideas, read_ideas, Idea, IdeaGroup, IdeaStatus, IdeaTable};
 pub use layout::{layout, EdgeRoute, Layout, LayoutConfig, LayoutError, NodePlacement};

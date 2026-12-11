@@ -19,6 +19,15 @@ First release of the `sf` plugin and the monorepo that publishes it.
 
 - Factory folder sync: `control_sync` (`off` | `commit` | `push`) keeps the factory folder's own git history; `status` and the sidebar show the last sync time, and a conflict or failed push appears under NEEDS YOU.
 
+### Self-healing recoveries
+
+- A task stuck in `review` on a rejected tip with no agent is sent back to `todo` as a counted rework round.
+- Frozen box: a gap between passes longer than `dispatcher.freeze_gap_minutes` (default 30) extends running agents' time limits by the gap; a timeout that overlapped a gap is retried.
+- Format-only CI failures (formatter diff only) get one free rework round with the diff, not counted in `ci.max_rounds`.
+- `doctor` warns when a repo has a Rust project and `cargo` or `rustfmt` is missing.
+- Warnings about an unreadable event archive are written once per file.
+- Optional weekly usage guard (`budget.weekly_usage_guard_pct`, default off) holds new medium and low priority agents while weekly plan usage is at or above it.
+
 ### Ideas
 
 - Ideas: markdown files `ideas/I00001-<slug>.md` with the sections Summary, Decisions, Leaning, Rejected, Open questions and Analysis, and the statuses `open`, `discussing`, `parked`, `promoted` and `dropped`. The dispatcher ignores them.

@@ -6079,6 +6079,47 @@ async function collectReviews(cfg, say, act) {
     }
   }
 }
+function skipLog(t, act, why) {
+  act(() => appendLogOnce2(t.file, why));
+}
+async function ensureBranch(t, repo, branch, cfg, say, act) {
+  try {
+    await git(repo, "fetch", "origin", `${branch}:${branch}`);
+    const wt = worktreeOf(t, cfg);
+    if (!fs27.existsSync(wt)) {
+      await git(repo, "worktree", "prune");
+      await git(repo, "worktree", "add", wt, branch);
+    }
+    say(`${t.name}: fetched branch ${branch} from origin`);
+    act(() => appendLogOnce2(t.file, `branch ${branch} was not local; fetched it from origin`));
+    return true;
+  } catch (e) {
+    const detail = String(e.message ?? e).split("\n")[0];
+    let onOrigin;
+    try {
+      onOrigin = await git(repo, "ls-remote", "--heads", "origin", branch) !== "";
+    } catch {
+      onOrigin = void 0;
+    }
+    if (onOrigin === false) {
+      say(`${t.name}: branch ${branch} is on neither the clone nor origin -> blocked`);
+      act(() => {
+        const why = `branch ${branch} exists neither locally nor on origin`;
+        setFields2(t.file, {
+          status: "blocked",
+          blocked_reason: "branch_gone",
+          blocked_detail: blockedDetail(why),
+          updated: ts()
+        });
+        appendLog2(t.file, why);
+      });
+    } else {
+      say(`${t.name}: could not fetch ${branch} from origin (${detail})`);
+      skipLog(t, act, `could not fetch branch ${branch} from origin (will retry): ${detail}`);
+    }
+    return false;
+  }
+}
 async function startReviews(cfg, say, act, dry, budget) {
   if (!cfg.reviewer.enabled || cfg.dispatcher.paused) return;
   const live4 = listRecords(KIND2).filter((n) => {
@@ -6112,11 +6153,22 @@ async function startReviews(cfg, say, act, dry, budget) {
     if (t.fm.status !== "review" || !t.fm.repo || !t.fm.branch || !runnable(t)) continue;
     const repo = repoOf(t);
     const branch = String(t.fm.branch);
-    if (!await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) continue;
+    if (!await gitOk(repo, "rev-parse", "--verify", `refs/heads/${branch}`)) {
+      if (dry || !await ensureBranch(t, repo, branch, cfg, say, act)) continue;
+    }
     if (readRecord(KIND2, t.name) || taskAgentAlive(t.name)) continue;
-    if (readRecord("builders", t.name)) continue;
-    if (readRecord("resolvers", t.name)) continue;
-    if (t.fm.pr && t.fm.ci_state !== "green") continue;
+    if (readRecord("builders", t.name)) {
+      skipLog(t, act, "waiting for the builder's branch to be published before review");
+      continue;
+    }
+    if (readRecord("resolvers", t.name)) {
+      skipLog(t, act, "waiting for the conflict resolver to finish before review");
+      continue;
+    }
+    if (t.fm.pr && t.fm.ci_state !== "green") {
+      skipLog(t, act, `waiting for green CI before review (ci_state: ${String(t.fm.ci_state ?? "unset")})`);
+      continue;
+    }
     const tip = await git(repo, "rev-parse", branch);
     if (t.fm.reviewed_sha === tip) {
       if (t.fm.review_verdict === "sent_back") {
@@ -8704,7 +8756,14 @@ async function prSignals(cfg, say, act, budget, queues) {
   const candidates = listTasks2(WITH_GARDENER).filter((t) => {
     const { branch, pr } = t.fm;
     return t.fm.status === "review" && runnable(t) && repoOf(t) && branch && pr;
-  });
+  }).sort(
+    (a, b) => Number(queues?.headOf(b) === b.name) - Number(queues?.headOf(a) === a.name) || priorityOf(b) - priorityOf(a)
+  );
+  const syncing = /* @__PURE__ */ new Map();
+  for (const t of listTasks2(WITH_GARDENER)) {
+    const repo = repoOf(t);
+    if (repo && live("resolvers", t.name)) syncing.set(repo, t.name);
+  }
   const read = fanOut(
     cfg,
     candidates,
@@ -8754,6 +8813,12 @@ async function prSignals(cfg, say, act, budget, queues) {
         say(`${t.name}: PR ${pr} is ${why}, queued behind ${queues.headOf(t)}; left alone`);
         continue;
       }
+      const other = syncing.get(repo);
+      if (other && other !== t.name) {
+        say(`${t.name}: PR ${pr} is ${why}, but ${other} is syncing in this repo; left alone for now`);
+        continue;
+      }
+      syncing.set(repo, t.name);
       if (act.dry) say(`${t.name}: PR ${pr} is ${why} -> would merge the base`);
       else await syncPr(t, cfg, why, say, budget);
       continue;

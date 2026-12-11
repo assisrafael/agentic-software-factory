@@ -10,7 +10,7 @@ An audit task is run by an **auditor**, a new role next to scout, builder, revie
 
 ## Lenses
 
-A lens is a rules file: it tells the auditor what to look for and what counts as evidence. The shared auditor rules (`rules/auditor.md`) apply to every audit; the lens file (`rules/lenses/<lens>.md`) adds the subject. A lens is available when its file exists, so adding a lens means adding one rules file (and listing it in the lens documentation), with no engine change. Only the `security` lens ships with this project; the mechanism is generic.
+A lens is a rules file: it tells the auditor what to look for and what counts as evidence. The shared auditor rules (`rules/auditor.md`) apply to every audit; the lens file (`rules/lenses/<lens>.md`) adds the subject. A lens is available when its file exists, so adding a lens means adding one rules file (and listing it in the lens documentation), with no engine change. Three lenses ship: `security`, `architecture` (system structure, communication, data and state, scalability and resilience) and `devops` (CI/CD, infrastructure as code, code quality tooling, test setup). Declare one with `audit: security`, `audit: architecture` or `audit: devops`; the mechanism is generic.
 
 ## Findings
 
@@ -21,12 +21,16 @@ Each finding has:
 | Field | Meaning |
 |---|---|
 | severity | how serious the problem is (`critical`, `high`, `medium`, `low`, `info`) |
-| file and line | where in the audited repo |
+| location | where in the audited repo: a file (with a line), a folder (trailing slash, no line) or the whole repo (`.`, no line) |
 | evidence | what in the code shows the problem (a quote or a short trace) |
 | recommended fix | what to change, in words |
 | validation | the reviewer's state, `confirmed` or `unverified`, with a reason |
 
 A new finding starts as `pending`. The reviewer then checks each finding against the code and sets its state and reason, reusing its existing flow and limits; a finding counts only once confirmed. The audit task's result is the findings summary, and the task is `done` once every finding is judged; a review that leaves one pending is `failed` and waits for a person.
+
+### Location
+
+A line makes sense only for a file. A finding about an absence or a design trait that no single file shows (no rollback step, a tangled module layout) is located at a folder (`src/`) or at the whole repo (`.`) and carries no line. Evidence is required in every case: what was checked and what was seen or found missing, so a finding without it is not recorded.
 
 ## Report only
 

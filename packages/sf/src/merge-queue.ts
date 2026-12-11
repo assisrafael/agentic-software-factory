@@ -11,6 +11,7 @@ import {
   ts,
   WITH_GARDENER,
   listTasks,
+  byPriority,
   runnable,
   setFields,
   appendLog,
@@ -196,7 +197,7 @@ export async function mergeApproved(cfg: Config, say: Say, act: Act, budget: Bud
   const handled = await prSignals(cfg, say, act, budget, queues);
   if (cfg.dispatcher.paused) return;
   await dropStaleHolds(cfg, say, act);
-  for (const t of listTasks(WITH_GARDENER)) {
+  for (const t of byPriority(listTasks(WITH_GARDENER))) {
     setCmdTask(t.name);
     if (handled.has(t.name)) continue;
     if (queues.isWaiting(t)) continue;

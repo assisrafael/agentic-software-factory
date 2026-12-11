@@ -3243,6 +3243,9 @@ function restoreAgentEdits(say, tasks = listTasks2(WITH_GARDENER)) {
     say(`${name}: reverted a direct edit of the task file by ${by}${changed.length ? ` (${changed.join(", ")})` : ""}`);
   }
 }
+function byPriority(tasks) {
+  return tasks.map((t, i) => ({ t, i })).sort((a, b) => priorityOf(b.t) - priorityOf(a.t) || a.i - b.i).map((x) => x.t);
+}
 
 // packages/sf/src/lib-run.ts
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -6143,7 +6146,7 @@ async function startReviews(cfg, say, act, dry, budget) {
     return r && isAlive(r);
   }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live4);
-  for (const t of listTasks2(WITH_GARDENER)) {
+  for (const t of byPriority(listTasks2(WITH_GARDENER))) {
     setCmdTask(t.name);
     if (t.fm.status === "review" && isAuditTask(t)) {
       if (!runnable(t) || readRecord(KIND2, t.name) || taskAgentAlive(t.name) || readRecord("auditors", t.name))
@@ -9004,7 +9007,7 @@ async function mergeApproved(cfg, say, act, budget) {
   const handled = await prSignals(cfg, say, act, budget, queues);
   if (cfg.dispatcher.paused) return;
   await dropStaleHolds(cfg, say, act);
-  for (const t of listTasks2(WITH_GARDENER)) {
+  for (const t of byPriority(listTasks2(WITH_GARDENER))) {
     setCmdTask(t.name);
     if (handled.has(t.name)) continue;
     if (queues.isWaiting(t)) continue;

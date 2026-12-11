@@ -675,6 +675,12 @@ function listTasks(ctx2, opts2 = {}) {
   return tasks;
 }
 var runnable = (t) => !t.project || t.project.status === "active";
+function priorityOf(t) {
+  const i = PRIORITIES.indexOf(
+    t.project ? t.project.priority : String(t.fm.priority ?? "medium")
+  );
+  return i === -1 ? PRIORITIES.indexOf("medium") : i;
+}
 
 // packages/core/src/tasks/fields.ts
 var T = ["task"];
@@ -2122,6 +2128,9 @@ function unlockTask(name, byName) {
   const f = taskFile(name, byName);
   if (f && !(fs9.statSync(f).mode & 128)) fs9.chmodSync(f, 420);
 }
+function byPriority(tasks) {
+  return tasks.map((t, i) => ({ t, i })).sort((a, b) => priorityOf(b.t) - priorityOf(a.t) || a.i - b.i).map((x) => x.t);
+}
 
 // packages/sf/src/lib-run.ts
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -3390,7 +3399,7 @@ async function startReviews(cfg, say, act, dry, budget) {
     return r && isAlive(r);
   }).length;
   let slots = Math.max(0, cfg.reviewer.max_parallel_reviewers - live);
-  for (const t of listTasks2(WITH_GARDENER)) {
+  for (const t of byPriority(listTasks2(WITH_GARDENER))) {
     setCmdTask(t.name);
     if (t.fm.status === "review" && isAuditTask(t)) {
       if (!runnable(t) || readRecord(KIND, t.name) || taskAgentAlive(t.name) || readRecord("auditors", t.name))

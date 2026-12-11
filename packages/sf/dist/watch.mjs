@@ -3122,6 +3122,7 @@ var init_lib_tasks = __esm({
   "packages/sf/src/lib-tasks.ts"() {
     "use strict";
     init_src();
+    init_src();
     init_lib_config();
     init_lib_procs();
     init_src();

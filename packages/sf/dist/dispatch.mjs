@@ -11328,6 +11328,15 @@ async function passBody(cfg, dry, opts2) {
       }
     }
   }
+  for (const t of tasks) {
+    if (t.fm.status !== "blocked" || t.fm.blocked_reason !== "repo_unusable") continue;
+    if (repoProblem(t)) continue;
+    say(`${t.name}: its repo is usable again -> todo`);
+    act(() => {
+      setFields2(t.file, { status: "todo", blocked_reason: "", blocked_detail: "", updated: ts() });
+      appendLog2(t.file, "its repo is usable again; back to todo");
+    });
+  }
   releaseWaiting(say, act);
   tasks = listTasks2();
   const order = tasks.map((t, i) => ({ t, i })).sort((a, b) => priorityOf(b.t) - priorityOf(a.t) || a.i - b.i).map((x) => x.t);

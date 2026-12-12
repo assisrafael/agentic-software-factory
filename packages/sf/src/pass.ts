@@ -59,6 +59,7 @@ import { postIssueComments } from './tracker/comments.ts';
 import { enforceTokenBudgets } from './projects.ts';
 import { readUsage } from './view-format.ts';
 import { weeklyGuardUsage, heldByGuard, guardChange } from './usage-guard.ts';
+import { gardenerStep } from './gardener-pass.ts';
 import { activeHold, breakerFailure, hhmm, memoryHold } from './agents/run.ts';
 
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -308,6 +309,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
   // 4. scouts and builders for eligible tasks
   tasks = taskStore.list();
   const waiting: string[] = [];
+  let readyTodo = 0;
   const heldNames: string[] = [];
   const guardHeld: string[] = [];
   const inflight = await inflightFootprints(tasks, cfg);
@@ -419,6 +421,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       continue;
     }
     act(() => markEligible(t.name));
+    readyTodo++;
     if (guardUsage != null && heldByGuard(priorityOf(t))) {
       guardHeld.push(t.name);
       continue;
@@ -539,6 +542,9 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       `${heldNames.length} task(s) eligible, but ${hold ? `${hold.why} holds new agents` : lowMem ? 'low memory holds new agents' : 'dispatcher is paused'}: ${logNames(heldNames)}`,
     );
   if (waiting.length) say(`${waiting.length} task(s) waiting on dependencies (see status)`);
+
+  // 5. the gardener, on spare capacity only (README, "The gardener"); a started run is never cut short
+  await gardenerStep(cfg, { say, dry, freeSlots: budget.left, readyTodo });
 
   act(() => writeMetricsFile(cfg.budget.default_max_tokens, cfg.budget.default_max_usd));
   if (!dry) await writeGraphFile(cfg);

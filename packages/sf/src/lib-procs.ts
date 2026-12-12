@@ -81,7 +81,22 @@ export const liveAgentCounts = (): Record<string, number> =>
       }).length,
     ]),
   );
-export const liveAgents = (): number => Object.values(liveAgentCounts()).reduce((a, b) => a + b, 0);
+// Gardener runs have a record each in gardener-runs/ (written by the run itself); they take a slot like any agent.
+export const liveGardeners = (): number => {
+  const dir = path.join(STATE, 'gardener-runs');
+  try {
+    return fs.readdirSync(dir).filter((f) => {
+      try {
+        return isAlive(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as { pid: number });
+      } catch {
+        return false;
+      }
+    }).length;
+  } catch {
+    return 0;
+  }
+};
+export const liveAgents = (): number => Object.values(liveAgentCounts()).reduce((a, b) => a + b, 0) + liveGardeners();
 export const agentBudget = (cfg: Config): { left: number } => ({
   left: Math.max(0, cfg.dispatcher.max_parallel_workers - liveAgents()),
 });

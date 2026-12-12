@@ -1,0 +1,49 @@
+gh pr view https://example/pr/5 --json mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state
+git -C <tmp>/r4 rev-parse --verify refs/heads/task/P-0005-t
+git -C <tmp>/r4 rev-parse task/P-0005-t
+git -C <tmp>/r4 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r4 rev-parse --verify refs/heads/main
+git -C <tmp>/r4 diff --name-status -z --no-renames main...task/P-0005-t
+git -C <tmp>/r4 rev-parse --verify refs/heads/task/P-0005-t
+git -C <tmp>/r4 rev-parse task/P-0005-t
+git -C <tmp>/.worktrees/P-0005-t rev-parse -q --verify MERGE_HEAD
+git -C <tmp>/.worktrees/P-0005-t status --porcelain --untracked-files=no
+git -C <tmp>/r4 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r4 rev-parse --verify refs/heads/main
+git -C <tmp>/.worktrees/P-0005-t fetch origin main
+git -C <tmp>/.worktrees/P-0005-t rev-parse --verify refs/remotes/origin/main
+git -C <tmp>/r4 merge-base origin/main task/P-0005-t
+git -C <tmp>/r4 diff --name-only <sha1> task/P-0005-t
+git -C <tmp>/.worktrees/P-0005-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/r4 diff --name-status -z --no-renames <sha1>..origin/main
+git -C <tmp>/.worktrees/P-0005-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/.worktrees/P-0005-t merge --no-edit origin/main
+git -C <tmp>/.worktrees/P-0005-t diff --name-only --diff-filter=U
+git -C <tmp>/.worktrees/P-0005-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/r4 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r4 rev-parse --verify refs/heads/main
+git -C <tmp>/r4 rev-parse task/P-0005-t
+git -C <tmp>/r4 merge-base main task/P-0005-t
+git -C <tmp>/r4 log --format=%h %an: %s --max-count=40 <sha1>..main
+git -C <tmp>/.worktrees/P-0005-t rev-parse --absolute-git-dir
+git -C <tmp>/.worktrees/P-0005-t config --get core.hooksPath
+git -C <tmp>/.worktrees/P-0005-t rev-parse --git-path hooks
+git -C <tmp>/.worktrees/P-0005-t config extensions.worktreeConfig true
+git -C <tmp>/.worktrees/P-0005-t config --worktree core.hooksPath <tmp>/r4/.git/worktrees/P-0005-t/sf-hooks
+git -C <tmp>/r4 rev-parse --verify refs/heads/task/P-0005-t
+git -C <tmp>/r4 rev-parse --verify refs/heads/task/P-0005-t
+git -C <tmp>/r4 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r4 rev-parse --verify refs/heads/main
+git -C <tmp>/r4 merge-base main task/P-0005-t
+git -C <tmp>/r4 diff --name-only <sha1> task/P-0005-t
+git -C <tmp>/r4 diff --name-only --diff-filter=A <sha1> task/P-0005-t
+git -C <tmp>/.worktrees/P-0005-t status --porcelain
+git -C <tmp>/.worktrees/P-0005-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/r4 rev-parse --verify refs/heads/task/P-0005-t
+git -C <tmp>/r4 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r4 rev-parse --verify refs/heads/main
+git -C <tmp>/r4 merge-base main task/P-0005-t
+git -C <tmp>/r4 diff --name-only <sha1> task/P-0005-t
+git -C <tmp>/r4 diff --name-only --diff-filter=A <sha1> task/P-0005-t
+git -C <tmp>/.worktrees/P-0005-t status --porcelain
+git -C <tmp>/.worktrees/P-0005-t check-attr -z linguist-generated -- f.txt

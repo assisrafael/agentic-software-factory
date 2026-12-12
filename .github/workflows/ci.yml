@@ -1,0 +1,172 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the provenance step walks the PR's commits
+
+      # pnpm version comes from "packageManager" in package.json
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # Provenance (docs/GUARDRAILS.md gap 10): pull requests from task/* branches only
+      - name: Commits carry the task trailer
+        if: github.event_name == 'pull_request'
+        run: |
+          node scripts/check-provenance.mjs "$HEAD_REF" "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+
+      - name: Actions are pinned to a commit SHA
+        run: |
+          if grep -nE '^\s*(-\s+)?uses:\s+[^./][^@]*@' .github/workflows/*.yml | grep -vE '@[0-9a-f]{40}(\s|$)'; then
+            echo 'Pin every action to a full commit SHA' >&2; exit 1
+          fi
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      # dist/ is not committed; tests and the smoke test run the built commands
+      - name: Build
+        run: pnpm build
+
+      - name: Test
+        run: pnpm test
+
+      # The Claude Code CLI is published on npm, so it installs in CI without credentials;
+      # `plugin validate` only reads manifests and needs no login.
+      - name: Validate plugin and marketplace
+        run: |
+          npm install --global @anthropic-ai/claude-code@2.1.337
+          claude plugin validate .
+          claude plugin validate packages/sf
+
+      # The sidebar mod's tests (packages/sf/hooks/*.test.tsx) run in the host's own test runner. It runs every
+      # test file under a folder and the repo's node:test files cannot load there, so the mod is copied alone.
+      - name: Sidebar mod tests
+        run: |
+          mod="$(mktemp -d)"
+          cp -r packages/sf/.claude-plugin packages/sf/hooks packages/sf/types "$mod"/
+          claude plugin test "$mod"
+
+      - name: Smoke test (sample factory)
+        run: pnpm smoke
+
+      # `pnpm install-test` is a built-in pnpm command, so the script runs through `pnpm run`
+      - name: Clean-workspace install test
+        run: pnpm run install-test
+
+  # Supported Node range (engines.node): the minimum and the current version run the
+  # tests and the smoke test. Lint, format, build and the rest stay in `checks` (Node 26),
+  # whose name is the required status check.
+  node:
+    name: node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.18.0', '26']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # dist/ is not committed; tests and the smoke test run the built commands
+      - name: Build
+        run: pnpm build
+
+      - name: Test
+        run: pnpm test
+
+      - name: Smoke test (sample factory)
+        run: pnpm smoke
+
+  # Publishes the installable plugin: one commit with the sources and the freshly built dist/,
+  # force-pushed to `release` (the marketplace pins the plugin to that ref). Runs only after
+  # `checks` is green on a push to main. Every step before the final push only reads, so a
+  # failure leaves `release` and `main` untouched.
+  publish-release:
+    name: publish release branch
+    needs: checks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # pushes the release branch only
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Clean-workspace install test
+        run: pnpm run install-test
+
+      - name: Commit sources and dist
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout --orphan release-build
+          git add -A
+          git add -f packages/sf/dist # stays in the release even once main ignores it
+          git commit -q -m "Release build of ${GITHUB_SHA}"
+
+      # A newer push to main has its own run; do not overwrite its result with an older build.
+      - name: Publish
+        run: |
+          head="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main moved to $head; a newer run publishes it"; exit 0
+          fi
+          git push --force origin release-build:refs/heads/release

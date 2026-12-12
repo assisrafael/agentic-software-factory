@@ -1,0 +1,2 @@
+# Runtime state of the dispatcher: locks, agent records, logs, events, metrics
+.dispatcher/

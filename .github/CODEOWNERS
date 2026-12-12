@@ -1,0 +1,11 @@
+# Owner review is requested for these paths. The dispatcher refuses to merge only the paths in
+# `merge.protected_paths` (.github/, .githooks/, package.json, pnpm-lock.yaml, CODEOWNERS files).
+# packages/*/src/ and docs/ are not enforced there: the agent reviewer and the re-review on
+# `merge.rereview_paths` are the accepted control, so an auto-merge may land them.
+/.github/ @assisrafael
+/.githooks/ @assisrafael
+/package.json @assisrafael
+/pnpm-lock.yaml @assisrafael
+/packages/sf/src/ @assisrafael
+/packages/core/src/ @assisrafael
+/docs/ @assisrafael

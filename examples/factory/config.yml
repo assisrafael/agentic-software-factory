@@ -1,0 +1,111 @@
+# software factory configuration. The dispatcher and its agents read this file at the
+# start of every polling cycle, so changes apply without restarting anything.
+# If a key is missing, the default shown here applies.
+
+dispatcher:
+  poll_interval_minutes: 1      # longest the dispatcher sleeps between passes (min 1); it wakes early when an agent finishes
+  max_parallel_workers: 3       # max agents running at once, of any kind (builders, reviewers, scouts, resolvers), so the machine is not exhausted; resolvers and reviewers get slots before scouts and builders
+  stale_doing_hours: 2          # `doing` with no update and no live builder goes back to `todo`
+  paused: false                 # true = dispatcher keeps running but starts no new agents
+  command_timeout_seconds: 120  # every git and gh call the engine makes is killed after this many seconds (3x for push, PR merge, CI logs)
+
+git:
+  branch_prefix: task/          # branch name = <prefix><task-filename>
+  worktree_dir: .worktrees      # relative to the workspace root, shared by every repo; one subfolder per task
+  open_pr: true                 # false = no push and no PR, the branch stays local for review
+  draft_pr: false               # true = open PRs as drafts
+  base_branch: null             # null = use each repo's default branch
+
+workers:
+  run_tests: true               # run the repo's existing tests/checks before opening a PR
+  on_ambiguity: assume          # assume | block
+  max_task_hours: 4             # a builder that runs longer is stopped and the task marked `blocked`
+  claude_command: claude        # executable used to start every agent (headless `claude -p`); `pnpm smoke` points it at a fake agent script
+  model: sonnet                 # default model for every agent (builder, reviewer, scout, resolver unless their section overrides it): an alias (sonnet, opus, fable) or a full name; null = Claude Code's default
+  effort: medium                # default effort for every agent: low, medium, high, xhigh or max; null = the CLI's default
+  permission_mode: auto         # passed to --permission-mode; `auto` is what this machine's managed settings allow for unattended Bash
+  allowed_tools: null           # optional list for --allowedTools; managed settings here ignore it, so leave null
+
+reviewer:
+  enabled: true                 # false = tasks stay in `review` until you look at them
+  max_parallel_reviewers: 2     # reviewers running at once (also limited by max_parallel_workers)
+  max_rework_rounds: 2          # reviews that may send a task back before it is `blocked`
+  max_review_minutes: 30        # a reviewer that runs longer is stopped, the task stays in review
+  run_checks: true              # reviewers run the repo's tests, typecheck and lint
+  model: sonnet                 # reviewer model (same forms as workers.model); null = same as workers.model
+  effort: high                  # reviewer effort; null = same as workers.effort
+
+scheduler:
+  overlap: serialize            # serialize = hold a task that touches files an in-flight task also touches (declared `touches` + what its branch changed); off = start by dependencies only
+  scout: true                   # a short read-only run guesses `touches` for eligible tasks that declare none (needs overlap: serialize)
+  max_parallel_scouts: 2        # scouts running at once (also limited by max_parallel_workers)
+  scout_minutes: 5              # a scout that runs longer is stopped; the task is scheduled without a footprint
+  scout_model: null             # null = reviewer.model; scout_effort: null = low
+  scout_effort: null
+
+planner:
+  model: null                   # project planner model (writes task files from an approved project.md); null = workers.model
+  effort: null                  # null = workers.effort
+  max_minutes: 20               # a planner that runs longer is stopped; the project goes back to draft
+
+resolver:
+  model: null                   # conflict resolver model; null = workers.model
+  effort: null                  # null = workers.effort
+  max_minutes: 20               # a resolver that runs longer is stopped, the merge aborted and retried
+
+recovery:
+  enabled: true                 # the dispatcher puts back to work what failed only for a transient reason (usage limit, API error, crash, could not start)
+  max_retries: 3                # retries per task (builder) and per review before it stays blocked / failed for a person
+  backoff_minutes: 10           # wait before retry n is n x this; a usage limit instead holds all new agents until the reset
+  breaker_failures: 3           # this many retryable failures in a row, across tasks, with no agent run finishing fine, open the circuit breaker
+  breaker_minutes: 30           # an open breaker holds all new agents this long; then one more failure reopens it, a good run resets it
+
+ci:
+  max_rounds: 3                 # red-CI rework rounds (a red PR goes back to the builder) before the task is `blocked`; a failure that passes on one rerun does not count
+
+merge:
+  mode: auto                    # auto = the dispatcher lands approved branches itself; manual = you merge
+  rereview: overlap             # after syncing the base into a branch: overlap = re-review only if a file changed on both sides, always, never
+  rereview_paths: ['packages/*/src/**']  # with rereview: overlap, a base-side change to a file matching these globs forces a new review even without an overlap; [] = off
+  max_attempts: 3               # failed fast-forwards (base moved) before the task is blocked
+  max_conflict_rounds: 5        # resolver runs a task may need (one per conflicting merge) before it is `blocked`; not review rework
+  pr_label: approved             # tasks with a PR: the dispatcher adds this label to the PR once the reviewer approved the pushed tip, then merges it on GitHub
+  pr_label_hold: do-not-merge   # a PR the factory will not merge (blocked, rework, tip not approved) becomes a draft with this label; an approved tip clears both; empty = draft only
+  pr_method: squash             # merge | squash | rebase: how `gh pr merge` lands the PR
+
+# dispatcher:
+#   min_free_mb: 256
+#   max_pass_failures: 10
+#   exit_when_idle: false
+
+# merge:
+#   pr_label_human: needs-human-merge
+#   protected_paths: [".github/**",".githooks/**","package.json","pnpm-lock.yaml","**/CODEOWNERS",".oxlintrc.json","**/.gitattributes",".claude/**",".mcp.json","**/CLAUDE.md","**/CLAUDE.local.md","packages/sf/rules/**"]
+
+# feedback:
+#   authors: collaborators
+
+# human:
+#   check_timeout_seconds: 20
+#   check_allow: ["gh api","gh repo view","gh run list","git ls-remote","test ","[ ","curl -fsS","dig","nslookup"]
+
+# scheduler:
+#   ignore: ["**/dist/**"]
+#   soft_paths: ["**/README.md","**/*.md","**/test/**"]
+
+# budget:
+#   default_max_tokens: null
+#   default_max_usd: null
+
+# retention:
+#   logs_days: 30
+#   events_max_mb: 20
+#   tmp_sweep: true
+#   tmp_sweep_hours: 2
+#   tmp_sweep_patterns: [sf-*, core-tasks-*, journal-*]
+
+# recovery:
+#   ci_heal: {"enabled":true,"mode":"propose","daily_limit":3,"max_reruns":2}
+
+# quality:
+#   gating_workflows: ["CI"]

@@ -1,0 +1,179 @@
+# software factory configuration. The dispatcher and its agents read this file at the
+# start of every polling cycle, so changes apply without restarting anything.
+# If a key is missing, the default shown here applies.
+
+dispatcher:
+  poll_interval_minutes: 1      # longest the dispatcher sleeps between passes (min 1); it also wakes at once when an agent finishes, so this only bounds how late it notices changes made outside it (a hand edit, a new task file, a merge by hand)
+  max_parallel_workers: 3       # max agents running at once, of any kind (builders, reviewers, scouts, resolvers), so the machine is not exhausted; resolvers and reviewers get slots before scouts and builders
+  freeze_gap_minutes: 30        # a gap this long (at least twice the poll interval) between two passes means the machine was frozen: the dispatcher logs it and extends the time limit of every running agent by the gap, so frozen time is not counted against them
+  stale_doing_hours: 2          # `doing` with no update and no live builder goes back to `todo`
+  paused: false                 # true = dispatcher keeps running but starts no new agents
+  command_timeout_seconds: 120  # every git and gh call the engine makes is killed after this many seconds (a timeout is an ordinary failure of that call); push, PR merge and CI-log calls get 3x as much
+  min_free_mb: 256              # new agents are held while /proc/meminfo MemAvailable is below this many MB (running agents are untouched); 0 = off; no /proc/meminfo = no hold
+  max_pass_failures: 10         # consecutive scheduling passes that may throw before the dispatcher stops (non-zero exit); until then the error shows under NEEDS YOU, and one good pass clears it
+  exit_when_idle: false         # false = the dispatcher keeps running with no open task (an idle pass costs no tokens and makes no git or gh calls) so a task added later starts at once; true = exit when nothing is left to do (one-shot runs: smoke tests, CI)
+  max_network_calls: 4          # network calls (git fetch/push, gh) the dispatcher may run at once; whole number, 1 or more (not used for scheduling yet)
+  max_heavy_commands: 1         # heavy local commands (setup, builds, merges that run hooks) the dispatcher may run at once; whole number, 1 or more (not used for scheduling yet)
+
+git:
+  branch_prefix: task/          # branch name = <prefix><task-filename>
+  worktree_dir: .worktrees      # relative to the workspace root, shared by every repo; one subfolder per task
+  open_pr: true                 # false = no push and no PR, the branch stays local for review
+  draft_pr: false               # true = open PRs as drafts
+  base_branch: null             # null = use each repo's default branch
+
+workers:
+  run_tests: true               # run the repo's existing tests/checks before opening a PR
+  on_ambiguity: assume          # assume | block
+  max_parallel_builders: null   # builders running at once, a cap below dispatcher.max_parallel_workers that keeps slots free for reviewers and resolvers; whole number, 1 or more; null = no separate cap (the shared limit still applies)
+  max_task_hours: 4             # a builder that runs longer is stopped and the task marked `blocked`
+  claude_command: claude        # executable used to start every agent (headless `claude -p`); `pnpm smoke` points it at a fake agent script
+  model: sonnet                 # default model for every agent (builder, reviewer, scout, resolver unless their section overrides it): an alias (sonnet, opus, fable) or a full name; null = Claude Code's default
+  effort: medium                # default effort for every agent: low, medium, high, xhigh or max; null = the CLI's default
+  permission_mode: auto         # passed to --permission-mode; `auto` is what this machine's managed settings allow for unattended Bash
+  allowed_tools: null           # optional list for --allowedTools; managed settings here ignore it, so leave null
+
+reviewer:
+  enabled: true                 # false = tasks stay in `review` until you look at them
+  max_parallel_reviewers: 2     # reviewers running at once (also limited by max_parallel_workers)
+  max_rework_rounds: 2          # reviews that may send a task back before it is `blocked`
+  max_review_minutes: 30        # a reviewer that runs longer is stopped, the task stays in review
+  run_checks: when_no_ci        # always | when_no_ci | never: when_no_ci = with green CI on the tip the reviewer is told which checks CI passed and only reproduces what the diff needs; without a PR or CI it runs the checks (true/false still read as when_no_ci/never)
+  model: sonnet                 # reviewer model (same forms as workers.model); null = same as workers.model
+  effort: low                   # reviewer effort; null = same as workers.effort
+
+auditor:
+  model: opus                   # auditor model (same forms as workers.model); null = same as workers.model. Set here only: a task has no model of its own
+  effort: high                  # auditor effort (low, medium, high, xhigh or max); null = same as workers.effort. Set here only: a task has no effort of its own
+  max_minutes: 30               # an auditor that runs longer is stopped
+  max_parallel_auditors: 1      # auditors running at once (also limited by dispatcher.max_parallel_workers)
+
+gardener:
+  model: sonnet                 # gardener model (same forms as workers.model); null = same as workers.model
+  effort: low                   # gardener effort (low, medium, high, xhigh or max); null = same as workers.effort
+  max_tokens: 200000            # token budget of one gardener run (input+output)
+  max_files: 5                  # a gardener pull request may change at most this many files
+  max_changed_lines: 150        # ... and at most this many changed lines
+  pr_timeout_days: 7            # a gardener pull request still open after this many days is closed
+  tools:                        # per repo (folder name under .repos/), the commands the gardener runs, one flow list per repo indented 4, e.g. `    my-repo: [pnpm lint, pnpm test]`; none = the gardener runs nothing
+  checks:                       # per repo, commands that must pass on a gardener change before its pull request is opened (build, tests, lint), e.g. `    my-repo: [pnpm build, pnpm test, pnpm lint]`; none = no check
+  coverage:                     # per repo, one command that prints per-file coverage as one JSON object {"file": percent}; coverage of the files that remain must not drop
+  forbidden_paths:              # per repo, globs the gardener never changes, same shape, e.g. `    my-repo: ['.github/**']`
+
+scheduler:
+  overlap: serialize            # serialize = hold a task that touches files an in-flight task also touches (declared `touches` + what its branch changed); off = start by dependencies only. A task or project can override this with `overlap: serialize|off` in its frontmatter (task over project over this), e.g. `overlap: off` on a repo-wide formatting task so it neither holds nor is held; its PR may then conflict with the others, which the conflict pass resolves
+  scout: true                   # a short read-only run guesses `touches` for eligible tasks that declare none (needs overlap: serialize)
+  max_parallel_scouts: 2        # scouts running at once (also limited by max_parallel_workers)
+  scout_minutes: 5              # a scout that runs longer is stopped; the task is scheduled without a footprint
+  scout_model: null             # null = reviewer.model; scout_effort: null = low
+  scout_effort: null
+  ignore: ['**/dist/**']        # globs of generated files that never count toward a task's footprint (declared `touches` and changed files alike), so tasks that only rebuild the same output do not hold each other; files with `linguist-generated` set in the repo's .gitattributes are always ignored too. [] = rely on .gitattributes only. A conflict in an ignored file is not merged by hand: the resolver takes either side and regenerates it with the repo's documented command
+  soft_paths: ['**/README.md', '**/*.md', '**/test/**']  # globs of files that are cheap to merge: they never hold a task (dropped from every footprint, like `ignore`), a conflict in them is left to the resolver. [] = off. A directory `touches` entry only overlaps an existing file of another task's branch, not one it added
+
+budget:
+  default_max_tokens: null      # a project whose agent runs used this many input+output tokens (cache reads and writes excluded) is paused by the dispatcher; a `max_tokens:` in its project.md wins; null = unlimited. Raise the limit, then `project resume`
+  default_max_usd: null         # same for dollars: the summed `total_cost_usd` of the project's agent runs (cache included); a `max_usd:` in its project.md wins; null = unlimited
+  weekly_usage_guard_pct: null  # optional guard, off when null: while the weekly (7-day) plan usage is at or above this percentage (1-100), no new agent starts for tasks of priority below high (medium, low); high and critical continue, running agents are never stopped. Held tasks start again once usage drops below it. Needs the usage reading the status line hook stores; with no fresh reading the guard does not hold
+
+status_line:
+  disk_warn_mb: 51200           # the sidebar status line shows `disk <free>` only when free disk is below this many MB (yellow)
+  disk_alert_mb: 20480          # below this many MB the disk gauge turns red
+  usage_7d_pct: 70              # the 7-day plan usage shows only above this percentage (the 5-hour usage always shows); mem shows below dispatcher.min_free_mb free, cpu when the load is above the CPUs
+
+retention:
+  logs_days: 30                 # `dispatch prune` (run by the dispatcher once a day) removes .dispatcher/logs files of done or cancelled tasks older than this many days; live tasks' logs stay
+  events_max_mb: 20             # events.jsonl above this size is archived to events-<date>.jsonl.gz (metrics and the token budget read the archives too); `dispatch gc` rotates dispatcher.log and sidebar.log past the same size to <name>-<date>.log.gz
+  tmp_sweep: true               # the daily prune also deletes stale top-level entries of the temp dir (/tmp) that killed test and tool runs leave behind; owned by this user, not held open by a live process, symlinks never followed, claude-* never touched; `dispatch sweep-tmp --dry-run` lists what would go
+  tmp_sweep_hours: 2            # an entry is stale when nothing inside it changed for more than this many hours
+  tmp_sweep_patterns: [sf-*, core-tasks-*, journal-*]  # names (with * wildcards) the sweep may delete; a flow list on one line
+
+human:
+  check_allow: [gh api, gh repo view, gh run list, git ls-remote, "test ", "[ ", curl -fsS, dig, nslookup]  # a flow list on one line (a block list is not read). A `check:` runs without a shell: words and simple quotes only, no `; & | < > ( ) { } $ * ? ~ \\ ! #` or newline, no pipes; it must start with one of these commands and use only its read-only flags, or be a committed `./script`; anything else is not run and the task waits for /sf:task:done
+  check_timeout_seconds: 20      # a human task's `check:` command is stopped after this long and counts as not passed (run at most once a minute per task)
+
+planner:
+  model: null                   # project planner model (writes task files from an approved project.md); null = workers.model
+  effort: null                  # null = workers.effort
+  max_minutes: 20               # a planner that runs longer is stopped; the project goes back to draft
+
+resolver:
+  model: null                   # conflict resolver model; null = workers.model
+  effort: null                  # null = workers.effort
+  max_minutes: 20               # a resolver that runs longer is stopped, the merge aborted and retried
+
+recovery:
+  enabled: true                 # the dispatcher puts back to work what failed only for a transient reason (usage limit, API error, crash, could not start)
+  max_retries: 3                # retries per task (builder) and per review before it stays blocked / failed for a person
+  backoff_minutes: 10           # wait before retry n is n x this; a usage limit instead holds all new agents until the reset
+  breaker_failures: 3           # this many retryable failures in a row, across tasks, with no agent run finishing fine, open the circuit breaker
+  breaker_minutes: 30           # an open breaker holds all new agents this long; then one more failure reopens it, a good run resets it
+  sync_base_before_rework: true # before a rework builder starts (CI failure, review sent back, conflict), merge the base branch into the task's branch locally (a conflict goes to the resolver first); false = start the builder as is
+  ci_heal:                      # red CI whose failure is infra or flaky (a CI verdict from facts, no model)
+    enabled: true               # false = a red PR behaves as before: one rerun, then it counts as a CI round
+    mode: propose               # propose | auto: how later healing steps act (this setting does not change the free re-runs)
+    daily_limit: 3              # healing actions per day (used by the later healing steps)
+    max_reruns: 2               # free re-runs of the failed jobs per commit for an infra or flaky verdict; they do not count a CI round
+
+ci:
+  max_rounds: 3                 # red-CI rework rounds (a red PR goes back to the builder) before the task is `blocked`; a failure that passes on one rerun does not count
+  required_checks: [checks]     # check names (or workflow names) that must have run and passed on the PR's current tip before it counts as green; an absent one keeps the PR pending (not red, no rework round); empty = any present check counts (not recommended: doctor warns)
+  start_wait_minutes: 30        # how long a required check may stay absent (or end in STARTUP_FAILURE) before the task shows "CI did not run on <tip>" under NEEDS YOU; no builder is started and no CI round is used
+
+quality:
+  gating_workflows: [CI]       # the quality report flags a merged PR for red CI only when one of these workflows is red; other red workflows are shown as information
+
+control_sync:
+  mode: off                     # off | commit | push: keep the factory folder's own git history. off = nothing; commit = commit the listed paths every interval; push = commit and push to origin
+  interval_minutes: 10          # whole minutes between syncs (1 or more)
+  paths: [tasks/, projects/, ideas/]  # what is synced; config.yml is not included unless listed
+  author_name: null             # commit author name; null = git's own identity
+  author_email: null            # commit author email; null = git's own identity
+
+# Commands the engine runs per repo, declared here and never guessed. The key is the repo's folder name under
+# `.repos/`, or "." for the workspace itself (the repo of a task's `repo:`). Default: none, nothing is run.
+# Run through `sh -c`, killed after 10x dispatcher.command_timeout_seconds. Example:
+#
+#   setup:
+#     ".": pnpm install --frozen-lockfile --prefer-offline
+#   fixups:
+#     ".": [pnpm format, pnpm build]
+#
+# setup: one command run once, in a new worktree, when the engine creates it. A failure makes the task `blocked`
+#   (`start_failed`, the reason in its Log), and the worktree is removed so the next start runs it again.
+# fixups: commands run in order in the worktree after the builder's result and before the push. Whatever they change
+#   is committed as `chore: fixups` with the factory trailers. A failing fixup is logged and the push goes on (CI
+#   stays the check), so a broken fixup never strands a finished task.
+setup: {}
+fixups: {}
+
+feedback:
+  authors: collaborators        # whose PR reviews and comments become must-fix work for a builder: collaborators = users with write access or more on the repo | any = everyone not a bot | a list of logins, e.g. [alice, bob]; anyone else is ignored and logged once
+
+# Importing issues from a tracker (GitHub issues) as tasks. Off unless `enabled: true`.
+tracker:
+  enabled: false                # true = issues carrying the import label are imported as tasks
+  label: factory                # the label that marks an issue for import
+  authors: collaborators        # whose issues are imported: collaborators = users with write access or more on the repo | any = everyone not a bot | a list of logins, e.g. [alice, bob]; anyone else is ignored
+  status_labels:                # the label that shows (and sets) a task's status on its issue; all labels must differ
+    todo: factory:todo
+    doing: factory:doing
+    review: factory:review
+    done: factory:done
+    blocked: factory:blocked
+  priority_labels:              # the label that sets an imported task's priority
+    low: priority:low
+    medium: priority:medium
+    high: priority:high
+    critical: priority:critical
+
+merge:
+  mode: auto                    # auto = the dispatcher lands approved branches itself; manual = you merge
+  rereview: overlap             # after syncing the base into a branch: overlap = re-review only if a file changed on both sides, always, never
+  rereview_paths: ['packages/*/src/**']  # with rereview: overlap, a base-side change to a file matching these globs forces a new review even without an overlap; [] = off
+  max_attempts: 3               # failed fast-forwards (base moved) before the task is blocked
+  max_conflict_rounds: 5        # resolver runs a task may need (one per conflicting merge) before it is `blocked`; not review rework
+  pr_label: approved             # tasks with a PR: the reviewer adds this label to the PR when it approves (and removes it when it sends the task back); with merge.mode auto the dispatcher then merges the PR on GitHub
+  pr_label_hold: do-not-merge    # tasks with a PR the factory will not merge (blocked, in rework, or tip not approved): the dispatcher converts the PR to a draft and adds this label; an approved tip makes it ready and removes it; empty = no label, draft only
+  pr_label_human: needs-human-merge # a PR that touches a protected path is never merged by the dispatcher, even with mode auto: it gets this label and waits under NEEDS YOU for you to merge it; empty = no label
+  protected_paths: ['.github/**', '.githooks/**', 'package.json', 'pnpm-lock.yaml', '**/CODEOWNERS', '.oxlintrc.json', '**/.gitattributes', '.claude/**', '.mcp.json', '**/CLAUDE.md', '**/CLAUDE.local.md', 'packages/sf/rules/**']  # globs (** any directories, * within one segment) of files only a person may merge changes to; a project or task adds more with `protected_paths:` in its frontmatter
+  pr_method: squash             # merge | squash | rebase: how `gh pr merge` lands the PR

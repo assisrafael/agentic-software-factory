@@ -1,0 +1,7 @@
+{
+  "name": "software-factory",
+  "owner": { "name": "software-factory" },
+  "plugins": [
+    { "name": "sf", "source": "./", "description": "Software factory: plan projects, add tasks and run the task dispatcher" }
+  ]
+}

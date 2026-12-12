@@ -1,0 +1,19 @@
+{"t":1000,"at":"2026-12-01T10:00:00.000Z","type":"eligible","task":"ALP-0001-done-task"}
+{"t":2000,"at":"2026-12-01T10:01:00.000Z","type":"builder_started","task":"ALP-0001-done-task"}
+{"t":3000,"at":"2026-12-01T10:05:00.000Z","type":"status","task":"ALP-0001-done-task","to":"review","wall_ms":240000,"usage":{"in":1000,"cache_read":5000,"cache_create":200,"out":800,"turns":12,"models":["claude-sonnet-5-5"]}}
+{"t":4000,"at":"2026-12-01T10:06:00.000Z","type":"review_started","task":"ALP-0001-done-task"}
+{"t":5000,"at":"2026-12-01T10:09:00.000Z","type":"status","task":"ALP-0001-done-task","to":"done","wall_ms":180000,"usage":{"in":500,"cache_read":2000,"cache_create":0,"out":300,"turns":6}}
+{"t":6000,"at":"2026-12-01T10:10:00.000Z","type":"done","task":"ALP-0001-done-task","commits":2,"files":4,"added":80,"removed":5}
+{"t":1500,"at":"2026-12-01T10:00:00.000Z","type":"eligible","task":"ALP-0002-reworked-task"}
+{"t":2500,"at":"2026-12-01T10:02:00.000Z","type":"builder_started","task":"ALP-0002-reworked-task"}
+{"t":3500,"at":"2026-12-01T10:08:00.000Z","type":"status","task":"ALP-0002-reworked-task","to":"review","wall_ms":360000,"usage":{"in":1200,"cache_read":6000,"cache_create":300,"out":900,"turns":15}}
+{"t":4500,"at":"2026-12-01T10:09:00.000Z","type":"review_started","task":"ALP-0002-reworked-task"}
+{"t":5500,"at":"2026-12-01T10:12:00.000Z","type":"sent_back","task":"ALP-0002-reworked-task","reason":"review","wall_ms":120000}
+this line is not json
+{"t":6500,"at":"2026-12-01T10:13:00.000Z","type":"builder_started","task":"ALP-0002-reworked-task"}
+{"t":7500,"at":"2026-12-01T10:15:00.000Z","type":"conflict","task":"ALP-0002-reworked-task"}
+{"t":8500,"at":"2026-12-01T10:16:00.000Z","type":"synced","task":"ALP-0002-reworked-task"}
+{"t":9500,"at":"2026-12-01T10:18:00.000Z","type":"review_started","task":"ALP-0002-reworked-task"}
+{"t":1800,"at":"2026-12-01T10:00:00.000Z","type":"eligible","task":"ALP-0003-blocked-task"}
+{"t":2800,"at":"2026-12-01T10:03:00.000Z","type":"builder_started","task":"ALP-0003-blocked-task"}
+{"t":3800,"at":"2026-12-01T10:07:00.000Z","type":"status","task":"ALP-0003-blocked-task","to":"blocked","reason":"max rework rounds reached"}

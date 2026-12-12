@@ -59,6 +59,7 @@ None is a required check, so a skipped scan never blocks a PR. Add a new extensi
 - After changing engine code, restart the dispatcher (`/sf:dispatcher:restart`): it loads its code only at start.
 - After the main checkout receives changes to `package.json` or `pnpm-lock.yaml` (a merged PR), run `pnpm install` there. The engine imports workspace packages such as `@software-factory/core`; until they are linked, the sidebar, `view.ts` and any engine command fail with `ERR_MODULE_NOT_FOUND`.
 - Edit task files only at their factory path, never at the copy a builder's worktree holds.
+- **One command runner (engine code; builders and reviewers of this repo).** Every external command the dispatcher runs (git, gh, setup commands, builds) is awaited through `run()` in `packages/sf/src/lib.ts`. Add no new call that runs a command and waits for it (`execFileSync`, `spawnSync` and the like) outside it: while such a call runs, the dispatcher cannot beat its heartbeat, see stop requests, notice agent completions or serve the sidebar. Blocking calls exist only for CLI-only commands (`src/cli-sync.ts`, `doctor.ts`). When you cannot use the runner, say why with `sf-builder log` and `sf-builder decision`. A reviewer treats a change that adds such a blocking call as a must-fix. This rule lives only here, so agents on other repos are not shown it.
 
 ## Human-only paths
 

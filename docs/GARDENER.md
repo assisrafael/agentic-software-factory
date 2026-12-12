@@ -8,6 +8,8 @@ The README remains the source of truth for behavior; the settings are in `packag
 
 There is no timer. A run starts only on spare capacity: a free agent slot, no ready `todo` task, no gardener run in progress and no gardener pull request waiting. A run that has started is never cut short by new work. It is off until `gardener.tools` lists at least one repo with a command.
 
+Each dispatcher pass, after it has started its own agents, the gardener step closes expired gardener pull requests, records ended ones, and asks whether a run may start. If so, the next due directory of a listed repo is scanned and a run with findings starts in the background (the pass does not wait for it). The run takes an agent slot, so `update-plugin` waits for it. One directory is scanned per pass; when every directory is done the gardener looks again after an hour, and a directory whose run failed, was rejected or blocked waits six hours. A `tools` entry is a built-in kind (`spelling`, `unused-imports`, `dead-code`) or a command that prints `file:line: message` lines.
+
 ## How a run goes
 
 1. **Scan.** The first due directory (alphabetical) is picked. The configured tools run in the repo and their output becomes findings (file, line, message). A directory with more files than `gardener.max_files` is handled one subset at a time and the position is remembered.

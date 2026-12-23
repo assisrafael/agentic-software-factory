@@ -9,7 +9,6 @@ import {
   ts,
   git,
   gitOk,
-  run,
   baseBranch,
   syncBaseFromRemote,
   pushBranch,
@@ -20,6 +19,7 @@ import {
   worktreeOf,
   taskStore,
 } from './lib.ts';
+import { forgeFor } from './forge/index.ts';
 import fs from 'node:fs';
 import { abortMerge } from './agents/resolver.ts';
 import { resolveConflict, autoResolveGenerated, heavyGit } from './merge-conflicts.ts';
@@ -40,12 +40,11 @@ export type SyncResult = {
 // half-written: whatever stops a step (a failed or timed-out command) goes through the abort/restore.
 
 export async function landPr(t: Task, cfg: Config, repo: string, branch: string, base: string): Promise<void> {
-  const gh = async (...a: string[]) => (await run('gh', a, { cwd: repo, long: a[1] === 'merge' })).trim();
   const label = cfg.merge.pr_label;
   await pushBranch(repo, branch);
   const labelErr = await setApprovedLabel(repo, t.fm.pr as string | number, label, true);
   if (labelErr) throw new Error(`could not label PR ${t.fm.pr} ${label}: ${labelErr}`);
-  await gh('pr', 'merge', String(t.fm.pr), `--${cfg.merge.pr_method}`);
+  await forgeFor(repo).merge(String(t.fm.pr), cfg.merge.pr_method);
   const err = await syncBaseFromRemote(repo, cfg);
   const before = `PR ${t.fm.pr} (${label || 'no label'}) merged into ${base} on GitHub`;
   taskStore.appendLog(t.file, err ? `${before}; the local ${base} could not be updated: ${err}` : before);

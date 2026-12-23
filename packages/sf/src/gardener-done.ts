@@ -4,7 +4,7 @@
 // ends as a closed pull request and so is not proposed again either.
 import type { GardenerOutcome } from './agents/gardener.ts';
 import { loadState, saveState, treeHash } from './gardener-state.ts';
-import { run } from './lib.ts';
+import { forgeFor } from './forge/index.ts';
 
 /** Stores `hash` for the directory in the gardener's state file. Returns false when there is no hash. */
 export function markDirectoryDone(gardenerDir: string, directory: string, hash: string | null | undefined): boolean {
@@ -31,8 +31,8 @@ export async function recordRunEnd(o: {
 
 export type PrState = 'open' | 'merged' | 'closed';
 
-const ghState = async (pr: string, repo: string): Promise<PrState> => {
-  const s = (await run('gh', ['pr', 'view', pr, '--json', 'state', '--jq', '.state'], { cwd: repo })).trim();
+const forgeState = async (pr: string, repo: string): Promise<PrState> => {
+  const s = await forgeFor(repo).state(pr);
   return s === 'MERGED' ? 'merged' : s === 'CLOSED' ? 'closed' : 'open';
 };
 
@@ -50,7 +50,7 @@ export async function recordPrEnd(o: {
   state?: (pr: string, repo: string) => Promise<PrState>;
   hash?: HashFn;
 }): Promise<PrState> {
-  const st = await (o.state ?? ghState)(o.pr, o.repo);
+  const st = await (o.state ?? forgeState)(o.pr, o.repo);
   if (st === 'open') return st;
   const h = (await (o.hash ?? treeHash)(o.repo, o.directory)) ?? o.dirHash ?? null;
   markDirectoryDone(o.gardenerDir, o.directory, h);

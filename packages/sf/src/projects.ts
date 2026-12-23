@@ -25,8 +25,9 @@ import {
 } from './lib.ts';
 import type { Project, Task } from './lib.ts';
 import { ideaCounts, ideaCountsLine } from './ideas.ts';
-import { gitSync, gitOkSync, runSync, pushBranchSync } from './cli-sync.ts';
+import { gitSync, gitOkSync, pushBranchSync } from './cli-sync.ts';
 import { lint } from './lint.ts';
+import { forgeFor } from './forge/index.ts';
 import { endRun } from './agents/run.ts';
 import { projectSpend, projectLimit, projectUsdLimit, usd } from './budget.ts';
 import type { Config } from '@software-factory/core';
@@ -105,9 +106,7 @@ export function cancelTask(ref: string | undefined): string {
   const worktree = repo ? worktreeOf(t) : undefined;
   if (pr) {
     try {
-      runSync('gh', ['pr', 'close', String(pr), '--delete-branch', '--comment', 'Task cancelled in the factory.'], {
-        cwd: repo,
-      });
+      forgeFor(repo).closeSync(String(pr), 'Task cancelled in the factory.');
       notes.push('closed the PR');
     } catch (e) {
       notes.push(`could not close the PR (${String(errStderr(e) || errMessage(e)).split('\n')[0]})`);

@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import { parseReview } from '@software-factory/core';
 import { run, ts } from './lib.ts';
 import type { Task } from '@software-factory/core';
+import { forgeFor } from './forge/index.ts';
+import type { PrView } from './forge/index.ts';
 
 export type Failure = {
   name: string;
@@ -15,17 +17,7 @@ export type Failure = {
 // `infra` lists what did not run for a reason outside the task: a startup failure (GitHub could not start the job) or a
 // required check that is absent. Such a PR is `pending`, never `red`: it does not go back to a builder.
 export type Ci = { state: 'green' | 'pending' | 'red'; failed: Failure[]; infra?: string[] };
-export type PrView = {
-  mergeable?: string;
-  mergeStateStatus?: string;
-  statusCheckRollup?: any[] | null;
-  reviews?: any[] | null;
-  comments?: any[] | null;
-  headRefOid?: string;
-  isDraft?: boolean;
-  labels?: { name: string }[] | null;
-  state?: string;
-};
+export type { PrView };
 
 const BAD_CONCLUSIONS = new Set(['FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED']);
 const INFRA_CONCLUSIONS = new Set(['STARTUP_FAILURE']);
@@ -100,14 +92,9 @@ export async function readView(repo: string, pr: string | number, fresh = false)
   const key = `${repo}#${pr}`;
   const hit = fresh ? undefined : viewCache?.get(key);
   if (hit) return hit;
-  const v = await fetchView(repo, pr);
+  const v = await forgeFor(repo).view(String(pr));
   viewCache?.set(key, v);
   return v;
-}
-
-const VIEW_FIELDS = 'mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state';
-async function fetchView(repo: string, pr: string | number): Promise<PrView> {
-  return JSON.parse(await gh(repo, 'pr', 'view', String(pr), '--json', VIEW_FIELDS));
 }
 
 export async function rerunFailed(repo: string, failed: Failure[]): Promise<number> {

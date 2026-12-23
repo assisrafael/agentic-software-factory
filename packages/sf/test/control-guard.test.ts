@@ -412,6 +412,14 @@ test('each role has its own git and gh limits; none can push or merge', async ()
   }
 });
 
+test('no role, the scout included, can run the Forgejo CLI', () => {
+  for (const role of [...ROLES, null] as const) {
+    const rules = denyRules(control, role);
+    for (const cmd of ['fj', 'fj whoami', 'fj pr merge 3', 'fj -H forge.example repo view', 'fj auth add-key'])
+      assert.ok(denied(rules, 'Bash', cmd), `${role}: ${cmd}`);
+  }
+});
+
 test('agents get a filtered environment without token variables', async () => {
   const { agentEnv } = await import('../src/agents/guard.ts');
   const env = agentEnv({

@@ -89,13 +89,14 @@ export const READ_ONLY_ROLES: readonly (Role | null)[] = ['reviewer', 'auditor',
 const bash = (cmd: string): string[] => [`Bash(${cmd})`, `Bash(${cmd}:*)`, `Bash(${cmd} *)`];
 
 /**
- * The `git` and `gh` limits of one role, as deny rules. Deny rules, not an allow-list: in permission mode `auto`
+ * The `git`, `gh` and `fj` limits of one role, as deny rules. Deny rules, not an allow-list: in permission mode `auto`
  * an allow rule only pre-approves the commands it names and does not block the others (the classifier still
  * decides them), so a list of allowed commands would limit nothing. Best effort: a shell has other ways to reach
  * the same commands (`git -c x=y push`, a script, `env git push`).
  */
 export function commandRules(role: Role | null): string[] {
-  const rules: string[] = [];
+  // The Forgejo CLI, every subcommand, for every role: it would use a login stored for the dispatcher.
+  const rules: string[] = bash('fj');
   for (const c of PUBLISH) rules.push(...bash(c));
   if (READ_ONLY_ROLES.includes(role)) {
     for (const c of GIT_WRITE) rules.push(...bash(`git ${c}`));

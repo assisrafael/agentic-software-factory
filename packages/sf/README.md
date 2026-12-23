@@ -436,7 +436,7 @@ A rebase that conflicts is aborted, the local commit is kept and the sync is ret
 
 Three layers keep an agent out of the control folder (`docs/GUARDRAILS.md` lists what each stops and what it cannot):
 
-1. **Deny rules before the fact.** Every `claude -p` run gets `--disallowedTools` (`src/agents/guard.ts`): `Edit`, `Write` and `NotebookEdit` under `projects/`, `tasks/`, `config.yml` and `.dispatcher/` of the factory folder, `Bash` runs of `dispatch.mjs` and any `dist/*.mjs`, and the CLI of every other role (a scout gets all of them denied). The role's own `sf-<role>` stays allowed. File-tool rules are exact; Bash rules match the command line, so a shell that writes with `sed -i`, `>` or a script is not stopped by them.
+1. **Deny rules before the fact.** Every `claude -p` run gets `--disallowedTools` (`src/agents/guard.ts`): `Edit`, `Write` and `NotebookEdit` under `projects/`, `tasks/`, `config.yml` and `.dispatcher/` of the factory folder, `Bash` runs of `dispatch.mjs` and any `dist/*.mjs`, the CLI of every other role (a scout gets all of them denied), and the Forgejo CLI `fj` for every role. The role's own `sf-<role>` stays allowed. File-tool rules are exact; Bash rules match the command line, so a shell that writes with `sed -i`, `>` or a script is not stopped by them.
 2. **Read-only task file.** From the start of a run the task file is mode 444; the dispatcher's own writes (by rename, keeping the mode) still work, and `removeRecord` or the next pass (`unlockIdleTasks`) restores 644, also after a kill. A process running as root ignores the mode bits.
 3. **Snapshot and revert.** A change of the task file made outside the CLI is reverted at the next pass and logged with the changed fields and the role (`task_edit_reverted`).
 

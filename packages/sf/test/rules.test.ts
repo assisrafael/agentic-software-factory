@@ -138,3 +138,18 @@ test('the architecture and devops lenses are registered, have a rules file and l
     );
   }
 });
+
+test('the command-runner rule is not in the rules sent to every agent, only in the repo root CLAUDE.md', () => {
+  const re = /execFileSync|spawnSync|blocking call|blocking command|one runner/;
+  const files = [
+    ...['common', 'builder', 'reviewer', 'planner', 'resolver'].map((n) => path.join(ROOT, 'rules', `${n}.md`)),
+    path.join(ROOT, 'CLAUDE.md'),
+  ];
+  for (const f of files) if (fs.existsSync(f)) assert.ok(!re.test(fs.readFileSync(f, 'utf8')), f);
+  for (const p of Object.values(prompts())) assert.ok(!re.test(p) && !p.includes('run()'));
+  const root = fs.readFileSync(path.join(ROOT, '..', '..', 'CLAUDE.md'), 'utf8');
+  assert.match(root, /run\(\)/);
+  assert.match(root, /execFileSync/);
+  assert.match(root, /must-fix/);
+  assert.equal(root.match(/one command runner/gi)?.length, 1);
+});

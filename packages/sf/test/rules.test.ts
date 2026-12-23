@@ -72,7 +72,7 @@ test('a role file mentions the verbs of its role', () => {
 test('the files keep the rules the README used to demand', () => {
   assert.match(rule('common'), /task file is not yours to edit/);
   assert.match(rule('common'), /Never push to or merge into a default branch/);
-  assert.match(rule('builder'), /Merge a task branch into the base branch/);
+  assert.match(rule('common'), /merge into a default branch or a task's base branch/);
   assert.match(rule('builder'), /redacted/);
   assert.match(rule('reviewer'), /read-only/);
   assert.match(rule('resolver'), /git merge --abort/);

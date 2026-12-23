@@ -65,7 +65,7 @@ test('workerPrompt: repo, rework, resume and no-repo variants', async () => {
   assert.match(p, /Factory-Task: T-1/);
   assert.match(p, /trailers are automatic/);
   assert.match(p, /Factory-Agent: builder; model=sonnet; effort=medium/);
-  assert.match(workerPrompt(task({}), c, null), /no repo.*the task is then done/);
+  assert.match(workerPrompt(task({}), c, null), /no repo/);
 });
 
 test('reviewOutcome: verdict handling', async () => {
@@ -139,10 +139,13 @@ test('incoming + resolverPrompt against a temp git repo', async () => {
   assert.match(p, /no documented command, or it fails, run `git merge --abort`/);
 });
 
-test('builder prompt names the exact assumption and decision prefixes', async () => {
+test('builder rules name the exact assumption and decision prefixes; the prompt only gives the setting', async () => {
+  const rules = fs.readFileSync(new URL('../rules/builder.md', import.meta.url), 'utf8');
+  assert.match(rules, /sf-builder assumption/);
+  assert.match(rules, /`assumption: <text>`/);
+  assert.match(rules, /sf-builder decision/);
+  assert.match(rules, /`decision: <text>`/);
   const p = workerPrompt(task({ status: 'doing' }), cfg(), '/wt');
-  assert.match(p, /sf-builder assumption/);
-  assert.match(p, /`assumption: <text>`/);
-  assert.match(p, /sf-builder decision/);
-  assert.match(p, /`decision: <text>`/);
+  assert.match(p, /on_ambiguity is assume/);
+  assert.doesNotMatch(p, /`assumption: <text>`/);
 });

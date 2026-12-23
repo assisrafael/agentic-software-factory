@@ -4,12 +4,14 @@
 import fs from 'node:fs';
 import { redact } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
-import { run, gitOk, pushBranch, baseBranch, repoOf, worktreeOf, blockedDetail, ts, taskStore } from '../lib.ts';
+import { gitOk, pushBranch, baseBranch, repoOf, worktreeOf, blockedDetail, ts, taskStore } from '../lib.ts';
 import type { TaskStore } from '@software-factory/core';
 import type { Task } from '../lib.ts';
 import { parseSummary } from '../pr-summary.ts';
 import type { ParsedSummary } from '../pr-summary.ts';
 import { runFixups } from './repocmds.ts';
+import { forgeFor } from '../forge/index.ts';
+import type { PrBranches } from '../forge/index.ts';
 
 const firstLine = (e: unknown): string =>
   String((e as { stderr?: unknown } | null)?.stderr || (e instanceof Error ? e.message : e)).split('\n')[0] as string;
@@ -64,11 +66,9 @@ export async function beforePush(t: Task, cfg: Config, dir: string, store: TaskS
 }
 
 export async function verifyPr(repo: string, pr: string, branch: string, base: string): Promise<string | null> {
-  let v: { headRefName?: string; baseRefName?: string; isCrossRepository?: boolean };
+  let v: PrBranches;
   try {
-    v = JSON.parse(
-      await run('gh', ['pr', 'view', pr, '--json', 'headRefName,baseRefName,isCrossRepository'], { cwd: repo }),
-    );
+    v = await forgeFor(repo).readBranches(pr);
   } catch (e) {
     return `could not read PR ${pr}: ${firstLine(e)}`;
   }
@@ -91,13 +91,13 @@ export async function publishTask(t: Task, cfg: Config, store: TaskStore = taskS
     await beforePush(t, cfg, dir);
     await pushBranch(dir, branch);
     const base = await baseBranch(repo, cfg);
-    const gh = async (...a: string[]) => (await run('gh', a, { cwd: repo, long: true })).trim();
+    const forge = forgeFor(repo);
     const { title, body } = prText(t, repo);
     step = 'gh pr view';
     let pr = t.fm.pr ? String(t.fm.pr) : '';
     if (!pr) {
       try {
-        pr = await gh('pr', 'view', branch, '--json', 'url', '-q', '.url');
+        pr = await forge.findPr(branch);
       } catch {
         /* none yet */
       }
@@ -109,26 +109,10 @@ export async function publishTask(t: Task, cfg: Config, store: TaskStore = taskS
         return true; // not retryable: a person has to look
       }
       step = 'gh pr edit';
-      await gh('pr', 'edit', pr, '--title', title, '--body', body);
+      await forge.updatePr(pr, { title, body });
     } else {
       step = 'gh pr create';
-      pr = (
-        await gh(
-          'pr',
-          'create',
-          '--head',
-          branch,
-          '--base',
-          base,
-          '--title',
-          title,
-          '--body',
-          body,
-          ...(cfg.git.draft_pr ? ['--draft'] : []),
-        )
-      )
-        .split('\n')
-        .pop() as string;
+      pr = await forge.createPr({ head: branch, base, title, body, draft: cfg.git.draft_pr });
       const bad = await verifyPr(repo, pr, branch, base);
       if (bad) {
         store.appendLogOnce(t.file, `dispatcher created ${pr} but refused to record it: ${bad}`);

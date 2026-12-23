@@ -48,6 +48,7 @@ import { isHuman, collectHumanChecks } from './human.ts';
 import { mergeApproved } from './merge.ts';
 import { releaseWaiting } from './ci-heal.ts';
 import { readView, startViewCache, stopViewCache } from './ci.ts';
+import { forgeFor } from './forge/index.ts';
 import { inflightFootprints, writeFootprints, footprint, blockedBy, overlapMode } from './overlap.ts';
 import { writeMetricsFile } from './metrics.ts';
 import { writeGraphFile } from './graph.ts';
@@ -145,11 +146,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       const prRepo = repoOf(t);
       try {
         if (prRepo && fs.existsSync(prRepo)) return (await readView(prRepo, t.fm.pr as string)).state ?? null;
-        return (
-          await run('gh', ['pr', 'view', String(t.fm.pr), '--json', 'state', '-q', '.state'], {
-            stderr: 'ignore',
-          })
-        ).trim();
+        return await forgeFor(undefined).state(String(t.fm.pr));
       } catch {
         return null; /* gh unavailable */
       }

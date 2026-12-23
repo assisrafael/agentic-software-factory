@@ -10,6 +10,8 @@ import { WITH_GARDENER, EVENTS, findTask, repoOf } from './lib.ts';
 import { findingsOfText, formatCounts, formatFinding } from './findings-view.ts';
 import type { FindingsRun } from '@software-factory/core';
 import { runSync } from './cli-sync.ts';
+import { forgeFor } from './forge/index.ts';
+import type { PrMergeInfo } from './forge/index.ts';
 import type { Task } from './lib.ts';
 
 export interface TraceCommit {
@@ -60,11 +62,8 @@ export interface Trace {
 export interface TraceDeps {
   /** `git -C <repo> ...`, throws when the call fails. */
   git: (repo: string, args: string[]) => string;
-  /** `gh pr view <pr> --json mergeCommit,state,mergedBy` as parsed JSON, or null when unavailable. */
-  pr: (
-    url: string,
-    repo: string | undefined,
-  ) => { state?: string; mergeCommit?: { oid?: string } | null; mergedBy?: { login?: string } | null } | null;
+  /** The pull request's state and merge commit, or null when unavailable. */
+  pr: (url: string, repo: string | undefined) => PrMergeInfo | null;
   eventsFile: string;
 }
 
@@ -272,15 +271,7 @@ function auditOf(text: string): NonNullable<Trace['audit']> {
 
 export const realDeps = (): TraceDeps => ({
   git: (repo, args) => runSync('git', ['-C', repo, ...args], { stderr: 'ignore' }).trim(),
-  pr: (url, repo) => {
-    try {
-      return JSON.parse(
-        runSync('gh', ['pr', 'view', url, '--json', 'state,mergeCommit,mergedBy'], { cwd: repo, stderr: 'ignore' }),
-      );
-    } catch {
-      return null;
-    }
-  },
+  pr: (url, repo) => forgeFor(repo).mergeInfoSync(url),
   eventsFile: EVENTS,
 });
 

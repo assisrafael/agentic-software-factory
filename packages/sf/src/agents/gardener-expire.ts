@@ -5,9 +5,10 @@
 
 import path from 'node:path';
 import type { Config, TaskStore } from '@software-factory/core';
-import { run, event, ts, taskStore } from '../lib.ts';
+import { event, ts, taskStore } from '../lib.ts';
 import { treeHash } from '../gardener-state.ts';
 import { markDirectoryDone } from '../gardener-done.ts';
+import { forgeFor } from '../forge/index.ts';
 
 export interface OpenGardenerPr {
   /** The gardener record's file. */
@@ -31,7 +32,7 @@ export interface ExpireOptions {
   gardenerDir: string;
   now?: () => number;
   store?: TaskStore;
-  /** Closes the pull request with the comment; default `gh pr close`. */
+  /** Closes the pull request with the comment; default closes it on the repo's forge and deletes its branch. */
   close?: (pr: OpenGardenerPr, comment: string) => Promise<void>;
   /** Current hash of a directory; default the git tree hash at HEAD. */
   hash?: (repo: string, directory: string) => Promise<string | null>;
@@ -49,9 +50,7 @@ const DAY = 24 * 3600e3;
 export const directoryOfTitle = (title: string): string | null =>
   /^Tidy (.+?): \d+ findings?$/.exec(title)?.[1] ?? null;
 
-const ghClose = async (p: OpenGardenerPr, comment: string): Promise<void> => {
-  await run('gh', ['pr', 'close', p.pr, '--delete-branch', '--comment', comment], { cwd: p.repo });
-};
+const forgeClose = (p: OpenGardenerPr, comment: string): Promise<void> => forgeFor(p.repo).close(p.pr, comment);
 
 /** Closes every gardener pull request older than the timeout and marks its directory as done. */
 export async function expireGardenerPrs(o: ExpireOptions): Promise<ExpireResult> {
@@ -66,7 +65,7 @@ export async function expireGardenerPrs(o: ExpireOptions): Promise<ExpireResult>
     }
     try {
       const comment = `The gardener closed this pull request: it was still open after ${days} days. The directory ${p.directory} is marked as handled and will be proposed again only after it changes.`;
-      await (o.close ?? ghClose)(p, comment);
+      await (o.close ?? forgeClose)(p, comment);
       const h = (await (o.hash ?? treeHash)(p.repo, p.directory)) ?? p.dirHash ?? null;
       markDirectoryDone(o.gardenerDir, p.directory, h);
       store.update(p.file, [

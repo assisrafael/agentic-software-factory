@@ -8,6 +8,7 @@ import { JOURNAL, event, errMessage, errStderr, repoOf, worktreeOf } from './lib
 import { run } from './lib-run.ts';
 import { taskStore } from './lib-tasks.ts';
 import { journalFile } from './lib-journal.ts';
+import { forgeFor } from './forge/index.ts';
 
 export function git(repo: string, ...args: string[]): Promise<string> {
   return run('git', ['-C', repo, ...args], {
@@ -36,23 +37,22 @@ export async function setApprovedLabel(
   on = true,
 ): Promise<string> {
   if (!label || !pr) return '';
-  const gh = async (...a: string[]) => (await run('gh', a, { cwd: repo })).trim();
+  const forge = forgeFor(repo);
   try {
-    if (on) {
-      try {
-        await gh('label', 'create', label, '--color', '0E8A16', '--description', 'Approved by the factory reviewer');
-      } catch {
-        /* exists already */
-      }
-      await gh('pr', 'edit', String(pr), '--add-label', label);
-    } else await gh('pr', 'edit', String(pr), '--remove-label', label);
+    if (on)
+      await forge.addLabel(String(pr), {
+        name: label,
+        color: '0E8A16',
+        description: 'Approved by the factory reviewer',
+      });
+    else await forge.removeLabel(String(pr), label);
     return '';
   } catch (e) {
     return String(errStderr(e) || errMessage(e)).split('\n')[0] as string;
   }
 }
 
-/** Draft state and hold label of a PR: the `gh` calls in order; returns the errors, never throws. */
+/** Draft state and hold label of a PR: the forge calls in order; returns the errors, never throws. */
 export async function setHoldState(
   repo: string,
   pr: string | number,
@@ -61,7 +61,7 @@ export async function setHoldState(
   seen: { isDraft?: boolean; labels?: { name: string }[] | null },
 ): Promise<string[]> {
   const errs: string[] = [];
-  const gh = async (...a: string[]) => (await run('gh', a, { cwd: repo })).trim();
+  const forge = forgeFor(repo);
   const attempt = async (what: string, f: () => Promise<unknown>) => {
     try {
       await f();
@@ -71,27 +71,18 @@ export async function setHoldState(
   };
   const isDraft = seen.isDraft === true;
   const hasLabel = !!label && !!seen.labels?.some((l) => l.name === label);
-  if (hold && !isDraft) await attempt('could not convert to draft', () => gh('pr', 'ready', String(pr), '--undo'));
-  if (!hold && isDraft) await attempt('could not mark ready', () => gh('pr', 'ready', String(pr)));
+  if (hold && !isDraft) await attempt('could not convert to draft', () => forge.setDraft(String(pr), true));
+  if (!hold && isDraft) await attempt('could not mark ready', () => forge.setDraft(String(pr), false));
   if (label && hold && !hasLabel)
-    await attempt(`could not add the ${label} label`, async () => {
-      try {
-        await gh(
-          'label',
-          'create',
-          label,
-          '--color',
-          'B60205',
-          '--description',
-          'The factory will not merge this PR yet',
-        );
-      } catch {
-        /* exists already */
-      }
-      await gh('pr', 'edit', String(pr), '--add-label', label);
-    });
+    await attempt(`could not add the ${label} label`, () =>
+      forge.addLabel(String(pr), {
+        name: label,
+        color: 'B60205',
+        description: 'The factory will not merge this PR yet',
+      }),
+    );
   if (label && !hold && hasLabel)
-    await attempt(`could not remove the ${label} label`, () => gh('pr', 'edit', String(pr), '--remove-label', label));
+    await attempt(`could not remove the ${label} label`, () => forge.removeLabel(String(pr), label));
   return errs;
 }
 

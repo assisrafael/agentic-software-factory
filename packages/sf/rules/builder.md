@@ -25,9 +25,10 @@ Each builder handles exactly one task. Read the task's Goal, Details and accepta
 
 ## Never
 
-- Edit the task file, or the copy of it a monorepo worktree holds (it would pollute the pull request).
-- Merge a task branch into the base branch (the dispatcher does that). Merging the base INTO your own branch inside your worktree is allowed and expected when asked.
-- Create or remove worktrees, switch branches, force-push or push at all.
+- Edit or commit the copy of the task file a monorepo worktree holds (it would pollute the pull request).
+- Create or remove worktrees, or switch branches.
+
+Merging the base branch INTO your own task branch, inside your worktree, is allowed and expected when asked.
 
 ## Fix tasks (tasks carrying `ci_signature`)
 

@@ -70,6 +70,7 @@ export function workerPrompt(task: TaskWithResume, cfg: Config, wt: string | nul
     ...rulesLines('builder'),
     `Read ${CONFIG_FILE} (the settings) first.`,
     `Your task file is ${task.file}. Implement it according to its Goal, Details and acceptance criteria.`,
+    'Report with `sf-builder` (on your PATH, bound to this task): `result` when done, `blocked` if you cannot go on, `log`, `assumption` and `decision` along the way (see the rules).',
     '',
   ];
   if (repo) {

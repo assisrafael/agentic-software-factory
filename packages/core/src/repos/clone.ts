@@ -11,21 +11,37 @@ export interface CloneResult {
   cloned: boolean;
 }
 
+export interface CloneOptions {
+  /** The declared Forgejo hosts (`forge.forgejo`). */
+  forgejo?: Record<string, string>;
+  /** Where to declare a host, named when an address is refused. */
+  configFile?: string;
+  /** The environment git runs with (it carries the Forgejo login); default: this process's. */
+  env?: NodeJS.ProcessEnv;
+}
+
 /**
- * Clones a GitHub URL into `<workspace>/.repos/<name>`; does nothing when that folder exists.
+ * Clones a GitHub or declared-Forgejo URL into `<workspace>/.repos/<name>`; does nothing when that folder exists.
  * A bare name or an absolute path cannot be cloned (no URL): it must already exist.
  * Only the planner, init and the `repo clone` command call this, never the dispatcher's pass.
  */
-export function cloneRepo(ref: string, workspace: string): CloneResult {
-  const mapped = repoPathFor(ref, workspace);
-  if (!mapped) throw new Error(`invalid repo reference "${ref}": use a GitHub URL or a repo name`);
+export function cloneRepo(ref: string, workspace: string, opts: CloneOptions = {}): CloneResult {
+  const mapped = repoPathFor(ref, workspace, opts.forgejo);
+  if (!mapped) {
+    // an address may carry a password: do not repeat it
+    const shown = ref.replace(/\/\/[^/\s]*@/, '//');
+    const hint = /^https?:\/\//i.test(ref.trim())
+      ? ` (for a Forgejo repository, declare its host under forge.forgejo in ${opts.configFile ?? 'config.yml'})`
+      : '';
+    throw new Error(`invalid repo reference "${shown}": use a GitHub URL or a repo name${hint}`);
+  }
   if (fs.existsSync(mapped.path)) return { ref, path: mapped.path, cloned: false };
   if (!mapped.url) throw new Error(`cannot clone "${ref}": it is not a GitHub URL and ${mapped.path} does not exist`);
   fs.mkdirSync(path.dirname(mapped.path), { recursive: true });
   try {
     execFileSync('git', ['clone', '--', mapped.url, mapped.path], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      env: { ...(opts.env ?? process.env), GIT_TERMINAL_PROMPT: '0' },
     });
   } catch (e) {
     fs.rmSync(mapped.path, { recursive: true, force: true });
@@ -35,13 +51,13 @@ export function cloneRepo(ref: string, workspace: string): CloneResult {
   return { ref, path: mapped.path, cloned: true };
 }
 
-/** Clones every `repos:` entry that is a GitHub URL and not yet cloned. Returns the results; throws on the first failure. */
-export function cloneMissingRepos(refs: unknown[], workspace: string): CloneResult[] {
+/** Clones every `repos:` entry that is a repository address and not yet cloned. Returns the results; throws on the first failure. */
+export function cloneMissingRepos(refs: unknown[], workspace: string, opts: CloneOptions = {}): CloneResult[] {
   const out: CloneResult[] = [];
   for (const r of refs) {
     const ref = String(r);
-    if (repoPathFor(ref, workspace)?.kind !== 'url') continue;
-    out.push(cloneRepo(ref, workspace));
+    if (repoPathFor(ref, workspace, opts.forgejo)?.kind !== 'url') continue;
+    out.push(cloneRepo(ref, workspace, opts));
   }
   return out;
 }

@@ -21,12 +21,12 @@ import {
   event,
   listProjects,
   portablePath,
+  resolveRepoRef,
 } from '../lib.ts';
 import type { TaskStore } from '@software-factory/core';
 import { ranMs } from '../lib-procs.ts';
 import type { AgentRecord, Project } from '../lib.ts';
 import type { Config } from '@software-factory/core';
-import { resolveRepo } from '@software-factory/core';
 import { rulesLines } from './rules.ts';
 import { spawnClaude, endRun, readLimit, holdForLimit, hhmm } from './run.ts';
 
@@ -110,7 +110,7 @@ export const plannerRepos = (
 ): string[] =>
   ([] as unknown[])
     .concat(p.fm.repos ?? [])
-    .map((r) => resolveRepo(String(r), workspace).path)
+    .map((r) => resolveRepoRef(String(r), workspace).path)
     .filter((r) => r && exists(r));
 
 export const plannerAddDirs = (p: Project, exists?: (f: string) => boolean): string[] => [

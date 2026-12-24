@@ -4,7 +4,8 @@
 export type LogParts = { stamp: string; id: string; name: string; text: string };
 
 const TASK_ID = /^(?:[A-Z][A-Z0-9]*-\d+|T\d+)(?=-|$)/;
-const PR_URL = /(?:\bPR )?https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/(\d+)\S*/g;
+const PR_URL =
+  /(?:\bPR )?(?:https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull|https?:\/\/[^\s/]+(?:\/(?!api\/v1\/)[^\s/]+){2,}\/pulls)\/(\d+)\S*/g;
 
 /** `today` is a local `YYYY-MM-DD`. `names` are the task names of the view's rows. */
 export function logParts(line: string, names: string[], today: string): LogParts {

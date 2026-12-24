@@ -273,7 +273,8 @@ export async function prSignals(
     }
 
     // 3. human feedback
-    if ((v.reviews?.length || v.comments?.length) && (await feedbackFor(cfg, t, say, act))) handled.add(t.name);
+    if ((v.reviews === null || v.reviews?.length || v.comments?.length) && (await feedbackFor(cfg, t, say, act)))
+      handled.add(t.name);
   }
   await guardIdle(cfg, say, act);
   await closeThreads(say, act);

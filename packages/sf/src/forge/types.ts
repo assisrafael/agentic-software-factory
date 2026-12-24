@@ -6,6 +6,7 @@ export type PrView = {
   mergeable?: string;
   mergeStateStatus?: string;
   statusCheckRollup?: any[] | null;
+  /** null: the view does not read them, so `readFeedback` is asked on every pass. */
   reviews?: any[] | null;
   comments?: any[] | null;
   headRefOid?: string;

@@ -132,6 +132,7 @@ const server = http.createServer((req, res) => {
       if (req.method === 'PATCH') Object.assign(p, JSON.parse(text));
       return send(answer(p));
     }
+    if (/^\/pulls\/\d+\/reviews$/.test(route)) return send([]);
     if (/^\/commits\/[^/]+\/statuses$/.test(route)) return send(statuses);
     send({ message: 'not found' }, 404);
   });

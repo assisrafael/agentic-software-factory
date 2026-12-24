@@ -194,7 +194,8 @@ export async function publishResolved(t: Task, cfg: Config, store: TaskStore = t
   } catch (e: any) {
     store.appendLog(t.file, `could not push ${branch}: ${String(e.message).split('\n')[0]}`);
   }
-  await setApprovedLabel(repo, String(t.fm.pr), cfg.merge.pr_label, false);
+  const err = await setApprovedLabel(repo, String(t.fm.pr), cfg.merge.pr_label, false);
+  if (err) store.appendLog(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${t.fm.pr}: ${err}`);
 }
 
 export const resolving = (name: string): boolean => !!readRecord(KIND, name);

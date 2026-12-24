@@ -1,11 +1,11 @@
-// Forgejo pull requests: find, create, update and read them. Links are built on the host's web address and the number
+// Forgejo pull requests: find, create, update, label and read them. Links are built on the host's web address and the number
 // is read from the stored link; no address the instance returns is followed or recorded.
 
 import { run } from '../lib-run.ts';
 import { forgejoApi, type ForgejoApi } from './forgejo-api.ts';
 import { commitChecks } from './forgejo-ci.ts';
 import type { ForgejoHost } from '@software-factory/core';
-import type { NewPr, PrBranches, PrView } from './types.ts';
+import type { NewPr, PrBranches, PrLabel, PrView } from './types.ts';
 
 export type ForgejoRepo = { host: ForgejoHost; owner: string; name: string; dir: string };
 
@@ -15,6 +15,8 @@ const BRANCH = /^[\p{L}\p{N}_][\p{L}\p{N}_./@+#=,%-]*$/u;
 
 const WIP = /^\s*(\[WIP\]|WIP:)/i;
 const draftTitle = (title: string, draft: boolean): string => (draft && !WIP.test(title) ? `WIP: ${title}` : title);
+// every marker in front, as one left over would still make it a draft
+const readyTitle = (title: string): string => title.replace(/^(\s*(\[WIP\]|WIP:))+\s*/i, '');
 
 export function forgejoPulls(repo: ForgejoRepo, api: () => ForgejoApi = () => forgejoApi(repo.host)) {
   const base = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
@@ -63,7 +65,33 @@ export function forgejoPulls(repo: ForgejoRepo, api: () => ForgejoApi = () => fo
     }
   };
 
+  /** The repository's label of that name, created when there is none; labels are referenced by id. */
+  const labelId = async ({ name, color, description }: PrLabel): Promise<number> => {
+    let found = (await api().list(`${base}/labels`)).find((l) => l.name === name);
+    found ??= (await api().call('POST', `${base}/labels`, { body: { name, color: `#${color}`, description } })).data;
+    if (!Number.isInteger(found?.id)) throw new Error(`forgejo: the answer names no id for the label ${name}`);
+    return found.id as number;
+  };
+  const labelsOf = async (pr: string, name: string): Promise<any[]> =>
+    ((await get(pr)).labels ?? []).filter((l: any) => l.name === name);
+
   return {
+    /** Writes nothing when the pull request has the label. */
+    addLabel: async (pr: string, label: PrLabel): Promise<void> => {
+      if ((await labelsOf(pr, label.name)).length) return;
+      const id = await labelId(label);
+      await api().call('POST', `${base}/issues/${numberOf(pr)}/labels`, { body: { labels: [id] } });
+    },
+    removeLabel: async (pr: string, name: string): Promise<void> => {
+      for (const { id } of await labelsOf(pr, name))
+        await api().call('DELETE', `${base}/issues/${numberOf(pr)}/labels/${Number(id)}`);
+    },
+    /** Forgejo has no draft field to set: a "WIP:" title is what makes a draft. */
+    setDraft: async (pr: string, draft: boolean): Promise<void> => {
+      const current = String((await get(pr)).title ?? '');
+      const title = draft ? draftTitle(current, true) : readyTitle(current);
+      if (title !== current) await api().call('PATCH', `${base}/pulls/${numberOf(pr)}`, { body: { title } });
+    },
     /** The open pull request of a branch of this repository (one from a fork with the same branch name is not ours). */
     findPr: async (branch: string): Promise<string> => {
       const found = (await api().list(`${base}/pulls?state=open`)).find((p) => p.head?.ref === branch && !crossRepo(p));

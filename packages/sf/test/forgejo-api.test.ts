@@ -19,6 +19,12 @@ const { EVENTS } = await import('../src/lib-config.ts');
 
 // a fake value, built so the secret scan does not take it for a real token
 const TOKEN = 'f0'.repeat(20);
+// ordinary text in a comment that the redaction patterns match
+const BODIES = [
+  'call it with ?token="abc"',
+  `paste the ${['-----BEGIN', 'PRIVATE KEY-----'].join(' ')} line`,
+  'see https://user@example.com/x',
+];
 const seen: { url: string; auth: string | undefined }[] = [];
 const server = http.createServer((req, res) => {
   seen.push({ url: req.url ?? '', auth: req.headers.authorization });
@@ -30,6 +36,10 @@ const server = http.createServer((req, res) => {
   if (route === '/moved') return void res.writeHead(302, { location: '/api/v1/elsewhere' }).end();
   // an instance that repeats the request's credentials in its error
   if (route === '/fail') return void res.writeHead(500).end(`bad ${req.headers.authorization}`);
+  if (route === '/comments') {
+    const comments = [...BODIES, `echo ${TOKEN}`].map((body) => ({ body }));
+    return void res.end(JSON.stringify(page === 1 ? comments : []));
+  }
   // caps pages at 2, below what the client asks for
   const items = [1, 2, 3, 4, 5].slice((page - 1) * 2, page * 2);
   if (route === '/counted') return void res.writeHead(200, { 'x-total-count': '5' }).end(JSON.stringify(items));
@@ -73,6 +83,15 @@ test('forgejoApi: sends the token and reads every page, with or without a total'
   assert.equal(seen.at(-1)?.auth, `token ${TOKEN}`);
   assert.deepEqual(await api.list('/counted'), [1, 2, 3, 4, 5]);
   assert.deepEqual(await api.list('/uncounted?state=all'), [1, 2, 3, 4, 5]);
+});
+
+test('forgejoApi: text that looks like a secret does not break the answer; the token is still removed', async () => {
+  const api = forgejoApi(host, login);
+  const want = [...BODIES, 'echo [redacted]'].map((body) => ({ body }));
+  assert.deepEqual(await api.list('/comments'), want);
+  const answer = await api.call('GET', '/comments?page=1');
+  assert.deepEqual(answer.data, want);
+  assert.ok(!answer.text.includes(TOKEN));
 });
 
 test('forgejoApi: a redirect is an error and is not followed', async () => {

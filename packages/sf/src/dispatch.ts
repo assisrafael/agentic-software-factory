@@ -62,7 +62,7 @@ import { initFactory } from './init.ts';
 import { currentGraph, graphDot, graphSummary } from './graph.ts';
 import { addMissingKeys } from './add-missing-keys.ts';
 import { memTotalMb } from './mem.ts';
-import { doctor, formatChecks, exitCode, engineRange } from './doctor.ts';
+import { doctor, checkForgejo, formatChecks, exitCode, engineRange } from './doctor.ts';
 import { AUDIT_LENSES } from './agents/rules.ts';
 import { cloneRepo, HEARTBEAT_FRESH_S } from '@software-factory/core';
 import { createUpdater, realDeps, confirmRestart, restartFailure } from './selfupdate.ts';
@@ -338,6 +338,7 @@ async function main(): Promise<void> {
       auditor: cfg?.auditor,
       protectedPaths: cfg?.merge?.protected_paths,
       requiredChecks: cfg?.ci?.required_checks,
+      forgejo: cfg?.forge.forgejo,
       controlSync: cfg?.control_sync,
       auditLenses: AUDIT_LENSES,
       pluginRoot: ROOT,
@@ -355,6 +356,7 @@ async function main(): Promise<void> {
         restartFile: fs.existsSync(RESTART_FILE),
       },
     });
+    checks.push(...(await checkForgejo(cfg?.forge.forgejo ?? {})));
     console.log(
       args.includes('--json') ? JSON.stringify({ ok: exitCode(checks) === 0, checks }, null, 2) : formatChecks(checks),
     );

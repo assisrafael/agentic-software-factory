@@ -72,7 +72,7 @@ export async function taskAction(action: string | undefined, ref: string | undef
       case 'resolve':
         return await resolveNow(t.name, loadConfig());
       case 'cancel':
-        return cancelTask(t.name);
+        return await cancelTask(t.name);
       case 'merge':
         return await releaseTask(t.name, loadConfig());
       case 'pr':

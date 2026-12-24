@@ -37,7 +37,7 @@ export async function runCli(): Promise<void> {
     console.log(JSON.stringify(buildView()));
   } else if (cmd === 'graph') console.log(readGraphFile()?.trim() ?? JSON.stringify(currentGraph(loadConfig())));
   else if (cmd === 'task') console.log(JSON.stringify(taskDetail(process.argv[3])));
-  else if (cmd === 'trace') console.log(JSON.stringify(traceText(process.argv[3])));
+  else if (cmd === 'trace') console.log(JSON.stringify(await traceText(process.argv[3])));
   else if (cmd === 'project') console.log(JSON.stringify(projectDetail(process.argv[3])));
   else if (cmd === 'done') console.log(JSON.stringify({ message: markDone(process.argv[3]) }));
   else if ((OVERLAY_ACTIONS as readonly string[]).includes(cmd))

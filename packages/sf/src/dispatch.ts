@@ -463,7 +463,7 @@ async function main(): Promise<void> {
         console.log(proj.newProject(rest[0], rest[1], rest[2], a === 'draft', goal));
         return;
       }
-      if (cmd === 'cancel') out = proj.cancelTask(a);
+      if (cmd === 'cancel') out = await proj.cancelTask(a);
       else if (!a || a === 'list') out = proj.listProjectsText();
       else if (a === 'new') out = proj.newProject(b, c, d);
       else if (a === 'draft') out = proj.newProject(b, c, d, true);
@@ -582,7 +582,7 @@ async function main(): Promise<void> {
       const json = args.includes('--json');
       const rest = args.filter((a) => a !== '--json');
       if (rest.length !== 1) throw new Error('usage: dispatch.mjs trace <task> [--json]');
-      const tr = traceOf(rest[0]);
+      const tr = await traceOf(rest[0]);
       console.log(json ? JSON.stringify(tr, null, 2) : formatTrace(tr));
     } catch (e) {
       console.error(errMessage(e));

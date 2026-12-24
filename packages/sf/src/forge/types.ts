@@ -77,14 +77,15 @@ export interface Forge {
   addLabel(pr: string, label: PrLabel): Promise<void>;
   removeLabel(pr: string, label: string): Promise<void>;
   setDraft(pr: string, draft: boolean): Promise<void>;
-  /** `method` is `merge.pr_method`: merge, squash or rebase. */
-  merge(pr: string, method: string): Promise<void>;
+  /**
+   * `method` is `merge.pr_method`: merge, squash or rebase. `head` is the approved commit: a forge that can, refuses
+   * to merge another one. A refusal throws with the reason on the first line.
+   */
+  merge(pr: string, method: string, head?: string): Promise<void>;
   /** Closes without merging, leaves the comment and deletes the branch. */
   close(pr: string, comment: string): Promise<void>;
-  /** `close` for the commands people run from a terminal, which block. */
-  closeSync(pr: string, comment: string): void;
-  /** For the trace (blocks); null when it cannot be read. */
-  mergeInfoSync(pr: string): PrMergeInfo | null;
+  /** For the trace; null when it cannot be read. */
+  mergeInfo(pr: string): Promise<PrMergeInfo | null>;
 
   /** Re-runs the failed jobs; returns how many re-runs started (one that cannot be started is skipped). */
   rerunFailed(failed: Failure[]): Promise<number>;

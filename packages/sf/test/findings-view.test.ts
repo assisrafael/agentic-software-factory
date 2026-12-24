@@ -52,12 +52,12 @@ test('task show lists every field and labels pending', () => {
   assert.doesNotMatch(formatShow(showTask('AL-0002')), /audit/);
 });
 
-test('trace lists the audit runs and findings; plain tasks are unchanged', () => {
+test('trace lists the audit runs and findings; plain tasks are unchanged', async () => {
   const deps = { git: () => '', pr: () => null, eventsFile: path.join(control, '.dispatcher/events.jsonl') };
-  const out = formatTrace(traceOf('AL-0001', deps));
+  const out = formatTrace(await traceOf('AL-0001', deps));
   assert.match(out, /audit run 1 \(2026-01-02 10:00\) - security: 2 findings/);
   assert.match(out, /validation: pending/);
-  assert.doesNotMatch(formatTrace(traceOf('AL-0002', deps)), /audit/);
+  assert.doesNotMatch(formatTrace(await traceOf('AL-0002', deps)), /audit/);
 });
 
 test('the sidebar facts carry the findings', () => {

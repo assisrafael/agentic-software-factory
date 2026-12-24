@@ -97,7 +97,7 @@ const liveAgentsOf = (t: Task): string[] =>
     return r && isAlive(r);
   }).map((k) => k.replace(/s$/, ''));
 
-export function cancelTask(ref: string | undefined): string {
+export async function cancelTask(ref: string | undefined): Promise<string> {
   const t = taskStore.find(String(ref));
   if (!t) throw new Error(`no task "${ref}"`);
   if (FINISHED.includes(String(t.fm.status))) throw new Error(`${t.name} is already ${t.fm.status}`);
@@ -109,7 +109,7 @@ export function cancelTask(ref: string | undefined): string {
   const worktree = repo ? worktreeOf(t) : undefined;
   if (pr) {
     try {
-      forgeFor(repo).closeSync(String(pr), 'Task cancelled in the factory.');
+      await forgeFor(repo).close(String(pr), 'Task cancelled in the factory.');
       notes.push('closed the PR');
     } catch (e) {
       notes.push(`could not close the PR (${String(errStderr(e) || errMessage(e)).split('\n')[0]})`);

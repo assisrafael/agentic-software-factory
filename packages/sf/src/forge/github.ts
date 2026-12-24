@@ -1,7 +1,6 @@
 // The GitHub forge: pull request, check and review operations through the `gh` command line tool, run in the repository folder.
 
 import { run } from '../lib-run.ts';
-import { runSync } from '../cli-sync.ts';
 import type { Alert, Forge, PrInline, PrReview } from './types.ts';
 
 const VIEW_FIELDS = 'mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state';
@@ -32,8 +31,6 @@ const pages = (out: string): any[] => {
 export function githubForge(repo: string | undefined): Forge {
   const gh = async (args: string[], opts: { long?: boolean; maxBuffer?: number } = {}) =>
     (await run('gh', args, { cwd: repo, ...opts })).trim();
-  const closeArgs = (pr: string, comment: string) => ['pr', 'close', pr, '--delete-branch', '--comment', comment];
-
   const apiList = async (path: string) => pages(await gh(['api', path, '--paginate', '--slurp']));
   // Reviews and inline comments both come from the REST API, so `pull_request_review_id` and a review's `id` are the same
   // numeric id (`gh pr view --json reviews` gives GraphQL node ids that never match).
@@ -87,16 +84,11 @@ export function githubForge(repo: string | undefined): Forge {
       await gh(['pr', 'merge', pr, `--${method}`], { long: true });
     },
     close: async (pr, comment) => {
-      await gh(closeArgs(pr, comment));
+      await gh(['pr', 'close', pr, '--delete-branch', '--comment', comment]);
     },
-    closeSync: (pr, comment) => {
-      runSync('gh', closeArgs(pr, comment), { cwd: repo });
-    },
-    mergeInfoSync: (pr) => {
+    mergeInfo: async (pr) => {
       try {
-        return JSON.parse(
-          runSync('gh', ['pr', 'view', pr, '--json', 'state,mergeCommit,mergedBy'], { cwd: repo, stderr: 'ignore' }),
-        );
+        return JSON.parse(await gh(['pr', 'view', pr, '--json', 'state,mergeCommit,mergedBy']));
       } catch {
         return null;
       }

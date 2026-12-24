@@ -57,6 +57,9 @@ let choose = real;
 
 export const forgeFor = (repo: string | undefined): Forge => choose(repo);
 
+/** The forge's name, for messages a person reads. */
+export const forgeName = (repo: string | undefined): string => (forgeFor(repo).tool === 'gh' ? 'GitHub' : 'Forgejo');
+
 /** For tests: every repository gets the forge `f` returns; no argument restores the real choice. */
 export const useForge = (f: (repo: string | undefined) => Forge = real): void => {
   choose = f;

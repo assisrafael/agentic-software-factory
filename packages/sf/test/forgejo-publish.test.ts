@@ -22,6 +22,10 @@ let down = false;
 const writes: string[] = [];
 let labels: any[] = [];
 let failWrites = false;
+// answers to the next merge calls: a status refuses, nothing merges
+let refusals: number[] = [];
+const merges: any[] = [];
+const comments: string[] = [];
 const pull = (number: number, over: any = {}) => ({
   number,
   state: 'open',
@@ -104,6 +108,25 @@ const server = http.createServer((req, res) => {
       pulls.push(p);
       return send(answer(p), 201);
     }
+    const merge = /^\/pulls\/(\d+)\/merge$/.exec(route);
+    if (merge) {
+      merges.push(JSON.parse(text));
+      const refused = refusals.shift();
+      if (refused) return send({ message: 'Please try again later' }, refused);
+      const target = pulls.find((x) => x.number === Number(merge[1]));
+      const head = git(bare, 'rev-parse', target.head.ref);
+      git(bare, 'update-ref', 'refs/heads/main', head);
+      Object.assign(target, { state: 'closed', merged: true, merge_commit_sha: head, merged_by: { login: 'sam' } });
+      return send({});
+    }
+    if (/^\/issues\/\d+\/comments$/.test(route)) {
+      comments.push(JSON.parse(text).body);
+      return send({}, 201);
+    }
+    if (route.startsWith('/branches/') && req.method === 'DELETE') {
+      git(bare, 'update-ref', '-d', `refs/heads/${route.slice('/branches/'.length)}`);
+      return res.writeHead(204).end();
+    }
     const p = pulls.find((x) => x.number === n);
     if (p) {
       if (req.method === 'PATCH') Object.assign(p, JSON.parse(text));
@@ -165,6 +188,10 @@ const { prSignals } = await import('../src/merge-signals.ts');
 const { mergeApproved } = await import('../src/merge-queue.ts');
 const { setApprovedLabel } = await import('../src/lib-git.ts');
 const { forgeFor } = await import('../src/forge/index.ts');
+const { pass: dispatcherPass } = await import('../src/pass.ts');
+const { cancelTask } = await import('../src/projects.ts');
+const { traceOf, formatTrace } = await import('../src/trace.ts');
+const { expireGardenerPrs } = await import('../src/agents/gardener-expire.ts');
 const { readTask } = await import('../src/lib.ts');
 const { loadConfig } = await import('../src/lib-config.ts');
 
@@ -198,6 +225,9 @@ beforeEach(() => {
   down = false;
   labels = [];
   failWrites = false;
+  refusals = [];
+  merges.length = 0;
+  comments.length = 0;
 });
 
 test('publish creates one pull request, records its web link and updates it the next time', async () => {
@@ -412,4 +442,128 @@ test('a refused label or title call is logged in the task and does not block it'
     .filter((l) => l.includes('do-not-merge guard'));
   assert.equal(lines.length, 1);
   assert.match(lines[0] as string, /could not convert to draft.*403.*could not add the do-not-merge label.*403/);
+});
+
+// From here on the base branch moves: these tests stay last.
+const worktrees = path.join(root, '.wt');
+const landing = () =>
+  cfg((c) => {
+    c.git.worktree_dir = '.wt';
+    c.merge.pr_method = 'squash';
+  });
+const merge = () => mergeApproved(landing(), quiet, doing as any, { heavy: 1 } as any);
+const approvedAndGreen = async () => {
+  git(bare, 'update-ref', 'refs/heads/main', git(repo, 'rev-parse', 'main'));
+  if (!fs.existsSync(path.join(worktrees, 'P-0001-t')))
+    git(repo, 'worktree', 'add', '-q', path.join(worktrees, 'P-0001-t'), 'task/T-1');
+  const made = await published(APPROVED);
+  statuses = [status(1, 'CI / test (pull_request)', 'success')];
+  return made;
+};
+
+test('a refused merge says why, read from the pull request and its checks', async () => {
+  const { pr } = await published();
+  const tip = git(repo, 'rev-parse', 'task/T-1');
+  const refused = async (why: RegExp, head = tip) => {
+    refusals = [405];
+    await assert.rejects(forgeFor(repo).merge(pr, 'merge', head), why);
+  };
+  pulls[0].title = 'WIP: My title';
+  await refused(/Forgejo refused the merge \(HTTP 405\): the pull request is a draft/);
+  pulls[0].title = 'My title';
+  statuses = [status(1, 'CI / lint (pull_request)', 'failure')];
+  await refused(/failing checks: CI \/ lint/);
+  statuses = [status(1, 'CI / lint (pull_request)', 'pending')];
+  await refused(/checks not finished: CI \/ lint/);
+  statuses = [];
+  pulls[0].mergeable = false;
+  git(repo, 'checkout', '-q', '-B', 'other', 'main');
+  commit('a.txt', 'other\n');
+  git(repo, 'push', '-q', '-f', bare, 'other:main');
+  git(repo, 'checkout', '-q', 'main');
+  await refused(/it conflicts with main/);
+  git(bare, 'update-ref', 'refs/heads/main', git(repo, 'rev-parse', 'main'));
+  // a refusal that passes on its own is asked again
+  pulls[0].mergeable = true;
+  merges.length = 0;
+  refusals = [405];
+  await forgeFor(repo).merge(pr, 'rebase', tip);
+  assert.deepEqual(merges, [
+    { Do: 'rebase', head_commit_id: tip },
+    { Do: 'rebase', head_commit_id: tip },
+  ]);
+  git(bare, 'update-ref', 'refs/heads/main', git(repo, 'rev-parse', 'main'));
+});
+
+test('a refused merge leaves the task open with the reason in its log', async () => {
+  await approvedAndGreen();
+  refusals = [405, 405, 405];
+  await merge();
+  assert.equal(task().fm.status, 'review');
+  assert.equal(task().fm.merge_attempts, 1);
+  assert.match(
+    text(),
+    /merging the PR failed \(Forgejo refused the merge \(HTTP 405\): no cause visible.*attempt 1 of 3/,
+  );
+});
+
+test('an approved pull request with green checks is merged, and the trace shows the commit and who merged', async () => {
+  await approvedAndGreen();
+  const tip = git(repo, 'rev-parse', 'task/T-1');
+  await merge();
+  assert.deepEqual(merges, [{ Do: 'squash', head_commit_id: tip }]);
+  assert.equal(task().fm.status, 'done');
+  assert.equal(task().fm.done_via, 'merged_by_dispatcher');
+  assert.match(text(), /merged into main on Forgejo/);
+  const trace = await traceOf('P-0001-t');
+  assert.deepEqual(trace.merge, { sha: tip, by: 'sam' });
+  assert.match(formatTrace(trace), new RegExp(`merge: ${tip.slice(0, 7)} by sam`));
+  fs.writeFileSync(file, text().replace('merged_by_dispatcher', 'merged_by_person'));
+  assert.ok((await traceOf('P-0001-t')).people.includes('PR merged by sam on Forgejo'));
+});
+
+test('a pull request merged by hand marks the task done; one closed unmerged blocks it', async () => {
+  const c = cfg((x) => (x.reviewer.enabled = false));
+  for (const [over, status_, more] of [
+    [{ state: 'closed', merged: true }, 'done', /done: PR merged/],
+    [{ state: 'closed' }, 'blocked', /PR closed without merging/],
+  ] as const) {
+    pulls.length = 0;
+    const { set } = await published();
+    set('');
+    Object.assign(pulls[0], over);
+    await dispatcherPass(c, false);
+    assert.equal(task().fm.status, status_);
+    assert.match(text(), more);
+  }
+});
+
+const remoteHas = (branch: string) => git(bare, 'branch', '--list', branch) !== '';
+
+test('cancelling closes the pull request with a comment and removes the remote branch', async () => {
+  git(repo, 'branch', '-f', 'task/T-2', 'main');
+  git(repo, 'push', '-q', bare, 'task/T-2');
+  pulls.push(pull(1, { title: 'x', head: { ref: 'task/T-2', repo: { full_name: 'acme/demo' } } }));
+  reset(`pr: ${WEB}/acme/demo/pulls/1\n`);
+  fs.writeFileSync(file, text().replace('branch: task/T-1', 'branch: task/T-2'));
+  assert.match(await cancelTask('P-0001-t'), /closed the PR/);
+  assert.equal(pulls[0].state, 'closed');
+  assert.deepEqual(comments, ['Task cancelled in the factory.']);
+  assert.equal(remoteHas('task/T-2'), false);
+  assert.equal(task().fm.status, 'cancelled');
+});
+
+test('an expired gardener pull request is closed on Forgejo and its branch removed', async () => {
+  git(repo, 'push', '-q', bare, 'main:task/G-1');
+  pulls.push(pull(1, { title: 'x', head: { ref: 'task/G-1', repo: { full_name: 'acme/demo' } } }));
+  reset();
+  const res = await expireGardenerPrs({
+    cfg: cfg(),
+    prs: [{ file, pr: `${WEB}/acme/demo/pulls/1`, repo, directory: '.', openedAt: 0 }],
+    gardenerDir: path.join(root, 'gardener'),
+  });
+  assert.deepEqual(res.failed, []);
+  assert.equal(pulls[0].state, 'closed');
+  assert.equal(remoteHas('task/G-1'), false);
+  assert.match(comments[0] as string, /The gardener closed this pull request/);
 });

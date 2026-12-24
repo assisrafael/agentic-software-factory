@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { lint, hasErrors, didYouMean } from '../src/lint.ts';
+import type * as Lint from '../src/lint.ts';
 
 const control = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-lint-'));
+process.env.FACTORY_CONTROL = control;
+// after FACTORY_CONTROL: the locations are resolved at import
+const { lint, hasErrors, didYouMean }: typeof Lint = await import('../src/lint.ts');
 const project = (name: string, fm: string) => {
   fs.mkdirSync(path.join(control, 'projects', name, 'tasks'), { recursive: true });
   fs.writeFileSync(path.join(control, 'projects', name, 'project.md'), `---\n${fm}\n---\n\n# ${name}\n`);
@@ -150,4 +153,28 @@ test('lint accepts the architecture and devops lenses of the plugin and refuses 
   assert.deepEqual(msgs('LENS-0001-arch'), []);
   assert.deepEqual(msgs('LENS-0002-ops'), []);
   assert.ok(msgs('LENS-0003-nope').some((m) => /lens "nonsense" has no rules file/.test(m)));
+});
+
+test('a Forgejo pull request link is accepted on a declared web address only', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-lint-forge-'));
+  const { CONFIG_FILE } = await import('../src/lib.ts');
+  const before = fs.existsSync(CONFIG_FILE) ? fs.readFileSync(CONFIG_FILE, 'utf8') : null;
+  fs.mkdirSync(path.join(dir, 'tasks'), { recursive: true });
+  const links = {
+    ok: 'http://web.example:3000/o/r/pulls/3',
+    host: 'http://other.example:3000/o/r/pulls/3',
+    api: 'http://api.example:3000/o/r/pulls/3',
+    form: 'http://web.example:3000/o/r/pull/3',
+  };
+  for (const [name, url] of Object.entries(links))
+    fs.writeFileSync(path.join(dir, 'tasks', `${name}.md`), `---\nstatus: todo\npr: ${url}\n---\n\n# t\n`);
+  fs.mkdirSync(path.dirname(CONFIG_FILE), { recursive: true });
+  fs.writeFileSync(CONFIG_FILE, 'forge:\n  forgejo:\n    "http://api.example:3000": http://web.example:3000\n');
+  try {
+    const bad = lint({ control: dir }).filter((f) => /pull request URL/.test(f.message));
+    assert.deepEqual(bad.map((f) => f.where).sort(), ['api', 'form', 'host']);
+  } finally {
+    if (before === null) fs.rmSync(CONFIG_FILE);
+    else fs.writeFileSync(CONFIG_FILE, before);
+  }
 });

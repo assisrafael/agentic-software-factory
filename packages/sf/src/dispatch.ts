@@ -36,6 +36,7 @@ import {
   WITH_GARDENER,
 } from './lib.ts';
 import { pass } from './pass.ts';
+import { forgejoGitEnv } from './forge/git-auth.ts';
 import { readControlSync, controlSyncLine } from './control-sync.ts';
 import { guardedPass, readPassError, passErrorLine } from './passerror.ts';
 import { isPlanning } from './agents/planner.ts';
@@ -285,7 +286,7 @@ async function main(): Promise<void> {
       const rest: string[] = [];
       for (let i = 0; i < args.length; i++) {
         if (args[i] === '--repo') {
-          if (!args[i + 1]) throw new Error('usage: dispatch.mjs init [folder] [--repo <github url>]...');
+          if (!args[i + 1]) throw new Error('usage: dispatch.mjs init [folder] [--repo <repository url>]...');
           repos.push(args[++i]!);
         } else rest.push(args[i]!);
       }
@@ -428,8 +429,13 @@ async function main(): Promise<void> {
   if (cmd === 'repo') {
     try {
       if (process.argv[3] !== 'clone' || !process.argv[4])
-        throw new Error('usage: dispatch.mjs repo clone <github url | name>');
-      const r = cloneRepo(process.argv[4], WORKSPACE);
+        throw new Error('usage: dispatch.mjs repo clone <repository url | name>');
+      const { forgejo } = loadConfig().forge;
+      const r = cloneRepo(process.argv[4], WORKSPACE, {
+        forgejo,
+        configFile: CONFIG_FILE,
+        env: forgejoGitEnv(process.env, forgejo),
+      });
       console.log(r.cloned ? `cloned ${r.ref} into ${r.path}` : `already there: ${r.path}`);
     } catch (e) {
       console.error(errMessage(e));

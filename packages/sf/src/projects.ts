@@ -19,6 +19,8 @@ import {
   isAlive,
   WORKSPACE,
   CONTROL,
+  CONFIG_FILE,
+  loadConfig,
   worktreeOf,
   repoOf,
   taskStore,
@@ -28,6 +30,7 @@ import { ideaCounts, ideaCountsLine } from './ideas.ts';
 import { gitSync, gitOkSync, pushBranchSync } from './cli-sync.ts';
 import { lint } from './lint.ts';
 import { forgeFor } from './forge/index.ts';
+import { forgejoGitEnv } from './forge/git-auth.ts';
 import { endRun } from './agents/run.ts';
 import { projectSpend, projectLimit, projectUsdLimit, usd } from './budget.ts';
 import type { Config } from '@software-factory/core';
@@ -387,7 +390,12 @@ function closeProject(ref: string | undefined, status: string): string {
 // Planning step: clone the project's `repos:` URLs that are missing from .repos/ before the planner reads them.
 // Runs in the human's `project approve`, never in the dispatcher's pass.
 function cloneProjectRepos(p: Project): string {
-  const done = cloneMissingRepos(([] as unknown[]).concat(p.fm.repos ?? []), WORKSPACE).filter((r) => r.cloned);
+  const { forgejo } = loadConfig().forge;
+  const done = cloneMissingRepos(([] as unknown[]).concat(p.fm.repos ?? []), WORKSPACE, {
+    forgejo,
+    configFile: CONFIG_FILE,
+    env: forgejoGitEnv(process.env, forgejo),
+  }).filter((r) => r.cloned);
   return done.map((r) => `cloned ${r.ref} into ${r.path}\n`).join('');
 }
 

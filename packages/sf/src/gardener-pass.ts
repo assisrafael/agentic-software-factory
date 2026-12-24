@@ -5,9 +5,8 @@
 // A run counts as a running agent (`liveGardeners`, lib-procs.ts) from the moment its record is written.
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveRepo } from '@software-factory/core';
 import type { Config, Task } from '@software-factory/core';
-import { STATE, WITH_GARDENER, WORKSPACE, taskStore, ts, run } from './lib.ts';
+import { STATE, WITH_GARDENER, WORKSPACE, taskStore, ts, run, resolveRepoRef } from './lib.ts';
 import { liveGardeners } from './lib-procs.ts';
 import { readView } from './ci.ts';
 import { gardenerMayStart } from './idle.ts';
@@ -87,7 +86,7 @@ async function openPrs(cfg: Config, say: Say): Promise<number> {
   const open: OpenGardenerPr[] = [];
   for (const t of taskStore.list(WITH_GARDENER)) {
     if (t.source !== 'gardener' || !t.fm.pr || ['done', 'cancelled'].includes(String(t.fm.status))) continue;
-    const r = resolveRepo(String(t.fm.repo ?? ''), WORKSPACE);
+    const r = resolveRepoRef(String(t.fm.repo ?? ''), WORKSPACE);
     const directory = directoryOfTitle(t.title);
     if (!r.ok || directory === null) {
       open.push({ file: t.file, pr: String(t.fm.pr), repo: r.path, directory: directory ?? '.', openedAt: now() });
@@ -196,7 +195,7 @@ export async function gardenerStep(
   if (!mayStart(open).start || now() < restUntil) return;
 
   for (const [name, entries] of repos) {
-    const r = resolveRepo(name, WORKSPACE);
+    const r = resolveRepoRef(name, WORKSPACE);
     if (!r.ok) {
       log(`gardener: repo ${name} is not usable: ${r.error}`);
       continue;

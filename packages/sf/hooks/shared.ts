@@ -100,7 +100,8 @@ export const ATTENTION_GROUPS: [string, string][] = [
 ];
 
 export const TASK_ID = /^(?:[A-Z][A-Z0-9]*-\d+|T\d+)(?=-|$)/;
-export const PR_URL = /(?:\bPR )?https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/(\d+)\S*/g;
+export const PR_URL =
+  /(?:\bPR )?(?:https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull|https?:\/\/[^\s/]+(?:\/(?!api\/v1\/)[^\s/]+){2,}\/pulls)\/(\d+)\S*/g;
 // Display-only shortening of a log line (a copy of src/logline.ts): [<time-or-date> <task-id>] <message>.
 export const logParts = (line: string, names: string[], today: string) => {
   const m = /^\[(\d{4})-(\d\d-\d\d)(?: (\d\d:\d\d)(?::\d\d)?)?\] ?(.*)$/.exec(line);

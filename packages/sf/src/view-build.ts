@@ -282,7 +282,7 @@ export function buildView(now = Date.now()) {
   ) => {
     const pr = kind === 'task' ? clean(String(tasks.find((t) => t.name === target)?.fm.pr ?? '')) : '';
     const id = kind === 'task' ? (/^[A-Za-z]+-\d+/.exec(target) || [target])[0] : target;
-    const prNumber = /\/pull\/(\d+)/.exec(pr)?.[1] ?? '';
+    const prNumber = /\/pulls?\/(\d+)/.exec(pr)?.[1] ?? '';
     // the row shows the ID, so the long name (or the ID) at the start of the text is dropped from the title
     const lead = [target, id, ...(kind === 'project' ? [listProjects().find((p) => p.id === target)?.name ?? ''] : [])]
       .filter(Boolean)

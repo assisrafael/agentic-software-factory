@@ -1,7 +1,8 @@
 // `dispatch.mjs init [folder]`: scaffold a factory folder. Non-interactive, idempotent, never overwrites.
 import fs from 'node:fs';
 import path from 'node:path';
-import { cloneRepo, FORMAT_VERSION } from '@software-factory/core';
+import { cloneRepo, loadConfig, FORMAT_VERSION } from '@software-factory/core';
+import { forgejoGitEnv } from './forge/git-auth.ts';
 
 export const GITIGNORE_LINES = ['.repos/', '.worktrees/', '.dispatcher/'];
 
@@ -45,8 +46,12 @@ export function initFactory(
   file(path.join(folder, 'RULES.md'), template('templates/RULES.md'));
   file(path.join(folder, '.factory-version'), () => `${FORMAT_VERSION}\n`);
   dir(path.join(workspace, '.repos'));
+  // a new factory declares no Forgejo host yet: the error says to declare it in its config.yml and run init again
+  const configFile = path.join(folder, 'config.yml');
+  const { forgejo } = loadConfig(configFile).forge;
+  const clone = { forgejo, configFile: `${configFile}, then run init again`, env: forgejoGitEnv(env, forgejo) };
   for (const url of repos) {
-    const r = cloneRepo(url, workspace);
+    const r = cloneRepo(url, workspace, clone);
     if (r.cloned) done.push(`cloned ${url} into ${rel(r.path)}`);
   }
 

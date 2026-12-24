@@ -678,7 +678,7 @@ export const register: Register = (on) => {
       d?.kind === 'task'
         ? (d.facts?.chip ?? fm.status ?? '')
         : [fm.status, d?.project && `project ${d.project}`].filter(Boolean).join(' · ');
-    const prNumber = /\/pull\/(\d+)/.exec(fm.pr ?? '')?.[1] ?? '';
+    const prNumber = /\/pulls?\/(\d+)/.exec(fm.pr ?? '')?.[1] ?? '';
     const LABEL = 8;
     const fact = (label: string, value: string) => (
       <Text key={label}>

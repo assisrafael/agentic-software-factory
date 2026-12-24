@@ -36,3 +36,29 @@ describe('logline', () => {
     assert.equal(logParts('[2026-12-05 10:45] T00002-adhoc-thing: x', names, '2026-12-05').name, 'T00002-adhoc-thing');
   });
 });
+
+describe('logline, Forgejo links', () => {
+  test('a pull request link is shortened like a GitHub one, on a sub-path too', () => {
+    for (const url of ['http://192.168.68.250:3000/o/r/pulls/7', 'https://example.org/forge/o/r/pulls/7'])
+      assert.equal(
+        f(`[2026-12-05 10:45] T00002-adhoc-thing: CI on PR ${url} waits`),
+        '[10:45 T00002] CI on PR #7 waits',
+      );
+  });
+  test('API routes and other links stay as they are', () => {
+    for (const url of ['http://h:3000/api/v1/repos/o/r/pulls/7', 'http://h:3000/o/r/pulls', 'https://h/pulls/7'])
+      assert.equal(logParts(url, names, '2026-12-05').text, url);
+  });
+});
+
+describe('logline, the sidebar copy', () => {
+  test('shortens links as logline does', async () => {
+    const { logParts: copy } = await import('../hooks/shared.ts');
+    for (const line of [
+      'CI on PR http://192.168.68.250:3000/o/r/pulls/7 waits',
+      'CI on PR https://github.com/o/r/pull/159 waits',
+      'http://h:3000/api/v1/repos/o/r/pulls/7',
+    ])
+      assert.equal(copy(line, names, '2026-12-05').text, logParts(line, names, '2026-12-05').text);
+  });
+});

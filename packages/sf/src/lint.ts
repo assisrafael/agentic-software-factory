@@ -35,6 +35,10 @@ const GARDENER_NAME = /^G\d{5}-[a-z0-9]+(-[a-z0-9]+)*$/;
 const AD_HOC_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ISSUE_URL = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/\d+$/;
 const PR_URL = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/;
+/** A pull request link on GitHub, or on the web address of a declared Forgejo host. */
+const isPrUrl = (url: string, webUrls: string[]): boolean =>
+  PR_URL.test(url) ||
+  webUrls.some((web) => url.startsWith(`${web}/`) && /^[^/\s]+\/[^/\s]+\/pulls\/\d+$/.test(url.slice(web.length + 1)));
 
 function distance(a: string, b: string): number {
   let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
@@ -74,6 +78,7 @@ const isList = (v: unknown): v is unknown[] => Array.isArray(v);
 
 export function lint(ctx: FactoryContext, root: string = ROOT): Finding[] {
   const out: Finding[] = [];
+  const cfg = loadConfig();
   const add = (level: LintLevel, where: string, message: string) => out.push({ level, where, message });
   const projects = listProjects(ctx);
   const tasks = fileTaskStore(ctx).list({ sources: TASK_SOURCES });
@@ -139,11 +144,16 @@ export function lint(ctx: FactoryContext, root: string = ROOT): Finding[] {
     names.set(t.name, t);
 
     checkFields(where, t.file, t.fm, 'task');
-    if (t.fm.pr !== undefined && t.fm.pr !== null && t.fm.pr !== '' && !PR_URL.test(String(t.fm.pr)))
+    if (
+      t.fm.pr !== undefined &&
+      t.fm.pr !== null &&
+      t.fm.pr !== '' &&
+      !isPrUrl(String(t.fm.pr), Object.values(cfg.forge.forgejo))
+    )
       add(
         'error',
         where,
-        `pr "${t.fm.pr}" is not a GitHub pull request URL (https://github.com/<owner>/<repo>/pull/<n>)`,
+        `pr "${t.fm.pr}" is not a pull request URL (https://github.com/<owner>/<repo>/pull/<n>, or <web address>/<owner>/<repo>/pulls/<n> on a declared Forgejo host)`,
       );
     if (t.fm.issue !== undefined && t.fm.issue !== null && t.fm.issue !== '' && !ISSUE_URL.test(String(t.fm.issue)))
       add(
@@ -174,7 +184,6 @@ export function lint(ctx: FactoryContext, root: string = ROOT): Finding[] {
   }
 
   // stale `touches`: a non-glob entry that matches no file in the repo's base holds open tasks for nothing
-  const cfg = loadConfig();
   const lsCache = new Map<string, string[] | null>();
   const baseFiles = (t: Task): string[] | null => {
     let repo: string | undefined;

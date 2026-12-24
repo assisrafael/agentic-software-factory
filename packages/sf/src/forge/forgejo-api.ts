@@ -1,12 +1,12 @@
 // The Forgejo REST API client. It calls only the configured API address, never one the instance returns, and follows
 // no redirect. The token comes from the login `fj` stored and is removed from everything that leaves this module.
 
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { hostForRemote, redact, type ForgejoHost } from '@software-factory/core';
 import { loadConfig } from '../lib-config.ts';
 import { commandTimeoutMs, run, timed } from '../lib-run.ts';
+import { readToken } from './forgejo-token.ts';
+
+export { readToken };
 
 const PAGE = 50;
 const MAX_PAGES = 100;
@@ -19,35 +19,6 @@ export async function forgejoHostOf(repo: string, forgejo = loadConfig().forge.f
   } catch {
     return null;
   }
-}
-
-/** Where `fj` keeps its logins: the XDG data folder, or Application Support on macOS. */
-function keyFiles(env: NodeJS.ProcessEnv): string[] {
-  const home = env.HOME || os.homedir();
-  return [
-    path.join(env.XDG_DATA_HOME || path.join(home, '.local/share'), 'forgejo-cli/keys.json'),
-    path.join(home, 'Library/Application Support/forgejo-cli.forgejo-cli/keys.json'),
-  ];
-}
-
-/** The token `fj` stored for the API address. Its host keys are `host[:port][/path]`. */
-export function readToken(apiUrl: string, env: NodeJS.ProcessEnv = process.env): string {
-  const hint = `Store one with: fj --host ${apiUrl} auth add-token`;
-  const files = keyFiles(env);
-  const file = files.find((f) => fs.existsSync(f));
-  if (!file) throw new Error(`no Forgejo login for ${apiUrl}: there is no ${files[0]}. ${hint}`);
-  let keys: any;
-  try {
-    keys = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    // the parser's message quotes the file, which holds tokens
-    throw new Error(`no Forgejo login for ${apiUrl}: cannot read ${file} as JSON. ${hint}`);
-  }
-  const url = new URL(apiUrl);
-  const name = `${url.host}${url.pathname}`.replace(/\/$/, '');
-  const token: unknown = (keys?.hosts?.[name] ?? keys?.hosts?.[keys?.aliases?.[name]])?.token;
-  if (typeof token !== 'string' || !token.trim()) throw new Error(`no Forgejo login for ${apiUrl} in ${file}. ${hint}`);
-  return token.trim();
 }
 
 /** A failed API call; `status` is the HTTP status, undefined when no answer arrived. */

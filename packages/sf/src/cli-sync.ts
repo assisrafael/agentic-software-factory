@@ -5,6 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import type { Config } from '@software-factory/core';
 import { commandTimeoutMs } from './lib.ts';
+import { commandEnv } from './forge/git-auth.ts';
 
 export function runSync(
   cmd: 'git' | 'gh',
@@ -18,12 +19,13 @@ export function runSync(
     env?: NodeJS.ProcessEnv;
   } = {},
 ): string {
+  const env = commandEnv(cmd, args, opts.env);
   return execFileSync(cmd, args, {
     cwd: opts.cwd,
     encoding: 'utf8',
     stdio: [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', opts.stderr ?? 'pipe'],
     ...(opts.input === undefined ? {} : { input: opts.input }),
-    ...(opts.env ? { env: opts.env } : {}),
+    ...(env ? { env } : {}),
     timeout: commandTimeoutMs(opts.long),
     killSignal: 'SIGKILL',
     ...(opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),

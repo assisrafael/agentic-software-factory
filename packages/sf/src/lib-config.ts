@@ -49,12 +49,16 @@ export const METRICS_MD = path.join(STATE, 'metrics.md');
 
 // ---------------------------------------------------------------- repos
 
-// The local path of a task's `repo:` (a name under .repos/, a GitHub URL or an absolute path), or undefined
+// resolveRepo with the declared Forgejo hosts (config.yml is read only for a reference that is a web address).
+export const resolveRepoRef = (ref: string, workspace: string = WORKSPACE) =>
+  resolveRepo(ref, workspace, /^\s*https?:/i.test(ref) ? loadConfig().forge.forgejo : {});
+
+// The local path of a task's `repo:` (a name under .repos/, a repository address or an absolute path), or undefined
 // without one. An unresolvable reference is returned as written, so callers fail on it like on a missing path.
 export function repoOf(t: Task, workspace: string = WORKSPACE): string | undefined {
   const ref = t.fm.repo;
   if (!ref) return undefined;
-  const r = resolveRepo(String(ref), workspace);
+  const r = resolveRepoRef(String(ref), workspace);
   return r.path || String(ref);
 }
 
@@ -81,7 +85,7 @@ export const mergeModeOf = (t: Task, cfg: Config): string =>
 export function repoProblem(t: Task, workspace: string = WORKSPACE): string | null {
   const ref = t.fm.repo;
   if (!ref) return null;
-  const r = resolveRepo(String(ref), workspace);
+  const r = resolveRepoRef(String(ref), workspace);
   if (r.ok) return null;
   return `repo ${String(ref)} is not usable (looked at ${r.path || 'no path'}): ${r.error ?? 'unknown problem'}. Fix it, then set status: todo`;
 }

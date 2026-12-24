@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { HEARTBEAT_INTERVAL_S } from '@software-factory/core';
 import { STATE, BEAT, CONFIG_FILE, loadConfig, event } from './lib-config.ts';
+import { commandEnv } from './forge/git-auth.ts';
 
 // Seconds a `git` or `gh` call may run before it is killed. A hung call (network stall, credential prompt) would
 // otherwise freeze the single-threaded dispatcher. `long` calls (push, PR merge, CI logs) get LONG_FACTOR times as much.
@@ -175,10 +176,11 @@ export function run(cmd: 'git' | 'gh' | 'sh' | (string & {}), args: string[], op
     new Promise<string>((resolve, reject) => {
       const timeout = opts.timeoutMs ?? commandTimeoutMs(opts.long);
       const maxBuffer = opts.maxBuffer ?? 1024 * 1024;
+      const env = commandEnv(cmd, args, opts.env);
       const child = spawn(cmd, args, {
         cwd: opts.cwd,
         stdio: [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', opts.stderr ?? 'pipe'],
-        ...(opts.env ? { env: opts.env } : {}),
+        ...(env ? { env } : {}),
       });
       const out: Buffer[] = [];
       const err: Buffer[] = [];

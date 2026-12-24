@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import { DEFAULTS, EFFORTS } from './defaults.ts';
+import { redact } from '../redact.ts';
+import { checkForge } from './forge.ts';
 import { parseScalar, stripComment } from './parse.ts';
 import type { Config } from './types.ts';
 
@@ -16,13 +18,19 @@ export function loadConfig(configFile: string): Config {
     return cfg;
   }
   const sections = cfg as unknown as Record<string, Record<string, unknown>>;
+  const unread: string[] = [];
   let section: string | null = null;
   let sub: string | null = null; // a nested group such as `recovery.ci_heal`, one level below a section
   for (const raw of text.split('\n')) {
     const line = stripComment(raw).replace(/\s+$/, '');
     if (!line.trim()) continue;
     const m = line.match(/^(\s*)([A-Za-z0-9_]+|"[^"]+"|'[^']+'|[A-Za-z0-9_.-]+):\s*(.*)$/);
-    if (!m) continue;
+    if (!m) {
+      // e.g. a `- api_url: ...` list under `forge`, which this YAML subset does not read
+      if (section === 'forge' && /^\s/.test(line))
+        unread.push(`config: forge: cannot read "${redact(line.trim())}"; ignoring it (see config.example.yml)`);
+      continue;
+    }
     const indent = m[1] as string;
     const rawKey = m[2] as string;
     const key = /^(["']).*\1$/.test(rawKey) ? rawKey.slice(1, -1) : rawKey;
@@ -50,7 +58,8 @@ export function loadConfig(configFile: string): Config {
       }
     }
   }
-  cfg.warnings = [];
+  cfg.warnings = unread;
+  checkForge(cfg, cfg.warnings);
   for (const [sec, key] of [
     ['workers', 'effort'],
     ['reviewer', 'effort'],

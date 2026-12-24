@@ -44,6 +44,8 @@ export interface Config {
     protected_paths: string[];
     pr_method: string;
   };
+  /** Forge hosts besides GitHub. `forgejo` maps the API address the engine calls to the web address shown to people. */
+  forge: { forgejo: Record<string, string> };
   /** Whose PR comments may steer a builder: `collaborators` (write access or more), `any`, or a list of logins. */
   feedback: { authors: string | string[] };
   /** Issue import from a tracker: off unless `enabled`. Issues carrying `label` are imported, from `authors` only (as `feedback.authors`); `status_labels` and `priority_labels` map a status / priority to the label that shows it. */

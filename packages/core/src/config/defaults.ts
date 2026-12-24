@@ -57,6 +57,7 @@ export const DEFAULTS: Omit<Config, 'warnings'> = {
     ],
     pr_method: 'squash',
   },
+  forge: { forgejo: {} },
   feedback: { authors: 'collaborators' },
   tracker: {
     enabled: false,

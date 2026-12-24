@@ -62,6 +62,8 @@ export interface Threads {
 
 /** `pr` is what the task records: the pull request's URL or number. */
 export interface Forge {
+  /** Names the failing step in publish messages; `gh` also means a GitHub issue is closed by a "Fixes" line. */
+  readonly tool: 'gh' | 'forgejo';
   /** URL of the branch's pull request; throws when it has none. */
   findPr(branch: string): Promise<string>;
   readBranches(pr: string): Promise<PrBranches>;

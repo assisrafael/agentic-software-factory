@@ -41,6 +41,7 @@ export function githubForge(repo: string | undefined): Forge {
     apiList(`repos/{owner}/{repo}/pulls/${prNumber(pr)}/comments`);
 
   return {
+    tool: 'gh',
     findPr: (branch) => gh(['pr', 'view', branch, '--json', 'url', '-q', '.url'], { long: true }),
     readBranches: async (pr) =>
       JSON.parse(await gh(['pr', 'view', pr, '--json', 'headRefName,baseRefName,isCrossRepository'])),

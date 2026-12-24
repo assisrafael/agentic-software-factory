@@ -1,0 +1,6 @@
+{
+  "name": "sf",
+  "version": "0.1.0",
+  "description": "Software factory: plan projects, add tasks and run the task dispatcher",
+  "author": { "name": "software-factory" }
+}

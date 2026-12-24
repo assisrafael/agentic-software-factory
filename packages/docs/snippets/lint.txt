@@ -1,0 +1,2 @@
+$ sf lint
+lint: no problems

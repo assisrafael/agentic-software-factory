@@ -1,0 +1,2 @@
+# the fixture needs its own .dispatcher/ (ignored repo-wide)
+!.dispatcher/

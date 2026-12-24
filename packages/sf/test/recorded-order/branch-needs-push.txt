@@ -1,0 +1,26 @@
+gh pr view https://example/pr/7 --json mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state
+git -C <tmp>/r6 rev-parse --verify refs/heads/task/P-0007-t
+git -C <tmp>/r6 rev-parse task/P-0007-t
+git -C <tmp>/r6 merge-base --is-ancestor <sha1> <sha2>
+git -C <tmp>/r6 push origin task/P-0007-t
+gh pr view https://example/pr/7 --json mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state
+gh pr ready https://example/pr/7 --undo
+gh label create do-not-merge --color B60205 --description The factory will not merge this PR yet
+gh pr edit https://example/pr/7 --add-label do-not-merge
+git -C <tmp>/r6 rev-parse --verify refs/heads/task/P-0007-t
+git -C <tmp>/r6 rev-parse --verify refs/heads/task/P-0007-t
+git -C <tmp>/r6 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r6 rev-parse --verify refs/heads/main
+git -C <tmp>/r6 merge-base main task/P-0007-t
+git -C <tmp>/r6 diff --name-only <sha1> task/P-0007-t
+git -C <tmp>/r6 diff --name-only --diff-filter=A <sha1> task/P-0007-t
+git -C <tmp>/.worktrees/P-0007-t status --porcelain
+git -C <tmp>/.worktrees/P-0007-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/r6 rev-parse --verify refs/heads/task/P-0007-t
+git -C <tmp>/r6 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r6 rev-parse --verify refs/heads/main
+git -C <tmp>/r6 merge-base main task/P-0007-t
+git -C <tmp>/r6 diff --name-only <sha1> task/P-0007-t
+git -C <tmp>/r6 diff --name-only --diff-filter=A <sha1> task/P-0007-t
+git -C <tmp>/.worktrees/P-0007-t status --porcelain
+git -C <tmp>/.worktrees/P-0007-t check-attr -z linguist-generated -- f.txt

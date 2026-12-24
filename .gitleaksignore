@@ -1,0 +1,4 @@
+# Findings gitleaks must not report, one fingerprint per line (commit:file:rule:line).
+
+# A made-up token in a test of the Forgejo client. The line is fixed, but the scan of a pull request reads every commit.
+22c6a22ffa077d9f2cad5f7d41c8571d763d73ae:packages/sf/test/forgejo-api.test.ts:generic-api-key:20

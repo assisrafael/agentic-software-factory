@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 520" width="1080" height="520" role="img" aria-labelledby="t d" font-family="system-ui, sans-serif" font-size="15" fill="none" stroke="currentColor" stroke-width="2">
+<title id="t">Safeguards between an agent and the main branch</title>
+<desc id="d">A builder works on its own task branch and never pushes to the main branch. Four safeguards stand between its work and main. One: review before merge. A read-only reviewer examines the branch; if it requests changes the task goes back to a builder, and after max_rework_rounds it becomes blocked. Two: protected paths. A pull request that changes a protected path, such as .github, package.json or the lockfile, is never merged by the dispatcher; a person reviews and merges it. Three: merge mode. Only the dispatcher merges, and with merge mode manual a person merges instead. On GitHub the main branch also requires a pull request and the checks status. Beside this path, two controls limit what agents can do. Budgets: max_tokens and max_usd pause a project when its spend reaches the limit, and time and round limits such as max_task_hours stop long or looping agents. Human tasks: a step only a person can do is a task with assignee human; the dispatcher never starts an agent for it and its dependents wait until a person closes it.</desc>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
+<g fill="currentColor" stroke="none" font-weight="600" font-size="18"><text x="30" y="30">Safeguards between an agent and the main branch</text></g>
+<g fill="currentColor" stroke="none" font-size="13"><text x="30" y="48">Top row: the path a change takes. Bottom row: limits on what agents may spend and do. Dashed box: a person acts.</text></g>
+<rect x="30" y="80" width="170" height="120" rx="10"/>
+<rect x="250" y="80" width="200" height="120" rx="10"/>
+<rect x="500" y="80" width="200" height="120" rx="10" stroke-dasharray="7 4"/>
+<rect x="750" y="80" width="170" height="120" rx="10"/>
+<rect x="970" y="80" width="80" height="120" rx="10" stroke-width="4"/>
+<g marker-end="url(#ar)"><path d="M200 140H248"/><path d="M450 140H498"/><path d="M700 140H748"/><path d="M920 140H968"/></g>
+<g fill="currentColor" stroke="none">
+<g font-weight="700"><text x="44" y="106">Builder</text><text x="264" y="106">1. Review</text><text x="514" y="106">2. Protected paths</text><text x="764" y="106">3. Merge</text><text x="985" y="106" font-size="14">main</text></g>
+<g font-size="13">
+<text x="44" y="130">Works on its own</text><text x="44" y="148">task branch, never</text><text x="44" y="166">pushes to main</text>
+<text x="264" y="130">A read-only reviewer</text><text x="264" y="148">checks the branch.</text><text x="264" y="166">Changes requested:</text><text x="264" y="184">back to a builder</text>
+<text x="514" y="130">A PR that changes</text><text x="514" y="148">.github, package.json,</text><text x="514" y="166">the lockfile and the like</text><text x="514" y="184">is merged by a person</text>
+<text x="764" y="130">Only the dispatcher</text><text x="764" y="148">merges. With merge</text><text x="764" y="166">mode manual, a</text><text x="764" y="184">person does</text>
+<text x="985" y="130" font-size="12">PR and</text><text x="985" y="148" font-size="12">checks</text><text x="985" y="166" font-size="12">required</text>
+</g></g>
+<rect x="30" y="270" width="500" height="200" rx="10"/>
+<rect x="580" y="270" width="470" height="200" rx="10" stroke-dasharray="7 4"/>
+<g fill="currentColor" stroke="none">
+<g font-weight="700"><text x="46" y="298">Budgets and limits</text><text x="596" y="298">Human tasks</text></g>
+<g font-size="13">
+<text x="46" y="328">max_tokens and max_usd: a project is paused when its</text><text x="46" y="346">spend reaches the limit; running agents finish.</text>
+<text x="46" y="376">Time limits stop an agent that runs too long, for example</text><text x="46" y="394">workers.max_task_hours: the task becomes blocked.</text>
+<text x="46" y="424">Round limits stop loops: max_rework_rounds,</text><text x="46" y="442">max_conflict_rounds, max_attempts, then blocked.</text>
+<text x="596" y="328">A step only a person can do is a task with</text><text x="596" y="346">assignee: human.</text>
+<text x="596" y="376">The dispatcher never starts an agent for it.</text>
+<text x="596" y="406">Tasks that depend on it wait until a person</text><text x="596" y="424">closes it, by hand or when its check passes.</text>
+</g></g>
+</svg>

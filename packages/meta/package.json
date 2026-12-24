@@ -1,0 +1,10 @@
+{
+  "name": "@software-factory/meta",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The factory's own improvement tooling",
+  "dependencies": {
+    "@software-factory/core": "workspace:*"
+  }
+}

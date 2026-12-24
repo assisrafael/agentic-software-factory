@@ -1,0 +1,382 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory-control-api.schema.json",
+  "title": "Factory control server API v2",
+  "description": "Response shapes of the JSON routes of the factory control server. `x-routes` maps each route to its success schema; `x-errors` is the shape of every error. The session event stream is described in FACTORY-CONTROL-API.md. Objects accept extra properties: the server may add fields within v2.",
+  "x-routes": {
+    "GET /v2/health": {
+      "$ref": "#/$defs/health"
+    },
+    "GET /v2/dispatcher": {
+      "$ref": "#/$defs/dispatcherState"
+    },
+    "POST /v2/dispatcher/pause": {
+      "$ref": "#/$defs/dispatcherAction"
+    },
+    "POST /v2/dispatcher/resume": {
+      "$ref": "#/$defs/dispatcherAction"
+    },
+    "POST /v2/dispatcher/stop": {
+      "$ref": "#/$defs/dispatcherAction"
+    },
+    "POST /v2/tasks": {
+      "$ref": "#/$defs/taskAdded"
+    },
+    "POST /v2/set-field": {
+      "$ref": "#/$defs/fieldSet"
+    },
+    "POST /v2/tasks/{name}/{action}": {
+      "$ref": "#/$defs/fieldSet"
+    },
+    "POST /v2/projects": {
+      "$ref": "#/$defs/projectDrafted"
+    },
+    "POST /v2/projects/{id}/{action}": {
+      "$ref": "#/$defs/fieldSet"
+    },
+    "GET /v2/sessions": {
+      "$ref": "#/$defs/sessionList"
+    },
+    "POST /v2/sessions": {
+      "$ref": "#/$defs/sessionStarted"
+    },
+    "GET /v2/sessions/{id}": {
+      "$ref": "#/$defs/sessionInfo"
+    },
+    "POST /v2/sessions/{id}/messages": {
+      "$ref": "#/$defs/sessionStarted"
+    },
+    "GET /v2/sessions/{id}/questions": {
+      "$ref": "#/$defs/sessionQuestions"
+    },
+    "POST /v2/sessions/{id}/questions/{qid}/answer": {
+      "$ref": "#/$defs/sessionStarted"
+    },
+    "GET /v2/sessions/{id}/files": {
+      "$ref": "#/$defs/sessionFiles"
+    },
+    "GET /v2/sessions/{id}/files/content": {
+      "$ref": "#/$defs/sessionFile"
+    },
+    "POST /v2/sessions/{id}/stop": {
+      "$ref": "#/$defs/sessionStarted"
+    }
+  },
+  "x-errors": {
+    "$ref": "#/$defs/error"
+  },
+  "$defs": {
+    "sessionInfo": {
+      "type": "object",
+      "required": [
+        "id",
+        "state",
+        "exitCode",
+        "events",
+        "startedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "exited",
+            "stopped",
+            "timeout",
+            "failed"
+          ]
+        },
+        "exitCode": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "events": {
+          "type": "number"
+        },
+        "startedAt": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "pendingQuestions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pendingQuestion"
+          }
+        }
+      }
+    },
+    "pendingQuestion": {
+      "type": "object",
+      "required": [
+        "id",
+        "questions"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "question",
+              "options",
+              "multiple"
+            ],
+            "properties": {
+              "question": {
+                "type": "string"
+              },
+              "header": {
+                "type": "string"
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "label"
+                  ],
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "multiple": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    "sessionQuestions": {
+      "type": "object",
+      "required": [
+        "questions"
+      ],
+      "properties": {
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pendingQuestion"
+          }
+        }
+      }
+    },
+    "sessionFiles": {
+      "type": "object",
+      "required": [
+        "files"
+      ],
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "sessionFile": {
+      "type": "object",
+      "required": [
+        "path",
+        "content"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        }
+      }
+    },
+    "sessionList": {
+      "type": "object",
+      "required": [
+        "sessions"
+      ],
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sessionInfo"
+          }
+        }
+      }
+    },
+    "sessionStarted": {
+      "type": "object",
+      "required": [
+        "ok",
+        "session"
+      ],
+      "properties": {
+        "ok": {
+          "enum": [
+            true
+          ]
+        },
+        "session": {
+          "$ref": "#/$defs/sessionInfo"
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "error",
+        "message"
+      ],
+      "properties": {
+        "error": {
+          "enum": [
+            "unauthorized",
+            "not_found",
+            "method_not_allowed",
+            "refused",
+            "invalid_request",
+            "internal_error"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "dispatcherState": {
+      "type": "object",
+      "required": [
+        "running",
+        "paused",
+        "heartbeatAge"
+      ],
+      "properties": {
+        "running": {
+          "type": "boolean"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "heartbeatAge": {
+          "type": "number"
+        }
+      }
+    },
+    "taskAdded": {
+      "type": "object",
+      "required": [
+        "ok",
+        "message",
+        "task"
+      ],
+      "properties": {
+        "ok": {
+          "enum": [
+            true
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "task": {
+          "type": "string"
+        }
+      }
+    },
+    "projectDrafted": {
+      "type": "object",
+      "required": [
+        "ok",
+        "message",
+        "project"
+      ],
+      "properties": {
+        "ok": {
+          "enum": [
+            true
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        }
+      }
+    },
+    "fieldSet": {
+      "type": "object",
+      "required": [
+        "ok",
+        "message"
+      ],
+      "properties": {
+        "ok": {
+          "enum": [
+            true
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "dispatcherAction": {
+      "type": "object",
+      "required": [
+        "ok",
+        "message",
+        "state"
+      ],
+      "properties": {
+        "ok": {
+          "enum": [
+            true
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/dispatcherState"
+        }
+      }
+    },
+    "health": {
+      "type": "object",
+      "required": [
+        "status",
+        "server",
+        "api_version"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "ok"
+          ]
+        },
+        "server": {
+          "type": "string"
+        },
+        "api_version": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@software-factory/sf",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "description": "The software factory plugin: rules, dispatcher and agents",
+  "dependencies": {
+    "@software-factory/core": "workspace:*"
+  }
+}

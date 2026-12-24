@@ -392,6 +392,14 @@ export const FIELDS: readonly FieldSpec[] = [
     writtenBy: 'feedback',
     description: 'Ids of the PR review threads already sent to the builder.',
   },
+  {
+    name: 'feedback_summary',
+    scope: T,
+    type: 'boolean',
+    owner: 'dispatcher',
+    writtenBy: 'feedback',
+    description: 'A summary comment is owed on the PR once the rework is approved (forge without thread replies).',
+  },
   // merge and CI
   {
     name: 'conflict_round',

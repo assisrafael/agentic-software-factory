@@ -48,6 +48,7 @@ Every field the factory reads or writes in task and project frontmatter. **Owner
 | `rework_reason` | task | enum | `review`, `human`, `ci` | dispatcher | reviewer, feedback, merge | Why the task went back to the builder. |
 | `feedback_at` | task | timestamp |  | dispatcher | feedback | Time of the latest PR feedback already handled. |
 | `feedback_threads` | task | list |  | dispatcher | feedback | Ids of the PR review threads already sent to the builder. |
+| `feedback_summary` | task | boolean |  | dispatcher | feedback | A summary comment is owed on the PR once the rework is approved (forge without thread replies). |
 | `conflict_round` | task | number |  | dispatcher | merge | Resolver rounds spent on merge conflicts. |
 | `merge_attempts` | task | number |  | dispatcher | merge | Failed merge attempts; `merge.max_attempts` blocks the task. |
 | `human_merge` | task | string |  | dispatcher | merge | Protected files that hold the PR for a human merge. |

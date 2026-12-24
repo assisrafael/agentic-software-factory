@@ -121,6 +121,9 @@ export function forgejoPulls(repo: ForgejoRepo, api: () => ForgejoApi = () => fo
         }
       }
     },
+    comment: async (pr: string, body: string): Promise<void> => {
+      await api().call('POST', `${base}/issues/${numberOf(pr)}/comments`, { body: { body } });
+    },
     /** A pull request already closed only loses its branch; a merged one is refused. A fork's branch is left alone. */
     close: async (pr: string, comment: string): Promise<void> => {
       const p = await get(pr);

@@ -36,6 +36,7 @@ const fake = {
   failureLog: async () => ({ step: 'Test', log: 'boom' }),
   removeLabel: async () => {},
   comment: async (_pr: string, body: string) => void comments.push(body),
+  inlineComments: async () => [{ id: 5, path: 'a.ts', line: 3 }],
   readFeedback: async () => ({
     createdAt: '2026-12-01T10:00:00Z',
     reviews: [{ id: 1, author: { login: 'alice' }, state: 'COMMENTED', submittedAt: '2026-12-02T10:00:00Z' }],
@@ -78,7 +79,7 @@ test('no healing: at the CI limit the task is blocked with no verdict', async ()
   assert.doesNotMatch(text(), /CI verdict/);
 });
 
-test('no thread replies: one comment takes the feedback in, and the threads are left to the person', async () => {
+test('no thread replies: one comment takes the feedback in, one more sums up the approved rework', async () => {
   const act = Object.assign((f: () => void) => f(), { dry: false });
   reset();
   await collectFeedback(cfg(), () => {}, act);
@@ -88,7 +89,8 @@ test('no thread replies: one comment takes the feedback in, and the threads are 
 
   reset(`review_verdict: approved\nreviewed_sha: ${tip}\nfeedback_at: 2026-12-03T10:00:00Z\nfeedback_threads: ['5']\n`);
   await collectFeedback(cfg(), () => {}, act);
-  assert.equal(comments.length, 1);
+  assert.equal(comments.length, 2);
+  assert.match(comments[1]!, /`a\.ts:3` not changed: the builder left no note/);
   assert.deepEqual(task().fm.feedback_threads, []);
-  assert.match(text(), /left 1 review thread\(s\) on PR 7 open/);
+  assert.match(text(), /posted the rework summary on PR 7/);
 });

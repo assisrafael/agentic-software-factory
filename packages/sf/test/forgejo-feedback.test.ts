@@ -18,6 +18,8 @@ let tip = '';
 let reviews: any[] = [];
 let comments: Record<number, any[]> = {};
 let permissions: Record<string, string> = {};
+let posted: string[] = [];
+let refusePosts = false;
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? '', 'http://x');
@@ -26,6 +28,16 @@ const server = http.createServer((req, res) => {
     if (Array.isArray(data)) res.setHeader('x-total-count', String(data.length));
     res.writeHead(code).end(JSON.stringify(data));
   };
+  if (route === '/issues/1/comments' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      if (refusePosts) return send({ message: 'no' }, 500);
+      posted.push(String(JSON.parse(body).body));
+      send({ id: posted.length }, 201);
+    });
+    return;
+  }
   if (route === '/pulls/1')
     return send({
       number: 1,
@@ -112,6 +124,16 @@ const reworked = () =>
       .replace('status: todo', 'status: review')
       .replace(/^review_verdict: .*\n/m, ''),
   );
+/** The rework is done and its tip approved; `result` is what the builder reported. */
+const approved = (result: string) => {
+  reworked();
+  fs.writeFileSync(
+    file,
+    text()
+      .replace('status: review', `status: review\nreview_verdict: approved\nreviewed_sha: ${tip}`)
+      .replace('## Result\n', () => `## Result\n\n${result}\n`),
+  );
+};
 const review = (id: number, login: string, state: string, over: Record<string, unknown> = {}) => ({
   id,
   user: { login },
@@ -137,6 +159,8 @@ const note = (id: number, login: string, body: string, over: Record<string, unkn
 beforeEach(() => {
   resetAuthorCache();
   reset();
+  posted = [];
+  refusePosts = false;
   permissions = { alice: 'write', olive: 'owner', rita: 'read' };
   reviews = [review(1, 'alice', 'REQUEST_CHANGES', { body: 'please fix' })];
   comments = {
@@ -214,4 +238,58 @@ test('at the rework limit the task is blocked', async () => {
   await pass();
   assert.equal(task().fm.status, 'blocked');
   assert.equal(task().fm.blocked_reason, 'rework_limit');
+});
+
+test('taking feedback in posts one comment, and approval of the rework one more listing every inline comment', async () => {
+  comments[1]!.push(note(13, 'alice', 'and this', { path: 'src/b.ts', position: 3 }));
+  await pass();
+  assert.equal(posted.length, 1);
+  assert.match(posted[0]!, /rework round 1 is queued[\s\S]*<!-- sf-factory -->/);
+
+  approved('- src/a.ts:12 fixed: uses a Map now\n- `src/a.ts:4` not done: the old side is gone');
+  await pass();
+  await pass();
+  assert.equal(posted.length, 2);
+  const summary = posted[1]!;
+  assert.ok(summary.includes(`Reworked in ${tip.slice(0, 7)}`));
+  assert.ok(summary.includes('- `src/a.ts:12` fixed: uses a Map now\n'));
+  assert.ok(summary.includes('- `src/a.ts:4` not changed: the old side is gone\n'));
+  assert.ok(summary.includes('- `src/b.ts:3` not changed: the builder left no note for this comment\n'));
+  assert.ok(summary.includes('<!-- sf-factory -->'));
+  assert.deepEqual(task().fm.feedback_threads, []);
+  assert.equal(task().fm.feedback_summary, false);
+});
+
+test('review text without inline comments still gets both comments', async () => {
+  comments = {};
+  await pass();
+  approved('done');
+  await pass();
+  await pass();
+  assert.equal(posted.length, 2);
+  assert.match(posted[1]!, /the new version is approved/);
+});
+
+test("the factory's own comments are never read as feedback", async () => {
+  await pass();
+  reworked();
+  // the factory may act as the person's own account: its words come back as a review and as a thread reply
+  reviews.push(review(2, 'alice', 'COMMENT', { body: posted[0], updated_at: '2026-12-05T10:00:00-03:00' }));
+  comments[1]!.push(note(14, 'alice', posted[0]!, { created_at: '2026-12-05T10:00:00-03:00' }));
+  await pass();
+  assert.equal(task().fm.status, 'review');
+  assert.equal(task().fm.rework_round, 1);
+});
+
+test('a comment that cannot be posted is logged and the task goes on', async () => {
+  refusePosts = true;
+  await pass();
+  assert.equal(task().fm.status, 'todo');
+  assert.match(text(), /could not reply on PR .*HTTP 500/);
+  approved('done');
+  await pass();
+  assert.equal(task().fm.status, 'review');
+  assert.equal(task().fm.review_verdict, 'approved');
+  assert.equal(task().fm.feedback_summary, false);
+  assert.equal(posted.length, 0);
 });

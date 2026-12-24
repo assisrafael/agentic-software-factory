@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { nextReviewRound } from './ci.ts';
 import { forgeFor } from './forge/index.ts';
-import type { Author, PrInline, PrReview, PrThread } from './forge/index.ts';
+import type { Author, Forge, PrInline, PrReview, PrThread } from './forge/index.ts';
 import type { Config } from '@software-factory/core';
 import type { Act, Say, Task } from './lib.ts';
 import {
@@ -168,7 +168,7 @@ const threadsOf = (t: Task): string[] =>
   (Array.isArray(t.fm.feedback_threads) ? t.fm.feedback_threads.map(String) : []).filter(Boolean);
 
 // Tell the person their comment was taken in: a reply on each inline thread and one PR comment for review-level text;
-// a forge without thread replies gets the one PR comment only. A failure is logged and never blocks the task.
+// a forge without thread replies gets exactly one PR comment. A failure is logged and never blocks the task.
 // Returns the ids of the threads' root comments.
 async function replyTaken(t: Task, repo: string, pr: string, fb: Feedback, text: string): Promise<string[]> {
   const forge = forgeFor(repo);
@@ -186,7 +186,7 @@ async function replyTaken(t: Task, repo: string, pr: string, fb: Feedback, text:
       }
     }
   }
-  if (fb.reviews.some((r) => r.body) || (!forge.threads && ids.length)) {
+  if (!forge.threads || fb.reviews.some((r) => r.body)) {
     try {
       await forge.comment(pr, `${text}\n\n${MARKER}`);
     } catch (e) {
@@ -211,16 +211,53 @@ export function resultNotes(text: string): { path: string; line: string; fixed: 
   return out;
 }
 
+// The one comment that stands for the thread replies on a forge without them: every inline comment taken in, as fixed or
+// not changed with the builder's note. Each note answers one comment, so two comments on one line get one each.
+async function postSummary(t: Task, forge: Forge, pr: string, ids: string[], sha: string): Promise<void> {
+  const fail = (what: string, e: unknown): void =>
+    taskStore.appendLogOnce(t.file, `${what} PR ${pr}: ${errMessage(e).split('\n')[0]}`);
+  let inline: PrInline[] = [];
+  if (ids.length)
+    try {
+      inline = await forge.inlineComments(pr);
+    } catch (e) {
+      fail('could not read the review comments of', e);
+    }
+  const notes = resultNotes(fs.readFileSync(t.file, 'utf8'));
+  const lines = ids.map((id) => {
+    const c = inline.find((x) => String(x.id) === id);
+    const path = String(c?.path ?? '');
+    const line = String(c?.line ?? c?.original_line ?? '');
+    const i = c ? notes.findIndex((x) => x.path === path && (!x.line || !line || x.line === line)) : -1;
+    const note = i === -1 ? undefined : notes.splice(i, 1)[0];
+    const where = c ? `\`${path}${line ? `:${line}` : ''}\`` : `comment ${id}`;
+    if (!note) return `- ${where} not changed: the builder left no note for this comment`;
+    return `- ${where} ${note.fixed ? 'fixed' : 'not changed'}${note.note ? `: ${note.note}` : ''}`;
+  });
+  const body = [
+    `Reworked in ${sha} and the new version is approved.`,
+    ...(lines.length ? [lines.join('\n'), 'Resolving the threads is up to you.'] : []),
+    MARKER,
+  ].join('\n\n');
+  try {
+    await forge.comment(pr, body);
+    taskStore.appendLog(t.file, `posted the rework summary on PR ${pr} (${ids.length} inline comment(s))`);
+  } catch (e) {
+    fail('could not reply on', e);
+  }
+}
+
 // After the reworked tip is approved: answer each thread with what changed and resolve the ones the builder fixed.
 // A thread the builder did not report on, or did not fix, gets a reply and stays open. A forge without thread replies
-// leaves the threads to the person.
+// gets one summary comment (`feedback_summary` says it is owed, as review-level text has no thread) and the person
+// resolves the threads.
 async function closeThreads(say: Say, act: Act): Promise<void> {
   for (const t of taskStore.list(WITH_GARDENER)) {
     const ids = threadsOf(t);
     const repo = repoOf(t);
     const pr = t.fm.pr ? String(t.fm.pr) : '';
     if (
-      !ids.length ||
+      (!ids.length && !t.fm.feedback_summary) ||
       t.fm.status !== 'review' ||
       t.fm.review_verdict !== 'approved' ||
       !runnable(t) ||
@@ -240,12 +277,14 @@ async function closeThreads(say: Say, act: Act): Promise<void> {
     const forge = forgeFor(repo);
     const threads = forge.threads;
     if (!threads) {
-      if (act.dry) continue;
-      taskStore.setFields(t.file, { feedback_threads: [], updated: ts() });
-      taskStore.appendLog(
-        t.file,
-        `left ${ids.length} review thread(s) on PR ${pr} open: no thread replies on this forge`,
-      );
+      if (act.dry) {
+        say(`${t.name}: would post the rework summary on PR ${pr}`);
+        continue;
+      }
+      await postSummary(t, forge, pr, ids, tip.slice(0, 7));
+      // cleared after a failed post too: it is logged, and the task goes on
+      taskStore.setFields(t.file, { feedback_threads: [], feedback_summary: false, updated: ts() });
+      say(`${t.name}: rework summary for PR ${pr} handled`);
       continue;
     }
     if (act.dry) {
@@ -348,6 +387,7 @@ export async function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): Pro
       : `Taken in: rework round ${round + 1} is queued; I will reply here when it is done.`,
   );
   const threads = [...new Set([...threadsOf(t), ...taken])];
+  const owed = forgeFor(repo).threads ? {} : { feedback_summary: true };
   const err = await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
   if (err) taskStore.appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
   if (round >= limit) {
@@ -360,6 +400,7 @@ export async function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): Pro
       review_verdict: 'changes_requested',
       feedback_at: fb.at,
       feedback_threads: threads,
+      ...owed,
       updated: ts(),
     });
     taskStore.appendLog(t.file, why);
@@ -374,6 +415,7 @@ export async function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): Pro
     rework_reason: 'human',
     feedback_at: fb.at,
     feedback_threads: threads,
+    ...owed,
     updated: ts(),
   });
   taskStore.appendLog(

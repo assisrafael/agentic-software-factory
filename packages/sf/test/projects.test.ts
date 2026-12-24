@@ -80,13 +80,13 @@ test('a planning project cannot be closed; an empty one can be cancelled', () =>
   assert.equal(proj.cancelProject('EM'), 'em cancelled');
 });
 
-test('cancelTask marks the task cancelled and refuses a finished one', () => {
+test('cancelTask marks the task cancelled and refuses a finished one', async () => {
   write('ct', 'CT', 'active');
   task('ct', 'CT', 1, 'todo');
-  assert.equal(proj.cancelTask('CT-0001-t'), 'CT-0001-t cancelled');
+  assert.equal(await proj.cancelTask('CT-0001-t'), 'CT-0001-t cancelled');
   assert.match(fs.readFileSync(path.join(control, 'projects/ct/tasks/CT-0001-t.md'), 'utf8'), /^status: cancelled$/m);
-  assert.throws(() => proj.cancelTask('CT-0001-t'), /already cancelled/);
-  assert.throws(() => proj.cancelTask('missing'), /no task "missing"/);
+  await assert.rejects(proj.cancelTask('CT-0001-t'), /already cancelled/);
+  await assert.rejects(proj.cancelTask('missing'), /no task "missing"/);
 });
 
 test('listProjectsText counts tasks and reports problems', () => {

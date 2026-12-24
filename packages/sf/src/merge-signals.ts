@@ -5,7 +5,7 @@ import { classifyChecks, readView } from './ci.ts';
 import type { Ci, PrView } from './ci.ts';
 import { fanOut } from './fanout.ts';
 import { feedbackFor, closeThreads } from './feedback.ts';
-import { forgeFor } from './forge/index.ts';
+import { forgeName } from './forge/index.ts';
 import type { Config } from '@software-factory/core';
 import type { Queues } from './queue.ts';
 import type { Act, Budget, Say, Task } from './lib.ts';
@@ -47,8 +47,6 @@ export function recordPrState(task: string, state: string, sha: unknown): void {
     /* the sidebar just shows nothing */
   }
 }
-
-const forgeName = (repo: string): string => (forgeFor(repo).tool === 'gh' ? 'GitHub' : 'Forgejo');
 
 async function factoryWrote(repo: string, branch: string, head: string, task: string): Promise<boolean> {
   try {

@@ -362,10 +362,10 @@ export function taskDetail(query: unknown): Detail {
 }
 
 // The Trace section, read on demand (it runs git and gh, so taskDetail does not).
-export function traceText(query: unknown): { trace: string } | { error: string } {
+export async function traceText(query: unknown): Promise<{ trace: string } | { error: string }> {
   if (!plainName(query)) return { error: `not a task name: "${clean(query)}"` };
   try {
-    return { trace: formatTrace(traceOf(String(query))) };
+    return { trace: formatTrace(await traceOf(String(query))) };
   } catch (e) {
     return { error: clean((e as Error).message) };
   }

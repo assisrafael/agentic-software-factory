@@ -46,8 +46,8 @@ const deps = {
   eventsFile: events,
 };
 
-test('a task with all parts', () => {
-  const r = traceOf('AL-0001', deps);
+test('a task with all parts', async () => {
+  const r = await traceOf('AL-0001', deps);
   assert.equal(r.project?.goal, 'Ship the thing.');
   assert.deepEqual(r.acceptance, ['Tests pass', 'Docs updated']);
   assert.deepEqual(
@@ -66,8 +66,8 @@ test('a task with all parts', () => {
   assert.match(formatTrace(r), /merge: ccccccc by sam/);
 });
 
-test('a task with missing parts says what is missing', () => {
-  const r = traceOf('AL-0002', {
+test('a task with missing parts says what is missing', async () => {
+  const r = await traceOf('AL-0002', {
     ...deps,
     git: () => {
       throw new Error('x');
@@ -80,16 +80,16 @@ test('a task with missing parts says what is missing', () => {
   assert.match(formatTrace(r), /missing: .*branch/);
 });
 
-test('unknown task throws', () => {
-  assert.throws(() => traceOf('NOPE-1', deps), /no task/);
+test('unknown task throws', async () => {
+  await assert.rejects(traceOf('NOPE-1', deps), /no task/);
 });
 
-test('a PR merged by the dispatcher lists no merging person', () => {
-  const r = traceOf('AL-0003', deps);
+test('a PR merged by the dispatcher lists no merging person', async () => {
+  const r = await traceOf('AL-0003', deps);
   assert.ok(!r.people.some((p) => p.includes('merged by')));
 });
 
-test('the approval entry shows the history line it matched', () => {
-  const r = traceOf('AL-0001', deps);
+test('the approval entry shows the history line it matched', async () => {
+  const r = await traceOf('AL-0001', deps);
   assert.ok(r.people.some((p) => p.includes('2026-01-01 10:00 status: planning')));
 });

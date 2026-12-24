@@ -1,6 +1,7 @@
 // The merge queue: releases of held tasks, the landing queue announcements, the human-merge hold and the merge entry point.
 
 import fs from 'node:fs';
+import { forgeName } from './forge/index.ts';
 import { logNames } from '@software-factory/core';
 import type { Config } from '@software-factory/core';
 import { computeQueues } from './queue.ts';
@@ -240,7 +241,8 @@ export async function mergeApproved(cfg: Config, say: Say, act: Act, budget: Bud
     if (num(t.fm.merge_attempts) >= cfg.merge.max_attempts) {
       say(`${t.name}: merge failed ${t.fm.merge_attempts} times -> blocked`);
       act(() => {
-        const why = `could not fast-forward ${base} after ${t.fm.merge_attempts} attempts; needs a human`;
+        const what = t.fm.pr && forgeName(repo) !== 'GitHub' ? 'merge the PR into' : 'fast-forward';
+        const why = `could not ${what} ${base} after ${t.fm.merge_attempts} attempts; needs a human`;
         taskStore.setFields(t.file, {
           status: 'blocked',
           blocked_reason: 'merge_attempts',
@@ -273,7 +275,7 @@ export async function mergeApproved(cfg: Config, say: Say, act: Act, budget: Bud
       const before = await git(repo, 'rev-parse', base);
       try {
         if (t.fm.pr) {
-          await landPr(t, cfg, repo, branch, base);
+          await landPr(t, cfg, repo, branch, base, tip);
           if (released && !act.dry) clearRelease(t.name);
           say(`${t.name}: PR merged -> done`);
           continue;

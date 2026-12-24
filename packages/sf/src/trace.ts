@@ -10,7 +10,7 @@ import { WITH_GARDENER, EVENTS, findTask, repoOf } from './lib.ts';
 import { findingsOfText, formatCounts, formatFinding } from './findings-view.ts';
 import type { FindingsRun } from '@software-factory/core';
 import { runSync } from './cli-sync.ts';
-import { forgeFor } from './forge/index.ts';
+import { forgeFor, forgeName } from './forge/index.ts';
 import type { PrMergeInfo } from './forge/index.ts';
 import type { Task } from './lib.ts';
 
@@ -63,7 +63,9 @@ export interface TraceDeps {
   /** `git -C <repo> ...`, throws when the call fails. */
   git: (repo: string, args: string[]) => string;
   /** The pull request's state and merge commit, or null when unavailable. */
-  pr: (url: string, repo: string | undefined) => PrMergeInfo | null;
+  pr: (url: string, repo: string | undefined) => PrMergeInfo | null | Promise<PrMergeInfo | null>;
+  /** The forge's name for a repository; GitHub when not given. */
+  forge?: (repo: string | undefined) => string;
   eventsFile: string;
 }
 
@@ -133,7 +135,7 @@ function commitsOf(deps: TraceDeps, repo: string, base: string, branch: string):
   return null;
 }
 
-export function traceTask(t: Task, deps: TraceDeps, repoPath: string | undefined = undefined): Trace {
+export async function traceTask(t: Task, deps: TraceDeps, repoPath: string | undefined = undefined): Promise<Trace> {
   const text = fs.readFileSync(t.file, 'utf8');
   const fm = t.fm;
   const str = (k: string): string | null => (fm[k] === undefined || fm[k] === '' ? null : String(fm[k]));
@@ -173,15 +175,16 @@ export function traceTask(t: Task, deps: TraceDeps, repoPath: string | undefined
   } else missing.push('commits (no repo, branch or base_sha)');
 
   const prUrl = str('pr');
+  const forge = deps.forge?.(where) ?? 'GitHub';
   let pr: Trace['pr'] = null;
   let merge: Trace['merge'] = null;
   const people: string[] = [];
   if (!prUrl) missing.push('pull request');
   else {
-    const info = deps.pr(prUrl, where);
+    const info = await deps.pr(prUrl, where);
     pr = { url: prUrl, state: info?.state ?? null };
     if (info?.mergeCommit?.oid) merge = { sha: info.mergeCommit.oid, by: info.mergedBy?.login ?? null };
-    if (!info) missing.push('pull request state (gh unavailable)');
+    if (!info) missing.push(`pull request state (${forge === 'GitHub' ? 'gh' : forge} unavailable)`);
   }
   if (!merge && String(fm.status) === 'done' && prUrl) missing.push('merge commit');
   if (!merge && String(fm.status) !== 'done') missing.push('merge (not merged yet)');
@@ -232,7 +235,7 @@ export function traceTask(t: Task, deps: TraceDeps, repoPath: string | undefined
     if (e.type === 'done' && e.via === 'done_by_hand') people.push('task closed by a person (task done)');
   if (fm.human_merge || fm.human_hold)
     people.push(`PR held for a human merge (${str('human_hold') || 'protected path'})`);
-  if (str('done_via') === 'merged_by_person') people.push(`PR merged by ${merge?.by ?? 'a person'} on GitHub`);
+  if (str('done_via') === 'merged_by_person') people.push(`PR merged by ${merge?.by ?? 'a person'} on ${forge}`);
 
   return {
     task: t.name,
@@ -271,7 +274,8 @@ function auditOf(text: string): NonNullable<Trace['audit']> {
 
 export const realDeps = (): TraceDeps => ({
   git: (repo, args) => runSync('git', ['-C', repo, ...args], { stderr: 'ignore' }).trim(),
-  pr: (url, repo) => forgeFor(repo).mergeInfoSync(url),
+  pr: (url, repo) => forgeFor(repo).mergeInfo(url),
+  forge: forgeName,
   eventsFile: EVENTS,
 });
 
@@ -322,7 +326,7 @@ export function formatTrace(r: Trace): string {
 }
 
 /** The trace of a task by name or id; throws for an unknown task. */
-export function traceOf(ref: string | undefined, deps: TraceDeps = realDeps()): Trace {
+export async function traceOf(ref: string | undefined, deps: TraceDeps = realDeps()): Promise<Trace> {
   const t = findTask(String(ref), WITH_GARDENER);
   if (!t) throw new Error(`no task "${ref}"`);
   return traceTask(t, deps, repoOf(t));

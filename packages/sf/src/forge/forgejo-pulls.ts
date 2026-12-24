@@ -1,11 +1,15 @@
-// Forgejo pull requests: find, create, update, label and read them. Links are built on the host's web address and the number
+// Forgejo pull requests: find, create, update, label, read, merge and close them. Links are built on the host's web address and the number
 // is read from the stored link; no address the instance returns is followed or recorded.
 
 import { run } from '../lib-run.ts';
-import { forgejoApi, type ForgejoApi } from './forgejo-api.ts';
+import { forgejoApi, ForgejoError, type ForgejoApi } from './forgejo-api.ts';
 import { commitChecks } from './forgejo-ci.ts';
 import type { ForgejoHost } from '@software-factory/core';
-import type { NewPr, PrBranches, PrLabel, PrView } from './types.ts';
+import type { NewPr, PrBranches, PrLabel, PrMergeInfo, PrView } from './types.ts';
+
+// waits before asking again for a merge refused with no visible reason: Forgejo works out mergeability after a push
+const MERGE_RETRY_MS = [1000, 3000];
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export type ForgejoRepo = { host: ForgejoHost; owner: string; name: string; dir: string };
 
@@ -75,7 +79,75 @@ export function forgejoPulls(repo: ForgejoRepo, api: () => ForgejoApi = () => fo
   const labelsOf = async (pr: string, name: string): Promise<any[]> =>
     ((await get(pr)).labels ?? []).filter((l: any) => l.name === name);
 
+  // A refused merge answers 405 or 409 with a message that does not tell the causes apart, so the reason is read from
+  // the pull request and its checks. `wait`: it may pass on its own. null: it is merged after all.
+  const refusal = async (pr: string, head: string | undefined): Promise<{ why: string; wait?: boolean } | null> => {
+    const p = await get(pr);
+    if (p.merged) return null;
+    if (state(p) !== 'OPEN') return { why: 'the pull request is closed' };
+    if (p.draft === true) return { why: 'the pull request is a draft ("WIP:" title)' };
+    const sha = String(p.head?.sha ?? '');
+    if (head && sha !== head)
+      return { why: `its head is ${sha.slice(0, 7)}, not the approved ${head.slice(0, 7)}`, wait: true };
+    if ((await mergeable(p)) === 'CONFLICTING') return { why: `it conflicts with ${String(p.base?.ref)}` };
+    const checks = await commitChecks(api(), repo, sha);
+    const named = (wanted: string) => checks.filter((c) => c.state === wanted).map((c) => String(c.context));
+    const failed = named('FAILURE');
+    if (failed.length) return { why: `failing checks: ${failed.join(', ')}` };
+    const pending = named('PENDING');
+    if (pending.length) return { why: `checks not finished: ${pending.join(', ')}` };
+    return { why: 'no cause visible (a branch rule, or mergeability not worked out yet)', wait: true };
+  };
+
   return {
+    merge: async (pr: string, method: string, head?: string): Promise<void> => {
+      const route = `${base}/pulls/${numberOf(pr)}/merge`;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await api().call('POST', route, {
+            body: { Do: method, ...(head ? { head_commit_id: head } : {}) },
+            long: true,
+          });
+          return;
+        } catch (e) {
+          if (!(e instanceof ForgejoError) || (e.status !== 405 && e.status !== 409)) throw e;
+          const r = await refusal(pr, head);
+          if (!r) return;
+          const delay = r.wait ? MERGE_RETRY_MS[attempt] : undefined;
+          if (delay === undefined) throw new Error(`Forgejo refused the merge (HTTP ${e.status}): ${r.why}`);
+          await pause(delay);
+        }
+      }
+    },
+    /** A pull request already closed only loses its branch; a merged one is refused. A fork's branch is left alone. */
+    close: async (pr: string, comment: string): Promise<void> => {
+      const p = await get(pr);
+      if (p.merged) throw new Error(`${pr} is already merged`);
+      if (state(p) === 'OPEN') {
+        await api().call('POST', `${base}/issues/${numberOf(pr)}/comments`, { body: { body: comment } });
+        await api().call('PATCH', `${base}/pulls/${numberOf(pr)}`, { body: { state: 'closed' } });
+      }
+      const branch = String(p.head?.ref ?? '');
+      // `BRANCH` also keeps "." and ".." path segments out of the route
+      if (crossRepo(p) || branch === p.base?.ref || !BRANCH.test(branch) || branch.includes('..')) return;
+      try {
+        await api().call('DELETE', `${base}/branches/${branch.split('/').map(encodeURIComponent).join('/')}`);
+      } catch (e) {
+        if (!(e instanceof ForgejoError) || e.status !== 404) throw e; // 404: deleted already
+      }
+    },
+    mergeInfo: async (pr: string): Promise<PrMergeInfo | null> => {
+      try {
+        const p = await get(pr);
+        return {
+          state: state(p),
+          mergeCommit: p.merged && p.merge_commit_sha ? { oid: String(p.merge_commit_sha) } : null,
+          mergedBy: p.merged && p.merged_by?.login ? { login: String(p.merged_by.login) } : null,
+        };
+      } catch {
+        return null;
+      }
+    },
     /** Writes nothing when the pull request has the label. */
     addLabel: async (pr: string, label: PrLabel): Promise<void> => {
       if ((await labelsOf(pr, label.name)).length) return;

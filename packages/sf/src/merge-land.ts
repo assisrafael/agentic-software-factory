@@ -19,7 +19,7 @@ import {
   worktreeOf,
   taskStore,
 } from './lib.ts';
-import { forgeFor } from './forge/index.ts';
+import { forgeFor, forgeName } from './forge/index.ts';
 import fs from 'node:fs';
 import { abortMerge } from './agents/resolver.ts';
 import { resolveConflict, autoResolveGenerated, heavyGit } from './merge-conflicts.ts';
@@ -39,14 +39,22 @@ export type SyncResult = {
 // Task-file writes stay synchronous. A unit of work (a merge with its commit, a sync with its push) is never left
 // half-written: whatever stops a step (a failed or timed-out command) goes through the abort/restore.
 
-export async function landPr(t: Task, cfg: Config, repo: string, branch: string, base: string): Promise<void> {
+/** `tip` is the approved commit, the branch's head. */
+export async function landPr(
+  t: Task,
+  cfg: Config,
+  repo: string,
+  branch: string,
+  base: string,
+  tip: string,
+): Promise<void> {
   const label = cfg.merge.pr_label;
   await pushBranch(repo, branch);
   const labelErr = await setApprovedLabel(repo, t.fm.pr as string | number, label, true);
   if (labelErr) throw new Error(`could not label PR ${t.fm.pr} ${label}: ${labelErr}`);
-  await forgeFor(repo).merge(String(t.fm.pr), cfg.merge.pr_method);
+  await forgeFor(repo).merge(String(t.fm.pr), cfg.merge.pr_method, tip);
   const err = await syncBaseFromRemote(repo, cfg);
-  const before = `PR ${t.fm.pr} (${label || 'no label'}) merged into ${base} on GitHub`;
+  const before = `PR ${t.fm.pr} (${label || 'no label'}) merged into ${base} on ${forgeName(repo)}`;
   taskStore.appendLog(t.file, err ? `${before}; the local ${base} could not be updated: ${err}` : before);
   await finish(t, cfg, `PR merged by the dispatcher`, 'merged_by_dispatcher');
 }
@@ -160,7 +168,7 @@ export async function syncPr(t: Task, cfg: Config, why: string, say: Say, budget
     const target = (await gitOk(worktree, 'rev-parse', '--verify', `refs/remotes/origin/${base}`))
       ? `origin/${base}`
       : base;
-    taskStore.appendLog(t.file, `PR ${pr} is ${why} (GitHub says so); merging ${target} into the branch`);
+    taskStore.appendLog(t.file, `PR ${pr} is ${why} (${forgeName(repo)} says so); merging ${target} into the branch`);
     await syncBranch(t, cfg, target, `PR ${pr} ${why}`, say, budget);
   } catch (e) {
     say(`${t.name}: PR pass failed: ${String(errMessage(e)).split('\n')[0]}`);

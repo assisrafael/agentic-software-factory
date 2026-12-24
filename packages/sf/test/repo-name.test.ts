@@ -99,7 +99,7 @@ test('resolver start and collect work with repo: <name>', async () => {
 
 test('cancel works with repo: <name>', async () => {
   const t = mk('review', 'pr: https://github.com/x/y/pull/9\n');
-  const out = cancelTask(t.name);
+  const out = await cancelTask(t.name);
   assert.match(out, /closed the PR/);
   assert.match(out, /removed the worktree/);
   assert.match(out, /deleted the branch/);

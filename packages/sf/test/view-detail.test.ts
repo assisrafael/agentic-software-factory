@@ -130,12 +130,12 @@ test('a task detail and the view list assumptions and decisions from the Log', (
   ]);
 });
 
-test('taskDetail carries no trace; traceText answers on demand', () => {
+test('taskDetail carries no trace; traceText answers on demand', async () => {
   const d = taskDetail('AL-0002') as Record<string, unknown>;
   assert.equal('trace' in d, false);
-  const t = traceText('AL-0002') as { trace: string };
+  const t = (await traceText('AL-0002')) as { trace: string };
   assert.match(t.trace, /AL-0002/);
-  assert.ok('error' in (traceText('nope-x') as object));
+  assert.ok('error' in ((await traceText('nope-x')) as object));
 });
 
 test('taskDetail merges the Log and the task events into one ordered timeline', () => {

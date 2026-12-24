@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -122,7 +123,7 @@ test('a dispatcher error file fails', () => {
 });
 
 // --- direct unit tests of doctor() with a controlled PATH ---
-import { doctor as runDoctor, satisfies, checkGhAuth } from '../src/doctor.ts';
+import { doctor as runDoctor, satisfies, checkGhAuth, checkForgejo } from '../src/doctor.ts';
 
 function fakeBin(tools: Record<string, string>) {
   const d = fs.mkdtempSync(path.join(root, 'bin-'));
@@ -459,4 +460,124 @@ test('doctor accepts the architecture and devops lenses of the plugin and warns 
   const w = checkLensFiles(['architecture', 'devops', 'nonsense'], ROOT);
   assert.equal(w.length, 1);
   assert.match(w[0]!.message, /no rules file rules\/lenses\/nonsense.md/);
+});
+
+// --- Forgejo hosts, against a local fake server ---
+const TOKEN = 'ab'.repeat(20); // built so the secret scan does not take it for a real token
+
+async function fakeForgejo(answers: Record<string, [number, unknown]>) {
+  const server = http.createServer((req, res) => {
+    const [status, body] = answers[(req.url ?? '').replace('/api/v1', '')] ?? [404, {}];
+    res.writeHead(status).end(typeof body === 'string' ? body : JSON.stringify(body));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = `127.0.0.1:${(server.address() as { port: number }).port}`;
+  const stop = () => new Promise((resolve) => server.close(resolve));
+  return { address, url: `http://${address}`, stop };
+}
+function loginHome(address?: string): NodeJS.ProcessEnv {
+  const home = fs.mkdtempSync(path.join(root, 'home-'));
+  if (address) {
+    const dir = path.join(home, '.local/share/forgejo-cli');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'keys.json'), JSON.stringify({ hosts: { [address]: { token: TOKEN } } }));
+  }
+  return { HOME: home };
+}
+const HEALTHY: Record<string, [number, unknown]> = {
+  '/version': [200, { version: '17.0.1+gitea-1.22.0' }],
+  '/user': [200, { login: 'bot' }],
+};
+/** The lines for one fake host, as `level message`. */
+async function forgejoLines(answers: Record<string, [number, unknown]>, login = true) {
+  const f = await fakeForgejo(answers);
+  try {
+    const cs = await checkForgejo({ [f.url]: f.url }, loginHome(login ? f.address : undefined));
+    assert.ok(cs.every((c) => c.name === `forgejo ${f.url}`));
+    assert.ok(!JSON.stringify(cs).includes(TOKEN));
+    return cs.map((c) => `${c.level} ${c.message}`);
+  } finally {
+    await f.stop();
+  }
+}
+
+test('forgejo: no host declared, no lines', async () => {
+  assert.deepEqual(await checkForgejo({}), []);
+});
+
+test('forgejo: a healthy host passes, and plain HTTP is only a warning', async () => {
+  const [ok, http, ...rest] = await forgejoLines(HEALTHY);
+  assert.equal(ok, 'ok version 17.0.1+gitea-1.22.0, logged in as bot');
+  assert.match(http!, /^warn plain HTTP sends the token unencrypted/);
+  assert.deepEqual(rest, []);
+});
+
+test('forgejo: too old, no login and rejected login each give their own line', async () => {
+  const old: Record<string, [number, unknown]> = { ...HEALTHY, '/version': [200, { version: '16.0.0' }] };
+  const fails = async (...a: Parameters<typeof forgejoLines>) =>
+    (await forgejoLines(...a)).filter((l) => l.startsWith('fail'));
+  let f = await fails(old);
+  assert.equal(f.length, 1);
+  assert.match(f[0]!, /version 16\.0\.0 is too old; upgrade/);
+  f = await fails(HEALTHY, false);
+  assert.equal(f.length, 1);
+  assert.match(f[0]!, /no Forgejo login.*fj --host .* auth add-token/);
+  for (const status of [401, 403]) {
+    f = await fails({ ...HEALTHY, '/user': [status, {}] });
+    assert.equal(f.length, 1);
+    assert.match(f[0]!, /login was rejected.*fj --host .* auth add-token/);
+  }
+  f = await fails(old, false);
+  assert.equal(f.length, 2);
+});
+
+test('forgejo: a host that wants a login for its version', async () => {
+  const locked: Record<string, [number, unknown]> = { '/version': [403, {}] };
+  assert.match((await forgejoLines(locked))[0]!, /^fail the stored login was rejected/);
+  const lines = await forgejoLines(locked, false);
+  assert.match(lines[0]!, /^fail no Forgejo login/);
+  assert.equal(lines.length, 2); // and the HTTP warning
+});
+
+test('forgejo: an address that does not answer as the API is unreachable', async () => {
+  for (const version of [
+    [502, {}],
+    [302, ''],
+    [200, '<html>'],
+    [200, {}],
+  ] as [number, unknown][])
+    assert.match((await forgejoLines({ '/version': version }))[0]!, /^fail cannot reach the API .*forge\.forgejo/);
+  const gone = await fakeForgejo({});
+  await gone.stop();
+  const cs = await checkForgejo({ [gone.url]: gone.url }, loginHome(gone.address));
+  assert.deepEqual(
+    cs.map((c) => c.level),
+    ['fail', 'warn'],
+  );
+  assert.match(cs[0]!.message, /cannot reach the API/);
+});
+
+test('a factory with only Forgejo repositories is not failed for a missing GitHub login', () => {
+  const forgejo = { 'http://forge.lan:3000': 'http://forge.lan:3000' };
+  const space = fs.mkdtempSync(path.join(root, 'fj-ws-'));
+  const addRepo = (name: string, origin: string) => {
+    const dir = path.join(space, '.repos', name);
+    fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.git', 'origin'), origin);
+  };
+  const tools = {
+    ...GOOD,
+    git: 'case "$1" in config) echo x;; -C) read -r u < "$2/.git/origin"; echo "$u";; *) echo git 2;; esac',
+    gh: 'if [ "$1" = auth ]; then exit 1; else echo gh 2; fi',
+  };
+  const auth = (over: Record<string, unknown> = { forgejo }, t: Record<string, string> = tools) =>
+    find(run({ workspace: space, ...over }, t), /^gh auth$/)?.level;
+  assert.equal(auth(), 'fail'); // no repository yet
+  addRepo('a', 'http://forge.lan:3000/o/a.git');
+  assert.equal(auth(), 'ok');
+  const { gh: _, ...noGh } = tools;
+  assert.equal(find(run({ workspace: space, forgejo }, noGh), /^gh$/)?.level, 'ok');
+  assert.equal(auth({}), 'fail'); // no host declared
+  addRepo('b', 'https://github.com/o/b.git');
+  assert.equal(auth(), 'fail');
 });

@@ -9,11 +9,13 @@ import {
   readFormatVersion,
   FORMAT_VERSION,
   AGENT_CONFIG_PATHS,
+  hostForRemote,
   parseScalar,
   stripComment,
 } from '@software-factory/core';
 import { missingConfigKeys } from './add-missing-keys.ts';
 import { didYouMean } from './lint.ts';
+import { forgejoApi, ForgejoError, type ForgejoApi } from './forge/forgejo-api.ts';
 
 export type Level = 'ok' | 'warn' | 'fail';
 export interface Check {
@@ -46,6 +48,8 @@ export interface DoctorInput {
   /** The audit lenses to look for in `<pluginRoot>/rules/lenses/` (absent = not checked). */
   /** `merge.protected_paths` as loaded (absent = not checked). */
   protectedPaths?: readonly string[];
+  /** `forge.forgejo` as loaded: API address to web address (absent or empty = GitHub only). */
+  forgejo?: Record<string, string>;
   /** `ci.required_checks` as loaded (absent = not checked). */
   requiredChecks?: readonly string[];
   /** The `control_sync` settings as loaded (absent = not checked). */
@@ -384,6 +388,127 @@ export function checkGhEnv(envVar: string | null): Check | null {
   };
 }
 
+/** True when at least one repo has an `origin` and every `origin` is on a declared Forgejo host. */
+function onlyForgejo(workspace: string, forgejo: Record<string, string>): boolean {
+  if (!Object.keys(forgejo).length) return false;
+  const reposDir = path.join(workspace, '.repos');
+  let dirs = [workspace];
+  try {
+    dirs = dirs.concat(fs.readdirSync(reposDir).map((r) => path.join(reposDir, r)));
+  } catch {
+    /* no .repos */
+  }
+  const origins = dirs
+    .filter((d) => fs.existsSync(path.join(d, '.git'))) // else git would answer for a repo above
+    .map((d) => sh('git', ['-C', d, 'remote', 'get-url', 'origin']))
+    .filter((r) => r.status === 0);
+  return origins.length > 0 && origins.every((r) => hostForRemote(r.out, forgejo) !== null);
+}
+
+const FORGEJO_MIN_VERSION = 17;
+const FORGEJO_TIMEOUT_MS = 20000;
+
+/** The answer to `/api/v1/version`: the version, `signIn` when the host wants a login for it, or why there is none. */
+async function forgejoVersion(
+  apiUrl: string,
+  timeoutMs: number,
+): Promise<{ version: string } | { signIn: true } | { problem: string }> {
+  try {
+    const res = await fetch(`${apiUrl}/api/v1/version`, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { accept: 'application/json' },
+    });
+    const text = await res.text();
+    if (res.status === 401 || res.status === 403) return { signIn: true };
+    if (!res.ok) return { problem: `answered HTTP ${res.status}` };
+    const version: unknown = JSON.parse(text)?.version;
+    return typeof version === 'string' ? { version } : { problem: 'answered without a version' };
+  } catch (e) {
+    const err = e as Error & { cause?: { message?: string } };
+    if (err.name === 'TimeoutError') return { problem: `no answer within ${timeoutMs / 1000} s` };
+    if (err.name === 'SyntaxError') return { problem: 'the answer is not JSON' };
+    return { problem: err.cause?.message || err.message };
+  }
+}
+
+/** One host: a line per problem, else one `ok` line; plain HTTP adds a warning. */
+async function checkForgejoHost(
+  apiUrl: string,
+  webUrl: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<Check[]> {
+  const name = `forgejo ${apiUrl}`;
+  const out: Check[] = [];
+  const fail = (message: string) => out.push({ name, level: 'fail', message });
+  const relogin = `store a new token with: fj --host ${apiUrl} auth add-token`;
+  const unreachable = (why: string) =>
+    fail(`cannot reach the API (${why}); check that the host is up and the address under forge.forgejo in config.yml`);
+
+  let api: ForgejoApi | null = null;
+  let noLogin: string | null = null;
+  try {
+    api = forgejoApi({ apiUrl, webUrl }, env);
+  } catch (e) {
+    noLogin = (e as Error).message;
+  }
+
+  let found = await forgejoVersion(apiUrl, timeoutMs);
+  let rejected: number | undefined;
+  if ('signIn' in found && api) {
+    try {
+      const version: unknown = (await api.call('GET', '/version')).data?.version;
+      found = typeof version === 'string' ? { version } : { problem: 'answered without a version' };
+    } catch (e) {
+      const status = (e as ForgejoError).status;
+      if (status === 401 || status === 403) rejected = status;
+      else found = { problem: (e as Error).message };
+    }
+  }
+
+  let version = '';
+  if ('problem' in found) unreachable(found.problem);
+  else if ('version' in found) {
+    version = found.version;
+    if (!(parseInt(version, 10) >= FORGEJO_MIN_VERSION))
+      fail(`version ${version} is too old; upgrade the host to Forgejo ${FORGEJO_MIN_VERSION} or later`);
+  }
+
+  let login = '';
+  if (noLogin) fail(noLogin);
+  else if (api && !('problem' in found)) {
+    if (rejected === undefined)
+      try {
+        login = String((await api.call('GET', '/user')).data?.login ?? 'unknown account');
+      } catch (e) {
+        const status = (e as ForgejoError).status;
+        if (status === 401 || status === 403) rejected = status;
+        else fail(`cannot check the login (${(e as Error).message}); look at the host's log and run doctor again`);
+      }
+    if (rejected !== undefined) fail(`the stored login was rejected (HTTP ${rejected}); ${relogin}`);
+  }
+
+  if (!out.length) out.push({ name, level: 'ok', message: `version ${version}, logged in as ${login}` });
+  if (apiUrl.startsWith('http:'))
+    out.push({
+      name,
+      level: 'warn',
+      message: 'plain HTTP sends the token unencrypted; use an https address if the host has one',
+    });
+  return out;
+}
+
+/** The checks of every declared Forgejo host; none declared, no lines. */
+export async function checkForgejo(
+  forgejo: Record<string, string>,
+  env: NodeJS.ProcessEnv = process.env,
+  timeoutMs = FORGEJO_TIMEOUT_MS,
+): Promise<Check[]> {
+  const hosts = Object.entries(forgejo).map(([api, web]) => checkForgejoHost(api, web, env, timeoutMs));
+  return (await Promise.all(hosts)).flat();
+}
+
 export function doctor(i: DoctorInput): Check[] {
   const checks: Check[] = [];
   const add = (name: string, level: Level, message: string) => checks.push({ name, level, message });
@@ -413,6 +538,12 @@ export function doctor(i: DoctorInput): Check[] {
     const e = checkGhEnv(envGhAuth());
     if (e) checks.push(e);
   }
+  if (onlyForgejo(i.workspace, i.forgejo ?? {}))
+    for (const c of checks)
+      if ((c.name === 'gh' || c.name === 'gh auth') && c.level === 'fail') {
+        c.level = 'ok';
+        c.message += ' (not needed: every repository is on Forgejo)';
+      }
 
   // git identity
   const name = sh('git', ['config', 'user.name']);

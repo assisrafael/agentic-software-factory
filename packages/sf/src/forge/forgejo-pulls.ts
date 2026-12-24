@@ -50,6 +50,10 @@ export function forgejoPulls(repo: ForgejoRepo, api: () => ForgejoApi = () => fo
       } catch {
         await git('fetch', '-q', 'origin', `refs/heads/${head}`);
       }
+    } catch {
+      return 'UNKNOWN'; // git fetch exits 1 too (a locked ref), which must not read as a conflict
+    }
+    try {
       await git('merge-tree', '--write-tree', '--no-messages', `refs/remotes/origin/${target}`, sha);
       return 'MERGEABLE';
     } catch (e) {

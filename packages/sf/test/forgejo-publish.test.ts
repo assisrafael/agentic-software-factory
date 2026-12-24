@@ -283,6 +283,12 @@ test('state, labels and conflicts: only a failed trial merge is a conflict', asy
   commit('a.txt', 'other\n');
   git(repo, 'push', '-q', bare, 'other:main');
   git(repo, 'checkout', '-q', 'main');
+  // a fetch that fails (git exits 1 on a locked ref, as a merge-tree conflict does) says nothing
+  const lock = path.join(repo, '.git/refs/remotes/origin/main.lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, '');
+  assert.equal((await view()).mergeable, 'UNKNOWN');
+  fs.rmSync(lock);
   assert.equal((await view()).mergeable, 'CONFLICTING');
 
   // a commit id that is none never reaches git

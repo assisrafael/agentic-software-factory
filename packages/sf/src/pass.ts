@@ -148,7 +148,7 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
         if (prRepo && fs.existsSync(prRepo)) return (await readView(prRepo, t.fm.pr as string)).state ?? null;
         return await forgeFor(undefined).state(String(t.fm.pr));
       } catch {
-        return null; /* gh unavailable */
+        return null; /* the forge is unavailable */
       }
     },
   );

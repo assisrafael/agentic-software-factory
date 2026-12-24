@@ -41,6 +41,7 @@ export function classifyChecks(rollup: any[] | null | undefined, required: reado
         workflow: String(c.workflowName ?? ''),
         url,
         runId: run,
+        ...(c.headSha ? { headSha: String(c.headSha) } : {}),
       });
     if (c.__typename === 'StatusContext' || (c.state !== undefined && c.status === undefined)) {
       const s = String(c.state ?? '').toUpperCase();
@@ -148,7 +149,7 @@ export async function ciEntry(repo: string, pr: string, ci: Ci, round: number, f
     if (f.runId) {
       const read = await forge.failureLog(f);
       step = read.step;
-      log = read.log && failureExcerpt(read.log, step);
+      log = read.log && (forge.logExcerpt ?? failureExcerpt)(read.log, step);
     }
     if (forge.codeScanningAlerts && (isCodeScanning(f.name) || isCodeScanning(f.workflow))) {
       try {

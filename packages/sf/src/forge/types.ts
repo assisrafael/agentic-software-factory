@@ -29,8 +29,8 @@ export type PrLabel = { name: string; color: string; description: string };
 
 export type NewPr = { head: string; base: string; title: string; body: string; draft: boolean };
 
-/** A red check. `runId` is the CI run it belongs to, empty when it has none. */
-export type Failure = { name: string; workflow: string; url: string; runId: string };
+/** A red check. `runId` is the CI run it belongs to, empty when it has none; `headSha` is set when a forge needs it. */
+export type Failure = { name: string; workflow: string; url: string; runId: string; headSha?: string };
 
 /** An open code scanning alert. */
 export type Alert = { rule: string; path: string; line: number | null; message: string };
@@ -91,6 +91,8 @@ export interface Forge {
   rerunFailed(failed: Failure[]): Promise<number>;
   /** The failing step's name and the job's raw log; each is empty when it cannot be read. */
   failureLog(failure: Failure): Promise<{ step: string; log: string }>;
+  /** Cuts that log to the part to quote; absent: `failureExcerpt` of `ci.ts`, which reads `gh` logs. */
+  readonly logExcerpt?: (log: string, step: string) => string;
 
   /** All reviews and inline comments, and when the pull request was opened. */
   readFeedback(pr: string): Promise<{ reviews: PrReview[]; inline: PrInline[]; createdAt: string }>;

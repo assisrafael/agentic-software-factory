@@ -310,6 +310,7 @@ test('the latest status of each check decides; pending and failed are not green'
   assert.deepEqual(red.statusCheckRollup?.[1], {
     __typename: 'StatusContext',
     context: 'CI / lint (pull_request)',
+    headSha: red.headRefOid,
     name: 'lint',
     workflowName: 'CI',
     state: 'FAILURE',

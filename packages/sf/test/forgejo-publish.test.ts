@@ -34,7 +34,7 @@ const pull = (number: number, over: any = {}) => ({
 const answer = (p: any) => ({
   ...p,
   draft: String(p.title).startsWith('WIP:'),
-  head: { ...p.head, sha: git(bare, 'rev-parse', p.head.ref) },
+  head: { ...p.head, sha: p.sha ?? git(bare, 'rev-parse', p.head.ref) },
   html_url: 'http://elsewhere.invalid/not-to-be-used',
 });
 
@@ -284,6 +284,11 @@ test('state, labels and conflicts: only a failed trial merge is a conflict', asy
   git(repo, 'push', '-q', bare, 'other:main');
   git(repo, 'checkout', '-q', 'main');
   assert.equal((await view()).mergeable, 'CONFLICTING');
+
+  // a commit id that is none never reaches git
+  pulls[0].sha = '--output=x';
+  assert.equal((await view()).mergeable, 'UNKNOWN');
+  delete pulls[0].sha;
 
   // picked up for conflict handling
   const tip = git(repo, 'rev-parse', 'task/T-1');

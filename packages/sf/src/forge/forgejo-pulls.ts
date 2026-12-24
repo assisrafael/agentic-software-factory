@@ -9,6 +9,10 @@ import type { NewPr, PrBranches, PrView } from './types.ts';
 
 export type ForgejoRepo = { host: ForgejoHost; owner: string; name: string; dir: string };
 
+// what the instance names is checked before git gets it: a commit id, and a branch name that cannot read as an option
+const SHA = /^[0-9a-f]{40,64}$/;
+const BRANCH = /^[\p{L}\p{N}_][\p{L}\p{N}_./@+#=,%-]*$/u;
+
 const WIP = /^\s*(\[WIP\]|WIP:)/i;
 const draftTitle = (title: string, draft: boolean): string => (draft && !WIP.test(title) ? `WIP: ${title}` : title);
 
@@ -35,15 +39,18 @@ export function forgejoPulls(repo: ForgejoRepo, api: () => ForgejoApi = () => fo
   const mergeable = async (p: any): Promise<string> => {
     if (p.mergeable === true) return 'MERGEABLE';
     const sha = String(p.head?.sha ?? '');
+    const target = String(p.base?.ref ?? '');
+    const head = String(p.head?.ref ?? '');
+    if (!SHA.test(sha) || !BRANCH.test(target) || !BRANCH.test(head)) return 'UNKNOWN';
     const git = (...args: string[]) => run('git', ['-C', repo.dir, ...args], { stderr: 'ignore' });
     try {
-      await git('fetch', '-q', 'origin', `+refs/heads/${p.base.ref}:refs/remotes/origin/${p.base.ref}`);
+      await git('fetch', '-q', 'origin', `+refs/heads/${target}:refs/remotes/origin/${target}`);
       try {
         await git('cat-file', '-e', `${sha}^{commit}`);
       } catch {
-        await git('fetch', '-q', 'origin', `refs/heads/${p.head.ref}`);
+        await git('fetch', '-q', 'origin', `refs/heads/${head}`);
       }
-      await git('merge-tree', '--write-tree', '--no-messages', `refs/remotes/origin/${p.base.ref}`, sha);
+      await git('merge-tree', '--write-tree', '--no-messages', `refs/remotes/origin/${target}`, sha);
       return 'MERGEABLE';
     } catch (e) {
       // merge-tree exits 1 for a conflict; anything else (no such commit, no answer) says nothing

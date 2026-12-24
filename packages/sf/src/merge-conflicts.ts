@@ -124,7 +124,8 @@ export async function resolveNow(ref: string | undefined, cfg: Config): Promise<
   let pushed = 'not pushed (no PR)';
   if (pr) {
     await pushBranch(worktree, branch);
-    await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+    const err = await setApprovedLabel(repo, pr, cfg.merge.pr_label, false);
+    if (err) taskStore.appendLogOnce(t.file, `could not remove the ${cfg.merge.pr_label} label from PR ${pr}: ${err}`);
     pushed = `pushed to PR ${pr}`;
     taskStore.appendLog(
       t.file,

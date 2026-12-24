@@ -20,6 +20,8 @@ const pulls: any[] = [];
 let statuses: any[] = [];
 let down = false;
 const writes: string[] = [];
+let labels: any[] = [];
+let failWrites = false;
 const pull = (number: number, over: any = {}) => ({
   number,
   state: 'open',
@@ -81,6 +83,20 @@ const server = http.createServer((req, res) => {
     const route = url.pathname.replace('/api/v1/repos/acme/demo', '');
     const n = Number(/^\/pulls\/(\d+)$/.exec(route)?.[1]);
     if (req.method !== 'GET') writes.push(`${req.method} ${route}`);
+    if (req.method !== 'GET' && failWrites) return send({ message: 'refused' }, 403);
+    if (route === '/labels' && req.method === 'GET') return send(labels);
+    if (route === '/labels') {
+      const l = { id: labels.length + 1, ...JSON.parse(text) };
+      labels.push(l);
+      return send(l, 201);
+    }
+    const issue = /^\/issues\/(\d+)\/labels(?:\/(\d+))?$/.exec(route);
+    if (issue) {
+      const target = pulls.find((x) => x.number === Number(issue[1]));
+      if (req.method === 'DELETE') target.labels = target.labels.filter((l: any) => l.id !== Number(issue[2]));
+      else target.labels = [...target.labels, ...labels.filter((l) => JSON.parse(text).labels.includes(l.id))];
+      return send(target.labels);
+    }
     if (route === '/pulls' && req.method === 'GET') return send(pulls.filter((p) => p.state === 'open').map(answer));
     if (route === '/pulls') {
       const b = JSON.parse(text);
@@ -146,6 +162,8 @@ git(repo, 'checkout', '-q', 'main');
 
 const { publishTask } = await import('../src/agents/publish.ts');
 const { prSignals } = await import('../src/merge-signals.ts');
+const { mergeApproved } = await import('../src/merge-queue.ts');
+const { setApprovedLabel } = await import('../src/lib-git.ts');
 const { forgeFor } = await import('../src/forge/index.ts');
 const { readTask } = await import('../src/lib.ts');
 const { loadConfig } = await import('../src/lib-config.ts');
@@ -178,6 +196,8 @@ beforeEach(() => {
   writes.length = 0;
   statuses = [];
   down = false;
+  labels = [];
+  failWrites = false;
 });
 
 test('publish creates one pull request, records its web link and updates it the next time', async () => {
@@ -308,4 +328,88 @@ test('state, labels and conflicts: only a failed trial merge is a conflict', asy
   assert.equal(await forgeFor(repo).state(task().fm.pr), 'CLOSED');
   pulls[0].merged = true;
   assert.equal((await view()).state, 'MERGED');
+});
+
+const quiet = () => {};
+const doing = Object.assign((f: () => void) => f(), { dry: false });
+const pass = () => prSignals(cfg(), quiet, doing as any, { heavy: 1 } as any);
+const names = () => pulls[0].labels.map((l: any) => l.name);
+const published = async (fm = '') => {
+  reset();
+  await publishTask(task(), cfg());
+  const pr = task().fm.pr as string;
+  writes.length = 0;
+  const tip = git(repo, 'rev-parse', 'task/T-1');
+  const set = (more: string) => reset(`pr: ${pr}\n${more.replace('TIP', tip)}`);
+  set(fm);
+  return { pr, set };
+};
+const APPROVED = 'review_verdict: approved\nreviewed_sha: TIP\n';
+
+test('a pull request not approved, or blocked, is held; approval makes it ready; settled ones are left alone', async () => {
+  const { pr, set } = await published('review_verdict: changes\n');
+  await pass();
+  assert.equal(pulls[0].title, 'WIP: My title');
+  assert.deepEqual(names(), ['do-not-merge']);
+  assert.deepEqual(writes, ['PATCH /pulls/1', 'POST /labels', 'POST /issues/1/labels']);
+  assert.equal(labels[0].color, '#B60205');
+  writes.length = 0;
+  await pass();
+  assert.deepEqual(writes, []);
+
+  set(APPROVED);
+  assert.equal(await setApprovedLabel(repo, pr, 'approved'), '');
+  await pass();
+  assert.equal(pulls[0].title, 'My title');
+  assert.deepEqual(names(), ['approved']);
+  writes.length = 0;
+  assert.equal(await setApprovedLabel(repo, pr, 'approved'), '');
+  await pass();
+  assert.deepEqual(writes, []);
+
+  // blocked tasks are guarded too; the labels exist by now
+  set(APPROVED);
+  fs.writeFileSync(file, text().replace('status: review', 'status: blocked'));
+  assert.equal(await setApprovedLabel(repo, pr, 'approved', false), '');
+  await mergeApproved(cfg(), quiet, doing as any, { heavy: 1 } as any);
+  assert.equal(pulls[0].title, 'WIP: My title');
+  assert.deepEqual(names(), ['do-not-merge']);
+  assert.equal(labels.length, 2);
+});
+
+test('a title a person marked is not doubled, and every marker goes when it is ready', async () => {
+  const { set } = await published('review_verdict: changes\n');
+  pulls[0].title = '[WIP] My title';
+  await forgeFor(repo).setDraft(task().fm.pr, true);
+  assert.equal(pulls[0].title, '[WIP] My title');
+  assert.deepEqual(writes, []);
+  pulls[0].title = 'WIP: [wip] My title';
+  set(APPROVED);
+  await pass();
+  assert.equal(pulls[0].title, 'My title');
+});
+
+test('an approved pull request touching a protected path gets the needs-a-person label, once', async () => {
+  await published(APPROVED);
+  statuses = [status(1, 'CI / test (pull_request)', 'success')];
+  const c = cfg((x) => (x.merge.protected_paths = ['a.txt']));
+  const run = () => mergeApproved(c, quiet, doing as any, { heavy: 1 } as any);
+  await run();
+  assert.deepEqual(names(), ['needs-human-merge']);
+  writes.length = 0;
+  await run();
+  assert.deepEqual(writes, []);
+});
+
+test('a refused label or title call is logged in the task and does not block it', async () => {
+  await published('review_verdict: changes\n');
+  failWrites = true;
+  await pass();
+  await pass();
+  assert.equal(task().fm.status, 'review');
+  const lines = text()
+    .split('\n')
+    .filter((l) => l.includes('do-not-merge guard'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0] as string, /could not convert to draft.*403.*could not add the do-not-merge label.*403/);
 });

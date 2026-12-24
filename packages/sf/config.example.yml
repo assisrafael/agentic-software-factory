@@ -151,7 +151,7 @@ feedback:
 
 # Forgejo hosts (17 or later). A repository belongs to a host when its remote address matches one of the two addresses
 # (scheme, host, port and any sub-path); every other repository is on GitHub. No token goes here: store the login once
-# with `fj --host <api address> auth add-token`. One line per host, indented 4, the address the engine calls quoted:
+# with `fj --host <api address> auth add-token` (setup steps: "Forgejo repositories" in the plugin README). One line per host, indented 4, the address the engine calls quoted:
 #     "http://forgejo.lan:3000": http://forgejo.example.org:3000
 # The value is the web address used in links shown to people; leave it empty when it is the same.
 forge:

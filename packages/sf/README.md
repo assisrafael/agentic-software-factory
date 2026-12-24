@@ -165,7 +165,7 @@ node dist/watch.mjs [seconds]      # live dashboard for a terminal sidebar (see 
 FACTORY_SERVER_TOKEN=<secret> node dist/server.mjs   # local HTTP API for the control app: control only (no read routes: the app reads the factory folder), all routes under /v2 (`GET /v2/health` reports the API version), every request needs `Authorization: Bearer <token>`; no token = exit 1; FACTORY_SERVER_HOST (default 0.0.0.0) and FACTORY_SERVER_PORT (default 8787) set the address
 ```
 
-**Forgejo repositories.** Hosts are declared under `forge.forgejo` in `config.yml`; store the login once with `fj --host <api address> auth add-token`. A repository address on either of a host's addresses is cloned through the API address. The engine's own `git` network commands (clone, fetch, push, `ls-remote`) then get the token as an HTTP header through `GIT_CONFIG_*` environment variables, scoped to the host's addresses with redirects off: it is in no remote address, git settings file or command line, and agents do not get it. A git hook that runs during such a command (`pre-push`) inherits the variables. SSH remotes are not covered. A finished task is pushed and gets a pull request with the same title and text as on GitHub (no "Fixes" line), updated on later rounds; the recorded link uses the web address, and `git.draft_pr` creates it with a "WIP:" title. The dispatcher reads its state: open, merged or closed, draft, labels, head commit, check results from the latest commit status of each context (only `success` is green, `failure`/`error` red, anything else waiting), and conflicts, found by a trial merge with `git merge-tree` (git 2.38 or later) because Forgejo's `mergeable: false` does not say why. The approved, hold and needs-a-person labels are created when missing and added or removed as on GitHub; a held pull request gets the "WIP:" title and a ready one loses it (also a "[WIP]" one). An approved pull request is merged with `merge.pr_method`, only while its head is the approved commit; a refused merge is logged in the task with the reason read from the pull request and its checks, and counts towards `merge.max_attempts`. A pull request merged or closed by a person is noticed as on GitHub. Cancelling a task, or an expired gardener pull request, comments, closes it and deletes its branch, and `trace` shows the merge commit and who merged. A red check goes back to the builder as on GitHub: each failed Actions job is first re-run once (no CI round), and a second failure sends the task back with the check, the failing step, the link and the end of the job's log, up to `ci.max_rounds`; a log that cannot be read still sends it back. A status that is not an Actions job is not re-run. CI healing (`recovery.ci_heal`: verdicts, free re-runs, fix tasks) does not apply to Forgejo, whatever the settings say. Reviews are read and become rework (see Human feedback). Forgejo has no thread replies, so feedback gets summary comments instead (see "Human feedback on a pull request") and you resolve the threads.
+**Forgejo repositories.** A repository on a declared Forgejo host goes through the same pull request cycle. Setup, behaviour and limits are in "Forgejo repositories" below; where "The dispatcher", "Merging" and the PR sections say `gh` or GitHub, that section says what happens on Forgejo.
 
 **Pairing (control app).** The app connects without a typed host, port or token. `dispatch.mjs pair` (and the server when it starts) writes `.dispatcher/connection.json`, atomically (temp file, then rename) with mode 0600: `host` (`127.0.0.1`: claude-box publishes the same port number on the Mac), `port` (the server's own; `pair` reads `FACTORY_SERVER_PORT`, default 8787), `api_version`, a random one-time `code` and `expires_at` (10 minutes; `FACTORY_PAIRING_TTL_MINUTES` changes it). A new `pair` replaces an unexpired file with a new code. `POST /v2/pair` with `{"code": "..."}` is the only route without a bearer token: a valid, unexpired code returns `{"token": "..."}` and the file is deleted, so a code works once. A wrong, missing, used or expired code gets the same `401 pairing refused` (an expired file is also removed, when the server reads it or at the next `pair`), answered after a delay that grows with repeated failures. Codes and tokens are compared in constant time and never logged or echoed. The minted token lives only in the server's memory: after a restart it is refused and the app pairs again. `FACTORY_SERVER_TOKEN` keeps working as before. Security model and limit: no long-lived secret is on disk, but the code is in the file for its short life, so an agent in the same box that reads the file in that window can pair first; run `pair` only when the app is about to connect.
 
@@ -229,6 +229,8 @@ The design behind this is in [`docs/AUDITOR.md`](../../docs/AUDITOR.md).
 
 ## Merging
 
+On Forgejo the merge goes through its API (see "Forgejo repositories").
+
 With `merge.mode: auto` (the default in `config.yml`), the dispatcher lands an approved task itself, in `src/merge.ts`. The mode can be overridden per project (`merge: manual|auto` in `project.md`) and per task (`merge:` in the task file); the task wins over the project, the project over `config.yml`. It only acts on a task in `review` with `review_verdict: approved` for the branch's current tip, whose effective mode is `auto`. A task without a PR waits (one line per pass) unless the repo's main checkout is on the base branch with no uncommitted changes. A task with a PR does not: it is merged on GitHub whatever the main checkout looks like, and the local base is then updated best-effort (the Log says when it could not be, which never blocks `done`). Then:
 
 1. **Sync:** if the base branch has moved on, it merges the base into the task branch inside the task's worktree. For a task with a PR the clean merge is pushed right away, in both outcomes (approval carried over or a new review needed), by the same code (`syncBranch` in `src/merge.ts`) that fixes a conflicting or behind PR. A failed push is logged once and retried by the PR signals pass.
@@ -248,7 +250,7 @@ A PR that changes a protected path is never merged by the dispatcher, even with 
 
 ## The do-not-merge guard
 
-A PR the factory will not merge must not be mergeable by accident on GitHub. The dispatcher (no agent) keeps every task PR in one of two states, on each PR signals pass:
+A PR the factory will not merge must not be mergeable by accident on GitHub (on Forgejo, a "WIP:" title stands for the draft state). The dispatcher (no agent) keeps every task PR in one of two states, on each PR signals pass:
 
 - **Hold:** the task is `blocked`, or its status is `review` or `todo` (rework) and `review_verdict` is not `approved` for the branch tip. The PR is converted to a draft (`gh pr ready --undo`) and gets the label `merge.pr_label_hold` (default `do-not-merge`; empty = draft only).
 - **Clear:** the tip is approved. The PR is made ready (`gh pr ready`) and the hold label is removed.
@@ -461,6 +463,79 @@ Every agent is a headless `claude -p` process started by the dispatcher, and eac
 
 They share the `builders:` settings in `config.yml` (command, permission mode, default model and effort). The reviewer, auditor, scout and resolver have their own sections that can override model and effort.
 
+## Forgejo repositories
+
+A task whose repo is on a self-hosted Forgejo goes through the same pull request cycle as on GitHub: clone, branch, pull request, CI result, review, human feedback, rework, hold and approval state, then merge (or close on cancel). One factory can hold GitHub and Forgejo repositories at the same time: each repository's `origin` address picks its forge.
+
+### Requirements
+
+- Forgejo **17 or later**, with **Forgejo Actions** enabled on the repository and at least one runner online. External CI systems, Gitea and other forges are not supported.
+- On the machine that runs the dispatcher: what the factory needs anyway (see "Install"), **git 2.38 or later**, and the Forgejo command line tool `fj` (forgejo-cli, tried with 0.7.0). Only you run `fj`, to store the token; the engine calls the REST API itself. `gh` is needed only if some repository is on GitHub.
+- An HTTP or HTTPS address of the instance that this machine can reach. SSH remotes are not covered.
+
+### Setup, step by step
+
+The examples use `http://forgejo.lan:3000` for the address the factory calls (the **API address**) and `http://forgejo.example.org:3000` for the one people open in a browser (the **web address**). Use your own.
+
+1. **Prepare the repository** in Forgejo: enable Actions, check that a runner is online, and commit a workflow that runs on pull requests (usually in `.forgejo/workflows/`). In the repository settings, allow the merge method of `merge.pr_method` (default `squash`).
+2. **Create an access token** in Forgejo for the account the factory will act as, with read and write access to repositories and issues and read access to the user. The account needs write access to the repository (see step 5 for reading other people's reviews).
+3. **Store the token**, on the dispatcher's machine and as the user that runs the dispatcher, with the API address:
+
+   ```sh
+   fj --host http://forgejo.lan:3000 auth add-token
+   ```
+
+   Paste the token when asked. It stays in `fj`'s own login file; never put it in `config.yml`, a task or a repository.
+4. **Declare the host** in the factory folder's `config.yml`, in the `forge:` block that is already there (add the block if it is missing). The key is the API address in quotes, indented 4 spaces; the value is the web address, left empty when it is the same:
+
+   ```yaml
+   forge:
+     forgejo:
+       "http://forgejo.lan:3000": http://forgejo.example.org:3000
+   ```
+
+5. **Adjust the settings** in the same `config.yml`:
+   - `ci.required_checks`: name the jobs or workflows of your Forgejo workflows. The template says `[checks]`; a pull request with no check of that name stays pending, and after `ci.start_wait_minutes` shows "CI did not run". The setting applies to every repository of the factory.
+   - `merge.protected_paths`: add `'.forgejo/**'` (and `'.gitea/**'` if you use that folder) to the list. The default covers `.github/**` only, so without this a pull request that changes a Forgejo workflow can be merged by the dispatcher.
+   - `feedback.authors`: with the default `collaborators`, the token's account must be a repository or site admin, or everyone else's reviews are ignored (see "Human feedback on a pull request"). Otherwise list the trusted logins.
+6. **Check the host** with `/sf:doctor` (`node dist/dispatch.mjs doctor`). The `forgejo <api address>` line fails when the address does not answer, the version is below 17, no login is stored or the login is rejected. On plain HTTP it also warns.
+7. **Clone the repository** into the factory's `.repos/`, using either address (the clone goes through the API address):
+
+   ```sh
+   node dist/dispatch.mjs repo clone http://forgejo.lan:3000/owner/name.git
+   ```
+
+   A checkout you already have is used as it is, so make sure its `origin` is an HTTP(S) address on the host that this machine can reach.
+8. **Run a first task**: give it `repo: name` and `merge: manual` in its frontmatter, start the dispatcher, and merge the pull request yourself once you have seen the branch, the checks, the review and the labels.
+
+### Plain HTTP and the token
+
+On an `http://` address the token travels **unencrypted**: anyone who can watch the network between the factory and Forgejo can read it and act as that account. Use HTTPS when the host has it. If not, keep the traffic on a network you trust and give the token only the access of step 2.
+
+### What agents can reach
+
+Agents are denied the `fj` command, every subcommand, and the engine does not give them the token: their environment has none of the git variables that carry it. **The limit:** this is a guard rail, not a boundary. Agents run as the same operating system user as the dispatcher, so a shell can still reach the stored login (a full path to `fj`, `env fj`, a script, or reading the login file). Give the factory an account and a token you can afford to expose to them, and see `docs/GUARDRAILS.md`.
+
+### How the engine works with Forgejo
+
+- **Git:** the engine's own network commands (clone, fetch, push, `ls-remote`) get the token as an HTTP header through `GIT_CONFIG_*` environment variables, scoped to the host's two addresses with redirects off. It is in no remote address, git settings file or command line. A git hook that runs during such a command (`pre-push`) inherits the variables.
+- **Publishing:** a finished task is pushed and gets a pull request with the same title and text as on GitHub, updated on later rounds. The recorded link uses the web address.
+- **State:** open, merged or closed, draft, labels, head commit and check results, from the latest commit status of each context (only `success` is green, `failure` and `error` are red, anything else is waiting). Conflicts are found by a trial merge with `git merge-tree`, because Forgejo's `mergeable: false` does not say why.
+- **Labels and merging:** the approved, hold and needs-a-person labels are created when missing and added or removed as on GitHub. An approved pull request is merged with `merge.pr_method`, only while its head is the approved commit. A refused merge is logged in the task with the reason read from the pull request and its checks, and counts towards `merge.max_attempts`.
+- **Closing:** a pull request merged or closed by a person is noticed. Cancelling a task, or an expired gardener pull request, comments, closes it and deletes its branch; `trace` shows the merge commit and who merged.
+- **Red CI:** each failed Actions job is first re-run once (no CI round). A second failure sends the task back to the builder with the check, the failing step, the link and the end of the job's log, up to `ci.max_rounds`; a log that cannot be read still sends it back. A status that is not an Actions job is not re-run.
+- **Reviews** become rework (see "Human feedback on a pull request").
+
+### Differences from GitHub, and limits
+
+- **Draft by title:** Forgejo has no draft switch. A held pull request gets `WIP:` in front of its title and a ready one loses it (also `[WIP]`). `git.draft_pr` creates it that way.
+- **One summary reply:** Forgejo cannot reply to or resolve a review thread through its API. The factory posts one comment when it takes feedback in and one when the reworked tip is approved; you resolve the threads.
+- **No issue import:** Forgejo issues do not become tasks and get no status back, and the pull request body has no "Fixes" line.
+- **No CI healing:** `recovery.ci_heal` (verdicts, its free re-runs, fix tasks) does not apply, whatever the settings say.
+- **No code scanning:** there are no scanning alerts to read.
+- **Human task checks:** a `check:` command gets no Forgejo login, so it cannot read a private Forgejo repository or API. Close such a task with `/sf:task:done`.
+- **HTTP(S) only:** an SSH remote on a different host name is not recognised as the declared host, and SSH remotes get no token.
+
 ## Importing issues from GitHub
 
 The factory can turn GitHub issues into tasks. It is off until `tracker.enabled: true` in `config.yml` (defaults in `config.example.yml`). Design notes and the adapter interface: [`docs/TRACKERS.md`](../../docs/TRACKERS.md).
@@ -543,7 +618,7 @@ The rules every agent follows are in [`rules/common.md`](rules/common.md); each 
 
 ## Configuration
 
-Tunable values live in `config.yml` in the factory folder (template and documentation of every key: [`config.example.yml`](config.example.yml)): poll interval, max parallel agents, stale timeout, pause switch, branch prefix, worktree location, PR behavior, test running and ambiguity handling. The dispatcher and its agents re-read it every cycle, and missing keys fall back to the defaults documented in the template. Any number quoted elsewhere in this README is only the default; `config.yml` wins.
+Tunable values live in `config.yml` in the factory folder (template and documentation of every key: [`config.example.yml`](config.example.yml)): poll interval, max parallel agents, stale timeout, pause switch, branch prefix, worktree location, PR behavior, test running, ambiguity handling and Forgejo hosts (`forge.forgejo`, see "Forgejo repositories"). The dispatcher and its agents re-read it every cycle, and missing keys fall back to the defaults documented in the template. Any number quoted elsewhere in this README is only the default; `config.yml` wins.
 
 **One agent per task at a time.** A reviewer, resolver or planner is not started while any agent record of the task is alive (the builder included), and an agent start either snapshots, locks and records, or leaves no child.
 

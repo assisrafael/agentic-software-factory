@@ -31,7 +31,7 @@ First release of the `sf` plugin and the monorepo that publishes it.
 
 - A task whose repo is on a self-hosted Forgejo (17 or later, with Forgejo Actions) goes through the pull request cycle: clone, publish, labels and "WIP:" draft state, merge or close, checks with one re-run and the failing job's log, and reviews turned into rework. GitHub and Forgejo repos can share one factory.
 - Hosts are declared under `forge.forgejo` (API and web address); the token is the login stored with `fj auth add-token`, and `doctor` checks each host. Agents are denied `fj` (best effort).
-- Not on Forgejo: thread replies (one summary comment instead), issue import, CI healing, code scanning, and private access for human task checks. See "Forgejo repositories" in `packages/sf/README.md`.
+- Not on Forgejo: thread replies (one summary comment instead), issue import, CI healing, code scanning, and private API access for human task checks (a `git ls-remote` check does get the Forgejo token). See "Forgejo repositories" in `packages/sf/README.md`.
 
 ### Self-healing recoveries
 

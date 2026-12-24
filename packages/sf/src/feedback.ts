@@ -4,6 +4,8 @@
 
 import fs from 'node:fs';
 import { nextReviewRound } from './ci.ts';
+import { forgeFor } from './forge/index.ts';
+import type { Author, PrInline, PrReview, PrThread } from './forge/index.ts';
 import type { Config } from '@software-factory/core';
 import type { Act, Say, Task } from './lib.ts';
 import {
@@ -16,7 +18,6 @@ import {
   isAlive,
   git,
   repoOf,
-  run,
   blockedDetail,
   taskStore,
 } from './lib.ts';
@@ -24,18 +25,7 @@ import {
 const num = (v: unknown): number => Number(v) || 0;
 const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-type Author = { login?: string; is_bot?: boolean; type?: string } | null | undefined;
-export type PrReview = { id?: string | number; author?: Author; body?: string; state?: string; submittedAt?: string };
-export type PrInline = {
-  id?: number;
-  user?: Author;
-  body?: string;
-  path?: string;
-  line?: number | null;
-  original_line?: number | null;
-  created_at?: string;
-  pull_request_review_id?: string | number | null;
-};
+export type { PrInline, PrReview };
 export type Feedback = {
   at: string;
   reviews: {
@@ -135,33 +125,8 @@ export function appendReview(file: string, entry: string): void {
   taskStore.update(file, [{ review: entry }]);
 }
 
-const gh = (repo: string, ...a: string[]): Promise<string> => run('gh', a, { cwd: repo });
-
-// `--paginate --slurp` wraps the pages in one outer array; flatten it into a single list.
-const pages = (out: string): any[] => {
-  const v = JSON.parse(out);
-  return Array.isArray(v) ? v.flat() : [];
-};
-
-// Reviews and inline comments both come from the REST API, so `pull_request_review_id` and a review's `id` are the same numeric id
-// (`gh pr view --json reviews` gives GraphQL node ids that never match).
-async function readPr(
-  repo: string,
-  pr: string,
-): Promise<{ reviews: PrReview[]; inline: PrInline[]; createdAt: string }> {
-  const n = String(pr).replace(/^.*\//, '');
-  const view = JSON.parse(await gh(repo, 'pr', 'view', pr, '--json', 'createdAt'));
-  const reviews: PrReview[] = pages(
-    await gh(repo, 'api', `repos/{owner}/{repo}/pulls/${n}/reviews`, '--paginate', '--slurp'),
-  ).map((r) => ({ id: r.id, author: r.user, body: r.body, state: r.state, submittedAt: r.submitted_at }));
-  const inline: PrInline[] = pages(
-    await gh(repo, 'api', `repos/{owner}/{repo}/pulls/${n}/comments`, '--paginate', '--slurp'),
-  );
-  return { reviews, inline, createdAt: String(view.createdAt ?? '') };
-}
-
-// Whether a login may steer a builder (`feedback.authors`). `collaborators` asks GitHub for the login's permission on the repo
-// (write, maintain or admin pass) and caches the answer briefly; a failed lookup counts as not trusted.
+// Whether a login may steer a builder (`feedback.authors`). `collaborators` asks the forge whether the login has write access
+// or more and caches the answer briefly; a failed lookup counts as not trusted.
 const permCache = new Map<string, { at: number; ok: boolean }>();
 const PERM_TTL_MS = 60_000;
 export function resetAuthorCache(): void {
@@ -184,16 +149,7 @@ export function authorCheck(cfg: Config, repo: string): (login: string) => boole
     if (hit && Date.now() - hit.at < PERM_TTL_MS) return hit.ok;
     let ok = false;
     try {
-      const perm = (
-        await gh(
-          repo,
-          'api',
-          `repos/{owner}/{repo}/collaborators/${encodeURIComponent(who)}/permission`,
-          '--jq',
-          '.permission',
-        )
-      ).trim();
-      ok = ['write', 'maintain', 'admin'].includes(perm);
+      ok = await forgeFor(repo).canWrite(who);
     } catch {
       ok = false;
     }
@@ -208,14 +164,14 @@ const live = (t: Task): boolean =>
     return !!r && isAlive(r);
   });
 
-const prNumber = (pr: string): string => String(pr).replace(/^.*\//, '');
 const threadsOf = (t: Task): string[] =>
   (Array.isArray(t.fm.feedback_threads) ? t.fm.feedback_threads.map(String) : []).filter(Boolean);
 
-// Tell the person their comment was taken in: a reply on each inline thread (and one PR comment for review-level text).
-// A failure is logged and never blocks the task. Returns the ids of the threads' root comments.
+// Tell the person their comment was taken in: a reply on each inline thread and one PR comment for review-level text;
+// a forge without thread replies gets the one PR comment only. A failure is logged and never blocks the task.
+// Returns the ids of the threads' root comments.
 async function replyTaken(t: Task, repo: string, pr: string, fb: Feedback, text: string): Promise<string[]> {
-  const n = prNumber(pr);
+  const forge = forgeFor(repo);
   const ids: string[] = [];
   const fail = (e: unknown): void =>
     taskStore.appendLogOnce(t.file, `could not reply on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
@@ -224,23 +180,15 @@ async function replyTaken(t: Task, repo: string, pr: string, fb: Feedback, text:
       if (!c.id) continue;
       ids.push(c.id);
       try {
-        await gh(
-          repo,
-          'api',
-          '-X',
-          'POST',
-          `repos/{owner}/{repo}/pulls/${n}/comments/${c.id}/replies`,
-          '-f',
-          `body=${text}\n\n${MARKER}`,
-        );
+        await forge.threads?.reply(pr, c.id, `${text}\n\n${MARKER}`);
       } catch (e) {
         fail(e);
       }
     }
   }
-  if (fb.reviews.some((r) => r.body)) {
+  if (fb.reviews.some((r) => r.body) || (!forge.threads && ids.length)) {
     try {
-      await gh(repo, 'pr', 'comment', n, '--body', `${text}\n\n${MARKER}`);
+      await forge.comment(pr, `${text}\n\n${MARKER}`);
     } catch (e) {
       fail(e);
     }
@@ -264,12 +212,13 @@ export function resultNotes(text: string): { path: string; line: string; fixed: 
 }
 
 // After the reworked tip is approved: answer each thread with what changed and resolve the ones the builder fixed.
-// A thread the builder did not report on, or did not fix, gets a reply and stays open.
+// A thread the builder did not report on, or did not fix, gets a reply and stays open. A forge without thread replies
+// leaves the threads to the person.
 async function closeThreads(say: Say, act: Act): Promise<void> {
   for (const t of taskStore.list(WITH_GARDENER)) {
     const ids = threadsOf(t);
     const repo = repoOf(t);
-    const pr = t.fm.pr as string | undefined;
+    const pr = t.fm.pr ? String(t.fm.pr) : '';
     if (
       !ids.length ||
       t.fm.status !== 'review' ||
@@ -288,47 +237,33 @@ async function closeThreads(say: Say, act: Act): Promise<void> {
       continue;
     }
     if (t.fm.reviewed_sha !== tip) continue;
+    const forge = forgeFor(repo);
+    const threads = forge.threads;
+    if (!threads) {
+      if (act.dry) continue;
+      taskStore.setFields(t.file, { feedback_threads: [], updated: ts() });
+      taskStore.appendLog(
+        t.file,
+        `left ${ids.length} review thread(s) on PR ${pr} open: no thread replies on this forge`,
+      );
+      continue;
+    }
     if (act.dry) {
       say(`${t.name}: would answer and resolve ${ids.length} thread(s) on PR ${pr}`);
       continue;
     }
     if (!act.dry) {
-      const n = prNumber(pr);
       const notes = resultNotes(fs.readFileSync(t.file, 'utf8'));
-      let nodes: { id: string; resolved: boolean; first: string }[] = [];
+      let nodes: PrThread[] = [];
       let paths = new Map<string, { path: string; line: string }>();
       try {
         paths = new Map(
-          pages(await gh(repo, 'api', `repos/{owner}/{repo}/pulls/${n}/comments`, '--paginate', '--slurp')).map((c) => [
+          (await forge.inlineComments(pr)).map((c) => [
             String(c.id),
             { path: String(c.path ?? ''), line: String(c.line ?? c.original_line ?? '') },
           ]),
         );
-        const nwo = (await gh(repo, 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'))
-          .trim()
-          .split('/');
-        const q =
-          'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{databaseId}}}}}}}';
-        const res = JSON.parse(
-          await gh(
-            repo,
-            'api',
-            'graphql',
-            '-f',
-            `query=${q}`,
-            '-f',
-            `o=${nwo[0]}`,
-            '-f',
-            `r=${nwo[1]}`,
-            '-F',
-            `n=${n}`,
-          ),
-        );
-        nodes = (res.data?.repository?.pullRequest?.reviewThreads?.nodes ?? []).map((x: any) => ({
-          id: String(x.id),
-          resolved: !!x.isResolved,
-          first: String(x.comments?.nodes?.[0]?.databaseId ?? ''),
-        }));
+        nodes = await threads.list(pr);
       } catch (e) {
         taskStore.appendLogOnce(
           t.file,
@@ -348,15 +283,7 @@ async function closeThreads(say: Say, act: Act): Promise<void> {
             : `Not changed${note.note ? `: ${note.note}` : '.'} Leaving this thread open for you.`
           : `Reworked in ${sha} and the new tip is approved; the builder left no note for this comment, so I leave the thread open for you.`;
         try {
-          await gh(
-            repo,
-            'api',
-            '-X',
-            'POST',
-            `repos/{owner}/{repo}/pulls/${n}/comments/${id}/replies`,
-            '-f',
-            `body=${text}\n\n${MARKER}`,
-          );
+          await threads.reply(pr, id, `${text}\n\n${MARKER}`);
         } catch (e) {
           taskStore.appendLogOnce(t.file, `could not reply on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
           continue;
@@ -364,15 +291,7 @@ async function closeThreads(say: Say, act: Act): Promise<void> {
         const node = nodes.find((x) => x.first === id);
         if (note?.fixed && node && !node.resolved) {
           try {
-            await gh(
-              repo,
-              'api',
-              'graphql',
-              '-f',
-              'query=mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}',
-              '-f',
-              `t=${node.id}`,
-            );
+            await threads.resolve(node.id);
             resolved++;
           } catch (e) {
             taskStore.appendLogOnce(t.file, `could not resolve a thread on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
@@ -394,7 +313,7 @@ export async function feedbackFor(cfg: Config, t: Task, say: Say, act: Act): Pro
   if (t.fm.status !== 'review' || !runnable(t) || !repo || !pr || !fs.existsSync(repo)) return false;
   let data;
   try {
-    data = await readPr(repo, String(pr));
+    data = await forgeFor(repo).readFeedback(String(pr));
   } catch (e) {
     say(`${t.name}: could not read feedback on PR ${pr}: ${errMessage(e).split('\n')[0]}`);
     return false;

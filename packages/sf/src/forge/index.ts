@@ -5,4 +5,11 @@ import type { Forge } from './types.ts';
 
 export type * from './types.ts';
 
-export const forgeFor = (repo: string | undefined): Forge => githubForge(repo);
+let choose: (repo: string | undefined) => Forge = githubForge;
+
+export const forgeFor = (repo: string | undefined): Forge => choose(repo);
+
+/** For tests: every repository gets the forge `f` returns; no argument restores the real choice. */
+export const useForge = (f: (repo: string | undefined) => Forge = githubForge): void => {
+  choose = f;
+};

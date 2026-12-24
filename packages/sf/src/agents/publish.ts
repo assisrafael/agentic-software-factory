@@ -23,7 +23,6 @@ const section = (text: string, heading: string): string => {
 
 /** The pull request title (the task's `# ` heading) and body: Goal, the builder's sections, assumptions, task line. */
 export function prText(t: Task, repo: string): { title: string; body: string } {
-  void repo;
   const text = fs.readFileSync(t.file, 'utf8');
   const title = /^# (.+)$/m.exec(text)?.[1]?.trim() || t.name;
   const assumptions = section(text, 'Log')
@@ -35,7 +34,9 @@ export function prText(t: Task, repo: string): { title: string; body: string } {
   // an old or free-form result (before this format) goes whole under "What changed"
   const s: ParsedSummary = 'ok' in parsed ? parsed.ok : { 'What changed': result || '(no result text)' };
   const id = /^[A-Z]{2,6}-\d{4}/.exec(t.name)?.[0] ?? t.name;
-  const fixes = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/\d+$/.exec(String(t.fm.issue ?? '').trim())?.[0];
+  // a "Fixes" line is GitHub's; another forge gets none
+  const issue = forgeFor(repo).tool === 'gh' ? String(t.fm.issue ?? '').trim() : '';
+  const fixes = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/\d+$/.exec(issue)?.[0];
   const body = [
     '## Goal',
     '',
@@ -93,7 +94,7 @@ export async function publishTask(t: Task, cfg: Config, store: TaskStore = taskS
     const base = await baseBranch(repo, cfg);
     const forge = forgeFor(repo);
     const { title, body } = prText(t, repo);
-    step = 'gh pr view';
+    step = `${forge.tool} pr view`;
     let pr = t.fm.pr ? String(t.fm.pr) : '';
     if (!pr) {
       try {
@@ -108,10 +109,10 @@ export async function publishTask(t: Task, cfg: Config, store: TaskStore = taskS
         store.appendLogOnce(t.file, `dispatcher refused to use ${bad}`);
         return true; // not retryable: a person has to look
       }
-      step = 'gh pr edit';
+      step = `${forge.tool} pr edit`;
       await forge.updatePr(pr, { title, body });
     } else {
-      step = 'gh pr create';
+      step = `${forge.tool} pr create`;
       pr = await forge.createPr({ head: branch, base, title, body, draft: cfg.git.draft_pr });
       const bad = await verifyPr(repo, pr, branch, base);
       if (bad) {

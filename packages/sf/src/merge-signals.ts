@@ -1,10 +1,11 @@
-// The PR pass: what GitHub says about each approved or reviewed PR (conflicts, CI, feedback) and the do-not-merge guard.
+// The PR pass: what the forge says about each approved or reviewed PR (conflicts, CI, feedback) and the do-not-merge guard.
 
 import fs from 'node:fs';
 import { classifyChecks, readView } from './ci.ts';
 import type { Ci, PrView } from './ci.ts';
 import { fanOut } from './fanout.ts';
 import { feedbackFor, closeThreads } from './feedback.ts';
+import { forgeFor } from './forge/index.ts';
 import type { Config } from '@software-factory/core';
 import type { Queues } from './queue.ts';
 import type { Act, Budget, Say, Task } from './lib.ts';
@@ -47,6 +48,8 @@ export function recordPrState(task: string, state: string, sha: unknown): void {
   }
 }
 
+const forgeName = (repo: string): string => (forgeFor(repo).tool === 'gh' ? 'GitHub' : 'Forgejo');
+
 async function factoryWrote(repo: string, branch: string, head: string, task: string): Promise<boolean> {
   try {
     if (!(await gitOk(repo, 'cat-file', '-e', `${head}^{commit}`))) await git(repo, 'fetch', '-q', 'origin', branch);
@@ -71,7 +74,10 @@ async function pushUnseenTip(t: Task, repo: string, branch: string, tip: string,
     }
   }
   if (await pushTip(t, repo, branch)) return v;
-  taskStore.appendLog(t.file, `pushed ${branch}: GitHub had ${head.slice(0, 7)}, the tip is ${tip.slice(0, 7)}`);
+  taskStore.appendLog(
+    t.file,
+    `pushed ${branch}: ${forgeName(repo)} had ${head.slice(0, 7)}, the tip is ${tip.slice(0, 7)}`,
+  );
   try {
     return await readView(repo, String(t.fm.pr), true);
   } catch {
@@ -190,7 +196,7 @@ export async function prSignals(
         v = await readView(repo, pr as string);
       } catch (e) {
         return {
-          error: `${t.name}: could not ask GitHub about PR ${pr}: ${
+          error: `${t.name}: could not ask ${forgeName(repo)} about PR ${pr}: ${
             String(errStderr(e) || errMessage(e))
               .trim()
               .split('\n')[0]

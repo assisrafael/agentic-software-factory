@@ -503,6 +503,18 @@ else process.exit(1);
   });
   process.stdout.write(garden.stdout);
   check(garden.status === 0, `gardener flow with fakes exits 0 (got ${garden.status}: ${garden.stderr.slice(-300)})`);
+
+  // 6. the Forgejo cycle against a fake Forgejo, with a GitHub repository in the same factory (own process: own factory)
+  const forgejo = spawnSync(process.execPath, [path.join(here, 'smoke-forgejo.mjs')], {
+    env: { ...process.env, FACTORY_CONTROL: undefined, FACTORY_WORKSPACE: undefined },
+    encoding: 'utf8',
+    timeout: 240e3,
+  });
+  process.stdout.write(forgejo.stdout);
+  check(
+    forgejo.status === 0,
+    `forgejo cycle against a fake API exits 0 (got ${forgejo.status}: ${forgejo.stderr.slice(-300)})`,
+  );
 } catch (e) {
   check(false, e instanceof Error ? e.message : String(e));
 } finally {

@@ -4,6 +4,7 @@
 import { run } from '../lib-run.ts';
 import { forgejoApi, ForgejoError, type ForgejoApi } from './forgejo-api.ts';
 import { commitChecks } from './forgejo-ci.ts';
+import { forgejoReviews } from './forgejo-reviews.ts';
 import type { ForgejoHost } from '@software-factory/core';
 import type { NewPr, PrBranches, PrLabel, PrMergeInfo, PrView } from './types.ts';
 
@@ -100,6 +101,7 @@ export function forgejoPulls(repo: ForgejoRepo, api: () => ForgejoApi = () => fo
   };
 
   return {
+    ...forgejoReviews(repo, api, numberOf),
     merge: async (pr: string, method: string, head?: string): Promise<void> => {
       const route = `${base}/pulls/${numberOf(pr)}/merge`;
       for (let attempt = 0; ; attempt++) {
@@ -199,8 +201,8 @@ export function forgejoPulls(repo: ForgejoRepo, api: () => ForgejoApi = () => fo
         labels: (p.labels ?? []).map((l: any) => ({ name: String(l.name) })),
         headRefOid: sha,
         statusCheckRollup: open && sha ? await commitChecks(api(), repo, sha) : [],
-        // reviews and comments are not read yet
-        reviews: [],
+        // not read here: null makes the PR pass ask `readFeedback`
+        reviews: null,
         comments: [],
       };
     },

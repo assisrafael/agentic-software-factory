@@ -59,6 +59,7 @@ write(
       'Estimate',
       'Merging',
       'Self-healing',
+      'Forgejo repositories',
       'Ambiguity and blocking',
       'Rules for agents',
     ])}`,

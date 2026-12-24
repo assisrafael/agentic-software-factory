@@ -87,7 +87,7 @@ The dispatcher finds the factory folder as `$FACTORY_CONTROL`, else the current 
 
 `merge.mode` in `config.yml` (`auto` or `manual`) can be overridden per project (`merge:` in `project.md`) and per task (`merge:` in the task file).
 
-Read `packages/sf/README.md` for the rules, file formats and commands.
+Read `packages/sf/README.md` for the rules, file formats and commands. Repositories on a self-hosted Forgejo work too: see [Forgejo repositories](packages/sf/README.md#forgejo-repositories) for setup and limits.
 
 ## Building `dist/` (not committed)
 

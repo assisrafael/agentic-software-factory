@@ -4,6 +4,7 @@ import { classifyChecks, rerunFailed, ciEntry, nextReviewRound } from './ci.ts';
 import type { Ci } from './ci.ts';
 import { classifyRed, describeVerdict, healWithFixTask, evaluateFixPr, readEvidence, unreadable } from './ci-heal.ts';
 import type { Classified, RedEvidence } from './ci-heal.ts';
+import { forgeFor } from './forge/index.ts';
 import { breakerFailure } from './agents/run.ts';
 import { appendReview } from './feedback.ts';
 import type { Config } from '@software-factory/core';
@@ -144,8 +145,9 @@ export async function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say
     return;
   }
   const heal = cfg.recovery.ci_heal;
+  const { healing } = forgeFor(repo);
   let format: string | null = null;
-  if (heal.enabled) {
+  if (healing && heal.enabled) {
     let ev: RedEvidence | null = null;
     try {
       ev = await readEvidence(repo, pr, await baseBranch(repo, cfg), ci.failed, cfg);
@@ -184,7 +186,8 @@ export async function sendBackRed(t: Task, cfg: Config, ci: Ci, tip: string, say
       updated: ts(),
     });
     taskStore.appendLog(t.file, why);
-    await logVerdict(t, ci, async () => readEvidence(repo, pr, await baseBranch(repo, cfg), ci.failed, cfg));
+    if (healing)
+      await logVerdict(t, ci, async () => readEvidence(repo, pr, await baseBranch(repo, cfg), ci.failed, cfg));
     return;
   }
   appendReview(t.file, await ciEntry(repo, pr, ci, nextReviewRound(t), format ?? undefined));

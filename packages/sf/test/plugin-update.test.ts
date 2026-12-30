@@ -1,7 +1,11 @@
 // `dispatch update-plugin`: the order of the steps, what is left alone, and what a failure leaves behind.
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { updatePlugin, type Deps, type Installed } from '../src/plugin-update.ts';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { updatePlugin, realDeps, type Deps, type Installed } from '../src/plugin-update.ts';
 
 const ROOT = '/plugins/cache/software-factory/sf/0.1.0';
 const OPTS = { dryRun: false, waitSeconds: 0, pluginRoot: ROOT, node: 'node' };
@@ -23,7 +27,7 @@ function fake(
   const live = [...(over.live ?? [0])];
   const deps: Deps = {
     installed: (): Installed => ({ id: 'sf@software-factory', sha }),
-    marketplaceHead: () => head,
+    expectedCommit: () => head,
     liveAgents: () => (live.length > 1 ? (live.shift() as number) : (live[0] as number)),
     running: () => over.running ?? true,
     paused: () => over.paused ?? false,
@@ -105,11 +109,11 @@ test('a failed uninstall changes nothing and resumes', async () => {
   assert.ok(!calls.some((c) => c.includes('plugin install')));
 });
 
-test('an installed commit that is not the marketplace commit is an error and stays paused', async () => {
+test('an installed commit that is not the expected one is an error and stays paused', async () => {
   const { deps, calls } = fake({ afterInstall: 'ccccccc3333' });
   const r = await updatePlugin(deps, OPTS);
   assert.equal(r.ok, false);
-  assert.match(r.message, /installed ccccccc but the marketplace is at bbbbbbb/);
+  assert.match(r.message, /installed ccccccc but expected bbbbbbb/);
   assert.ok(!calls.some((c) => c.includes('restart') || c.includes('resume')));
 });
 
@@ -137,4 +141,82 @@ test('a marketplace update that fails stops before anything else', async () => {
   const r = await updatePlugin(deps, OPTS);
   assert.equal(r.ok, false);
   assert.equal(calls.length, 1);
+});
+
+// A real marketplace clone on `main` whose plugin is installed from the `release` branch of the same repository.
+function releaseMarketplace(t: TestContext) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-plugin-update-'));
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  t.after(() => {
+    if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = before;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+  const origin = path.join(tmp, 'origin');
+  const plugins = path.join(tmp, 'config', 'plugins');
+  const clone = path.join(plugins, 'marketplaces', 'software-factory');
+  const git = (...args: string[]): string =>
+    execFileSync('git', ['-C', origin, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      encoding: 'utf8',
+    }).trim();
+  const write = (file: string, data: unknown): void => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(data));
+  };
+  fs.mkdirSync(origin);
+  git('init', '-q', '-b', 'main');
+  const source = { source: 'git-subdir', url: origin, path: 'packages/sf', ref: 'release' };
+  write(path.join(origin, '.claude-plugin', 'marketplace.json'), { plugins: [{ name: 'sf', source }] });
+  git('add', '-A');
+  git('commit', '-q', '-m', 'main');
+  git('checkout', '-q', '-b', 'release');
+  git('commit', '-q', '--allow-empty', '-m', 'Release build');
+  const build = git('rev-parse', 'HEAD');
+  git('checkout', '-q', 'main');
+  execFileSync('git', ['clone', '-q', '--single-branch', '--branch', 'main', origin, clone]);
+  write(path.join(plugins, 'known_marketplaces.json'), { 'software-factory': { installLocation: clone } });
+  process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'config');
+
+  const record = (sha: string): void =>
+    write(path.join(plugins, 'installed_plugins.json'), {
+      plugins: { 'sf@software-factory': [{ installPath: ROOT, gitCommitSha: sha }] },
+    });
+  // `installs` is the commit `claude plugin install` records.
+  const run = async (installs: string) => {
+    const calls: string[] = [];
+    const deps: Deps = {
+      ...realDeps({ pluginRoot: ROOT, liveAgents: () => 0, running: () => true, paused: () => false }),
+      sh(_cmd, args) {
+        const line = args.join(' ').replace(ROOT, '<root>');
+        calls.push(line);
+        if (line.startsWith('plugin install')) record(installs);
+        return { ok: true, out: '' };
+      },
+      log: () => {},
+    };
+    return { r: await updatePlugin(deps, OPTS), calls };
+  };
+  return { build, main: git('rev-parse', 'HEAD'), record, run };
+}
+
+test('a plugin installed from another branch: the new release build succeeds, then nothing is reinstalled', async (t) => {
+  const m = releaseMarketplace(t);
+  assert.notEqual(m.build, m.main);
+  m.record('aaaaaaa1111');
+  const first = await m.run(m.build);
+  assert.equal(first.r.ok, true, first.r.message);
+  assert.equal(first.calls.at(-1), '<root>/dist/view.mjs resume');
+  const second = await m.run(m.build);
+  assert.equal(second.r.ok, true, second.r.message);
+  assert.match(second.r.message, /nothing to update/);
+  assert.deepEqual(second.calls, ['plugin marketplace update software-factory']);
+});
+
+test('a plugin installed from another branch: getting a different commit fails and stays paused', async (t) => {
+  const m = releaseMarketplace(t);
+  m.record('aaaaaaa1111');
+  const { r, calls } = await m.run(m.main);
+  assert.equal(r.ok, false);
+  assert.match(r.message, /left paused/);
+  assert.ok(!calls.some((c) => c.includes('resume') || c.includes('restart')));
 });

@@ -1,4 +1,4 @@
-// `dispatch.mjs update-plugin`: replace the installed copy of this plugin with the marketplace's current commit.
+// `dispatch.mjs update-plugin`: replace the installed copy of this plugin with the newest one the marketplace offers.
 // `claude plugin update` does nothing while the version string stays the same, so the copy is refreshed by the
 // sequence that works: marketplace update, uninstall, install. The dispatcher is paused first and nothing is removed
 // while an agent runs (an agent has the plugin folder as `--add-dir` and runs `sf-*` from it). Every effect is
@@ -17,7 +17,8 @@ export interface Installed {
 
 export interface Deps {
   installed(): Installed | null; // this plugin's entry in installed_plugins.json, found by its install path
-  marketplaceHead(marketplace: string): string | null; // commit of the marketplace clone
+  /** The commit an install of `<plugin>@<marketplace>` gets now: the head of the branch the plugin's source names. */
+  expectedCommit(id: string): string | null;
   liveAgents(): number;
   running(): boolean; // a dispatcher holds the lock
   paused(): boolean; // dispatcher.paused in config.yml
@@ -58,7 +59,7 @@ export async function updatePlugin(deps: Deps, o: Options): Promise<Result> {
     `wait up to ${o.waitSeconds}s for ${deps.liveAgents()} running agent(s) to finish`,
     `claude plugin uninstall ${inst.id}`,
     `claude plugin install ${inst.id}`,
-    `check the installed commit equals the marketplace's`,
+    `check the installed commit is the one the plugin's source points at`,
     ...(wasRunning && !wasPaused ? [`restart the dispatcher, then resume it`] : []),
   ];
   if (o.dryRun) {
@@ -71,8 +72,8 @@ export async function updatePlugin(deps: Deps, o: Options): Promise<Result> {
   // 1. Refresh the marketplace clone (read-only for the install), then see whether anything is newer.
   const upd = deps.sh('claude', ['plugin', 'marketplace', 'update', marketplace]);
   if (!upd.ok) return { ok: false, message: `marketplace update failed: ${upd.out}` };
-  const head = deps.marketplaceHead(marketplace);
-  if (!head) return { ok: false, message: `cannot read the commit of the ${marketplace} marketplace clone` };
+  const head = deps.expectedCommit(inst.id);
+  if (!head) return { ok: false, message: `cannot read the newest commit of ${inst.id} from its marketplace source` };
   if (inst.sha === head) return { ok: true, message: `already at ${short(head)}: nothing to update` };
 
   // 2. Pause and let running agents finish; give the old state back if they do not.
@@ -115,7 +116,7 @@ export async function updatePlugin(deps: Deps, o: Options): Promise<Result> {
   if (!now || now.sha !== head) {
     return {
       ok: false,
-      message: `installed ${short(now?.sha ?? null)} but the marketplace is at ${short(head)}; the dispatcher is left paused`,
+      message: `installed ${short(now?.sha ?? null)} but expected ${short(head)}; the dispatcher is left paused`,
     };
   }
 
@@ -142,6 +143,21 @@ function readJson(file: string): any {
   }
 }
 
+/** The repository a marketplace plugin source is fetched from; null when it is part of the marketplace itself. */
+function sourceUrl(source: any): string | null {
+  const url: unknown = source?.url ?? source?.repo;
+  if (typeof url !== 'string') return null;
+  return /^[\w.-]+\/[\w.-]+$/.test(url) ? `https://github.com/${url}.git` : url; // `owner/name` shorthand
+}
+
+/** The commit `ref` (a branch or tag; an annotated tag's commit) names in a remote repository. */
+function remoteCommit(cwd: string, url: string, ref: string): string | null {
+  const out = gitSync(cwd, 'ls-remote', '--', url, ref, `${ref}^{}`);
+  const refs = new Map(out.split('\n').map((l) => l.split('\t').reverse() as [string, string]));
+  const names = ref === 'HEAD' ? [ref] : [`refs/heads/${ref}`, `refs/tags/${ref}^{}`, `refs/tags/${ref}`];
+  return names.map((n) => refs.get(n)).find(Boolean) ?? null;
+}
+
 /** The real effects: Claude Code's plugin files under `$CLAUDE_CONFIG_DIR` (default `~/.claude`), `git` and `claude`. */
 export function realDeps(opts: {
   pluginRoot: string;
@@ -161,11 +177,18 @@ export function realDeps(opts: {
       }
       return null;
     },
-    marketplaceHead(name) {
+    expectedCommit(id) {
+      const [plugin, name = ''] = id.split('@');
       const loc = readJson(path.join(dir, 'known_marketplaces.json'))?.[name]?.installLocation;
       if (typeof loc !== 'string') return null;
+      const manifest = readJson(path.join(loc, '.claude-plugin', 'marketplace.json'));
+      const source = manifest?.plugins?.find((p: any) => p?.name === plugin)?.source;
+      const url = sourceUrl(source);
       try {
-        return gitSync(loc, 'rev-parse', 'HEAD') || null;
+        // A plugin fetched from elsewhere (e.g. a `release` branch) is not at the clone's commit.
+        if (!url) return gitSync(loc, 'rev-parse', 'HEAD') || null;
+        if (typeof source.sha === 'string') return source.sha;
+        return remoteCommit(loc, url, typeof source.ref === 'string' ? source.ref : 'HEAD');
       } catch {
         return null;
       }

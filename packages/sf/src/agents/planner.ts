@@ -23,6 +23,7 @@ import {
   portablePath,
   resolveRepoRef,
 } from '../lib.ts';
+import { moveTaskFile } from '@software-factory/core';
 import type { TaskStore } from '@software-factory/core';
 import { ranMs } from '../lib-procs.ts';
 import type { AgentRecord, Project } from '../lib.ts';
@@ -147,6 +148,14 @@ export function startPlanner(p: Project, cfg: Config, store: TaskStore = taskSto
   });
 }
 
+// The task files of a run that did not succeed leave tasks/ (kept in the project's rejected/ for a person to
+// read), so nothing starts them and the next run does not take them for existing tasks.
+function setAside(p: Project, fresh: string[], store: TaskStore): void {
+  if (!fresh.length) return;
+  for (const f of fresh) moveTaskFile(path.join(tasksDir(p), f), path.join(p.dir, 'rejected'));
+  history(p, `moved the planner's ${fresh.length} task file(s) to rejected/`, store);
+}
+
 // Back to draft: a status `planning` returns to `draft`, a `change: planning` to `change: draft`.
 function revert(p: Project, why: string, store: TaskStore): void {
   if (p.status === 'planning') store.setFields(p.file, { status: 'draft' });
@@ -175,26 +184,32 @@ export function collectPlanners(
       timedOut = true;
       act(() => {
         try {
-          process.kill(-rec.pid, 'SIGTERM');
+          // SIGKILL: the planner must not write another task file after its files are set aside
+          process.kill(-rec.pid, 'SIGKILL');
         } catch {
           /* gone */
         }
       });
     }
     const limit = !timedOut && rec.out ? readLimit(rec.out) : null;
+    const fresh = taskFiles(p).filter((f) => !(rec.before || []).includes(f));
     if (limit) {
       say(`${name}: planner hit the usage limit; planned again after the reset`);
       act(() => {
         const until = holdForLimit(limit);
+        setAside(p, fresh, store); // before the record goes: it is what holds these tasks back
         endRun(KIND, name, rec, { limit: true });
         history(p, `planner hit the usage limit (${limit}); it starts again at ${hhmm(until)}`, store);
       });
       continue;
     }
-    const fresh = taskFiles(p).filter((f) => !(rec.before || []).includes(f));
     const bad = badTaskFiles(p, fresh, (f) => String(store.read(path.join(tasksDir(p), f), p).fm.status));
-    act(() => endRun(KIND, name, rec, { timed_out: timedOut, tasks: fresh.length }));
-    if (timedOut || !fresh.length || bad.length) {
+    const failed = timedOut || !fresh.length || bad.length > 0;
+    act(() => {
+      if (failed) setAside(p, fresh, store); // before the record goes: it is what holds these tasks back
+      endRun(KIND, name, rec, { timed_out: timedOut, tasks: fresh.length });
+    });
+    if (failed) {
       const why = timedOut
         ? 'timed out'
         : !fresh.length

@@ -153,6 +153,14 @@ export function createTaskFile(file: string, content: string): void {
   }
 }
 
+/** Moves a task file into another folder (created if needed); an earlier file of the same name there is kept. */
+export function moveTaskFile(file: string, dir: string): void {
+  fs.mkdirSync(dir, { recursive: true });
+  const name = path.basename(file);
+  const to = path.join(dir, name);
+  fs.renameSync(file, fs.existsSync(to) ? path.join(dir, name.replace(/\.md$/, `.${Date.now()}.md`)) : to);
+}
+
 /** Updates frontmatter fields in place (see `setFieldsText`). */
 export function setFields(file: string, fields: Record<string, Scalar | undefined>): void {
   updateTask(file, [{ set: fields }]);

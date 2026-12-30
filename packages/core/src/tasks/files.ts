@@ -66,6 +66,20 @@ export function readTask(
 }
 
 /**
+ * The task files a project had when its planner started (from the planner's agent record), or null when it has
+ * no planner. The record stays until the dispatcher has collected the planner.
+ */
+function filesBeforePlanner(ctx: FactoryContext, project: string): Set<string> | null {
+  try {
+    const file = path.join(ctx.control, '.dispatcher', 'planners', `${project}.json`);
+    const { before } = JSON.parse(fs.readFileSync(file, 'utf8')) as { before?: unknown };
+    return Array.isArray(before) ? new Set(before.map(String)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The tasks of the wanted sources (default project and ad hoc): those of each project (in project
  * order), then the ad hoc ones, then the gardener's.
  */
@@ -75,7 +89,13 @@ export function listTasks(ctx: FactoryContext, opts: TaskReadOptions = {}): Task
   if (want.has('project'))
     for (const p of listProjects(ctx)) {
       const dir = path.join(p.dir, 'tasks');
-      for (const f of mdFiles(dir)) tasks.push(readTask(path.join(dir, f), p, 'adhoc', opts.withText));
+      const files = mdFiles(dir);
+      // read after the listing: a planner that started in between has not written any of these files
+      const before = filesBeforePlanner(ctx, p.name);
+      for (const f of files) {
+        const task = readTask(path.join(dir, f), p, 'adhoc', opts.withText);
+        tasks.push(before && !before.has(f) ? { ...task, unplanned: true } : task);
+      }
     }
   if (want.has('adhoc')) {
     const adhoc = tasksDir(ctx);
@@ -88,8 +108,11 @@ export function listTasks(ctx: FactoryContext, opts: TaskReadOptions = {}): Task
   return tasks;
 }
 
-/** New agents start only for tasks of an active project, or ad hoc ones. */
-export const runnable = (t: Task): boolean => !t.project || t.project.status === 'active';
+/**
+ * New agents start only for tasks of an active project, or ad hoc ones; never for a task written by a planner
+ * that has not been collected.
+ */
+export const runnable = (t: Task): boolean => !t.unplanned && (!t.project || t.project.status === 'active');
 
 /** The scheduling priority index: the project's, or the task's own `priority:` when ad hoc. */
 export function priorityOf(t: Task): number {

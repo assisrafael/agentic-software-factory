@@ -53,6 +53,8 @@ export interface Task {
   project: Project | null;
   /** Where the task comes from. */
   source: TaskSource;
+  /** Set on a task written by its project's planner until the dispatcher has collected that planner. */
+  unplanned?: boolean;
   /** The file's text; only set when read with `withText`. */
   text?: string;
 }

@@ -393,7 +393,8 @@ async function passBody(cfg: Config, dry: boolean, opts: PassOptions): Promise<s
       continue;
     }
     if (!runnable(t)) {
-      say(`${t.name}: ready, but project ${t.project?.name} is ${t.project?.status}`);
+      const why = t.unplanned ? 'is still being planned' : `is ${t.project?.status}`;
+      say(`${t.name}: ready, but project ${t.project?.name} ${why}`);
       continue;
     }
     const repoErr = repoProblem(t);

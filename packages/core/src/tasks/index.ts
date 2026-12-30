@@ -8,7 +8,15 @@ export {
   setFieldsText,
   ts,
 } from './frontmatter.ts';
-export { appendLog, appendLogOnce, configureTaskWriter, createTaskFile, setFields, updateTask } from './write.ts';
+export {
+  appendLog,
+  appendLogOnce,
+  configureTaskWriter,
+  createTaskFile,
+  moveTaskFile,
+  setFields,
+  updateTask,
+} from './write.ts';
 export type { TaskChange, TaskOp, TextChange } from './write.ts';
 export { fileTaskStore } from './store.ts';
 export type { TaskStore } from './store.ts';

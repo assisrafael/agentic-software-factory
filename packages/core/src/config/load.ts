@@ -5,6 +5,8 @@ import { checkForge } from './forge.ts';
 import { parseScalar, stripComment } from './parse.ts';
 import type { Config } from './types.ts';
 
+type Loaded = Config & { warnings: string[] };
+
 /**
  * Reads the factory's config.yml (path supplied by the caller) over the defaults.
  * A missing or unreadable file yields the defaults. An invalid effort is reset to null with a warning.
@@ -17,6 +19,23 @@ export function loadConfig(configFile: string): Config {
   } catch {
     return cfg;
   }
+  const loaded: Loaded = Object.assign(cfg, { warnings: readInto(cfg, text) });
+  checkForge(loaded, loaded.warnings);
+  checkEfforts(loaded);
+  checkLimits(loaded);
+  checkTimingAndBudget(loaded);
+  checkPolicies(loaded);
+  checkControlSync(loaded);
+  checkCiAndHuman(loaded);
+  checkRepoMaps(loaded);
+  checkTracker(loaded);
+  checkTrackerLabels(loaded);
+  checkGardener(loaded);
+  return cfg;
+}
+
+/** Applies the file's text over `cfg`; returns warnings for lines that could not be read. */
+function readInto(cfg: Config, text: string): string[] {
   const sections = cfg as unknown as Record<string, Record<string, unknown>>;
   const unread: string[] = [];
   let section: string | null = null;
@@ -41,25 +60,34 @@ export function loadConfig(configFile: string): Config {
       sections[section] ??= {};
       continue;
     }
-    if (section && indent.length > 0 && value === '') {
-      const cur = (sections[section] as Record<string, unknown>)[key];
-      if (cur !== null && typeof cur === 'object' && !Array.isArray(cur)) {
-        sub = key;
-        continue;
-      }
-    }
-    if (section && indent.length > 0) {
-      const sec = sections[section] as Record<string, unknown>;
-      const subPad = sub && typeof sec[sub] === 'object' ? sec[sub] : null;
-      if (subPad && indent.length >= 4) (subPad as Record<string, unknown>)[key] = parseScalar(value);
-      else {
-        sub = null;
-        sec[key] = parseScalar(value);
-      }
-    }
+    if (section && indent.length > 0)
+      sub = setNested(sections[section] as Record<string, unknown>, sub, key, value, indent.length);
   }
-  cfg.warnings = unread;
-  checkForge(cfg, cfg.warnings);
+  return unread;
+}
+
+/** Sets an indented key in its section; returns the nested group that is now open, if any. */
+function setNested(
+  sec: Record<string, unknown>,
+  sub: string | null,
+  key: string,
+  value: string,
+  indent: number,
+): string | null {
+  if (value === '') {
+    const cur = sec[key];
+    if (cur !== null && typeof cur === 'object' && !Array.isArray(cur)) return key;
+  }
+  const subPad = sub && typeof sec[sub] === 'object' ? sec[sub] : null;
+  if (subPad && indent >= 4) {
+    (subPad as Record<string, unknown>)[key] = parseScalar(value);
+    return sub;
+  }
+  sec[key] = parseScalar(value);
+  return null;
+}
+
+function checkEfforts(cfg: Loaded): void {
   for (const [sec, key] of [
     ['workers', 'effort'],
     ['reviewer', 'effort'],
@@ -73,6 +101,9 @@ export function loadConfig(configFile: string): Config {
       target[key] = null;
     }
   }
+}
+
+function checkLimits(cfg: Loaded): void {
   {
     const n = cfg.workers.max_parallel_builders as unknown;
     if (n != null && (typeof n !== 'number' || !Number.isInteger(n) || n < 1)) {
@@ -96,6 +127,9 @@ export function loadConfig(configFile: string): Config {
       cfg.status_line[k] = DEFAULTS.status_line[k];
     }
   }
+}
+
+function checkTimingAndBudget(cfg: Loaded): void {
   const fg = cfg.dispatcher.freeze_gap_minutes as unknown;
   const poll = Number(cfg.dispatcher.poll_interval_minutes);
   if (typeof fg !== 'number' || !Number.isFinite(fg) || fg <= 0) {
@@ -114,6 +148,9 @@ export function loadConfig(configFile: string): Config {
     cfg.warnings.push('config: budget.weekly_usage_guard_pct must be a number from 1 to 100 or null; the guard is off');
     cfg.budget.weekly_usage_guard_pct = null;
   }
+}
+
+function checkPolicies(cfg: Loaded): void {
   const heal = cfg.recovery.ci_heal;
   if (!['propose', 'auto'].includes(String(heal.mode))) {
     cfg.warnings.push(`config: recovery.ci_heal.mode is "${heal.mode}", expected propose or auto; using propose`);
@@ -140,6 +177,9 @@ export function loadConfig(configFile: string): Config {
     cfg.warnings.push('config: quality.gating_workflows must be a flow list like [CI]; using the default');
     cfg.quality.gating_workflows = [...DEFAULTS.quality.gating_workflows];
   }
+}
+
+function checkControlSync(cfg: Loaded): void {
   const cs = cfg.control_sync;
   if (!['off', 'commit', 'push'].includes(String(cs.mode))) {
     cfg.warnings.push(`config: control_sync.mode is "${cs.mode}", expected off, commit or push; using off`);
@@ -164,6 +204,9 @@ export function loadConfig(configFile: string): Config {
       cs[k] = null;
     }
   }
+}
+
+function checkCiAndHuman(cfg: Loaded): void {
   const rc2 = cfg.ci.required_checks as unknown;
   if (!Array.isArray(rc2) || !rc2.every((x) => typeof x === 'string')) {
     cfg.warnings.push('config: ci.required_checks must be a flow list like [checks]; using the default (empty)');
@@ -179,6 +222,9 @@ export function loadConfig(configFile: string): Config {
     cfg.warnings.push('config: human.check_allow must be a flow list like [gh api, "test "]; using the defaults');
     cfg.human.check_allow = [...DEFAULTS.human.check_allow];
   }
+}
+
+function checkRepoMaps(cfg: Loaded): void {
   for (const [sec, want] of [
     ['setup', 'a command string'],
     ['fixups', 'a list like [pnpm format, pnpm build]'],
@@ -195,6 +241,9 @@ export function loadConfig(configFile: string): Config {
       }
     }
   }
+}
+
+function checkTracker(cfg: Loaded): void {
   const tr = cfg.tracker;
   if (typeof (tr.enabled as unknown) !== 'boolean') {
     cfg.warnings.push('config: tracker.enabled must be true or false; using false');
@@ -214,6 +263,10 @@ export function loadConfig(configFile: string): Config {
     );
     tr.authors = 'collaborators';
   }
+}
+
+function checkTrackerLabels(cfg: Loaded): void {
+  const tr = cfg.tracker;
   for (const sec of ['status_labels', 'priority_labels'] as const) {
     const map = tr[sec] as unknown as Record<string, unknown>;
     const def = DEFAULTS.tracker[sec] as Record<string, string>;
@@ -249,6 +302,9 @@ export function loadConfig(configFile: string): Config {
         'config: tracker labels (label, status_labels, priority_labels) must all differ from each other',
       );
   }
+}
+
+function checkGardener(cfg: Loaded): void {
   for (const k of ['max_tokens', 'max_files', 'max_changed_lines', 'pr_timeout_days'] as const) {
     const n = cfg.gardener[k] as unknown;
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) {
@@ -272,5 +328,4 @@ export function loadConfig(configFile: string): Config {
       }
     }
   }
-  return cfg;
 }

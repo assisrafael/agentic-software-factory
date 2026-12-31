@@ -1,0 +1,5 @@
+/* The diagrams in public/diagrams are monochrome SVGs drawn in currentColor. Loaded through <img>
+   they cannot inherit the page text colour and render black, so flip them in dark mode. */
+.dark .vp-doc img[src$='.svg'] {
+  filter: invert(1) hue-rotate(180deg);
+}

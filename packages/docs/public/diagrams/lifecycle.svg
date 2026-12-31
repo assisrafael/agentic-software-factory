@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 450" width="1080" height="450" role="img" aria-labelledby="t d" font-family="system-ui, sans-serif" font-size="15" fill="none" stroke="currentColor" stroke-width="2">
+<title id="t">Task lifecycle: the statuses of a task</title>
+<desc id="d">A task has six statuses: todo, doing, review, done, blocked and cancelled. A todo task is picked up by a builder once its dependencies are done and becomes doing. When the builder reports, a doing task becomes review. A doing task with no builder and no update for stale_doing_hours goes back to todo. A doing task whose builder exits without a final status, runs longer than max_task_hours or reports it cannot proceed becomes blocked. In review, a reviewer examines the branch. If it approves, the dispatcher merges it (or you merge it when the merge mode is manual) and the task becomes done. If it requests changes the task goes back to todo for a builder to continue on the same branch. After max_rework_rounds rounds that still request changes, or a rework with no new commits, the task becomes blocked. A person runs task retry to put a blocked task back to todo. A person can run cancel to stop a task, which becomes cancelled and never restarts. Done and cancelled are final.</desc>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
+<g fill="currentColor" stroke="none" font-weight="600" font-size="18"><text x="30" y="30">Task lifecycle</text></g>
+<g fill="currentColor" stroke="none" font-size="13"><text x="30" y="48">Boxes are statuses, arrows are transitions. A dashed arrow needs a person. Thick boxes are final.</text></g>
+<rect x="30" y="110" width="160" height="70" rx="10"/>
+<rect x="330" y="110" width="160" height="70" rx="10"/>
+<rect x="630" y="110" width="160" height="70" rx="10"/>
+<rect x="890" y="110" width="160" height="70" rx="10" stroke-width="4"/>
+<rect x="330" y="330" width="160" height="70" rx="10"/>
+<rect x="890" y="330" width="160" height="70" rx="10" stroke-width="4"/>
+<g fill="currentColor" stroke="none" text-anchor="middle">
+<g font-weight="700" font-size="18"><text x="110" y="140">todo</text><text x="410" y="140">doing</text><text x="710" y="140">review</text><text x="970" y="140">done</text><text x="410" y="360">blocked</text><text x="970" y="360">cancelled</text></g>
+<g font-size="12"><text x="110" y="160">waits for dependencies</text><text x="410" y="160">a builder owns it</text><text x="710" y="160">a reviewer examines it</text><text x="970" y="160">merged, or delivered</text><text x="410" y="380">cannot proceed</text><text x="970" y="380">stopped by a person</text>
+<text x="970" y="208">approved: the dispatcher merges,</text><text x="970" y="224">or you do in manual merge mode</text>
+<text x="970" y="420">cancel: any task that is</text><text x="970" y="436">not finished can be stopped</text></g>
+</g>
+<g marker-end="url(#ar)">
+<path d="M190 145H328"/><path d="M490 145H628"/><path d="M790 145H888"/>
+<path d="M710 108V72H110V108"/>
+<path d="M360 180V235H150V182"/>
+<path d="M440 180V328"/>
+<path d="M710 182V365H492"/>
+<path d="M328 365H70V182" stroke-dasharray="7 4"/>
+</g>
+<g fill="currentColor" stroke="none" font-size="12">
+<text x="259" y="137" text-anchor="middle">builder starts</text>
+<text x="559" y="137" text-anchor="middle">builder reports</text>
+<text x="840" y="137" text-anchor="middle">approved</text>
+<text x="410" y="66" text-anchor="middle">changes requested: a builder reworks it on the same branch</text>
+<text x="160" y="253">no builder and no update for stale_doing_hours</text>
+<text x="450" y="260">exited without a status,</text><text x="450" y="276">too long, or cannot proceed</text>
+<text x="720" y="300">changes still requested after</text><text x="720" y="316">max_rework_rounds, or no new commits</text>
+<text x="80" y="388">retry (a person)</text>
+</g>
+</svg>

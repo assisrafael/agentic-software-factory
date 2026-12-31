@@ -1,0 +1,10 @@
+{"t":1,"at":"2026-12-01T00:00:00.000Z","type":"reviewer_finished","task":"ALP-0001-first","verdict":"approved"}
+{"t":2,"at":"2026-12-01T00:00:00.000Z","type":"reviewer_finished","task":"ALP-0002-second","verdict":"changes_requested"}
+{"t":3,"at":"2026-12-01T00:00:00.000Z","type":"reviewer_finished","task":"ALP-0002-second","verdict":"approved"}
+{"t":4,"at":"2026-12-01T00:00:00.000Z","type":"reviewer_finished","task":"ALP-0003-third","verdict":"changes_requested"}
+{"t":5,"at":"2026-12-01T00:00:00.000Z","type":"reviewer_finished","task":"ALP-0003-third","verdict":"changes_requested"}
+{"t":6,"at":"2026-12-01T00:00:00.000Z","type":"reviewer_finished","task":"ALP-0003-third","verdict":"approved"}
+{"t":7,"at":"2026-12-01T00:00:00.000Z","type":"sent_back","task":"ALP-0003-third","reason":"human"}
+{"t":8,"at":"2026-12-01T00:00:00.000Z","type":"reviewer_finished","task":"ALP-0004-first-too","verdict":"approved"}
+{"t":9,"at":"2026-12-01T00:00:00.000Z","type":"reviewer_finished","task":"ALP-0004-first-too","verdict":"failed"}
+{"t":10,"at":"2026-12-01T00:00:00.000Z","type":"reviewer_finished","task":"ALP-0005-open","verdict":"changes_requested"}

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 420" width="1080" height="420" role="img" aria-labelledby="t d" font-family="system-ui, sans-serif" font-size="15" fill="none" stroke="currentColor" stroke-width="2">
+<title id="t">From idea to merged pull request</title>
+<desc id="d">Eight steps. 1: you describe a concept. 2: the plan command interviews you and writes a draft project plan. 3: you review and approve the plan. 4: the planner writes the task files and the project is paused. 5: you inspect the tasks and resume the project. 6: a builder makes the changes for each task on its own branch. 7: the reviewer checks the branch; if it asks for changes the task goes back to the builder, otherwise it approves. 8: the dispatcher merges the approved pull request, or you merge it by hand when the merge mode is manual. People step in at steps 1, 3 and 5, at step 8 in manual mode, and by commenting on the pull request, which sends the task back to a builder.</desc>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
+<g fill="currentColor" stroke="none" font-weight="600" font-size="18"><text x="30" y="32">Idea to merged pull request</text></g>
+<g fill="currentColor" stroke="none" font-size="13"><text x="30" y="52">Dashed box with “You”: a person steps in. Solid box: an agent or the dispatcher acts.</text></g>
+<rect x="30" y="70" width="230" height="96" rx="10" stroke-dasharray="7 4"/>
+<g fill="currentColor" stroke="none"><text x="44" y="96" font-weight="700">1. Concept</text>
+<text x="44" y="120" font-size="13.5">You describe the idea</text>
+<text x="246" y="96" text-anchor="end" font-size="12">You</text>
+</g>
+<rect x="300" y="70" width="230" height="96" rx="10"/>
+<g fill="currentColor" stroke="none"><text x="314" y="96" font-weight="700">2. Draft plan</text>
+<text x="314" y="120" font-size="13.5">/sf:project:plan interviews you,</text>
+<text x="314" y="139" font-size="13.5">writes project.md as a draft</text>
+</g>
+<rect x="570" y="70" width="230" height="96" rx="10" stroke-dasharray="7 4"/>
+<g fill="currentColor" stroke="none"><text x="584" y="96" font-weight="700">3. Approve the plan</text>
+<text x="584" y="120" font-size="13.5">You review it and run</text>
+<text x="584" y="139" font-size="13.5">project approve</text>
+<text x="786" y="96" text-anchor="end" font-size="12">You</text>
+</g>
+<rect x="840" y="70" width="230" height="96" rx="10"/>
+<g fill="currentColor" stroke="none"><text x="854" y="96" font-weight="700">4. Planner writes tasks</text>
+<text x="854" y="120" font-size="13.5">One task file per step;</text>
+<text x="854" y="139" font-size="13.5">project is then paused</text>
+</g>
+<rect x="840" y="246" width="230" height="96" rx="10" stroke-dasharray="7 4"/>
+<g fill="currentColor" stroke="none"><text x="854" y="272" font-weight="700">5. Inspect and resume</text>
+<text x="854" y="296" font-size="13.5">You check the tasks,</text>
+<text x="854" y="315" font-size="13.5">then project resume</text>
+<text x="1056" y="272" text-anchor="end" font-size="12">You</text>
+</g>
+<rect x="570" y="246" width="230" height="96" rx="10"/>
+<g fill="currentColor" stroke="none"><text x="584" y="272" font-weight="700">6. Builders</text>
+<text x="584" y="296" font-size="13.5">One builder per task,</text>
+<text x="584" y="315" font-size="13.5">on its own branch</text>
+</g>
+<rect x="300" y="246" width="230" height="96" rx="10"/>
+<g fill="currentColor" stroke="none"><text x="314" y="272" font-weight="700">7. Reviewer</text>
+<text x="314" y="296" font-size="13.5">Checks the branch and</text>
+<text x="314" y="315" font-size="13.5">approves or asks for changes</text>
+</g>
+<rect x="30" y="246" width="230" height="96" rx="10" stroke-dasharray="7 4"/>
+<g fill="currentColor" stroke="none"><text x="44" y="272" font-weight="700">8. Merge</text>
+<text x="44" y="296" font-size="13.5">Dispatcher merges (auto)</text>
+<text x="44" y="315" font-size="13.5">or you merge (manual)</text>
+<text x="246" y="272" text-anchor="end" font-size="12">You</text>
+</g>
+<path d="M260 118.0 H300" marker-end="url(#ar)"/>
+<path d="M530 118.0 H570" marker-end="url(#ar)"/>
+<path d="M800 118.0 H840" marker-end="url(#ar)"/>
+<path d="M955.0 166 V246" marker-end="url(#ar)"/>
+<path d="M840 294.0 H800" marker-end="url(#ar)"/>
+<path d="M570 294.0 H530" marker-end="url(#ar)"/>
+<path d="M300 294.0 H260" marker-end="url(#ar)"/>
+<path d="M415.0 342 V376 H685.0 V346" marker-end="url(#ar)"/>
+<g fill="currentColor" stroke="none" font-size="13"><text x="550.0" y="396" text-anchor="middle">Changes requested, or you comment on the PR: back to the builder</text></g>
+</svg>

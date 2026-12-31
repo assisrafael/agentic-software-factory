@@ -1,0 +1,53 @@
+gh pr view https://example/pr/3 --json mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state
+gh pr view https://example/pr/4 --json mergeable,mergeStateStatus,statusCheckRollup,reviews,comments,headRefOid,isDraft,labels,state
+git -C <tmp>/r3 rev-parse --verify refs/heads/task/P-0003-t
+git -C <tmp>/r3 rev-parse task/P-0003-t
+git -C <tmp>/r3 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r3 rev-parse --verify refs/heads/main
+git -C <tmp>/r3 diff --name-status -z --no-renames main...task/P-0003-t
+git -C <tmp>/r3 rev-parse --verify refs/heads/task/P-0004-t
+git -C <tmp>/r3 rev-parse task/P-0004-t
+git -C <tmp>/r3 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r3 rev-parse --verify refs/heads/main
+git -C <tmp>/r3 diff --name-status -z --no-renames main...task/P-0004-t
+git -C <tmp>/r3 rev-parse --verify refs/heads/task/P-0003-t
+git -C <tmp>/r3 rev-parse task/P-0003-t
+git -C <tmp>/r3 rev-parse --verify refs/heads/task/P-0004-t
+git -C <tmp>/r3 rev-parse task/P-0004-t
+git -C <tmp>/r3 merge-base --is-ancestor <sha1> <sha2>
+git -C <tmp>/r3 cat-file -e <sha1>^{commit}
+git -C <tmp>/r3 log -1 --format=%(trailers:key=Factory-Task,valueonly,separator=%x2c) <sha1>
+git -C <tmp>/r3 rev-parse --verify refs/heads/task/P-0003-t
+git -C <tmp>/r3 rev-parse task/P-0003-t
+git -C <tmp>/r3 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r3 rev-parse --verify refs/heads/main
+git -C <tmp>/r3 diff --name-status -z --no-renames main...task/P-0003-t
+git -C <tmp>/r3 merge-base --is-ancestor main task/P-0003-t
+git -C <tmp>/r3 rev-parse main
+git -C <tmp>/r3 push origin task/P-0003-t
+gh label create approved --color 0E8A16 --description Approved by the factory reviewer
+gh pr edit https://example/pr/3 --add-label approved
+gh pr merge https://example/pr/3 --squash
+git -C <tmp>/r3 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r3 rev-parse --verify refs/heads/main
+git -C <tmp>/r3 fetch origin main
+git -C <tmp>/r3 rev-parse --abbrev-ref HEAD
+git -C <tmp>/r3 merge --ff-only origin/main
+git -C <tmp>/r3 worktree remove <tmp>/.worktrees/P-0003-t
+git -C <tmp>/r3 rev-parse --verify refs/heads/task/P-0004-t
+git -C <tmp>/r3 rev-parse --verify refs/heads/task/P-0004-t
+git -C <tmp>/r3 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r3 rev-parse --verify refs/heads/main
+git -C <tmp>/r3 merge-base main task/P-0004-t
+git -C <tmp>/r3 diff --name-only <sha3> task/P-0004-t
+git -C <tmp>/r3 diff --name-only --diff-filter=A <sha3> task/P-0004-t
+git -C <tmp>/.worktrees/P-0004-t status --porcelain
+git -C <tmp>/.worktrees/P-0004-t check-attr -z linguist-generated -- f.txt
+git -C <tmp>/r3 rev-parse --verify refs/heads/task/P-0004-t
+git -C <tmp>/r3 symbolic-ref --short refs/remotes/origin/HEAD
+git -C <tmp>/r3 rev-parse --verify refs/heads/main
+git -C <tmp>/r3 merge-base main task/P-0004-t
+git -C <tmp>/r3 diff --name-only <sha3> task/P-0004-t
+git -C <tmp>/r3 diff --name-only --diff-filter=A <sha3> task/P-0004-t
+git -C <tmp>/.worktrees/P-0004-t status --porcelain
+git -C <tmp>/.worktrees/P-0004-t check-attr -z linguist-generated -- f.txt

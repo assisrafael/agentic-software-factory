@@ -1,0 +1,9 @@
+## Review
+
+### Round 1 (2026-12-03 02:57) - approved
+
+Checks, run in the worktree at 5e8de63: `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm build:check` all exit 0; `pnpm test` 223 pass, 0 fail. `git status` clean afterwards (`dist/` is current and committed). Every acceptance criterion is met: dist-only tasks are not held, a shared source file still holds, a custom `scheduler.ignore` is honored, `linguist-generated` applies with `ignore: []`, a `-linguist-generated` negation un-ignores, and an empty list without attributes restores the old behavior. The resolver prompt test covers the rebuild rule. Docs are updated in the README (step 4 and the resolver paragraph), `config.example.yml` and `examples/factory/config.yml`. The `packages/core` default and type changes are needed for the new key, so they are in scope. I also checked the config loader: `ignore: [...]`, `[]` and `null` all load, and `null` falls back to no globs.
+
+- nit - `packages/sf/src/overlap.ts:107` (`dropGenerated`): `(cfg.scheduler.ignore ?? []).map(...)` throws if a user writes `ignore: **/dist/**` or `ignore: 'x'` without brackets, because `parseScalar` then returns a string. That would crash the footprint computation on every pass. Normalize with `asList(...)` (already used in this file), or `Array.isArray`. The same applies to `cfg.scheduler.ignore.join` in `src/agents/resolver.ts:71`.
+- nit - `packages/sf/test/overlap.test.ts:105-109`: imports in the middle of the file. Move them to the top with the others.
+- nit - `markedGenerated` (`overlap.ts`) passes every path to a single `git check-attr` call. That is what the task asks for, but a very large changed-file list could exceed the argument limit. The `catch` then fails open (nothing ignored, so tasks are held as before), which is safe. `--stdin -z` would remove the limit if it ever matters.

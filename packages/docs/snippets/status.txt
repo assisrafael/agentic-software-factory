@@ -1,0 +1,56 @@
+$ sf status
+dispatcher not running
+done      NAPD-0001-configurable-base-path
+done      NAPD-0002-base-path-tests
+done      NAPD-0003-pages-deploy-workflow
+done      NAPD-0004-post-deploy-smoke-check
+done      NAPD-0005-readme-deployment-docs
+done      NOTE-0001-scaffold
+done      NOTE-0002-lint-and-format
+done      NOTE-0003-test-setup
+done      NOTE-0004-storage-schema
+done      NOTE-0005-notes-repository
+done      NOTE-0006-folders-repository
+done      NOTE-0007-tags-repository
+done      NOTE-0008-markdown-renderer
+done      NOTE-0009-app-shell
+done      NOTE-0010-notes-store
+done      NOTE-0011-note-list
+done      NOTE-0012-note-editor-preview
+done      NOTE-0013-create-delete-notes-ui
+done      NOTE-0014-folder-tree-view
+done      NOTE-0015-folder-manage-ui
+done      NOTE-0016-move-note-to-folder
+done      NOTE-0017-tag-editor
+done      NOTE-0018-tag-filter
+done      NOTE-0019-search-index
+done      NOTE-0020-search-sync
+done      NOTE-0021-search-ui
+done      NOTE-0022-export-backup
+done      NOTE-0023-import-backup
+done      NOTE-0024-backup-ui
+done      NOTE-0025-pwa-manifest
+done      NOTE-0026-service-worker-offline
+done      NOTE-0027-styling
+done      NOTE-0028-empty-error-states
+done      NOTE-0029-component-tests
+done      NOTE-0030-readme
+done      TODO-0001-scaffold
+done      TODO-0002-sqlite-storage
+done      TODO-0003-layout-and-htmx
+done      TODO-0004-test-setup
+done      TODO-0005-list-and-add
+done      TODO-0006-toggle-todo
+done      TODO-0007-delete-todo
+done      TODO-0008-inline-edit
+done      TODO-0009-filters-and-counter
+done      TODO-0010-bulk-actions
+done      TODO-0011-validation-and-errors
+done      TODO-0012-styling
+done      TODO-0013-route-tests
+done      TODO-0014-lint-and-format
+done      TODO-0015-app-readme
+done      T00001-sidebar-overall-progress-bar-ignores-closed-proj  (ad hoc)  [overlap off]
+done      T00002-fix-the-flaky-agent-start-tests-that-read-a-file  (ad hoc)  [overlap off]
+done      T00003-show-plan-usage-reset-countdowns-in-days-beyond  (ad hoc)  [overlap off]
+done      T00004-fix-flaky-async-twins-resolver-test-pin-git-comm  (ad hoc)
